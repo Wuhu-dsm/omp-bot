@@ -105,12 +105,12 @@ def import_boundaries(path: str, source: str):
         reject(re.search(r'(?:@omp-bot/v5|runtime/v5|clients/)', source), 'reverse dependency')
         if path != ADAPTER_DIR + '/src/index.ts':
             readonly = re.sub(
-                r"""import\s*\{\s*(?:(?:constants|lstatSync|lstat|open|realpath|readdir|type \w+)[,\s]*)+\}"""
+                r"""import\s*\{\s*(?:(?:constants|lstatSync|lstat|open(?:Sync)?|closeSync|realpath|readdir|type \w+)[,\s]*)+\}"""
                 r"""\s*from\s*['"]node:fs(?:/promises)?['"]""", "", source,
             )
             reject(re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", readonly), 'read adapter filesystem imports')
             reject(re.search(r'\b(?:writeFile|appendFile|truncate|rm|unlink|rename|mkdir|write)(?:Sync)?\s*\('
-                             r'|\bopen\s*\([^,]+,\s*(?!\s*constants\.O_RDONLY\b)|\bO_(?:WRONLY|RDWR|CREAT|TRUNC)\b',
+                             r'|\bopen(?:Sync)?\s*\([^,]+,\s*(?!\s*constants\.O_RDONLY\b)|\bO_(?:WRONLY|RDWR|CREAT|TRUNC)\b',
                              source), 'read adapter cannot write')
     reject(re.search(r'\b(?:import|require)\s*\(\s*(?![\s"\'])', source)
            and path != ADAPTER_DIR + '/src/index.ts', 'nonliteral import outside SDK adapter')

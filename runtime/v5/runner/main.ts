@@ -2,12 +2,13 @@ import { createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
-import { credential, loadOptions, ownEndpoint } from "../profile.ts";
+import { credential, loadOptions } from "../profile.ts";
+import { ownEndpoint } from "../host/endpoint.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
 import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts";
 
-const options = loadOptions(),
+const options = loadOptions(true),
   { p } = options;
 if (
   process.env.PI_CODING_AGENT_DIR !== p.agent ||
@@ -16,7 +17,7 @@ if (
   process.env.OMP_DAEMON_DIR !== p.daemon
 )
   throw Error("invalid_runner_profile");
-const endpoint = ownEndpoint(p, "runner");
+const listen = ownEndpoint(options, "runner");
 const secret = credential(p, "runner");
 const adapter = new OmpAdapter({
   ...p,
@@ -42,6 +43,7 @@ type Job = {
   view: Snapshot;
   seq: number;
   abort: boolean;
+  unlock?: () => void;
   settle?: (answer: Decision) => void;
 };
 const jobs = new Map<string, Job>();
@@ -55,6 +57,8 @@ function publish(job: Job) {
 }
 function complete(job: Job, result: Result) {
   job.settle?.("deny");
+  job.unlock?.();
+  delete job.unlock;
   job.view.phase = "ended";
   job.view.result = result;
   job.input.input = "";
@@ -83,11 +87,13 @@ async function prepare(input: Prepare) {
     // The reviewed evidence may have changed during a restart or while queued.
     // A committed retry is scoped to the version that the reviewer actually saw.
     if (input.rewind && !input.retryVersion) throw Error("stale_version");
+    if (input.binding) job.unlock = adapter.reserve(input.binding);
     job.view.binding = await adapter.prepare(
       input.conversation,
       input.binding,
       input.retryVersion ?? input.checkout?.version,
     );
+    job.unlock ??= adapter.reserve(job.view.binding);
     job.view.checkpoint = await adapter.checkpoint(input.conversation, input.checkout, input.rewind);
     if (job.abort) {
       complete(job, { state: "cancelled" });
@@ -98,7 +104,8 @@ async function prepare(input: Prepare) {
   } catch (e) {
     console.error("prepare failed:", e instanceof Error ? e.name : "unknown");
     const reason =
-      e instanceof Error && ["invalid_branch", "stale_version", "missing_checkpoint"].includes(e.message)
+      e instanceof Error &&
+      ["invalid_branch", "stale_version", "missing_checkpoint", "read_only"].includes(e.message)
         ? e.message
         : "cannot_open_session";
     complete(job, { state: input.rewind ? "uncertain" : "failed", reason });
@@ -212,50 +219,52 @@ function command(cmd: Exclude<Command, { op: "attach" }>) {
   }
 }
 
-createServer((socket) => {
-  const timeout = setTimeout(() => socket.destroy(), 3000);
-  let authenticated = false;
-  const send = channel(
-    socket,
-    (value) => {
-      const msg = value as Command;
-      if (!authenticated) {
-        if (
-          closing ||
-          msg.op !== "attach" ||
-          msg.version !== 1 ||
-          msg.token !== secret ||
-          !Number.isSafeInteger(msg.epoch) ||
-          msg.epoch < epoch ||
-          (msg.epoch === epoch && current)
-        ) {
-          socket.destroy();
-          return;
-        }
+listen(
+  createServer((socket) => {
+    const timeout = setTimeout(() => socket.destroy(), 3000);
+    let authenticated = false;
+    const send = channel(
+      socket,
+      (value) => {
+        const msg = value as Command;
+        if (!authenticated) {
+          if (
+            closing ||
+            msg.op !== "attach" ||
+            msg.version !== 1 ||
+            msg.token !== secret ||
+            !Number.isSafeInteger(msg.epoch) ||
+            msg.epoch < epoch ||
+            (msg.epoch === epoch && current)
+          ) {
+            socket.destroy();
+            return;
+          }
+          clearTimeout(timeout);
+          epoch = msg.epoch;
+          authenticated = true;
+          current?.socket.destroy();
+          current = { socket, send };
+          current.send({
+            op: "attached",
+            worker,
+            pid: process.pid,
+            epoch,
+            resident: adapter.resident,
+            jobs: [...jobs.values()].map((j) => j.view),
+          });
+        } else if (socket === current?.socket && msg.op !== "attach" && !closing) command(msg);
+      },
+      () => {
         clearTimeout(timeout);
-        epoch = msg.epoch;
-        authenticated = true;
-        current?.socket.destroy();
-        current = { socket, send };
-        current.send({
-          op: "attached",
-          worker,
-          pid: process.pid,
-          epoch,
-          resident: adapter.resident,
-          jobs: [...jobs.values()].map((j) => j.view),
-        });
-      } else if (socket === current?.socket && msg.op !== "attach" && !closing) command(msg);
-    },
-    () => {
-      clearTimeout(timeout);
-      if (current?.socket === socket) {
-        current = undefined;
-        // Keep the original approval deadline. Start the disconnected grace
-        // period as well when the peer disappeared between completion and ACK.
-        if (jobs.size) armIdle();
-      }
-    },
-  );
-}).listen(endpoint);
+        if (current?.socket === socket) {
+          current = undefined;
+          // Keep the original approval deadline. Start the disconnected grace
+          // period as well when the peer disappeared between completion and ACK.
+          if (jobs.size) armIdle();
+        }
+      },
+    );
+  }),
+);
 armIdle();

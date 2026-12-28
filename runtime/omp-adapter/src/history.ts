@@ -1,12 +1,33 @@
 import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, openSync, closeSync } from "node:fs";
+import { dlopen } from "bun:ffi";
 import { open } from "node:fs/promises";
 import { sessionPath, current, stamp, scan, type Binding } from "./journal.ts";
 export { sessionPath, current, type Binding } from "./journal.ts";
 
-export type Message = { id: string; role: "user" | "assistant"; text: string; thinking?: string; truncated?: true };
-export type Marker = { id: string; attempt: string; sdk: string; answer: string };
+const { lockf } = dlopen("/usr/lib/libSystem.B.dylib", {
+  lockf: { args: ["i32", "i32", "i64"], returns: "i32" },
+}).symbols;
+const F_TEST = 3;
+export function externalWriter(directory: string, binding: Binding) {
+  const path = sessionPath(directory, binding);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    return lockf(fd, F_TEST, 0) !== 0;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export type Message = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  thinking?: string;
+  truncated?: true;
+};
+export type Marker = { id: string; attempt: string; sdk: string; answer: string; tip?: string };
 export const checkoutType = "omp-bot.v5.checkout";
 export const completeType = "omp-bot.v5.completed";
 export type Page = {
@@ -74,26 +95,29 @@ export async function project(
   let size = 0,
     marker: Page["proof"],
     proof: Page["proof"];
-  let checkout = false,
-    allowReceipt = true;
+  let allowReceipt = true;
   while (leaf !== null) {
     const item = graph.get(leaf)!;
     const row: Entry = JSON.parse(decode.decode(bytes.subarray(item.offset, item.end)));
+    if (marker && !proof) {
+      if (marker.answer === row.id) {
+        if (canSelect(row) && (marker.checkout || row.type === "message")) proof = marker;
+        marker = undefined;
+      } else if (!isReduction(row) || marker.checkout) marker = undefined;
+    }
     if (
       row.type === "custom" &&
       (row.customType === completeType || row.customType === checkoutType) &&
       allowReceipt
     ) {
-      // The adapter appends a receipt to the exact committed answer or checkout.
-      // Never search past a newer malformed receipt for a coincidental old proof.
+      // Only a recorded SDK reduction chain may separate an answer from its receipt.
       allowReceipt = false;
-      if (row.data?.sdk === binding.sdk && row.parentId === row.data.answer) {
-        checkout = row.customType === checkoutType;
+      if (row.data?.sdk === binding.sdk && row.parentId === (row.data.tip ?? row.data.answer)) {
+        const checkout = row.customType === checkoutType;
         marker = { ...row.data, receipt: row.id, checkout };
       }
     }
     if (row.type === "message" || row.type === "compaction" || isReduction(row)) allowReceipt = false;
-    if (marker?.answer === row.id && canSelect(row) && (checkout || row.type === "message")) proof = marker;
     const message = visible(row);
     if (message) {
       const length = Buffer.byteLength(JSON.stringify(message));
@@ -146,13 +170,7 @@ export async function indexed(directory: string, b: Binding, hint: string): Prom
     throw Error("stale_hint");
   let end = 0;
   for (const [id, a, b] of ranges) {
-    if (
-      typeof id !== "string" ||
-      !Number.isSafeInteger(a) ||
-      !Number.isSafeInteger(b) ||
-      a <= end ||
-      a >= b
-    )
+    if (typeof id !== "string" || !Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= end || a >= b)
       throw Error("bad_offset");
     end = b;
   }

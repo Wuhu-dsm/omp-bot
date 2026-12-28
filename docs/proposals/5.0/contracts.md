@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
 | `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。不能代替完整会话清单。 |
+| `sessions.edit` | `conversation` 及 `access` 为 `edit`、`observe` 或 `locked` | 桌面端选中会话。每个连接只持有一项编辑权。传空释放，传 `takeover: true` 显式接管。锁定时不能接管。 |
 | `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
 | `sessions.snapshot` | `items`、`version` | 无绑定时返回空页和空版本。原文件不可读时返回错误。 |
 | `sessions.history` | 活动或预览路径上的一页记录、下一页游标与版本 | 只读。失效后从首页重取。 |
@@ -31,11 +32,12 @@
 | `approvals.focus` | 当前连接可应答的会话或 `null` | 只改连接路由。切走使旧应答权失效。 |
 | `runs.review` | 核对证据、近期审批、重试资格和短时票据 | 不改任务。重新核对使该连接上一次的票据失效。 |
 | `runs.resolve` | 任务号、决定号、动作和 `duplicate` | 决定与状态迁移同一事务。丢失应答只重发原决定。 |
+| `service.stop` | `stopping` 与在途的 `active` | 停止新受理，保留排队和在途任务。仅桌面连接。 |
 | `service.info` | 配置、执行进程驻留、服务停止状态与在途数量 | 仅桌面连接。无模型时可浏览。 |
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
-Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。普通客户端没有诊断或执行进程控制权限。
+Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。普通客户端没有诊断或执行进程控制权限。
 
 历史记录按内容分为 `MarkdownText`、`Thinking`、`FileRead`、`FileEdit`、`ShellExec`、`WebAndSearch`、`AgentAndPlan`、`MemoryAndMeta`。任务消息里只有供应商明确标记 `summary: true` 的公开思考摘要可进入 `thinking`。原始推理、加密块和签名不进入展示协议。
 
@@ -49,6 +51,8 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 | `stale_cursor`、`read_busy`、`busy` | 分别处理为重新分页、限制读取并发、等待已有写入落定。 |
 | `history_unavailable`、`attachment_unavailable`、`not_found` | 区分原文件不可用、资源不可用与未找到目标。不能静默创建空会话。 |
 | `invalid_branch`、`bad_offset`、`invalid_query` | 重新选择可见路径或修正参数。无效请求不自动重发。 |
+| `read_only` | 编辑权变更或外部写锁。保留草稿，不自动提交或接管。 |
+| `stopping`、`not_configured` | 服务停止中或没有配置模型。保留草稿，禁止自动提交。 |
 | `capability_required`、`forbidden` | 未协商或无权限，禁止自动回退重试。 |
 | `already_connected`、`unavailable` | 重复握手应修正连接状态。未分类错误先查原任务，再决定下一步。 |
 
@@ -81,12 +85,18 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 
 ### 审批只限原调用
 
-1. 每个连接通过 `approvals.focus` 声明当前会话。没有可应答窗口时传 `conversation: null`。尚未声明焦点的连接可以被分配任意会话的审批。正式客户端应在握手后立即同步焦点，先核对会话归属才展示。单纯读取快照不会改变焦点或审批。
+1. 每个连接通过 `approvals.focus` 声明当前会话。没有可应答窗口时传 `conversation: null`。桌面连接仅在持有编辑权且声明焦点时接收审批。旧连接仅在没有桌面编辑者时参与分配。正式客户端应在握手后立即同步焦点，先核对会话归属才展示。单纯读取快照不会改变焦点或审批。
 2. `approval.request` 的 RPC `id` 是该次应答令牌，`params.id` 才是任务号。另有 `conversation`、`description` 和毫秒时间戳 `expires`。优先分配给焦点匹配的发起者。切走、断线或原执行实例消失时丢弃旧令牌，不能跨连接回答。
 3. 以原 RPC `id` 回复 `result.decision` 为 `once` 或 `deny`。收到 `approval.closed` 关闭对应请求。收到 `approval.rejected` 不得自动补答。过期默认拒绝，已提交的同意只可重新投递给原进程中仍存在的同一尝试、同一回调。
 4. Server 从每次重新分配起对允许一次保护 500 ms，拒绝可立即生效。真窗仍须从实际可见时起另行保证 500 ms，切回重计。当前断言证明服务端的时钟与旧令牌失效，未测绘制完成时刻。
 
 对应 [IPC 实现](../../../runtime/v5/channel.ts)、[路由与审批](../../../runtime/v5/server/main.ts)、[任务接管](../../../runtime/v5/server/coordinator.ts)和[故障验证](../../../runtime/v5/tests/service.journey.test.ts)。
+
+## macOS 编辑与受控工具
+
+窗口选中会话后，先用 `sessions.edit` 确认编辑权，成为编辑者且在前台时才发送审批焦点。切窗、断线和接管清掉旧授权。送出、切分支、取消、清除失败输入和人工核对也要在服务端校验持有者。会话文件有外部写锁时返回 `locked`，允许只读浏览。Server 只探测占用，Runner 执行前另取非阻塞排他锁，任务结束后释放。这里保护配合文件锁的写入者，未遵守锁约定的外部改写仍须按版本核对。
+
+隔离回环仅开放需要逐次批准的读取和受控 `bash`。受限 SDK 会话显式注册写入工具，只接受在当前工作区向 `approval-sentinel.txt` 追加一行 `OMP_APPROVED`。适配器校验原始参数，以追加和禁止跟随符号链接模式取得普通文件描述符，拒绝多硬链接。系统 Bash 仅执行固定输出，模型文本不进入解释器。拒绝、失效和交接都不自动重试。通用终端能力留给后续工具阶段。
 
 ## 历史、搜索和附件
 

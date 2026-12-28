@@ -1,5 +1,6 @@
 import { canSelect } from "./entry.ts";
-import { readFileSync, mkdirSync, realpathSync, lstatSync } from "node:fs";
+import { dlopen } from "bun:ffi";
+import * as fs from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -13,8 +14,6 @@ import {
   type Marker,
 } from "./history.ts";
 
-// Deliberately narrow host ABI. The pinned upstream package exports TS sources and
-// uses its own loaders. Check the version and exercise these calls with the real package.
 type Entry = {
   id: string;
   type: string;
@@ -42,16 +41,97 @@ type Agent = {
     text: string,
     options: { runCommands: false; expandPromptTemplates: false; throwOnDrop: true },
   ): Promise<void>;
-  navigateTree(
-    id: string,
-    options: { summarize: false; requireIdle: true },
-  ): Promise<{ cancelled: boolean }>;
+  navigateTree(id: string, options: { summarize: false; requireIdle: true }): Promise<{ cancelled: boolean }>;
   waitForRunEnd(): Promise<void>;
   isRunActive: boolean;
   abort(): Promise<void>;
   dispose(): Promise<void>;
 };
-type UI = { approve: (prompt: { full: string }) => Promise<"once" | "deny">; notify: () => void };
+type UI = {
+  approve: (prompt: { full: string; shellCommand?: string }) => Promise<"once" | "deny">;
+  notify: () => void;
+};
+const writeMarker = "printf 'OMP_APPROVED\\n'";
+const markerName = "approval-sentinel.txt";
+const approvedCommand = writeMarker + " >> " + markerName;
+
+function controlledBash(workspace: string) {
+  return {
+    name: "bash",
+    label: "受控命令",
+    loadMode: "essential",
+    description: "仅支持在工作区追加一次验证标记：" + approvedCommand,
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+      additionalProperties: false,
+    },
+    async execute(
+      _id: string,
+      args: Record<string, unknown>,
+      _update: unknown,
+      _context: unknown,
+      signal?: AbortSignal,
+    ) {
+      if (args.command !== approvedCommand || Object.keys(args).length !== 1 || signal?.aborted)
+        throw Error("command_not_allowed");
+      let fd: number;
+      try {
+        if (fs.realpathSync(workspace) !== workspace) throw Error("invalid_workspace");
+        fd = fs.openSync(
+          join(workspace, markerName),
+          fs.constants.O_WRONLY |
+            fs.constants.O_APPEND |
+            fs.constants.O_CREAT |
+            fs.constants.O_NOFOLLOW |
+            fs.constants.O_NONBLOCK,
+          0o600,
+        );
+      } catch {
+        throw Error("command_not_allowed");
+      }
+      try {
+        const file = fs.fstatSync(fd);
+        if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.())
+          throw Error("command_not_allowed");
+        // The adapter performs the redirection once. Bash receives no model text or file path.
+        const result = Bun.spawnSync(["/bin/bash", "--noprofile", "--norc", "-c", writeMarker], {
+          env: {
+            ...Object.fromEntries(
+              [
+                "HOME",
+                "USERPROFILE",
+                "TMPDIR",
+                "TEMP",
+                "TMP",
+                "XDG_CACHE_HOME",
+                "OMP_BOT_HOME",
+                "OMP_DAEMON_DIR",
+                "PI_CODING_AGENT_DIR",
+              ].map((key) => [key, process.env[key]]),
+            ),
+            PATH: "/usr/bin:/bin",
+            LANG: "en_US.UTF-8",
+          },
+          cwd: workspace,
+          stdin: "ignore",
+          stdout: fd,
+          stderr: "ignore",
+          timeout: 3000,
+        });
+        if (!result.success) throw Error("shell_write_failed");
+        return {
+          content: [{ type: "text", text: "已追加一行验证标记" }],
+          details: { exitCode: result.exitCode },
+        };
+      } finally {
+        fs.closeSync(fd);
+      }
+    },
+  };
+}
+
 type SDK = {
   AuthStorage: { create(path: string): Promise<unknown> };
   ModelRegistry: new (
@@ -97,7 +177,7 @@ type Approval = (description: string) => Promise<"once" | "deny">;
 async function initialize(config: Config) {
   const { sdkRoot, agent, port } = config;
   const pkg = join(sdkRoot, "packages/coding-agent");
-  const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+  const manifest = JSON.parse(fs.readFileSync(join(pkg, "package.json"), "utf8"));
   if (manifest.name !== "@oh-my-pi/pi-coding-agent" || manifest.version !== "19.8.14")
     throw Error("wrong_sdk_version");
   const sdk: SDK = await import(pathToFileURL(join(pkg, "src/index.ts")).href);
@@ -119,7 +199,23 @@ type Opened = {
   version: string;
 };
 
+const { flock } = dlopen("/usr/lib/libSystem.B.dylib", {
+  flock: { args: ["i32", "i32"], returns: "i32" },
+}).symbols;
+const LOCK_EX = 2,
+  LOCK_NB = 4;
+
 export class OmpAdapter {
+  reserve(binding: Binding) {
+    const path = sessionPath(this.config.sessions, binding);
+    const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+      fs.closeSync(fd);
+      throw Error("read_only");
+    }
+    return () => fs.closeSync(fd);
+  }
+
   private sessions = new Map<string, Opened>();
   private retiring = new Map<string, Promise<void>>();
   get resident() {
@@ -131,7 +227,8 @@ export class OmpAdapter {
     // The SDK can append a shutdown record. Refresh only after the writer has closed.
     try {
       const path = sessionPath(this.config.sessions, entry.binding);
-      if (entry.invalid || lstatSync(path).size < indexThreshold || current(path) === entry.version) return;
+      if (entry.invalid || fs.lstatSync(path).size < indexThreshold || current(path) === entry.version)
+        return;
       const page = await project(this.config.sessions, entry.binding);
       if (page.hint) this.config.offsets(entry.binding.sdk, page.hint);
     } catch {
@@ -158,7 +255,7 @@ export class OmpAdapter {
   }
   private ready?: ReturnType<typeof initialize>;
   constructor(private config: Config) {
-    mkdirSync(config.sessions, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(config.sessions, { recursive: true, mode: 0o700 });
   }
 
   async prepare(conversation: string, prior: Binding | null, expectedVersion?: string): Promise<Binding> {
@@ -200,7 +297,7 @@ export class OmpAdapter {
       if (!file) throw Error("no_session_file");
       const binding = { sdk: store.getSessionId(), file: basename(file) };
       if (
-        realpathSync(file) !== realpathSync(sessionPath(dir, binding)) ||
+        fs.realpathSync(file) !== fs.realpathSync(sessionPath(dir, binding)) ||
         (prior && (prior.sdk !== binding.sdk || prior.file !== binding.file))
       )
         throw Error("binding_changed");
@@ -216,7 +313,7 @@ export class OmpAdapter {
         bindProcessState: false,
         settings: sdk.Settings.isolated({
           "tools.approvalMode": "always-ask",
-          "tools.approval": { read: "prompt" },
+          "tools.approval": { read: "prompt", bash: "prompt" },
         }),
         hasUI: true,
         cacheWarming: "off",
@@ -229,7 +326,9 @@ export class OmpAdapter {
         enableLsp: false,
         skipPythonPreflight: true,
         spawns: "",
-        toolNames: ["read"],
+        allowRestrictedCustomTools: true,
+        customTools: [controlledBash(cwd)],
+        toolNames: ["read", "bash"],
         restrictToolNames: true,
       });
       session = result.session;
@@ -248,7 +347,10 @@ export class OmpAdapter {
       store.onPersistenceNotice(invalidate);
       store.onPersistenceError(invalidate);
       const ui: UI = {
-        approve: async (prompt) => item.approve?.(prompt.full) ?? "deny",
+        approve: async (prompt) => {
+          if (prompt.shellCommand !== undefined && prompt.shellCommand !== approvedCommand) return "deny";
+          return item.approve?.(prompt.shellCommand ? "bash\n" + prompt.shellCommand : prompt.full) ?? "deny";
+        },
         notify: () => {},
       };
       result.setToolUIContext(ui, true);
@@ -311,14 +413,11 @@ export class OmpAdapter {
       if (event.type === "message_update" && m?.type === "text_delta") events.delta(m.delta);
     });
     try {
-      if (current(sessionPath(this.config.sessions, binding)) !== item.version)
-        throw Error("stale_session");
+      if (current(sessionPath(this.config.sessions, binding)) !== item.version) throw Error("stale_session");
       const target = task.checkout?.target ?? task.rewind;
       if (target) {
-        // The SDK rebuilds model context and tool state. Never replay a UI projection.
         const move = await session.navigateTree(target, { summarize: false, requireIdle: true });
-        if (move.cancelled || !store.getBranch().some((e) => e.id === target))
-          throw Error("branch_changed");
+        if (move.cancelled || !store.getBranch().some((e) => e.id === target)) throw Error("branch_changed");
         if (task.checkout) return await this.record(item, task, target, checkoutType);
       }
       const before = store.getBranch().at(-1)?.id;
@@ -359,11 +458,13 @@ export class OmpAdapter {
   // persists the selected path and gives a restarted Server a verifiable receipt.
   private async record(item: Opened, task: { id: string; attempt: string }, answer: string, type: string) {
     const { store, binding } = item;
+    const tip = store.getLeafId();
     const receipt = store.appendCustomEntry(type, {
       id: task.id,
       attempt: task.attempt,
       sdk: binding.sdk,
       answer,
+      ...(tip && tip !== answer && type === completeType ? { tip } : {}),
     });
     await store.flush();
     const saved = await project(this.config.sessions, binding);

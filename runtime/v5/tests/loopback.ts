@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+export const sentinel = "printf 'OMP_APPROVED\\n' >> approval-sentinel.txt";
 export const sample = "ONLY_ISOLATED_NOTE_3b07";
 type Message = { role: string; content: unknown };
 type Post = { messages: Message[]; model: string; tools?: { function: { name: string } }[] };
@@ -21,7 +22,8 @@ export class Loopback {
       this.posts.push(body);
       const last = JSON.stringify(body.messages.findLast((m) => m.role === "user")?.content);
       const tag = last?.match(/V5_[A-Z0-9]+/)?.[0] ?? "OTHER";
-      const useTool = /^V5_READ[0-9]+$/.test(tag) && body.messages.at(-1)?.role !== "tool";
+      const shell = /^V5_WRITE[0-9]+$/.test(tag);
+      const useTool = (shell || /^V5_READ[0-9]+$/.test(tag)) && body.messages.at(-1)?.role !== "tool";
       const incomplete = tag === "V5_CUTOFF" && this.posts.length === 1;
       const hold = tag.startsWith("V5_HOLD");
       const run = this.posts.length;
@@ -55,10 +57,17 @@ export class Loopback {
                 content: null,
                 tool_calls: [
                   {
-                    id: "call_read",
+                    id: shell ? "call_bash" : "call_read",
                     index: 0,
                     type: "function",
-                    function: { name: "read", arguments: '{"path":"note.txt"}' },
+                    function: shell
+                      ? {
+                          name: "bash",
+                          arguments: JSON.stringify({
+                            command: tag === "V5_WRITE9" ? sentinel + " && touch extra" : sentinel,
+                          }),
+                        }
+                      : { name: "read", arguments: '{"path":"note.txt"}' },
                   },
                 ],
               });

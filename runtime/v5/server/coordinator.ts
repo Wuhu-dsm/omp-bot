@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
-import { openSync, closeSync } from "node:fs";
+import { openSync, closeSync, constants } from "node:fs";
 import { project } from "@omp-bot/omp-adapter/history";
+import { instance, releasedRunner } from "../host/endpoint.ts";
 import { channel } from "../channel.ts";
-import { acquire, childEnv, credential, type Options } from "../profile.ts";
+import { childEnv, credential, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
 import type { Command, Notice, Pending, Snapshot, Key, Result } from "../execution.ts";
@@ -29,6 +30,7 @@ export class Coordinator {
   private probing = false;
   private pending?: ReturnType<typeof setTimeout>;
   private launched = 0;
+  private backoff = 60;
   private closing = false;
   private secret: string;
   constructor(
@@ -50,6 +52,10 @@ export class Coordinator {
     return this.probing || this.closing;
   }
 
+  get hasWork() {
+    return this.options.port ? this.db.hasWork() : this.db.live().length > 0;
+  }
+
   private remember(sdk: string, hint: string) {
     try {
       this.db.storeHint(sdk, hint);
@@ -60,7 +66,7 @@ export class Coordinator {
 
   /** Only a free runner lock proves that an unavailable endpoint has lost its owner. */
   private async offline() {
-    const guard = acquire(this.options.p, "runner");
+    const guard = releasedRunner(this.options.p);
     if (!guard) {
       this.retry();
       return;
@@ -88,10 +94,12 @@ export class Coordinator {
     } finally {
       guard.close();
     }
-    if (!this.db.hasWork()) return;
+    if (!this.options.port || !this.db.hasWork()) return;
     if (Date.now() - this.launched > 1500) {
       this.launched = Date.now();
-      const log = openSync(join(this.options.p.bot, "runner.log"), "a", 0o600);
+      const file = join(this.options.p.bot, "runner.log");
+      privateFile(file);
+      const log = openSync(file, constants.O_APPEND | constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
       try {
         const child = spawn(
           process.execPath,
@@ -118,15 +126,19 @@ export class Coordinator {
   }
 
   private retry() {
-    if (!this.pending)
+    if (!this.pending) {
       this.pending = setTimeout(() => {
         this.pending = undefined;
         this.start();
-      }, 60);
+      }, this.backoff);
+      this.backoff = Math.min(this.backoff * 2, 1500);
+    }
   }
 
   start() {
     if (this.link || this.probing) return;
+    const owner = instance(this.options.p, "runner");
+    if (!owner && !this.hasWork) return;
     this.probing = true;
     const socket = connect(this.options.p.internal);
     let attached = false;
@@ -136,13 +148,14 @@ export class Coordinator {
       (value) => {
         const msg = value as Notice;
         if (!attached) {
-          if (msg.op !== "attached" || msg.epoch !== this.db.epoch) {
+          if (msg.op !== "attached" || msg.epoch !== this.db.epoch || msg.pid !== owner?.pid) {
             socket.destroy();
             return;
           }
           clearTimeout(handshake);
           this.link = { socket, send, worker: msg.worker, pid: msg.pid, resident: msg.resident };
           this.probing = false;
+          this.backoff = 60;
           attached = true;
           for (const task of this.db.live()) {
             if (
@@ -198,9 +211,10 @@ export class Coordinator {
         }
       },
     );
-    socket.once("connect", () =>
-      send({ op: "attach", version: 1, token: this.secret, epoch: this.db.epoch }),
-    );
+    socket.once("connect", () => {
+      if (!owner) return socket.destroy();
+      send({ op: "attach", version: 1, token: this.secret, epoch: this.db.epoch });
+    });
   }
 
   private changed(id: string) {
@@ -280,7 +294,7 @@ export class Coordinator {
   }
 
   pump() {
-    if (this.busy || this.pending) return;
+    if (!this.options.port || this.busy || this.pending) return;
     if (!this.link) {
       if (this.db.hasWork()) this.start();
       return;
@@ -295,7 +309,7 @@ export class Coordinator {
   }
 
   release() {
-    if (this.db.hasWork()) throw Error("busy");
+    if (this.hasWork) throw Error("busy");
     if (this.link && !this.closing) {
       this.closing = true;
       this.link.send({ op: "release" });

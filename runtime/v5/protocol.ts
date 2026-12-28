@@ -67,6 +67,7 @@ const methods = z.discriminatedUnion("method", [
   request("approvals.focus", { conversation: name.nullable() }),
   request("sessions.list", {}),
   request("sessions.page", page),
+  request("sessions.edit", { conversation: name.nullable(), takeover: z.boolean().optional() }),
   request("sessions.snapshot", { conversation: name }),
   request("sessions.history", { ...page, conversation: name, leaf: entry.optional() }),
   request("sessions.search", {
@@ -79,6 +80,7 @@ const methods = z.discriminatedUnion("method", [
   request("sessions.detail", part),
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
   request("service.info", {}),
+  request("service.stop", {}),
   request("service.status", {}),
   request("runner.release", {}),
 ]);
@@ -223,6 +225,9 @@ export const errors = [
   "stale_version",
   "read_busy",
   "invalid_query",
+  "read_only",
+  "not_configured",
+  "stopping",
   "capability_required",
   "forbidden",
   "unavailable",
@@ -232,6 +237,7 @@ export const failure = z.strictObject({
   error: z.strictObject({ code: z.literal(-32000), message: z.enum(errors) }),
 });
 const sessions = z.array(task.omit({ reason: true }));
+const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
 const results = {
   hello: z.strictObject({
     version: z.literal(1),
@@ -247,6 +253,7 @@ const results = {
   "runs.get": task,
   "runs.cancel": task,
   "approvals.focus": z.strictObject({ conversation }),
+  "sessions.edit": access,
   "sessions.checkout": admitted,
   "sessions.list": sessions,
   "sessions.page": z.strictObject({ items: sessions, next: z.string().nullable(), revision: count }),
@@ -256,6 +263,7 @@ const results = {
   "sessions.branches": history,
   "sessions.detail": chunk,
   "attachments.read": chunk,
+  "service.stop": z.strictObject({ stopping: z.literal(true), active: count }),
   "service.info": z.strictObject({
     configured: z.boolean(),
     running: z.boolean(),
@@ -289,6 +297,7 @@ function push<T extends string, U extends z.ZodRawShape>(method: T, params: U) {
   });
 }
 export const event = z.discriminatedUnion("method", [
+  push("sessions.access", access.shape),
   push("run.changed", task.shape),
   push("message.delta", { id: name, seq: positive, text: z.string() }),
   push("approval.closed", { id: name, token: uuid }),

@@ -180,3 +180,45 @@ test("reject partial batch parsing and invalid bytes", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("require a contiguous receipt path through SDK context reductions", async () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-proof-"));
+  const binding = { sdk: "sid", file: "test.jsonl" };
+  const answer = {
+    type: "message",
+    id: "answer",
+    parentId: "before",
+    message: { role: "assistant", stopReason: "stop", content: "reply" },
+  };
+  const delta = {
+    type: "custom",
+    id: "delta",
+    parentId: "answer",
+    customType: "shake-delta-v1",
+    data: { at: 1, ops: [{ entryId: "before", kind: "drop" }] },
+  };
+  const data = { id: "run", attempt: "attempt", sdk: binding.sdk, answer: "answer", tip: "delta" };
+  const verify = async (step: unknown, tip?: string, checkpoint = "before") => {
+    const rows = [
+      { type: "session", version: 3, id: binding.sdk },
+      { type: "custom", id: "before", parentId: null, customType: "origin" },
+      answer,
+      step,
+      { type: "custom", id: "receipt", parentId: "delta", customType: completeType, data: { ...data, tip } },
+    ];
+    writeFileSync(join(root, binding.file), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    return (await project(root, binding, checkpoint)).proof;
+  };
+  try {
+    expect(await verify(delta, "delta")).toMatchObject({ ...data, receipt: "receipt", checkout: false });
+    expect(await verify(delta)).toBeUndefined();
+    expect(await verify(delta, "other")).toBeUndefined();
+    expect(await verify(delta, "delta", "answer")).toBeUndefined();
+    expect(await verify({ ...delta, data: { at: 1, ops: [] } }, "delta")).toBeUndefined();
+    expect(await verify({ ...delta, customType: "other" }, "delta")).toBeUndefined();
+    expect(await verify({ ...answer, id: "delta", parentId: "answer" }, "delta")).toBeUndefined();
+    expect(await verify({ ...delta, parentId: "before" }, "delta")).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

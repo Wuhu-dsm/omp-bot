@@ -21,7 +21,7 @@ Windows 用 `$base = git rev-parse HEAD` 和 `py -3 -B -X utf8 scripts/gate.py -
 | 出口 | 实际检查 | 可以声称的范围 |
 | --- | --- | --- |
 | `--fast` | 上游锁、工作区和版本、模块边界、原型、断链、功能清单、任务依赖、协议对照、规格和静态断言绑定、差异检查 | `static-only`。不代表行为已执行 |
-| `--pr` | 上述检查、Python 门禁自测、TypeScript、Swift 6 编译、真实进程和 Bun 功能用例。逐一核对 JUnit 与本次 Python 成功项 | `pr-passed` 只属于本机的当前无界面候选 |
+| `--pr` | 上述检查、Python 门禁自测、TypeScript、Swift 6 编译、真实进程和 Bun 功能用例。按文件分至三个隔离进程，逐一核对 JUnit 与本次 Python 成功项 | `pr-passed` 只属于当前 macOS 候选，离屏通过不替代真窗 |
 | `--milestone` | 运行 PR，列出仍缺的产品 L3、两端正式分发、真窗和 T30 证据 | 当前保留 `incomplete`，退出码 2。`--skip-bench` 也不会给出里程碑通过。性能另期安排 |
 
 失败退出码 1。每轮独立输出 `out/gate/<运行号>/result.json`，PR 另有 `run.log` 和 `bun.xml`。可用 `OMP_GATE_OUTPUT` 指向本轮独立目录。记录首个失败阶段、平台、版本、源码与规格指纹、对应执行断言。运行前后核对候选。合入前核对未跟踪、暂存与未暂存差异。自动结果不改写验收总表。
@@ -54,7 +54,7 @@ bun --no-env-file install --frozen-lockfile --ignore-scripts
 
 ## 验证层与失败处理
 
-- L1 对照事务、协议、日志、静态规则和反例。L2 为后续 Swift 状态、输入和离屏组件检查预留。L2.5 运行进程级旅程，涉及执行时经过真实 Server、Runner、锁定 SDK 与隔离回环。只有外部推理被替代。检查任务号、数据库、SDK 父链、实际模型端请求和工具作用，不能只看命令退出。
+- L1 对照事务、协议、日志、静态规则和反例。L2 使用 `*.ui.test.ts` 编译并驱动 Swift 状态、输入和离屏组件。L2.5 运行进程级旅程，涉及执行时经过真实 Server、Runner、锁定 SDK 与隔离回环。只有外部推理被替代。检查任务号、数据库、SDK 父链、实际模型端请求和工具作用，不能只看命令退出。
 - L3 产品冒烟最多三条，待正式服务与应用入口。L3.5a 与 L3.5b 分别由[独立 QA](../.agents/agents/omp-bot-ui-qa.md)检查两端真窗和正式包。L4 仅限[四类人工体验](manual-acceptance/README.md)。旧平台截图与测试无法替代新候选。
 - 失败优先复现最短用例。相同根因无新假设不重跑。两次同错暂停该路径查因，独立事项继续。可见 UI 返工不超过两轮。真实模型只允许[用户本人通过现有 OMP 自验](proposals/5.0/validation.md#真实模型只由用户手动验证)。
 - T30 才复测性能。分别报告 macOS 与 Windows 的首屏、切换、保活、接管和稳态内存。单列 P95、最慢样本与超过 16 ms 的次数。Windows 分列 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet`，严禁估算、外推、用 GC 低点代替稳态。

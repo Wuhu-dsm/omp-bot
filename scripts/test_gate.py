@@ -172,6 +172,12 @@ class GateChecksTest(unittest.TestCase):
         case = cases.Case('read real result', 'L2.5', 'a.journey.test.ts::real')
         entries = cases.catalog(self.root, {target})
         cases.bind({'A': case}, entries)
+        ui = 'runtime/v5/tests/shell.ui.test.ts'
+        self.write(ui, source)
+        entries_ui = cases.catalog(self.root, {ui})
+        self.assertEqual(entries_ui, {'shell.ui.test.ts::real': 'L2'})
+        with self.assertRaises(ValueError):
+            cases.bind({'B': case._replace(ref='shell.ui.test.ts::real')}, entries_ui)
         for invalid in ({'A': case, 'B': case}, {'A': case._replace(layer='L1')}, {}):
             with self.assertRaises(ValueError):
                 cases.bind(invalid, entries)

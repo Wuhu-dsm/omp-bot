@@ -2,15 +2,22 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
 import { Reviews } from "./review.ts";
-import { Pages, current, sessionPath } from "@omp-bot/omp-adapter/history";
+import { Pages, current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
-import { credential, loadOptions, ownEndpoint } from "../profile.ts";
+import { credential, loadOptions } from "../profile.ts";
+import { ownEndpoint } from "../host/endpoint.ts";
+import { Lifetime } from "./lifetime.ts";
 import { api, errors, event, failure, success, type Request } from "../protocol.ts";
 import type { Pending, Key } from "../execution.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
 
-type Client = Parameters<Reviews["open"]>[0] & { desktop: boolean; send: (data: unknown) => boolean };
+type Client = Parameters<Reviews["open"]>[0] & {
+  desktop: boolean;
+  editing?: string;
+  blocked?: string;
+  send: (data: unknown) => boolean;
+};
 type Route = {
   key: Key;
   conversation: string;
@@ -32,10 +39,9 @@ export type Hooks = {
 };
 
 /** Test injection happens at construction only. No fault-control methods exist on either wire. */
-export function serve(hooks: Hooks = {}) {
-  const options = loadOptions(),
-    { p } = options;
-  const endpoint = ownEndpoint(p, "server");
+export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnostics)) {
+  const { p } = options;
+  const listen = ownEndpoint(options, "server");
   const secret = credential(p, "server");
   const db = new Ledger(p.db),
     reviews = new Reviews(db, p.sessions, hooks),
@@ -48,24 +54,30 @@ export function serve(hooks: Hooks = {}) {
 
   function route(r: Route) {
     if (r.owner || r.prompt.expires <= Date.now()) return;
-    const matches = (c: Client) => c.focus === undefined || c.focus === r.conversation;
+    const editor = ownerOf(r.conversation);
+    const matches = (c: Client) =>
+      editor
+        ? c === editor && c.focus === r.conversation
+        : !c.desktop && (c.focus === undefined || c.focus === r.conversation);
     const initiator = initiators.get(r.key.id);
     const owner = initiator && matches(initiator) ? initiator : [...clients].find(matches);
     if (!owner) return;
     r.token = randomUUID();
     r.owner = owner;
     r.visible = performance.now();
-    owner.send(event.parse({
-      jsonrpc: "2.0",
-      method: "approval.request",
-      id: r.token,
-      params: {
-        id: r.key.id,
-        conversation: r.conversation,
-        description: r.prompt.description,
-        expires: r.prompt.expires,
-      },
-    }));
+    owner.send(
+      event.parse({
+        jsonrpc: "2.0",
+        method: "approval.request",
+        id: r.token,
+        params: {
+          id: r.key.id,
+          conversation: r.conversation,
+          description: r.prompt.description,
+          expires: r.prompt.expires,
+        },
+      }),
+    );
   }
   function clearApproval(id: string) {
     const r = approvals.get(id);
@@ -102,6 +114,80 @@ export function serve(hooks: Hooks = {}) {
     hooks,
   );
 
+  const lifetime = new Lifetime(options, db, coordinator, clients);
+
+  function ownerOf(conversation: string) {
+    return [...clients].find((c) => c.editing === conversation);
+  }
+
+  function focus(client: Client, conversation: string | null) {
+    if (client.focus !== conversation) delete client.review;
+    client.focus = conversation;
+    for (const r of approvals.values()) {
+      const editor = ownerOf(r.conversation);
+      if (
+        r.owner &&
+        ((r.owner === client && conversation !== r.conversation) || (editor && editor !== r.owner))
+      ) {
+        r.owner.send(notify("approval.closed", { id: r.key.id, token: r.token }));
+        delete r.owner;
+        delete r.token;
+        delete r.visible;
+      }
+      route(r);
+    }
+  }
+
+  function locked(conversation: string) {
+    const binding = db.binding(conversation);
+    if (!binding || db.live().some((row) => row.conversation === conversation)) return false;
+    try {
+      return externalWriter(p.sessions, binding);
+    } catch {
+      throw Error("history_unavailable");
+    }
+  }
+
+  function revoke(client: Client, access: "observe" | "locked") {
+    const conversation = client.editing;
+    delete client.editing;
+    client.blocked = conversation;
+    focus(client, null);
+    client.send(notify("sessions.access", { conversation, access }));
+  }
+
+  function edit(client: Client, conversation: string | null, takeover = false) {
+    if (client.editing && client.editing !== conversation) {
+      delete client.editing;
+      focus(client, null);
+    }
+    if (client.blocked !== conversation) delete client.blocked;
+    if (!conversation) return { conversation, access: "observe" };
+    const editor = ownerOf(conversation);
+    if (locked(conversation)) {
+      if (editor) revoke(editor, "locked");
+      client.blocked = conversation;
+      return { conversation, access: "locked" };
+    }
+    if (editor === client) return { conversation, access: "edit" };
+    if (!takeover && (editor || client.blocked)) return { conversation, access: "observe" };
+    client.editing = conversation;
+    delete client.blocked;
+    if (editor) revoke(editor, "observe");
+    focus(client, null);
+    return { conversation, access: "edit" };
+  }
+
+  function requireEdit(client: Client, conversation?: string, writing = false) {
+    if (!conversation) return;
+    const editor = ownerOf(conversation);
+    if (client.desktop ? editor !== client : editor !== undefined) throw Error("read_only");
+    if (writing && client.desktop && locked(conversation)) {
+      revoke(client, "locked");
+      throw Error("read_only");
+    }
+  }
+
   async function invoke(client: Client, q: Request) {
     if ("result" in q) {
       const r = [...approvals.values()].find((x) => x.token === q.id && x.owner === client);
@@ -116,13 +202,18 @@ export function serve(hooks: Hooks = {}) {
       } else clearApproval(r.key.id);
       return;
     }
-    if ((q.method === "service.status" || q.method === "runner.release") && (!hooks.diagnostics || client.desktop))
+    if (
+      (q.method === "service.status" || q.method === "runner.release") &&
+      (!hooks.diagnostics || client.desktop)
+    )
       throw Error("forbidden");
     switch (q.method) {
       case "hello":
         throw Error("already_connected");
       case "sessions.checkout":
       case "runs.submit": {
+        lifetime.ensureAccepting();
+        requireEdit(client, q.params.conversation, true);
         const task = db.submit(q.params, (version) => {
           const b = db.binding(q.params.conversation);
           if (!b) throw Error("not_found");
@@ -144,17 +235,23 @@ export function serve(hooks: Hooks = {}) {
       case "runs.lookup":
         if (!client.desktop) throw Error("capability_required");
         return db.lookup(q.params.request);
-      case "runs.forget":
+      case "runs.forget": {
         if (!client.desktop) throw Error("capability_required");
+        const task = db.get(q.params.id);
+        if (task?.state === "failed") requireEdit(client, task.conversation);
         return db.forget(q.params.id);
+      }
       case "runs.get": {
         const task = db.get(q.params.id);
         if (!task) throw Error("not_found");
         return publicTask(task);
       }
       case "runs.review":
+        requireEdit(client, db.get(q.params.id)?.conversation);
         return reviews.open(client, q.params.id);
       case "runs.resolve": {
+        if (q.params.action === "retry") lifetime.ensureAccepting();
+        requireEdit(client, db.get(q.params.id)?.conversation, q.params.action === "retry");
         const outcome = reviews.decide(client, q.params);
         if (!outcome.duplicate) {
           if (outcome.action === "retry") initiators.set(outcome.id, client);
@@ -165,21 +262,15 @@ export function serve(hooks: Hooks = {}) {
         return outcome;
       }
       case "runs.cancel":
+        requireEdit(client, db.get(q.params.id)?.conversation);
         return coordinator.cancel(q.params.id);
-      case "approvals.focus": {
-        if (client.focus !== q.params.conversation) delete client.review;
-        client.focus = q.params.conversation;
-        for (const r of approvals.values()) {
-          if (r.owner === client && client.focus !== r.conversation) {
-            client.send(notify("approval.closed", { id: r.key.id, token: r.token }));
-            delete r.owner;
-            delete r.token;
-            delete r.visible;
-          }
-          route(r);
-        }
+      case "sessions.edit":
+        if (!client.desktop) throw Error("capability_required");
+        return edit(client, q.params.conversation, q.params.takeover);
+      case "approvals.focus":
+        if (q.params.conversation) requireEdit(client, q.params.conversation);
+        focus(client, q.params.conversation);
         return { conversation: client.focus };
-      }
       case "sessions.page":
         if (!client.desktop) throw Error("capability_required");
         return db.page(q.params);
@@ -211,12 +302,15 @@ export function serve(hooks: Hooks = {}) {
           throw Error("history_unavailable");
         }
       }
+      case "service.stop":
+        if (!client.desktop) throw Error("capability_required");
+        return lifetime.stop();
       case "service.info":
         if (!client.desktop) throw Error("capability_required");
         return {
           configured: !!options.port,
           running: coordinator.pid !== null,
-          stopping: false,
+          stopping: lifetime.stopping,
           active: db.live().length,
           model: options.port ? "loopback" : undefined,
           memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
@@ -237,65 +331,78 @@ export function serve(hooks: Hooks = {}) {
   }
 
   coordinator.start();
-  return createServer((socket) => {
-    const timer = setTimeout(() => socket.destroy(), 3000);
-    let outstanding = 0;
-    const client: Client = {
-      desktop: false,
-      send: channel(
-        socket,
-        (raw) => {
-          const parsed = api.safeParse(raw);
-          if (!parsed.success) {
-            socket.destroy();
-            return;
-          }
-          const q = parsed.data;
-          if (!clients.has(client)) {
-            if (!("method" in q) || q.method !== "hello" || q.params.token !== secret) {
+  return listen(
+    createServer((socket) => {
+      const timer = setTimeout(() => socket.destroy(), 3000);
+      let outstanding = 0;
+      const client: Client = {
+        desktop: false,
+        send: channel(
+          socket,
+          (raw) => {
+            const parsed = api.safeParse(raw);
+            if (!parsed.success) {
               socket.destroy();
               return;
             }
-            clearTimeout(timer);
-            client.desktop = q.params.capabilities?.includes("desktop") === true;
-            if (client.desktop) client.focus = null;
-            clients.add(client);
-            const result = { version: 1, epoch: db.epoch,
-              ...(q.params.capabilities && { capabilities: client.desktop ? ["desktop"] : [] }),
-            };
-            client.send(success("hello", { jsonrpc: "2.0", id: q.id, result }));
-            for (const r of approvals.values()) route(r);
-            return;
-          }
-          if (++outstanding > 64) {
-            socket.destroy();
-            return;
-          }
-          void invoke(client, q)
-            .then((result) => {
-              if ("method" in q) client.send(success(q.method, { jsonrpc: "2.0", id: q.id, result }));
-            })
-            .catch((e) => {
-              const message = e instanceof Error && errors.some(code => code === e.message) ? e.message : "unavailable";
-              client.send(failure.parse({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } }));
-            })
-            .finally(() => --outstanding);
-        },
-        () => {
-          clearTimeout(timer);
-          clients.delete(client);
-          delete client.review;
-          for (const [id, initiator] of initiators) if (initiator === client) initiators.delete(id);
-          for (const r of approvals.values())
-            if (r.owner === client) {
-              delete r.owner;
-              delete r.token;
-              route(r);
+            const q = parsed.data;
+            if (!clients.has(client)) {
+              if (!("method" in q) || q.method !== "hello" || q.params.token !== secret) {
+                socket.destroy();
+                return;
+              }
+              clearTimeout(timer);
+              client.desktop = q.params.capabilities?.includes("desktop") === true;
+              if (client.desktop) client.focus = null;
+              clients.add(client);
+              lifetime.activity();
+              const result = {
+                version: 1,
+                epoch: db.epoch,
+                ...(q.params.capabilities && { capabilities: client.desktop ? ["desktop"] : [] }),
+              };
+              client.send(success("hello", { jsonrpc: "2.0", id: q.id, result }));
+              for (const r of approvals.values()) route(r);
+              return;
             }
-        },
-      ),
-    };
-  }).listen(endpoint);
+            if (++outstanding > 64) {
+              socket.destroy();
+              return;
+            }
+            void invoke(client, q)
+              .then((result) => {
+                if ("method" in q) client.send(success(q.method, { jsonrpc: "2.0", id: q.id, result }));
+              })
+              .catch((e) => {
+                const message =
+                  e instanceof Error && errors.some((code) => code === e.message) ? e.message : "unavailable";
+                client.send(failure.parse({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } }));
+              })
+              .finally(() => --outstanding);
+          },
+          () => {
+            clearTimeout(timer);
+            if (clients.delete(client)) lifetime.activity();
+            delete client.review;
+            for (const [id, initiator] of initiators) if (initiator === client) initiators.delete(id);
+            for (const r of approvals.values())
+              if (r.owner === client) {
+                delete r.owner;
+                delete r.token;
+                route(r);
+              }
+          },
+        ),
+      };
+    }),
+  );
 }
 
-if (import.meta.main) serve();
+if (import.meta.main) {
+  try {
+    serve({}, loadOptions(process.argv[2] === "--loopback"));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "startup_failed");
+    process.exit(78);
+  }
+}

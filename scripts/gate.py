@@ -120,7 +120,7 @@ def run_pr(run: Run, env: dict[str, str], sdk: str, plan: dict):
         run.invoke(['bun', '--no-env-file', 'run', 'check:types'], env)
     with run.stage('Swift IPC and Bun functional tests'):
         report = run.out / 'bun.xml'
-        run.invoke(['bun', '--no-env-file', 'run', 'test', '--reporter=junit',
+        run.invoke(['bun', '--no-env-file', 'run', 'test', '--parallel=3', '--reporter=junit',
                     f'--reporter-outfile={report}'], env, timeout=900)
         tests, assertions = cases.bun_results(report)
         run.data.update(bun_passed=len(tests), assertions=assertions)
