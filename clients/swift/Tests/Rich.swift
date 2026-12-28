@@ -108,9 +108,14 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     case "artwork":
         let cat = ##"""
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80">
-          <defs><linearGradient id="fur"><stop stop-color="#ffcc88"/><stop offset="1" stop-color="#ffaa55"/></linearGradient></defs>
+          <defs>
+            <linearGradient id="fur"><stop stop-color="#ffcc88"/><stop offset="1" stop-color="#ffaa55"/></linearGradient>
+            <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+              <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#B85B20" flood-opacity="0.2"/>
+            </filter>
+          </defs>
           <!-- 耳朵与脸 -->
-          <path d="M10 0 L50 14 L110 0 L110 49 Q60 100 10 49 Z" fill="url(#fur)"/>
+          <path d="M10 0 L50 14 L110 0 L110 49 Q60 100 10 49 Z" fill="url(#fur)" filter="url(#softShadow)"/>
           <circle cx="37" cy="26" r="6" fill="#3B2F2F"/>
           <circle cx="83" cy="26" r="6" fill="#3B2F2F"/>
           <!-- 鼻子和嘴巴 -->
@@ -148,9 +153,24 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             }
         }
         try check(doc.string.contains("上文") && doc.string.contains("下文"), "raw SVG ate surrounding text")
-        for blocked in ["<!DOCTYPE svg [<!ENTITY e 'text'>]>" + cat, "<?xml-stylesheet href='x'?>" + cat,
+        let simple = #"<filter id="mist"><feDropShadow/></filter>"#
+        let group = #"<g filter="url(#mist)"><ellipse cx="30" cy="30" rx="20" ry="12" fill="orange"/></g>"#
+        let local = #"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">"#
+        show([answer(local + group + "<defs>" + simple + "</defs></svg>")])
+        try check(preview()?.image?.isValid == true, "default or forward-referenced shadow lost its artwork")
+        for blocked in [local + "<defs>" + simple + "</defs>" + String(repeating: group, count: 17) + "</svg>",
+                        local + "<defs>" + simple + "</defs><g filter='url(#mist)'>" + group + "</g></svg>",
+                        "<!DOCTYPE svg [<!ENTITY e 'text'>]>" + cat, "<?xml-stylesheet href='x'?>" + cat,
                         cat.replacingOccurrences(of: "<g ", with: "<g onclick='x' "),
                         cat.replacingOccurrences(of: "url(#fur)", with: "url(https://example.org/secret)"),
+                        cat.replacingOccurrences(of: "url(#softShadow)", with: "url(https://example.org/effect)"),
+                        cat.replacingOccurrences(of: "url(#softShadow)", with: "url(#fur)"),
+                        cat.replacingOccurrences(of: "<feDropShadow ", with: "<feDropShadow onload='x' "),
+                        cat.replacingOccurrences(of: "</filter>", with: "<feDropShadow/></filter>"),
+                        cat.replacingOccurrences(of: "</filter>", with: "<filter id='inner'><feDropShadow/></filter></filter>"),
+                        cat.replacingOccurrences(of: "<feDropShadow ", with: "<feImage "),
+                        cat.replacingOccurrences(of: "160%", with: "99999%"),
+                        cat.replacingOccurrences(of: "stdDeviation=\"5\"", with: "stdDeviation=\"1e9\""),
                         cat.replacingOccurrences(of: "</svg>", with: "<script>alert(1)</script></svg>")] {
             show([answer("```svg\n\(blocked)\n```")])
             try check(preview() == nil && doc.string.contains(blocked), "unsafe SVG rendered or discarded")

@@ -1,19 +1,65 @@
 import AppKit
 
-/// Graphics are drawn locally. Reject external references, scripting, filters and oversized documents.
+/// Allow only local, bounded, single-stage shadows. AppKit may omit the shadow itself.
 private final class VectorPolicy: NSObject, XMLParserDelegate {
     private var count = 0
-    private var depth = 0
+    private var path = [String]()
+    private var shadows = Set<String>()
+    private var references = [String]()
+    private var filteredDepth: Int?
+    private var drop = false
     private let tags: Set<String> = ["svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline",
         "polygon", "defs", "marker", "clipPath", "linearGradient", "radialGradient", "stop", "text", "tspan", "title", "desc"]
+
+    private func allows(_ element: String, _ attributes: [String: String]) -> Bool {
+        if path.last == "feDropShadow" { return false }
+        if path.last == "filter" || element == "feDropShadow" {
+            guard element == "feDropShadow", path.last == "filter", !drop else { return false }
+            drop = true
+            return attributes.allSatisfy { key, value in
+                switch key {
+                case "dx", "dy": return (-32...32).contains(Double(value) ?? .nan)
+                case "stdDeviation": return (0...16).contains(Double(value) ?? .nan)
+                case "flood-opacity": return (0...1).contains(Double(value) ?? .nan)
+                case "flood-color": return value.range(of: #"^(#[0-9A-Fa-f]{3,8}|[A-Za-z]{1,24})$"#, options: .regularExpression) != nil
+                default: return false
+                }
+            }
+        }
+        if element == "filter" {
+            guard path.last == "defs", shadows.count < 4, let id = attributes["id"],
+                  id.range(of: #"^[a-zA-Z0-9_-]{1,64}$"#, options: .regularExpression) != nil,
+                  shadows.insert("url(#\(id))").inserted else { return false }
+            drop = false
+            return attributes.allSatisfy { key, value in
+                if key == "id" { return true }
+                if key == "filterUnits" { return value == "objectBoundingBox" }
+                if key == "color-interpolation-filters" { return ["sRGB", "linearRGB"].contains(value) }
+                let ratio = value.hasSuffix("%") ? (Double(value.dropLast()) ?? .nan) / 100 : Double(value) ?? .nan
+                switch key {
+                case "x", "y": return (-0.5...0.5).contains(ratio)
+                case "width", "height": return ratio > 0 && ratio <= 2
+                default: return false
+                }
+            }
+        }
+        if let filter = attributes["filter"], filter != "none" {
+            guard references.count < 16, filteredDepth == nil, !path.contains("defs"),
+                  !path.contains("marker"), !path.contains("clipPath") else { return false }
+            filteredDepth = path.count + 1
+            references.append(filter)
+        }
+        return tags.contains(element)
+    }
+
     func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String]) {
         count += 1
-        depth += 1
-        guard tags.contains(element), count < 3000, depth < 48, count > 1 || element == "svg" else {
+        guard count < 3000, path.count < 47, count > 1 || element == "svg", allows(element, attributes) else {
             parser.abortParsing()
             return
         }
+        path.append(element)
         for (name, value) in attributes {
             let attribute = name.lowercased()
             if attribute.hasPrefix("on") || attribute.contains("href") || attribute.contains("style") ||
@@ -26,7 +72,9 @@ private final class VectorPolicy: NSObject, XMLParserDelegate {
         }
     }
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
-        depth -= 1
+        if elementName == "filter" && !drop { parser.abortParsing() }
+        if filteredDepth == path.count { filteredDepth = nil }
+        path.removeLast()
     }
     func render(_ source: String) -> NSImage? {
         let document = source.replacingOccurrences(
@@ -39,7 +87,8 @@ private final class VectorPolicy: NSObject, XMLParserDelegate {
         parser.shouldResolveExternalEntities = false
         parser.externalEntityResolvingPolicy = .never
         parser.delegate = self
-        guard parser.parse(), count > 0, depth == 0, let image = NSImage(data: data),
+        guard parser.parse(), count > 0, path.isEmpty, references.allSatisfy(shadows.contains),
+              let image = NSImage(data: data),
               (1...4096).contains(image.size.width), (1...4096).contains(image.size.height) else { return nil }
         return image
     }
