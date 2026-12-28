@@ -25,6 +25,7 @@ final class StatusBar: Plane {
         layer?.backgroundColor = theme.palette.statusBar.withAlphaComponent(1).cgColor
         model.apply(theme)
         memory.apply(theme)
+        needsLayout = true
     }
 
     func update(_ info: ServiceInfo?, connected: Bool) {

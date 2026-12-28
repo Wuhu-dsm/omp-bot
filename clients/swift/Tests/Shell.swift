@@ -207,6 +207,23 @@ struct ShellChecks {
         chat.canSend = false
         view.update(chat)
         view.list([], titles: ["A": "夜雨 A"])
+        // A scenery change alters the font without a resize or a new service sample.
+        view.look.select("wulin")
+        resize(view, 1160, 760)
+        let bar = view.status
+        for scene: String? in ["wulin", nil, "wulin"] {
+            view.look.select(scene)
+            view.layoutSubtreeIfNeeded()
+            for item in [bar.model, bar.memory] {
+                guard let text = item.subviews.compactMap({ $0 as? NSTextField }).first else {
+                    throw InspectionFailure("missing status label")
+                }
+                try check(item.frame.width == item.idealWidth && text.bounds.width >= text.intrinsicContentSize.width,
+                          "status truncated after scenery change: \(item.frame.width) vs \(item.idealWidth)")
+            }
+            try check(bar.model.frame.maxX < bar.memory.frame.minX && bar.memory.frame.maxX <= bar.bounds.width,
+                      "status labels collided")
+        }
         for scene: String? in [nil, "unity"] {
             view.look.select(scene)
             for width in [1440, 1160, 640] {
