@@ -405,6 +405,29 @@ test("isolate queued edits from retries and stale completions after reopen", () 
     } finally { Date.now = time }
   }));
 
+test("requeue a steer only when its owner confirms non-delivery", () => {
+  for (const live of [true, false]) trial((l, restart) => {
+    l.submit(a);
+    const owner = l.claim("worker")!;
+    expect(l.authorize(owner, binding)).toBe(true);
+    const child = l.submit({ ...b, mode: "steer" });
+    const bound = new Delivery(l).claim(child, "worker")!;
+    expect(bound.parent).toEqual({ id: owner.id, attempt: owner.attempt });
+    expect(l.claim("worker")).toBeNull();
+    if (live) {
+      l.finish(owner, { state: "completed", receipt: "main", joined: [] });
+      const next = l.claim("worker")!;
+      expect(next).toMatchObject({ id: child.id, input: b.text });
+      expect(next.attempt).not.toBe(bound.attempt);
+    } else {
+      l = restart();
+      l.lost(l.get(owner.id)!, { state: "completed", receipt: "main" });
+      expect(l.get(child.id)).toMatchObject({ state: "uncertain", input: b.text, receipt: null });
+      expect(l.claim("worker")).toBeNull();
+    }
+  });
+});
+
 test("reject repeated retries after a newer turn and fence branch versions", () =>
   trial((l, restart) => {
     const queue = new Delivery(l);

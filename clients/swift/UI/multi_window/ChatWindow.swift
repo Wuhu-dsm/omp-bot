@@ -302,7 +302,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         let vision = session.service?.vision == true
         if shelf.vision != vision { shelf.vision = vision }
         if name != displayed {
-            attachments[displayed] = shelf.items.isEmpty ? nil : shelf.items
+            let saved = body.editor.recall.draftItems
+            attachments[displayed] = saved.isEmpty ? nil : saved
             shelf.items = attachments.removeValue(forKey: name) ?? []
             body.editor.replace(drafts[name])
             displayed = name

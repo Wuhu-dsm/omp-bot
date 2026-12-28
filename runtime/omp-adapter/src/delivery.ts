@@ -53,13 +53,14 @@ export class Steering {
   constructor(private agent: QueueAgent) {}
 
   join(id: string, input: string, images?: PromptImage[]) {
-    if (!this.agent.state.isStreaming || this.pending.has(id)) return;
+    if (!this.agent.state.isStreaming || this.pending.has(id)) return false;
     const message = user(input, images);
     const previous = this.agent.state.messages.at(-1)?.timestamp ?? 0;
     message.timestamp = Math.max(message.timestamp, previous + 1, ...Array.from(this.pending.values(), m => m.timestamp + 1));
     this.pending.set(id, message);
     this.permits.add(message);
     this.agent.steer(message);
+    return true;
   }
 
   // One new transport authorization per explicit user message the SDK actually adopted.

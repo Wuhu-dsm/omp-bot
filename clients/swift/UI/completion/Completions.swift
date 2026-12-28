@@ -10,6 +10,8 @@ final class Completions: Plane {
     private var active = 0
     private let roles = ReferenceTabs.keys
     private var start = 0
+    private var capacity = 10
+    private var preview: Bool { references && frame.width > 500 && rows.count > 3 && capacity >= 4 }
     var search: (() -> Void)?
     private var references: Bool { token.hasPrefix("@") }
     var scope: String { roles[active] }
@@ -22,7 +24,6 @@ final class Completions: Plane {
     private var origin = NSRange()
     private var pending: String?
     private var predictedTurn: String?
-    private var isPicking = false
     private var selectedModels = [String?: String]()
     var sessionModel: String? { selectedModels[body.state.selected] }
     private(set) var once: String?
@@ -34,8 +35,9 @@ final class Completions: Plane {
 
     init(_ body: Workspace) {
         self.body = body
-        surface = Panel(body.look, .notice)
+        surface = Panel(body.look, .right)
         super.init(frame: .zero)
+        wantsLayer = true
         isHidden = true
         list.matchContainer()
         tabs.matchContainer()
@@ -44,6 +46,7 @@ final class Completions: Plane {
         ghost.isHidden = true
         input.addSubview(ghost)
         body.editor.completionChanged = { [weak self] in self?.changed() }
+        body.editor.submitCompletion = { [weak self] in self?.submit() ?? false }
         body.editor.onReplace = { [weak self] in self?.reset() }
         body.editor.onModel = { [weak self] in self?.pickModel() }
         body.editor.onSelection = { [weak self] in
@@ -70,29 +73,51 @@ final class Completions: Plane {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard rows.count > 10, event.scrollingDeltaY != 0 else { return }
-        start = min(rows.count - 10, max(0, start + (event.scrollingDeltaY < 0 ? 1 : -1)))
+        guard rows.count > capacity, event.scrollingDeltaY != 0 else { return }
+        start = min(rows.count - capacity, max(0, start + (event.scrollingDeltaY < 0 ? 1 : -1)))
+        index = min(start + capacity - 1, max(index, start))
         list.rootView = content()
     }
 
+    func apply() {
+        surface.apply()
+        ghost.textColor = body.look.palette.muted
+        if !isHidden {
+            tabs.rootView = categories()
+            list.rootView = content()
+        }
+    }
+
     private func categories() -> ReferenceTabs {
-        ReferenceTabs(theme: body.look, selected: active) { [weak self] in self?.category($0) }
+        ReferenceTabs(palette: body.look.palette, motion: body.look.animatesControls, selected: active) {
+            [weak self] in self?.category($0)
+        }
     }
 
     private func content() -> ChoiceList {
         let offset = start
-        return ChoiceList(items: Array(rows.dropFirst(offset).prefix(10)), selected: index - offset, theme: body.look,
+        return ChoiceList(items: Array(rows.dropFirst(offset).prefix(capacity)), selected: index - offset,
+                          palette: body.look.palette, motion: body.look.animatesControls,
                           action: { [weak self] in self?.select($0 + offset, execute: $1) },
-                          feedback: message, preview: references && frame.width > 500 && rows.count > 3)
+                          feedback: message, preview: preview)
     }
 
-    func position() {
+    private func revealSelection() {
+        start = min(max(0, rows.count - capacity), min(index, max(start, index - capacity + 1)))
+        list.rootView = content()
+    }
+
+    var minimumHeight: CGFloat { (references ? 50 : 16) + CommandMenu.rowHeight * (references ? 1 : 2) }
+
+    func position(ceiling: CGFloat) {
         guard !isHidden else { return }
-        let w = min(body.editor.frame.width, 640)
-        let h: CGFloat = 16 + (references ? 34 : 0) + CGFloat(min(10, max(1, rows.count))) * 32
-        let anchor = input.convert(.zero as NSPoint, to: body)
-        let y = min(body.bounds.height - h - 8, max(6, anchor.y - h - 12))
-        place(body.editor.frame.minX, y, w, h)
+        let editor = body.editor.frame, w = editor.width, bottom = editor.minY - 6
+        let fixed: CGFloat = references ? 50 : 16
+        let wasPreview = preview, oldCapacity = capacity
+        capacity = min(10, max(1, Int((bottom - ceiling - fixed) / CommandMenu.rowHeight)))
+        let h = fixed + CGFloat(min(capacity, max(1, rows.count))) * CommandMenu.rowHeight
+        place(editor.minX, bottom - h, w, h)
+        if capacity != oldCapacity || preview != wasPreview { revealSelection() }
         surface.frame = bounds
         tabs.isHidden = !references
         tabs.place(8, 8, w - 16, 28)
@@ -102,22 +127,13 @@ final class Completions: Plane {
 
     private func show(_ items: [CompletionItem], _ empty: String = "没有匹配项") {
         rows = items
-        message = empty
+        message = references && items.isEmpty ? empty + "  ·  Esc 收起" : empty
         index = 0
         start = 0
-        let entering = isHidden
         isHidden = false
-        body.needsLayout = true
-        position()
+        body.resizeForCompletions()
         tabs.rootView = categories()
         list.rootView = content()
-        if entering && body.look.animatesControls {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.duration = GlassMotion.hoverDuration
-            fade.fromValue = 0
-            fade.toValue = 1
-            layer?.add(fade, forKey: "entry")
-        }
     }
 
     func reset() {
@@ -132,19 +148,19 @@ final class Completions: Plane {
         pending = nil
         ghost.isHidden = true
         body.editor.suggesting = false
-        if !isHidden { isHidden = true; body.needsLayout = true }
+        if !isHidden { isHidden = true; body.resizeForCompletions() }
         rows = []
     }
 
     private func changed() {
         dismiss()
         origin = input.selectedRange()
-        guard !isPicking, input.isEditable, !input.hasMarkedText(), origin.length == 0,
+        guard !body.editor.insertingCompletion, input.isEditable, !input.hasMarkedText(), origin.length == 0,
               let selection = Range(origin, in: input.string) else { return }
         let source = input.string
         let prefix = source[..<selection.lowerBound]
         let start: String.Index
-        if prefix.hasPrefix("/") && !prefix.contains("\n") {
+        if prefix.hasPrefix("/") && !prefix.contains("\n") && !prefix.hasPrefix("/btw ") {
             start = prefix.startIndex
         } else if let i = prefix.lastIndex(where: { $0 == "@" || $0 == "^" }),
                   i == prefix.startIndex || prefix[prefix.index(before: i)].isWhitespace,
@@ -180,6 +196,7 @@ final class Completions: Plane {
     }
 
     private func category(_ selected: Int) {
+        if window?.firstResponder !== input { window?.makeFirstResponder(input) }
         task?.cancel()
         active = selected
         let marker = token.dropFirst().split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
@@ -224,9 +241,7 @@ final class Completions: Plane {
     }
 
     private func insert(_ value: String) {
-        isPicking = true
-        defer { isPicking = false }
-        input.insertText(value, replacementRange: range)
+        body.editor.insertCompletion(value, replacing: range)
     }
 
     func select(_ row: Int, execute: Bool) {
@@ -234,6 +249,7 @@ final class Completions: Plane {
               input.isEditable, !input.hasMarkedText(), origin == input.selectedRange(),
               let at = Range(range, in: input.string), input.string[at] == token else { return }
         let value = rows[row].value
+        if window?.firstResponder !== input { window?.makeFirstResponder(input) }
         dismiss()
         if references {
             insert(value)
@@ -255,15 +271,20 @@ final class Completions: Plane {
         }
     }
 
+    private func submit() -> Bool {
+        guard !isHidden else { return false }
+        if rows.isEmpty && !references { dismiss(); return false }
+        select(index, execute: true)
+        return true
+    }
+
     func handle(_ event: NSEvent) -> Bool {
         guard window?.firstResponder === input && input.isEditable && !input.hasMarkedText() else { return false }
         let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if !ghost.isHidden && origin == input.selectedRange() && flags.isEmpty && [48, 124].contains(event.keyCode) {
             let hint = ghost.stringValue
             dismiss(accepted: true)
-            isPicking = true
-            input.insertText(hint, replacementRange: origin)
-            isPicking = false
+            body.editor.insertCompletion(hint, replacing: origin)
             return true
         }
         guard !isHidden || !ghost.isHidden else { return false }
@@ -273,8 +294,7 @@ final class Completions: Plane {
         switch event.keyCode {
         case 126, 125:
             index = max(0, min(rows.count - 1, index + (event.keyCode == 125 ? 1 : -1)))
-            start = min(index, max(start, index - 9))
-            list.rootView = content()
+            revealSelection()
         case 123, 124:
             if token.hasPrefix("^"), flags == .shift {
                 if rows.indices.contains(index) {
@@ -290,9 +310,8 @@ final class Completions: Plane {
             } else { return false }
         case 48 where references:
             category((active + (flags == .shift ? roles.count - 1 : 1)) % roles.count)
-        case 48, 36, 76:
-            if rows.isEmpty && !references && event.keyCode != 48 { dismiss(); return false }
-            if !event.isARepeat { select(index, execute: event.keyCode != 48) }
+        case 48: if !event.isARepeat { select(index, execute: false) }
+        case 36, 76: return event.isARepeat || submit()
         default: return false
         }
         return true
@@ -336,41 +355,17 @@ final class Completions: Plane {
 
 extension Completions {
     private func commands() {
-        let gauge = "gauge.with.dots.needle.50percent"
-        let sentence = "text.cursor"
-        let unavailable = body.state.service?.chatOnly == true || body.state.service?.configured != true
-        let items: [CompletionItem]
-        if token.hasPrefix("/usage ") {
-            items = [.init("/usage show", "查看本次会话用量", gauge),
-                     .init("/usage context", "查看上下文占用", gauge)]
-        } else if token.hasPrefix("/prediction ") {
-            items = [.init("/prediction on", unavailable ? "当前服务未开放预测请求" : "开启整句建议 · 额外消耗模型用量",
-                           sentence, disabled: unavailable),
-                     .init("/prediction off", "关闭整句建议", sentence)]
-        } else {
-            items = [
-                .init("/usage", "会话用量", gauge, status: "→"),
-                .init("/model", "选择会话模型", "shippingbox", disabled: models("").isEmpty),
-                .init("/help", "快捷键", "questionmark.circle", status: "F1"),
-                .init("/history", "搜索输入历史", "clock.arrow.circlepath", status: "⌘ R"),
-                .init("/session", "切换会话", "bubble.left.and.bubble.right", status: "⌘ K"),
-                .init("/new", "新建会话", "square.and.pencil"),
-                .init("/theme", "切换明暗主题", "sun.max"),
-                .init("/appearance", "外观设置", "paintbrush"),
-                .init("/sidebar", "切换侧边栏", "sidebar.left", status: "⌘ B"),
-                .init("/thinking", "展开或收起思考", "brain", status: "⌘ T"),
-                .init("/service", "会话与服务", "info.circle"),
-                .init("/search", "搜索当前会话", "magnifyingglass", disabled: search == nil || body.state.welcome),
-                .init("/prediction", "整句建议 · 额外消耗模型用量", sentence, status: sentences ? "已开 →" : "已关 →"),
-                .init("/stop", "中断执行", "stop.circle", disabled: !body.state.interruptible,
-                      status: body.state.interruptible ? "Esc" : "无执行中任务")
-            ]
-        }
-        show(items.filter { $0.value.hasPrefix(token) })
+        let service = body.state.service
+        let menu = CommandMenu(hasModel: !models("").isEmpty, searchable: search != nil && !body.state.welcome,
+                               interruptible: body.state.interruptible,
+                               predictable: service?.chatOnly != true && service?.configured == true,
+                               sentences: sentences, canAsk: body.state.connected && body.state.editable)
+        show(menu.matching(token))
     }
 
     private func perform(_ value: String) {
         switch value {
+        case "/btw": body.aside.open()
         case "/usage", "/usage show": body.status.showUsage()
         case "/usage context": body.status.showUsage(.context)
         case "/model": pickModel()

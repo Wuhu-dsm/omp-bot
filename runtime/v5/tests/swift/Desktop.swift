@@ -2,6 +2,25 @@ import CryptoKit
 import Foundation
 import OmpClient
 
+@MainActor
+func attachmentPolicy(_ root: URL) -> [String: Any] {
+    let samples = [99, 100, 999, 1000].map { String(repeating: "行\r\n", count: $0) }
+        + [1000, 1001].map { String(repeating: "👩🏽‍💻", count: $0) }
+    let note = DraftAttachment(id: 1, name: "私有 文件/样本 A.md", text: "甲\n乙\n")
+    let local = DesktopDefaults(root: root), titles = ImageTitles()
+    titles.restore(local)
+    titles.record(["原图 1.png", "原图 2.png"], conversation: "A", entry: "first")
+    titles.record(["重放.png"], conversation: "A", entry: "first")
+    titles.record(["另一个.png"], conversation: "B", entry: "first")
+    let restored = ImageTitles(), reopened = DesktopDefaults(root: root)
+    restored.restore(reopened)
+    return ["styles": samples.map { PasteStyle.classify($0).rawValue },
+            "caption": note.caption,
+            "a": restored.names(conversation: "A", entry: "first"),
+            "b": restored.names(conversation: "B", entry: "first"),
+            "unknown": restored.names(conversation: "A", entry: "legacy")]
+}
+
 enum Failure: Error { case timeout(Int), unexpected, missing, mismatch(String) }
 
 @main @MainActor
@@ -386,9 +405,20 @@ struct Desktop {
         do {
             let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             switch CommandLine.arguments[2] {
+            case "attachment-policy": try emit(attachmentPolicy(root))
             case "unsafe":
                 do { _ = try await Connection.open(root: root); throw Failure.unexpected }
                 catch ClientError.unsafeProfile { try emit(["unsafe": true]) }
+            case "command-catalog":
+                let idle = CommandMenu(hasModel: false, searchable: false, interruptible: false, predictable: false, sentences: false)
+                let live = CommandMenu(hasModel: true, searchable: true, interruptible: true, predictable: true, sentences: false)
+                try emit(["icon": CommandMenu.iconSize, "row": CommandMenu.rowHeight,
+                          "side": idle.matching("/b").map(\.value), "sideIcon": idle.matching("/btw").first?.icon ?? "",
+                          "sideHint": idle.matching("/btw").first?.detail ?? "",
+                          "titles": live.matching("/").prefix(2).map(\.title) + live.matching("/usage ").map(\.title),
+                          "usage": idle.matching("/usage ").map(\.icon), "prediction": live.matching("/prediction ").map(\.icon),
+                          "idle": idle.matching("/").filter(\.disabled).map(\.value),
+                          "running": live.matching("/").filter(\.disabled).map(\.value)])
             case "reader-paths":
                 let samples = ["doc.md", "文档.html", "../bad.md", "%2e%2e%2fbad.md", "%252e%252e%252fbad.md",
                                "//other/file", "https://other/path", "local://named/doc", "javascript:bad()", "file:///doc"]

@@ -44,6 +44,16 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         try check(!input.string.contains(secret) && !shelf.composed(input.string).contains(secret), "leaked protected value")
         editor.pasteText(secret, protection: .original)
         try check(input.string.contains(secret), "explicit original unavailable")
+        for name in ["sample", ""] {
+            editor.replace("图文 ")
+            editor.pasteText(secret, protection: .protect(name))
+            try check(input.string.hasPrefix("图文 @s:") && body.completions.isHidden,
+                      "resolved reference still intercepts submit")
+            var sent = [String]()
+            editor.onSubmit = { sent.append($0) }
+            if name.isEmpty { editor.send.perform?() } else { input.keyDown(with: key(36, "\r")) }
+            try check(sent == [input.string] && !input.string.contains(secret), "resolved paste not sent exactly once")
+        }
         return [cancelled, named, editor.secretNames.first ?? ""]
     }
     let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!

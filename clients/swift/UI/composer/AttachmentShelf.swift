@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import Combine
 import ImageIO
 import UniformTypeIdentifiers
 import OmpClient
@@ -32,13 +33,47 @@ enum ProtectedPaste {
     }
 }
 
+struct SelectedDocument: Sendable {
+    let url: URL
+    private let name: String
+
+    init(_ file: URL, group: UUID) {
+        name = file.lastPathComponent
+        let ext = file.pathExtension.lowercased()
+        let type = ["html", "htm", "css", "md"].contains(ext) ? ext : "txt"
+        url = URL(string: "local://picked-\(group.uuidString.lowercased())/\(UUID().uuidString).\(type)")!
+    }
+
+    func matches(_ request: URL) -> Bool {
+        if request == url { return true }
+        guard request.lastPathComponent == name, PreviewPolicy.sameDirectory(request, url),
+              let path = URLComponents(url: request, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return false }
+        return PreviewPolicy.relative(String(path.dropFirst()), to: url)
+    }
+}
+
 struct DraftAttachment: Identifiable, Sendable {
     let id: Int
     let name: String
     var image: SelectedImage?
     var text: String?
     var token = ""
+    var location = 0
+    var priorCopies = 0
+    var document: SelectedDocument?
     var failure: String?
+    var previewURL: URL? { document?.url }
+
+    func marker(in text: String) -> NSRange? {
+        let range = NSRange(location: location, length: token.utf16.count)
+        guard !token.isEmpty, NSMaxRange(range) <= text.utf16.count,
+              (text as NSString).substring(with: range) == token else { return nil }
+        return range
+    }
+
+    mutating func countPriorCopies(in text: String) {
+        priorCopies = (text as NSString).substring(to: location).ranges(of: token).count
+    }
 
     var caption: String {
         if let text { return "\(PasteStyle.lines(text)) 行文本" }
@@ -49,10 +84,23 @@ struct DraftAttachment: Identifiable, Sendable {
 @MainActor
 final class AttachmentShelf: ObservableObject {
     static let budget = 20 * 1024 * 1024
-    @Published var items: [DraftAttachment] = [] { didSet { changed?() } }
+    @Published var items: [DraftAttachment] = [] {
+        didSet {
+            if let last = items.lazy.map(\.id).max() { next = max(next, last + 1) }
+            changed?()
+            guard let revoke else { return }
+            for old in oldValue {
+                if let url = old.previewURL, !items.contains(where: { $0.previewURL == url && $0.text == old.text }) {
+                    revoke(url)
+                }
+            }
+        }
+    }
     @Published var vision = false { didSet { if oldValue != vision { changed?() } } }
     var changed: (() -> Void)?
     var open: ((DraftAttachment) -> Void)?
+    var edit, expand: ((DraftAttachment) -> Void)?
+    var preview, revoke: ((URL) -> Void)?
     var remove: ((DraftAttachment) -> Void)?
     private var next = 1
     var images: [SelectedImage] { items.compactMap(\.image) }
@@ -63,7 +111,6 @@ final class AttachmentShelf: ObservableObject {
     func add(_ display: String, bytes: Data?, error: String? = nil) {
         let name = ProtectedPaste.matches(display) ? "本地图片" : (display as NSString).lastPathComponent
         var item = DraftAttachment(id: next, name: name)
-        next += 1
         defer { items.append(item) }
         guard let bytes else { item.failure = error ?? "读取失败"; return }
         guard bytes.count <= Self.budget else { item.failure = "超过 20 MiB"; return }
@@ -83,66 +130,69 @@ final class AttachmentShelf: ObservableObject {
         item.image = SelectedImage(data: bytes, mimeType: mime)
     }
 
-    func addText(_ text: String, local: Bool) -> String {
-        let token = local ? "local://paste/\(UUID().uuidString)" : "〔粘贴 #\(next)〕"
-        items.append(DraftAttachment(id: next, name: "文本", text: text, token: token))
-        next += 1
-        return token
+    func capsule(_ text: String, local: Bool, document: SelectedDocument?, at location: Int) -> DraftAttachment {
+        let token = document != nil ? "〔文档 #\(next)〕" : local ? "local://paste/\(UUID().uuidString)" : "〔粘贴 #\(next)〕"
+        return DraftAttachment(id: next, name: "文本", text: text, token: token, location: location, document: document)
+    }
+
+    var pendingEdit: (NSRange, Int)?
+
+    func edited(_ text: String) {
+        guard let (range, delta) = pendingEdit else { return }
+        pendingEdit = nil
+        let oldEnd = NSMaxRange(range) - delta
+        guard items.contains(where: { !$0.token.isEmpty }) else { return }
+        var changed = false
+        let updated = items.compactMap { item -> DraftAttachment? in
+            guard !item.token.isEmpty else { return item }
+            var current = item
+            if range.location < item.location + item.token.utf16.count {
+                changed = true
+                guard oldEnd <= item.location else { return nil }
+                current.location += delta
+                guard current.marker(in: text) != nil else { return nil }
+                current.countPriorCopies(in: text)
+            }
+            return current
+        }
+        if changed { items = updated }
+    }
+
+    func restore(in text: String) {
+        pendingEdit = nil
+        guard items.contains(where: { !$0.token.isEmpty }) else { return }
+        items = items.compactMap { item in
+            guard !item.token.isEmpty else { return item }
+            guard let match = text.ranges(of: item.token).dropFirst(item.priorCopies).first else { return nil }
+            var restored = item
+            restored.location = NSRange(match, in: text).location
+            return restored
+        }
+    }
+
+    func selectedDocument(_ url: URL) -> DraftAttachment? {
+        items.first { $0.document?.matches(url) == true }
+    }
+
+    func current(_ item: DraftAttachment) -> DraftAttachment? {
+        items.first { $0.id == item.id && $0.previewURL == item.previewURL }
     }
 
     func removeFailed() { items.removeAll { $0.failure != nil } }
 
     func composed(_ text: String) -> String {
-        var result = text
+        var edits = [(NSRange, String)]()
         for item in items {
-            if let source = item.text { result = result.replacingOccurrences(of: item.token, with: source) }
+            guard let source = item.text, let range = item.marker(in: text) else { continue }
+            edits.append((range, source))
         }
+        let body = NSMutableString(string: text)
+        for (range, source) in edits.sorted(by: { $0.0.location > $1.0.location }) {
+            body.replaceCharacters(in: range, with: source)
+        }
+        let result = body as String
         if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !images.isEmpty { return "请查看图片" }
         return result
-    }
-}
-
-struct AttachmentStrip: View {
-    @ObservedObject var shelf: AttachmentShelf
-    let motion: Bool
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if shelf.failed || shelf.blocked {
-                HStack {
-                    Label(shelf.blocked ? "请选择支持图片的模型" : "失败项不会发送", systemImage: "exclamationmark.triangle")
-                    if shelf.failed {
-                        Button("移除失败项") { shelf.removeFailed() }
-                            .padding(.horizontal, 6).buttonStyle(GlassPress(motion: motion))
-                    }
-                }.font(.caption).foregroundStyle(.secondary).frame(height: 18)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(shelf.items) { item in
-                        HStack(spacing: 0) {
-                            Button { shelf.open?(item) } label: {
-                                HStack(spacing: 5) {
-                                    if let data = item.image?.data, let thumbnail = NSImage(data: data) {
-                                        Image(nsImage: thumbnail).resizable().scaledToFill()
-                                            .frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 6))
-                                    } else {
-                                        Image(systemName: item.failure == nil ? "doc.text" : "exclamationmark.circle")
-                                    }
-                                    Text("#\(item.id)  \(item.caption)").lineLimit(1).truncationMode(.middle).frame(maxWidth: 154)
-                                    if let reason = item.failure { Text(reason).foregroundStyle(.secondary) }
-                                }.padding(.leading, 6).padding(.trailing, 3).frame(height: 30)
-                            }.disabled(item.failure != nil)
-                            Button { shelf.remove?(item) } label: {
-                                Image(systemName: "xmark").frame(width: 23, height: 27)
-                            }.help("移除第 \(item.id) 项")
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .buttonStyle(GlassPress(motion: motion, radius: 10))
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 11))
-                    }
-                }
-            }.frame(height: 32)
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

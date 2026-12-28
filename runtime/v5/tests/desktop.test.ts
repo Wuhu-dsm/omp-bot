@@ -4,10 +4,62 @@ import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { credential, profile } from "../profile.ts";
+import { Predictions } from "../server/completion.ts";
 import { compileDesktop, desktop, peer, type Query } from "./desktop.ts";
 import frames from "./desktop.json";
 
 beforeAll(compileDesktop, 240000);
+
+test("classify pasted text and bind local captions to one entry", async () => {
+  const root = mkdtempSync("/private/tmp/omp-caption-");
+  try {
+    expect(await desktop(root, "attachment-policy")).toEqual({
+      styles: ["inline", "capsule", "capsule", "local", "inline", "capsule"],
+      caption: "2 行文本",
+      a: ["原图 1.png", "原图 2.png"],
+      b: ["另一个.png"],
+      unknown: [],
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("match command icons and availability in the native catalog", async () => {
+  const catalog = await desktop(import.meta.dir, "command-catalog");
+  expect(catalog).toEqual({
+    icon: 15, row: 32, side: ["/btw"], sideIcon: "bubble.left.and.bubble.right",
+    sideHint: expect.stringContaining("/btw 问题"), titles: ["usage", "btw", "usage show", "usage context"],
+    usage: ["gauge.with.dots.needle.50percent", "gauge.with.dots.needle.50percent"],
+    prediction: ["text.cursor", "text.cursor"], idle: ["/model", "/search", "/stop"], running: [],
+  });
+});
+
+test("discard stale prediction feedback across replacement and release", async () => {
+  const p = profile(mkdtempSync("/private/tmp/omp-hints-"));
+  const service = new Predictions({ p, port: 0, sdkRoot: p.root, idleMs: 0, approvalMs: 0 });
+  const owner = {}, other = {};
+  const offer = async (suffix: string) => service.complete(owner, { before: "", prefix: "" }, suffix);
+  const save = async (ticket: string, id = owner) => (await service.feedback(id, { ticket, accepted: true })).saved;
+  try {
+    const old = await offer("旧提示");
+    expect(old.ticket).toBeString();
+    expect(await offer("")).toEqual({});
+    expect(await save(old.ticket!)).toBeFalse();
+    const replaced = await offer("更新前");
+    const current = await offer("更新后");
+    expect(await save(replaced.ticket!)).toBeFalse();
+    expect(await save(current.ticket!, other)).toBeFalse();
+    expect(await save(current.ticket!)).toBeTrue();
+    expect(await save(current.ticket!)).toBeFalse();
+    const pending = await offer("断开前");
+    service.release(owner, true);
+    expect(await save(pending.ticket!)).toBeFalse();
+  } finally {
+    service.release(owner, true);
+    rmSync(p.root, { recursive: true, force: true });
+  }
+});
 
 test("route interleaved Swift requests and fail pending calls on disconnect", async () => {
   const calls: Query[] = [];

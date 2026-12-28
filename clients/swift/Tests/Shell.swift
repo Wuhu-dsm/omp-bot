@@ -27,7 +27,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "queue-window", "aside-live", "aside-note", "aside-branch", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "queue-window", "aside-live", "aside-note", "aside-branch", "text-files", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -51,7 +51,8 @@ struct ShellChecks {
         body.layoutSubtreeIfNeeded()
         switch action {
         case "queue-ui", "queue-retry": return try await queueChecks(body, action)
-        case "commands", "references", "predictions": return try await completionChecks(body, action)
+        case "commands", "references", "predictions", "completion-placement", "completion-theme", "btw-command":
+            return try await completionChecks(body, action)
         case "paste", "protect", "media": return try attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
@@ -67,10 +68,14 @@ struct ShellChecks {
         case "editor-size": return try editorSize(body)
         case "clipboard": return try clipboard(body)
         case "aside-ui": return try inspectAside(body)
+        case "reader-files": return try await inspectSelectedFiles(body, root: root)
         case "disclosure": return try inspectDisclosure(theme)
         case "scroll": return try inspectScrolling(theme)
+        case "code-cards", "table-cells", "rich-spacing", "bubble-copy": return try inspectCards(action, theme)
         case "markdown", "diagrams", "thumbnails", "categories": return try inspectRich(action, theme)
-        case "history-window", "reader-search", "reader-links", "reader-preview": return try await inspectReading(action, body)
+        case "artwork", "equations", "local-vector": return try inspectRich(action, theme)
+        case "history-window", "reader-search", "reader-links", "reader-preview", "drawer-switch":
+            return try await inspectReading(action, body)
         case "guard": return try approval(body)
         case "review": return try review(body)
         case "panels": return try await panels(body)
@@ -1054,11 +1059,10 @@ extension ShellChecks {
         try check(buttons.allSatisfy { $0.image != nil && !$0.bounds.isEmpty }, "missing control icon or frame")
         let ordered = buttons.sorted { $0.frame.minX < $1.frame.minX }
         let top = ordered.map { $0.accessibilityLabel() ?? "" }
-        try check(top == ["侧问概览", "会话与服务", "选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
-        let aside = view.aside.toggle
-        try check(ordered.first === aside && aside.isEnabled && strip.bounds.contains(aside.frame) &&
-                  aside.frame.maxX < ordered[1].frame.minX && aside.frame.midY == ordered[1].frame.midY,
-                  "side question control missing or overlapping inspector")
+        try check(top == ["选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
+        try check(ordered.allSatisfy { strip.bounds.contains($0.frame) } &&
+                  ordered[0].frame.maxX < ordered[1].frame.minX && ordered[0].frame.midY == ordered[1].frame.midY,
+                  "toolbar controls clipped or overlapping")
         let area = list.convert(list.bounds, to: host)
         let gap = host.bounds.height - 44 - area.maxY
         try check((6...10).contains(gap), "list to settings gap \(gap)")

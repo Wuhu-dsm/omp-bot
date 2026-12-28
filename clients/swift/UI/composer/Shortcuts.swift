@@ -222,6 +222,7 @@ extension Workspace {
             if page == .model { completions.confirmModel(choice) }
             else if page == .sessions { sidebar.onSelect?(choice) }
             else if page == .history, editor.input.isEditable {
+                editor.attachments.items = []
                 editor.replace(choice)
                 editor.onEdit?(choice)
             }

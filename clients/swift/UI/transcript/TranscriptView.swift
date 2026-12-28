@@ -107,6 +107,7 @@ final class TranscriptView: Plane {
     private let rail: ScrollRail
     private let jump: Action
     private(set) var lines: [TranscriptLine] = []
+    var visibleSources: Set<String> { document.sources }
     var onLinesChanged: (() -> Void)?
     private var visibleRows = 0..<0
     private static let capacity = 384
@@ -311,18 +312,20 @@ final class TranscriptView: Plane {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if !query.isEmpty, let block = document.blocks.first(where: { $0.id == id && $0.kind == .body }) {
-            let visible = document.string as NSString
-            var range = block.range
+            let row = document.attributedString().attributedSubstring(from: block.range)
+            let visible = row.withTableTabs.string as NSString
+            var range = NSRange(location: 0, length: visible.length)
             for i in 0...occurrence {
                 let found = visible.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
                 guard found.location != NSNotFound else { return }
                 if i == occurrence {
-                    document.setSelectedRange(found)
-                    document.scrollRangeToVisible(found)
+                    let selection = NSRange(location: block.range.location + found.location, length: found.length)
+                    document.setSelectedRange(selection)
+                    document.scrollRangeToVisible(selection)
                 } else {
                     let next = NSMaxRange(visible.paragraphRange(for: found))
-                    guard next < NSMaxRange(block.range) else { return }
-                    range = NSRange(location: next, length: NSMaxRange(block.range) - next)
+                    guard next < visible.length else { return }
+                    range = NSRange(location: next, length: visible.length - next)
                 }
             }
         }

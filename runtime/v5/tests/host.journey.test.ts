@@ -232,6 +232,8 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       for (const [mode, text] of [["steer", next], ["followUp", after]] as const) {
         await during.rpc("queue.add", { conversation: "delivery", request: mode, text, mode });
       }
+      const steering = await during.rpc<{ id: string }>("runs.lookup", { request: "steer" });
+      await during.event("run.changed", f => f.params?.id === steering.id && f.params.reason === "steer_queued");
       expect(requests).toHaveLength(9);
       pause.resolve();
       await during.wait(main.id);

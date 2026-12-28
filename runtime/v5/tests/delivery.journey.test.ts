@@ -79,16 +79,32 @@ test("steer inside one attempt and promote one pending item without a parallel p
   run(async lab => {
     await lab.start();
     const peer = await open(lab);
+    const control = await lab.connect();
     for (const round of [1, 2]) {
       const tag = "V5_HOLD6" + (round + 1);
       const active = await peer.submit(tag);
       await until(() => lab.model.posts.length === 2 * round - 1);
       const request = "turn" + round, next = "V5_HOLD7" + round;
-      const batch = await add(peer, request, next, round === 1 ? "steer" : "followUp");
-      if (round === 2) await peer.rpc("queue.advance", { conversation, id: batch.items[0]!.id });
-      const accepted = await peer.rpc<{ id: string }>("runs.lookup", { request });
+      const runner = await lab.runnerPid(control);
+      let accepted: { id: string };
+      const changed = (reason: string) => (frame: Peer["frames"][number]) =>
+        frame.method === "run.changed" && frame.params?.id === accepted.id && frame.params.reason === reason;
+      process.kill(runner, "SIGSTOP");
+      try {
+        const batch = await add(peer, request, next, round === 1 ? "steer" : "followUp");
+        if (round === 2) await peer.rpc("queue.advance", { conversation, id: batch.items[0]!.id });
+        accepted = await peer.rpc<{ id: string }>("runs.lookup", { request });
+        expect(lab.model.posts).toHaveLength(2 * round - 1);
+        expect((await list(peer)).active?.id).toBe(active.id);
+        expect(peer.frames.some(changed("steer"))).toBe(true);
+        expect(peer.frames.some(changed("steer_queued"))).toBe(false);
+      } finally {
+        process.kill(runner, "SIGCONT");
+      }
+      await peer.event("run.changed", changed("steer_queued"));
+      await control.event("run.changed", changed("steer_queued"));
+      expect(peer.frames.filter(changed("steer_queued"))).toHaveLength(1);
       expect(lab.model.posts).toHaveLength(2 * round - 1);
-      expect((await list(peer)).active?.id).toBe(active.id);
       lab.model.release(tag);
       await until(() => lab.model.posts.length === 2 * round);
       expect((await peer.get(active.id)).state).toBe("running");
@@ -98,6 +114,11 @@ test("steer inside one attempt and promote one pending item without a parallel p
       lab.model.release(next);
       await peer.wait(active.id);
       await peer.wait(accepted.id);
+      expect(lab.model.posts).toHaveLength(2 * round);
+      expect(lab.sql(`SELECT child.id AS child, parent.id AS parent FROM runs child JOIN runs parent
+        ON child.worker=parent.attempt AND child.receipt=parent.receipt
+        WHERE child.receipt<>'' ORDER BY child.seq DESC LIMIT 1`))
+        .toEqual([{ child: accepted.id, parent: active.id }]);
       const rows = (await history(peer, conversation)).filter(x => x.role === "user").map(x => x.text);
       expect(rows.slice(-2)).toEqual([tag, next]);
       expect(rows).toHaveLength(round * 2);

@@ -1,41 +1,26 @@
 import SwiftUI
 
-struct CompletionItem {
-    let value, title, detail, icon: String
-    var disabled = false
-    var status = ""
-
-    init(_ value: String, _ detail: String, _ icon: String, title: String? = nil,
-         disabled: Bool = false, status: String = "") {
-        self.value = value
-        self.title = title ?? (value.hasPrefix("/") ? String(value.dropFirst()) : value)
-        self.detail = detail
-        self.icon = icon
-        self.disabled = disabled
-        self.status = status
-    }
-}
-
 struct ChoiceList: View {
     let items: [CompletionItem]
     let selected: Int
-    let theme: DesktopAppearance
+    let palette: Palette
+    let motion: Bool
     let action: (Int, Bool) -> Void
     var feedback: String
     var preview: Bool
 
     private func row(_ index: Int) -> some View {
-        let p = theme.palette
+        let p = palette
         let item = items[index]
         return HStack(spacing: 9) {
-            Image(systemName: item.icon).font(.system(size: 15)).frame(width: 20)
+            Image(systemName: item.icon).font(.system(size: CommandMenu.iconSize)).frame(width: 20)
                 .foregroundStyle(Color(nsColor: p.accent))
             Text(item.title).fontWeight(.medium).layoutPriority(1)
             Text(item.detail).foregroundStyle(Color(nsColor: p.secondary))
             Spacer(minLength: 0)
             Text(item.status).font(.system(size: 12)).foregroundStyle(Color(nsColor: p.muted))
         }
-        .lineLimit(1).padding(.horizontal, 9).frame(height: 32)
+        .lineLimit(1).padding(.horizontal, 9).frame(height: CommandMenu.rowHeight)
         .background {
             if index == selected {
                 RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
@@ -44,9 +29,13 @@ struct ChoiceList: View {
         }
         .opacity(item.disabled ? 0.58 : 1)
         .contentShape(Rectangle())
-        .modifier(GlassFeedback(motion: theme.animatesControls, radius: GlassMetrics.controlRadius))
-        .onTapGesture(count: 2) { action(index, true) }
-        .onTapGesture { action(index, false) }
+        .modifier(GlassFeedback(motion: motion, radius: GlassMetrics.controlRadius))
+        .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { tap in
+            switch tap {
+            case .first: action(index, true)
+            case .second: action(index, false)
+            }
+        })
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(index == selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityLabel(item.value + " " + item.detail)
@@ -55,7 +44,7 @@ struct ChoiceList: View {
     }
 
     var body: some View {
-        let p = theme.palette
+        let p = palette
         HStack(spacing: 8) {
             if preview, items.indices.contains(selected) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -72,7 +61,6 @@ struct ChoiceList: View {
             }
         }
         .font(.system(size: 13)).foregroundStyle(Color(nsColor: p.ink))
-        .environment(\.colorScheme, theme.isDark ? .dark : .light)
     }
 }
 
@@ -80,7 +68,8 @@ struct ReferenceTabs: View {
     static let keys = ["file", "m", "chat", "git", "int", "ssh", "s"]
     static let labels = ["文件", "模型", "会话", "Git", "集成", "SSH", "密钥"]
     static let icons = ["doc", "shippingbox", "bubble.left", "arrow.triangle.branch", "puzzlepiece", "terminal", "key"]
-    let theme: DesktopAppearance
+    let palette: Palette
+    let motion: Bool
     let selected: Int
     let pick: (Int) -> Void
 
@@ -94,12 +83,12 @@ struct ReferenceTabs: View {
                     }
                     .font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: 28)
-                    .foregroundStyle(Color(nsColor: i == selected ? theme.palette.accent : theme.palette.secondary))
+                    .foregroundStyle(Color(nsColor: i == selected ? palette.accent : palette.secondary))
                     .background {
-                        if i == selected { Capsule().fill(Color(nsColor: theme.palette.picked)) }
+                        if i == selected { Capsule().fill(Color(nsColor: palette.picked)) }
                     }
                 }
-                .buttonStyle(GlassPress(motion: theme.animatesControls))
+                .buttonStyle(GlassPress(motion: motion))
                 .help(Self.labels[i]).accessibilityLabel(Self.labels[i])
             }
         }

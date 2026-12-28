@@ -10,7 +10,6 @@ final class AsideDetail: Plane {
     lazy var editor = Composer(look, workspace: workspace, branch: "")
     lazy var transcript = TranscriptView(look)
     lazy var overview = Action(look, "侧问概览", icon: "list.bullet")
-    lazy var close = Action(look, "关闭侧问", icon: "xmark")
     lazy var save = Action(look, "保存本地便笺", icon: "checkmark", text: "保存")
     lazy var branch = Action(look, "转为分支会话", icon: "arrow.triangle.branch")
     lazy var transfer = Action(look, "预览后注入主会话", icon: "arrow.left.to.line", text: "转交主线", style: .subtle)
@@ -60,7 +59,7 @@ final class AsideDetail: Plane {
     func prepare() {
         guard !prepared else { apply(); return }
         prepared = true
-        install(overview, heading, close, retry, copyReply, transfer, branch, transcript, note, save, editor, status,
+        install(overview, heading, retry, copyReply, transfer, branch, transcript, note, save, editor, status,
                 preview, confirm, dismiss)
         note.placeholderString = "本地便笺 · 不会发给模型"
         note.setAccessibilityLabel("本地便笺")
@@ -113,6 +112,7 @@ final class AsideDetail: Plane {
         status.font = look.font(12)
         heading.font = look.font(14, weight: .medium)
         heading.textColor = look.palette.ink
+        for control in subviews where control is Action { control.needsDisplay = true }
         original.textColor = look.palette.ink
     }
 
@@ -163,8 +163,7 @@ final class AsideDetail: Plane {
         guard prepared else { return }
         let w = bounds.width, h = bounds.height
         overview.place(10, 9, 30, 30)
-        heading.place(46, 13, w - 95, 24)
-        close.place(w - 40, 9, 30, 30)
+        heading.place(46, 13, w - 126, 24)
         retry.place(12, 47, 30, 28)
         copyReply.place(w - 192, 47, 30, 28)
         branch.place(w - 158, 47, 30, 28)

@@ -1,10 +1,6 @@
 import AppKit
 import OmpClient
 
-private final class TitleStrip: Plane {
-    override var mouseDownCanMoveWindow: Bool { true }
-}
-
 private final class WorkspaceChrome: Plane {
     var suspended = false
 
@@ -37,18 +33,10 @@ final class Workspace: Plane {
     private var lightsEdge: CGFloat = 0
     private let backdrop = WorkspaceChrome()
     private let veil = NSButton()
-    private let strip = TitleStrip()
+    private let strip: ConversationHeading
     private let sky = Wash()
-    private let divider = Plane()
-    private let tools: GlassHost
-    private var page = "新建会话"
     private let railStrip = TitleStrip()
-    private let breadcrumb = caption()
-    private let theme: Action
-    private let art: Action
-    private let info: Action
     private let inspector: Inspector
-    private var workspace: String
     private(set) var state = WorkspaceState()
     private var wantsSidebar = true
     private var overlay = false
@@ -65,6 +53,10 @@ final class Workspace: Plane {
     }
     private var side: CGFloat = 1 { didSet { needsLayout = true } }
     private var drawer: CGFloat = 0 { didSet { needsLayout = true } }
+    private var content: ContentDrawer?
+    private var exposure: CGFloat = 0 { didSet { needsLayout = true } }
+    private var enlargement: CGFloat = 0 { didSet { needsLayout = true } }
+    private var suggestions: CGFloat = 0 { didSet { needsLayout = true } }
     private var panelWidth: CGFloat = 252 { didSet { needsLayout = true } }
     private var welcome: CGFloat = 1 { didSet { needsLayout = true } }
     private var arrival: CGFloat = 1 { didSet { transcript.alphaValue = arrival } }
@@ -85,11 +77,9 @@ final class Workspace: Plane {
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var onForget: (() -> Void)?
-    private var navigation: [Action] { [theme, art, info] }
 
     init(_ look: DesktopAppearance, workspace path: URL, branch: String) {
         self.look = look
-        workspace = path.lastPathComponent
         scenery = SceneryView(look)
         navigationGlass = NavigationGlassHost(look)
         sidebar = Sidebar(look, workspace: path.lastPathComponent)
@@ -101,36 +91,34 @@ final class Workspace: Plane {
         error = Banner(look)
         status = StatusBar(look, usage: editor.usage)
         cat = CatboyView(look)
-        theme = Action(look, "切换明暗主题", icon: "moon")
-        art = Action(look, "选择风景", style: .feature)
-        art.image = Emblem.mountains.image
-        tools = GlassHost(look, radius: 15)
-        info = Action(look, "会话与服务", icon: "sidebar.right")
+        strip = ConversationHeading(look, workspace: path.lastPathComponent, scenery: scenery)
         super.init(frame: .zero)
         wantsLayer = true
         backdrop.passesClicks = true
         install(scenery, backdrop)
         sky.wantsLayer = true
-        divider.wantsLayer = true
-        strip.wantsLayer = true
         status.contextAnchor = editor.bar
         backdrop.install(sky, transcript, connectionLine, cat, editor, outbox, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
-        backdrop.addSubview(aside, positioned: .below, relativeTo: veil)
-        aside.onPresent = { [weak self] in
-            guard let self else { return }
-            reading.close(focus: false)
-            dismissOverlay()
-            if showInspector { toggleInspector(appearance: inspector.showingAppearance) }
-            completions.dismiss()
+        for pane in [aside as ContentDrawer, reading.drawer] {
+            backdrop.addSubview(pane, positioned: .below, relativeTo: veil)
+            pane.onPresent = { [weak self, weak pane] in
+                guard let self else { return }
+                if pane === aside { reading.close(focus: false) } else { aside.close() }
+                dismissOverlay()
+                if showInspector {
+                    showInspector = false
+                    sidebar.settingsSelected = false
+                    animate(0, (\.drawer, 0))
+                }
+                completions.dismiss()
+            }
+            pane.onChange = { [weak self] in self?.resizeDrawer($0) }
         }
         aside.onHome = { [weak self] in self?.window?.makeFirstResponder(self?.editor.input) }
-        aside.onChange = { [weak self] in self?.needsLayout = true }
-        backdrop.addSubview(reading.drawer, positioned: .below, relativeTo: veil)
         reading.localText = { [weak editor] url in editor?.localText(url) }
         editor.completionSecretNames = { [weak editor] in editor?.secretNames ?? [] }
         heading.matchContainer()
         railStrip.install(heading)
-        strip.install(breadcrumb, tools, info, divider, art, theme, aside.toggle)
         veil.isBordered = false
         veil.isTransparent = true
         veil.wantsLayer = true
@@ -138,7 +126,6 @@ final class Workspace: Plane {
         veil.target = self
         veil.action = #selector(dismissOverlay)
         draftHeight = editor.preferredHeight
-        scenery.pickerAnchor = art
         scenery.onImmersiveChange = { [weak self] enabled in
             guard let self else { return }
             backdrop.suspended = enabled
@@ -166,15 +153,9 @@ final class Workspace: Plane {
             } else { onChoice?(action) }
         }
         sidebar.onCreate = { [weak self] in self?.onHome?() }
-        theme.perform = { [weak look] in look?.toggleTheme() }
-        art.perform = { [weak self] in
-            guard let self else { return }
-            scenery.showPicker(from: art)
-        }
         sidebar.onSettings = { [weak self] in self?.toggleInspector(appearance: true) }
         inspector.onPreview = { [weak scenery] in scenery?.toggleImmersive() }
         inspector.onClue = { [weak scenery] in scenery?.triggerEgg() }
-        info.perform = { [weak self] in self?.toggleInspector() }
         inspector.onClose = { [weak self] in
             guard let self else { return }
             toggleInspector(appearance: inspector.showingAppearance)
@@ -207,6 +188,9 @@ final class Workspace: Plane {
         if !look.animatesControls { titleTravel = fullScreen ? 1 : 0 }
         side = showSidebar ? 1 : 0
         drawer = showInspector ? 1 : 0
+        exposure = content?.presented == true ? 1 : 0
+        enlargement = content?.expanded == true ? 1 : 0
+        suggestions = completions.isHidden ? 0 : 1
         panelWidth = inspector.showingAppearance ? 286 : 252
         welcome = state.welcome ? 1 : 0
         arrival = 1
@@ -216,7 +200,7 @@ final class Workspace: Plane {
     }
 
     private func protectControls() {
-        let covered = backdrop.suspended || visibility < 1 || shielded
+        let covered = backdrop.suspended || visibility < 1 || shielded || content?.coversInput == true
         card.covered = covered
         guard covered != editor.covered else { return }
         let input = editor.input
@@ -257,20 +241,13 @@ final class Workspace: Plane {
             [p.prism[2].withAlphaComponent(look.isDark ? 0.065 : 0.085).cgColor,
              p.stock.withAlphaComponent(0).cgColor,
              p.prism[1].withAlphaComponent(look.isDark ? 0.065 : 0.055).cgColor]
-        divider.layer?.backgroundColor = p.secondary.withAlphaComponent(0.28).cgColor
-        strip.layer?.shadowColor = p.chrome.cgColor
-        strip.layer?.shadowOffset = .init(width: 0, height: 1)
-        strip.layer?.shadowRadius = 2
-        strip.layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
         heading.rootView = titleControls()
-        tools.rootView = GlassSurface(look, radius: 15)
-        updateTitle()
-        theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
-        for link in navigation { link.needsDisplay = true }
+        strip.apply()
         navigationGlass.apply(look)
         sidebar.apply()
         transcript.apply()
         editor.apply()
+        completions.apply()
         outbox.redraw()
         status.apply()
         connectionLine.title.textColor = p.ink
@@ -295,7 +272,10 @@ final class Workspace: Plane {
         if switched || value.approval != nil || value.review != nil || !value.editable && shortcuts?.page == .history {
             closeShortcuts(focus: false)
         }
-        if switched || value.approval != nil || value.review != nil { reading.close(focus: false) }
+        if switched || value.approval != nil || value.review != nil {
+            reading.close(focus: false)
+            aside.close(focus: false)
+        }
         if switched {
             resumeInput = nil
             pendingArrival = !value.welcome && !value.waitingForReceipt
@@ -303,7 +283,6 @@ final class Workspace: Plane {
             card.update(nil)
             layer?.removeAnimation(forKey: "palette")
         }
-        if switched || value.approval != nil || value.review != nil { aside.close(focus: false) }
         state = value
         aside.update(value)
         transcript.isHidden = value.welcome
@@ -338,9 +317,8 @@ final class Workspace: Plane {
 
     func list(_ runs: [Run], titles: [String: String]) {
         sidebar.update(runs, current: state.selected, names: titles)
-        page = state.selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
-        updateTitle()
-        window?.title = "catboy · " + page
+        strip.page = state.selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
+        window?.title = "catboy · " + strip.page
     }
 
     private func titleControls() -> WindowHeading {
@@ -363,23 +341,29 @@ final class Workspace: Plane {
         motion.move(self, seconds: 0, to: [(\.titleTravel, 0)])
     }
 
-    private func updateTitle() {
-        let p = look.palette
-        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(13), .foregroundColor: p.secondary])
-        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(13), .foregroundColor: p.faint]))
-        text.append(NSAttributedString(string: page, attributes: [.font: look.font(13, weight: .medium), .foregroundColor: p.ink]))
-        breadcrumb.attributedStringValue = text
-        breadcrumb.lineBreakMode = .byTruncatingMiddle
-        breadcrumb.toolTip = text.string
-    }
-
     private func revealPanels() {
-        info.style = showInspector && !inspector.showingAppearance ? .picked : .plain
         sidebar.settingsSelected = showInspector && inspector.showingAppearance
         protectControls()
         if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
         animate(GlassMotion.panelDuration, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
                 (\.panelWidth, inspector.showingAppearance ? 286 : 252))
+    }
+
+    func resizeForCompletions() {
+        animate(GlassMotion.inputDuration, (\.suggestions, completions.isHidden ? 0 : 1))
+        needsLayout = true
+    }
+
+    private func resizeDrawer(_ pane: ContentDrawer) {
+        if content !== pane {
+            content?.isHidden = true
+            content = pane
+        }
+        if !pane.presented && (!animating || exposure == 0) { pane.isHidden = true }
+        animate(GlassMotion.panelDuration, (\.exposure, pane.presented ? 1 : 0),
+                (\.enlargement, pane.presented ? (pane.expanded ? 1 : 0) : enlargement))
+        protectControls()
+        needsLayout = true
     }
 
     func toggleInspector(appearance: Bool = false) {
@@ -409,7 +393,8 @@ final class Workspace: Plane {
 
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
-        if !aside.isHidden {
+        if event.keyCode == 53 && completions.handle(event) { return true }
+        if aside.presented {
             if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
             if event.keyCode == 53 { aside.close(); return true }
             if let target = window?.firstResponder as? NSView, target.isDescendant(of: aside) { return false }
@@ -437,8 +422,8 @@ final class Workspace: Plane {
         let panel = min(panelWidth, max(0, w - left - 416))
         let inset = (panel * drawer).rounded()
         let floor = h - GlassMetrics.footer
-        let right = inset + reading.layout(available: w - left - inset, left: left, bottom: floor)
-            + aside.placeDrawer(width: w - left - inset, left: left, bottom: floor)
+        let right = inset + (content?.position(left: left, width: w - left - inset, bottom: floor,
+                                              progress: exposure, zoomLevel: enlargement) ?? 0)
         let area = w - left - right
         backdrop.frame = bounds
         scenery.frame = bounds
@@ -466,16 +451,6 @@ final class Workspace: Plane {
         let width = compact + (rail - 12 - leading - compact) * side
         heading.place(leading, 0, width, 36)
         railStrip.place(0, 0, heading.frame.maxX + 2, 36)
-        var x = w - right - 15
-        for button in [theme, art, info, aside.toggle] {
-            if button === info {
-                x -= 14
-                divider.place(x + 6, 11, 1, 15)
-            }
-            x -= 33
-            button.place(x, 3, 30, 30)
-        }
-        tools.place(x - 4, 3, w - right - x - 11, 30)
         let padding: CGFloat = narrow ? 12 : 18
         let available = max(0, area - 2 * padding)
         let homeWidth = look.hasScenery ? min(746, max(600, available * 0.76)) : 746
@@ -486,14 +461,13 @@ final class Workspace: Plane {
         let titleLeft = narrow ? padding : (collapsedTitle + (rail + padding - collapsedTitle) * side).rounded()
         let extraRow: CGFloat = narrow ? 22 : 0
         let top = 44 + extraRow
-        strip.place(0, 0, w - right, top)
-        breadcrumb.isHidden = shielded
-        breadcrumb.place(titleLeft, narrow ? 39 : 9, x - titleLeft - 14, 21)
+        strip.position(width: w - right, height: top, leading: titleLeft, covered: shielded)
         let head = top + (error.isHidden ? 0 : 48)
         error.place(left + 16, top, area - 32, 38)
         let notice = card.height > 0 ? card.height + 8 : 0
         let room = floor - head - notice - 20
-        editor.limit = max(133, room - (state.welcome ? 100 : 65))
+        let reserve = completions.isHidden ? 0 : completions.minimumHeight + 6
+        editor.limit = max(133, room - max(state.welcome ? 100 : 65, reserve))
         let draft = min(editor.limit, draftHeight)
         let gap: CGFloat = h <= 570 ? 8 : 14
         let tray = draft + (1 - welcome) * editor.welcomeInset
@@ -503,16 +477,20 @@ final class Workspace: Plane {
         let block = tray + gap + logoHeight + notice
         let logoTop = max(head + 2, (floor + head - extraRow - block - lift) / 2)
         cat.isHidden = welcome == 0
-        cat.alphaValue = welcome
+        cat.alphaValue = welcome * (1 - suggestions)
         cat.place(origin + (col - logoWidth) / 2, logoTop, logoWidth, logoHeight)
-        let dock = floor - 14
+        let dock = floor - 14 - notice * welcome * suggestions
         let centered = logoTop + logoHeight + gap + tray
-        let inputY = dock + (completions.isHidden ? (centered - dock) * welcome : 0) - draft
+        let ceiling = head + (state.welcome ? 0 : notice)
+        let inputY = max(ceiling + reserve, dock + (centered - dock) * welcome * (1 - suggestions) - draft)
         editor.place(origin, inputY, col, draft)
-        completions.position()
+        completions.alphaValue = suggestions
+        completions.position(ceiling: ceiling)
         let atTop = card.state == .locked
-        let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head : inputY - notice
+        let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head :
+            (completions.isHidden ? inputY : completions.frame.minY) - notice
         card.place(origin, promptY, col, card.height)
+        for layer in [outbox as NSView, connectionLine] { layer.alphaValue = completions.isHidden ? 1 : 0 }
         let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)

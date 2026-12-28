@@ -17,14 +17,17 @@ final class ReadingTools {
         self.body = body
         drawer = ReadingDrawer(body.look)
         drawer.onClose = { [weak self] in self?.close() }
-        drawer.onChange = { [weak body] in body?.needsLayout = true }
+        let shelf = body.editor.attachments
+        shelf.preview = { [weak body] url in body?.openReadingURL(url) }
+        shelf.revoke = { [weak drawer] url in drawer?.revoke(url) }
+        drawer.resolveDocument = { [weak shelf] url in shelf?.selectedDocument(url)?.previewURL }
         body.transcript.onLink = { [weak body] url in body?.openReadingURL(url) }
         body.transcript.onLinesChanged = { [weak self] in self?.search?.changeScope() }
     }
 
     func handle(_ event: NSEvent) -> Bool {
         if let search { return search.handle(event) }
-        if event.keyCode == 53 && !drawer.isHidden { close(); return true }
+        if event.keyCode == 53 && drawer.presented { close(); return true }
         let flags = event.modifierFlags.intersection([.control, .command, .shift, .option])
         if flags == .option && event.keyCode == 44 || flags == .command && event.keyCode == 3 {
             start("")
@@ -38,7 +41,7 @@ final class ReadingTools {
     }
 
     private func saveFocus() {
-        guard search == nil && drawer.isHidden else { return }
+        guard search == nil && !drawer.presented else { return }
         let input = body.editor.input
         focus = body.window?.firstResponder
         selection = input.selectedRange()
@@ -49,18 +52,18 @@ final class ReadingTools {
         body.aside.close()
         saveFocus()
         drawer.show(url) { [weak self] url in self?.localText?(url) }
-        body.needsLayout = true
+        body.window?.makeFirstResponder(drawer.browser ?? drawer.text)
     }
 
     func start(_ query: String, links: Bool = false) {
         guard body.card.state?.token == nil, body.state.approval == nil, body.state.review == nil else { return }
         body.aside.close()
-        if !drawer.isHidden { close() }
+        if drawer.presented { close() }
         if let search { search.query(query); return }
         saveFocus()
         let transcript = body.transcript
         restore = transcript.bookmark()
-        let panel = ReadingSearch(body.look, links: links, items: { [weak transcript] in transcript?.lines ?? [] }) {
+        let panel = ReadingSearch(body.look, links: links, transcript: transcript) {
             [weak self] hit, preview in self?.select(hit, preview: preview)
         }
         search = panel
@@ -98,7 +101,9 @@ final class ReadingTools {
     }
 
     func close(keep: Bool = false, focus returnFocus: Bool = true) {
-        guard search != nil || !drawer.isHidden else { return }
+        if !returnFocus { drawer.isHidden = true }
+        guard search != nil || drawer.presented else { return }
+        let preserveSelection = search != nil
         pending?.cancel()
         pending = nil
         search?.removeFromSuperview()
@@ -114,28 +119,8 @@ final class ReadingTools {
             body.window?.makeFirstResponder(focus)
         } else if input.isEditable {
             body.window?.makeFirstResponder(input)
-            if let selection, NSMaxRange(selection) <= input.string.utf16.count { input.setSelectedRange(selection) }
+            if preserveSelection, let selection, NSMaxRange(selection) <= input.string.utf16.count { input.setSelectedRange(selection) }
         }
-    }
-
-    func layout(available width: CGFloat, left: CGFloat, bottom: CGFloat) -> CGFloat {
-        guard !drawer.isHidden else { return 0 }
-        let overlay = width < 680 || drawer.expanded
-        let size = overlay ? width : min(580, max(340, (width * 0.4).rounded()))
-        return DrawerLayout.place(drawer, left: left, available: width, bottom: bottom, size: size, overlay: overlay)
-    }
-}
-
-@MainActor
-enum DrawerLayout {
-    static func place(_ drawer: NSView, left: CGFloat, available: CGFloat, bottom: CGFloat,
-                      size: CGFloat, overlay: Bool) -> CGFloat {
-        let gap = GlassMetrics.gutter
-        // An overlay sits below the native traffic lights and the second title row.
-        let top: CGFloat = overlay ? (left == 0 ? 66 : 44) : gap
-        let leading: CGFloat = overlay ? gap : 0
-        drawer.place(left + available - size + leading, top, size - gap - leading, bottom - top - gap)
-        return overlay ? 0 : size
     }
 }
 

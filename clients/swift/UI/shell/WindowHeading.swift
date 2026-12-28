@@ -96,3 +96,68 @@ struct WindowHeading: View {
         }
     }
 }
+
+class TitleStrip: Plane {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+final class ConversationHeading: TitleStrip {
+    private let look: DesktopAppearance
+    private let workspace: String
+    private let tools: GlassHost
+    private let theme, art: Action
+    private let breadcrumb = caption()
+    var page = "新建会话" { didSet { updateTitle() } }
+
+    init(_ look: DesktopAppearance, workspace: String, scenery: SceneryView) {
+        self.look = look
+        self.workspace = workspace
+        theme = Action(look, "切换明暗主题", icon: "moon")
+        art = Action(look, "选择风景", style: .feature)
+        art.image = Emblem.mountains.image
+        tools = GlassHost(look, radius: 15)
+        super.init(frame: .zero)
+        wantsLayer = true
+        install(breadcrumb, tools, art, theme)
+        scenery.pickerAnchor = art
+        theme.perform = { [weak look] in look?.toggleTheme() }
+        art.perform = { [weak art, weak scenery] in
+            if let art { scenery?.showPicker(from: art) }
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func apply() {
+        layer?.shadowColor = look.palette.chrome.cgColor
+        layer?.shadowOffset = .init(width: 0, height: 1)
+        layer?.shadowRadius = 2
+        layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
+        tools.rootView = GlassSurface(look, radius: 15)
+        theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
+        for button in [theme, art] { button.needsDisplay = true }
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        let p = look.palette
+        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(13), .foregroundColor: p.secondary])
+        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(13), .foregroundColor: p.faint]))
+        text.append(NSAttributedString(string: page, attributes: [.font: look.font(13, weight: .medium), .foregroundColor: p.ink]))
+        breadcrumb.attributedStringValue = text
+        breadcrumb.lineBreakMode = .byTruncatingMiddle
+        breadcrumb.toolTip = text.string
+    }
+
+    func position(width: CGFloat, height: CGFloat, leading: CGFloat, covered: Bool) {
+        place(0, 0, width, height)
+        var x = width - 15
+        for button in [theme, art] {
+            x -= 33
+            button.place(x, 3, 30, 30)
+        }
+        tools.place(x - 4, 3, width - x - 11, 30)
+        breadcrumb.isHidden = covered
+        breadcrumb.place(leading, height > 44 ? 39 : 9, x - leading - 14, 21)
+    }
+}

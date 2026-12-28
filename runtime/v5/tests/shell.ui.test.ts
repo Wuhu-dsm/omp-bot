@@ -201,6 +201,18 @@ test("render native diagrams and reject active content", async () => {
   expect(await windowCase("diagrams")).toEqual(["SVG", "Mermaid", "https://example.org/doc"]);
 });
 
+test("preview commented SVG artwork and copy the unmodified source", async () => {
+  expect(await windowCase("artwork")).toEqual(["SVG", "SVG", "SVG", "SVG", "SVG"]);
+});
+
+test("typeset the work energy theorem in prose and display math", async () => {
+  expect(await windowCase("equations")).toEqual(["W合", "https://example.org/work", "x²"]);
+});
+
+test("draw local SVG in the native reader before and after viewing source", async () => {
+  expect(await windowCase("local-vector")).toEqual([true, false, true]);
+});
+
 test("route the hovered thumbnail without moving adjacent images", async () => {
   expect(await windowCase("thumbnails")).toEqual([5, 2]);
 });
@@ -233,12 +245,36 @@ test("isolate local reader preview without a persistent data store", async () =>
   expect(await windowCase("reader-preview")).toEqual(["静态页", false, false]);
 });
 
+test("preview explicitly selected sibling documents through the composer", async () => {
+  expect(await windowCase("reader-files")).toEqual(["原始文档", "同批网页", "已编辑"]);
+});
+
 test("cycle reference scopes and insert only at the original selection", async () => {
   expect(await windowCase("references")).toEqual(["file", "m", "chat", "git", "int", "ssh", "s", "前文 @\"子目录/中文 1.md\" 后文"]);
 });
 
 test("fit semantic commands and distinguish completion from execution", async () => {
-  expect(await windowCase("commands")).toEqual([10, 10, 0]);
+  const [wide, narrow, sends] = await windowCase<[number, number, number]>("commands");
+  expect(wide).toBe(10);
+  expect(narrow).toBeGreaterThanOrEqual(3);
+  expect(narrow).toBeLessThan(10);
+  expect(sends).toBe(0);
+});
+
+test("anchor slash and reference lists above the full composer", async () => {
+  expect(await windowCase("completion-placement")).toEqual([12, 0]);
+});
+
+test("update open completion surfaces across glass and solid themes", async () => {
+  expect(await windowCase("completion-theme")).toEqual([16, 0]);
+});
+
+test("discover and resume side chat through slash completion", async () => {
+  expect(await windowCase("btw-command")).toEqual(["侧边草稿", 0]);
+});
+
+test("switch reading and side chat in the same drawer geometry", async () => {
+  expect(await windowCase("drawer-switch")).toEqual(["侧边草稿", "保留我的草稿"]);
 });
 
 test("scope model choices and accept only current inline predictions", async () => {
@@ -267,4 +303,23 @@ test("fence retry by failed turn and preserve the unrelated draft", async () => 
 
 test("keep side question drafts and navigation independent", async () => {
   expect(await windowCase("aside-ui")).toEqual(["单独的草稿", "新的草稿"]);
+});
+
+test("theme transcript code cards and copy literal source", async () => {
+  expect(await windowCase("code-cards")).toEqual(["  let x = 1\n    print(x)", "  let x = 1\n    print(x)"]);
+});
+
+test("wrap transcript table cells without shifting adjacent columns", async () => {
+  expect(await windowCase("table-cells")).toEqual([
+    "姓名\t年龄\t科目\t成绩\n小明\t15\t数学\t92\n小红同学的名字比较长\t14\t物理\t95\n小刚\t16\t英语\t88",
+    "下一条\n\n列\t列\nA|B\t第二列\n\t尾",
+  ]);
+});
+
+test("keep visible spacing from rich replies to the next bubble", async () => {
+  expect(await windowCase("rich-spacing")).toEqual(["代码", "表格", "预览", "图片"]);
+});
+
+test("reveal a reachable bubble copy action without moving the selection", async () => {
+  expect(await windowCase("bubble-copy")).toEqual(["**原文**\n  保留缩进 🐾", "上一条消息"]);
 });

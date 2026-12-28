@@ -27,10 +27,27 @@ extension Composer {
 
     func pasteLocation() -> PasteLocation { PasteLocation(version: inputVersion, range: input.selectedRange()) }
 
+    func insertCompletion(_ value: String, replacing range: NSRange) {
+        insertingCompletion = true
+        defer { insertingCompletion = false }
+        input.insertText(value, replacementRange: range)
+    }
+
     func startAttachments() {
+        recall.shelf = attachments
+        input.onRecall = { [weak self] in
+            self?.inputVersion &+= 1
+            self?.attachmentsChanged()
+        }
         attachments.changed = { [weak self] in self?.attachmentsChanged() }
         attachments.remove = { [weak self] item in self?.expand(item, to: "") }
-        attachments.open = { [weak self] item in self?.openAttachment(item) }
+        attachments.open = { [weak self] item in
+            guard let self else { return }
+            if let url = item.previewURL, let preview = attachments.preview { preview(url) }
+            else { openAttachment(item) }
+        }
+        attachments.edit = { [weak self] item in self?.openAttachment(item) }
+        attachments.expand = { [weak self] item in self?.expand(item) }
         input.registerForDraggedTypes([.fileURL, .png, .tiff])
         input.receivePaste = { [weak self] board, raw in
             guard let self, input.isEditable, !input.hasMarkedText() else { return false }
@@ -70,6 +87,7 @@ extension Composer {
             guard let self, version == inputVersion else { return }
             let limit = AttachmentShelf.budget
             var expected = version
+            var groups = [URL: UUID]()
             for url in urls.prefix(32) {
                 let file = await Task.detached(priority: .userInitiated) { ChosenFile.read(url, limit: limit) }.value
                 guard expected == inputVersion, input.isEditable, !input.hasMarkedText() else { return }
@@ -78,12 +96,16 @@ extension Composer {
                 case let .rejected(error): attachments.add(name, bytes: nil, error: error)
                 case let .file(data):
                     let type = UTType(filenameExtension: url.pathExtension)
-                    if type?.conforms(to: .text) == true || ["md", "json", "xml", "yaml", "csv"].contains(url.pathExtension.lowercased()) {
+                    let documents = ["md", "json", "xml", "yaml", "csv", "html", "htm", "css"]
+                    if type?.conforms(to: .text) == true || documents.contains(url.pathExtension.lowercased()) {
                         guard data.count <= 4 * 32768, let text = String(data: data, encoding: .utf8),
                               text.utf16.count <= 32768, !text.contains("\0")
                         else { attachments.add("文本", bytes: nil, error: "仅支持 32768 字内的 UTF-8 文本"); continue }
                         if ProtectedPaste.matches(text) { pasteText(text); return }
-                        insertCapsule(text, local: true)
+                        let folder = url.deletingLastPathComponent().standardizedFileURL
+                        let group = groups[folder] ?? UUID()
+                        groups[folder] = group
+                        insertCapsule(text, local: true, document: SelectedDocument(url, group: group))
                         expected = inputVersion
                     } else { attachments.add(name, bytes: data) }
                 }
@@ -95,7 +117,6 @@ extension Composer {
         let position = location ?? pasteLocation()
         guard input.isEditable, !input.hasMarkedText(), position.version == inputVersion, position.range == input.selectedRange()
         else { return }
-        var value = text
         if ProtectedPaste.matches(text) {
             guard let protection else { askProtection(text, at: position); return }
             switch protection {
@@ -103,13 +124,15 @@ extension Composer {
             case .protect(let name):
                 guard name.isEmpty || ProtectedPaste.safeName(name) && !text.contains(name) else { NSSound.beep(); return }
                 if !name.isEmpty { secretAliases.insert(name) }
-                value = "@s:" + (name.isEmpty ? "临时-" + UUID().uuidString.prefix(6) : name)
+                let alias = name.isEmpty ? "临时-" + UUID().uuidString.prefix(6) : name
+                insertCompletion("@s:" + alias, replacing: position.range)
+                return
             case .original: break
             }
         }
-        let style = raw ? PasteStyle.inline : PasteStyle.classify(value)
-        if style == .inline { input.insertText(value, replacementRange: position.range) }
-        else { insertCapsule(value, local: style == .local) }
+        let style = raw ? PasteStyle.inline : PasteStyle.classify(text)
+        if style == .inline { input.insertText(text, replacementRange: position.range) }
+        else { insertCapsule(text, local: style == .local) }
     }
 
     private func askProtection(_ text: String, at location: PasteLocation) {
@@ -133,27 +156,31 @@ extension Composer {
         }
     }
 
-    private func insertCapsule(_ text: String, local: Bool) {
-        let token = attachments.addText(text, local: local)
-        input.insertText(token, replacementRange: input.selectedRange())
+    private func insertCapsule(_ text: String, local: Bool, document: SelectedDocument? = nil) {
+        let range = input.selectedRange()
+        var item = attachments.capsule(text, local: local, document: document, at: range.location)
+        item.countPriorCopies(in: input.string)
+        input.insertText(item.token, replacementRange: range)
+        if item.marker(in: input.string) != nil { attachments.items.append(item) }
     }
 
     func localText(_ url: URL) -> String? {
         guard url.scheme == "local" else { return nil }
+        if let selected = attachments.selectedDocument(url) { return selected.text }
         return attachments.items.first(where: { $0.token == url.absoluteString })?.text
     }
 
-    func expand(_ item: DraftAttachment, to replacement: String? = nil) {
-        guard input.isEditable, !input.hasMarkedText() else { return }
-        if let text = item.text, let range = input.string.range(of: item.token) {
-            input.insertText(replacement ?? text, replacementRange: NSRange(range, in: input.string))
+    func expand(_ selection: DraftAttachment, to replacement: String? = nil) {
+        guard input.isEditable, !input.hasMarkedText(), let item = attachments.current(selection) else { return }
+        if let text = item.text, let range = item.marker(in: input.string) {
+            input.insertText(replacement ?? text, replacementRange: range)
         }
         attachments.items.removeAll { $0.id == item.id }
         window?.makeFirstResponder(input)
     }
 
-    private func openAttachment(_ item: DraftAttachment) {
-        guard let window else { return }
+    private func openAttachment(_ selection: DraftAttachment) {
+        guard let window, let item = attachments.current(selection) else { return }
         if let text = item.text {
             let alert = NSAlert(), scroll = NSScrollView(frame: .init(x: 0, y: 0, width: 392, height: 242))
             let field = NSTextView(frame: scroll.bounds)

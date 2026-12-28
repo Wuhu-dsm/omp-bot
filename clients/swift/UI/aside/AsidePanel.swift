@@ -1,38 +1,31 @@
 import AppKit
 import OmpClient
 
-final class AsidePanel: Plane {
-    let home, back, new, toggle: Action
+final class AsidePanel: ContentDrawer {
+    let home, back, new: Action
     private let header = caption("侧问概览")
     private let blank = caption("还没有侧问")
     private let index = Plane()
     private let scroll = NSScrollView()
     private let rows = Plane()
-    private let pane: Panel
-    private let look: DesktopAppearance
     private let path: URL
     private var visible: AsideDetail?
     private var last: AsideDetail?
     private var writable = false
+    private var available = false
     private var drafts = [String: [AsideDetail]]()
     private(set) var topics: [AsideDetail] = []
     var onOpen: ((AsideDetail) -> Void)?
-    var onPresent: (() -> Void)?
-    var onChange: (() -> Void)?
     var onHome: (() -> Void)?
 
     init(_ theme: DesktopAppearance, path: URL) {
         self.path = path
-        look = theme
-        pane = Panel(theme, .right)
         home = Action(theme, "查看主会话", icon: "chevron.left", text: "主会话")
         back = Action(theme, "返回侧问", icon: "arrow.uturn.forward", text: "返回侧问")
         new = Action(theme, "新建侧问", icon: "plus", text: "新建侧问", style: .subtle)
-        toggle = Action(theme, "侧问概览", icon: "bubble.left.and.bubble.right")
-        super.init(frame: .zero)
-        isHidden = true
-        install(pane)
-        pane.install(index)
+        super.init(theme, subject: "侧问")
+        setAccessibilityLabel("侧边聊天")
+        panel.install(index)
         index.install(header, home, back, new, scroll, blank)
         scroll.drawsBackground = false
         scroll.documentView = rows
@@ -41,23 +34,24 @@ final class AsidePanel: Plane {
         home.perform = { [weak self] in self?.close() }
         back.perform = { [weak self] in if let topic = self?.last { self?.show(topic) } }
         new.perform = { [weak self] in _ = self?.create() }
-        toggle.perform = { [weak self] in self?.overview() }
+        onClose = { [weak self] in self?.close() }
         apply()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func apply() {
-        pane.apply()
-        header.font = look.font(16, weight: .semibold)
-        header.textColor = look.palette.ink
-        blank.textColor = look.palette.secondary
+    override func apply() {
+        super.apply()
+        header.font = theme.font(14, weight: .medium)
+        header.textColor = theme.palette.ink
+        blank.textColor = theme.palette.secondary
+        for control in [home, new, back] + rows.subviews { control.needsDisplay = true }
         topics.forEach { $0.apply() }
     }
 
     func update(_ state: WorkspaceState) {
-        toggle.isEnabled = state.connected && state.review == nil && state.approval == nil
-        writable = state.editable && toggle.isEnabled
+        available = state.connected && state.review == nil && state.approval == nil
+        writable = state.editable && available
         new.isHidden = !writable
         visible?.writable = writable
     }
@@ -81,26 +75,32 @@ final class AsidePanel: Plane {
             if let old = topics.first(where: { $0.id == item.id }) {
                 old.restore(item)
             } else {
-                let topic = AsideDetail(look, workspace: path, id: item.id, parent: parent)
+                let topic = AsideDetail(theme, workspace: path, id: item.id, parent: parent)
                 topic.restore(item)
                 topics.append(topic)
                 installTopic(topic)
             }
         }
-        if !isHidden && visible == nil { overview() }
+        if presented && visible == nil { overview() }
     }
 
     private var parentID = ""
     private func installTopic(_ topic: AsideDetail) {
         topic.isHidden = true
         topic.overview.perform = { [weak self] in self?.overview() }
-        topic.close.perform = { [weak self] in self?.close() }
-        pane.addSubview(topic)
+        panel.addSubview(topic)
+    }
+
+    func open() {
+        guard available else { return }
+        if let visible { show(visible) }
+        else if topics.isEmpty && writable { new.perform?() }
+        else { overview() }
     }
 
     @discardableResult
     func create(_ id: String = "side-" + UUID().uuidString) -> AsideDetail {
-        let topic = AsideDetail(look, workspace: path, id: id, parent: parentID)
+        let topic = AsideDetail(theme, workspace: path, id: id, parent: parentID)
         topics.insert(topic, at: 0)
         installTopic(topic)
         show(topic)
@@ -108,15 +108,11 @@ final class AsidePanel: Plane {
     }
 
     private func present(_ topic: AsideDetail?) {
-        onPresent?()
         visible?.isHidden = true
         visible?.cancelTransfer()
         visible = topic
         index.isHidden = topic != nil
-        toggle.style = .picked
-        isHidden = false
-        needsLayout = true
-        onChange?()
+        present()
     }
 
     func show(_ topic: AsideDetail) {
@@ -136,7 +132,7 @@ final class AsidePanel: Plane {
         rows.subviews.forEach { $0.removeFromSuperview() }
         for topic in topics {
             let label = topic.title.isEmpty ? "新侧问" : topic.title
-            let row = Action(look, label, icon: topic.promoted ? "arrow.triangle.branch" : "bubble.left",
+            let row = Action(theme, label, icon: topic.promoted ? "arrow.triangle.branch" : "bubble.left",
                              text: label, style: last === topic ? .picked : .plain)
             row.leading = true
             row.perform = { [weak self, weak topic] in if let topic { self?.show(topic) } }
@@ -146,27 +142,18 @@ final class AsidePanel: Plane {
     }
 
     func close(focus: Bool = true) {
-        guard !isHidden else { return }
+        guard presented else { return }
         visible?.cancelTransfer()
-        isHidden = true
-        toggle.style = .plain
-        onChange?()
+        dismissDrawer()
         if focus { onHome?() }
-    }
-
-    func placeDrawer(width: CGFloat, left: CGFloat, bottom: CGFloat) -> CGFloat {
-        guard !isHidden else { return 0 }
-        let size = width < 710 ? width : min(540, max(370, (width * 0.42).rounded()))
-        return DrawerLayout.place(self, left: left, available: width, bottom: bottom, size: size, overlay: width < 710)
     }
 
     override func layout() {
         super.layout()
-        pane.frame = bounds
         visible?.frame = bounds
         index.frame = bounds
         let w = bounds.width, h = bounds.height
-        header.place(19, 15, w - 38, 24)
+        header.place(19, 13, w - 100, 24)
         home.place(10, 46, 85, 30)
         back.place(98, 46, 100, 30)
         new.place(w - 114, 46, 100, 30)

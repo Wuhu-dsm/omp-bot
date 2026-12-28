@@ -75,7 +75,25 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
         try await until { panel.topics.first?.session.canSend == true && main.canSend }
         try check(editor.input.string == "欢迎草稿" && editor.input.selectedRange() == NSRange(location: 1, length: 2),
                   "welcome draft lost")
+        let topic = panel.topics[0]
+        topic.editor.replace("临时想法")
         panel.close()
+        let input = editor.input
+        editor.replace("")
+        input.insertText("/stop", replacementRange: input.selectedRange())
+        first.window.sendEvent(key(36, "\r"))
+        editor.send.perform?()
+        try check(input.string == "/stop" && main.active == nil, "disabled command sent")
+        editor.replace("")
+        input.insertText("/b", replacementRange: input.selectedRange())
+        first.window.sendEvent(key(48, "\t"))
+        try check(input.string == "/btw" && panel.isHidden, "side command not completed in editor")
+        first.window.sendEvent(key(36, "\r"))
+        try check(!panel.isHidden && first.window.firstResponder === topic.editor.input && panel.topics.count == 1 &&
+                  topic.editor.input.string == "临时想法", "side command did not reopen existing draft")
+        first.window.sendEvent(key(53, "\u{1b}"))
+        try check(first.window.firstResponder === input && input.string.isEmpty && panel.isHidden &&
+                  main.active == nil && topic.session.active == nil, "command leaked into transcript or lost focus")
     }
     first.body.editor.replace(live ? "主输入独有 V5_HOLD681" : "V5_MAIN")
     first.body.editor.input.keyDown(with: key(36, "\r"))
@@ -83,8 +101,11 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
     let parent = main.selection!
     try await until { side.loaded == parent }
     let input = live ? "停在这里 V5_HOLD682" : "/btw 第一问 V5_ASIDE"
-    first.body.editor.replace(input)
-    first.body.editor.onSubmit?(input)
+    let field = first.body.editor.input
+    first.window.makeFirstResponder(field)
+    field.insertText(input, replacementRange: field.selectedRange())
+    try check(first.body.completions.isHidden, "prompt covered by empty suggestions")
+    first.window.sendEvent(key(36, "\r"))
     try await until { panel.topics.count == (live ? 1 : 2) }
     let topic = panel.topics[0], session = topic.session
     try await until { live ? session.streaming.contains("REPLY_V5_HOLD682") : session.active?.state == .completed && session.canSend }

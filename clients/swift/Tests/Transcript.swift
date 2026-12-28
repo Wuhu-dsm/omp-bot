@@ -318,3 +318,159 @@ func inspectSentBubble(_ document: TranscriptDocument, animates: Bool) async thr
     }
     throw InspectionFailure("outgoing bubble skipped motion or never settled")
 }
+
+@MainActor
+func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
+    let reader = try Reader(theme)
+    defer { reader.copyboard.releaseGlobally() }
+    guard let doc = reader.document as? TranscriptDocument else { throw ReadingFailure("missing transcript") }
+    let question = TranscriptLine(id: "ask", role: "user", text: "下一条", thinking: nil)
+    func answer(_ text: String) -> TranscriptLine { .init(id: "reply", role: "assistant", text: text, thinking: nil) }
+    func point(_ text: String) throws -> NSPoint { doc.convert(try reader.point(text, atEnd: false), from: nil) }
+    func pixel(_ point: NSPoint) throws -> NSColor {
+        let area = NSRect(x: floor(point.x), y: floor(point.y), width: 1, height: 1)
+        guard let rep = doc.bitmapImageRepForCachingDisplay(in: area) else { throw ReadingFailure("missing bitmap") }
+        doc.cacheDisplay(in: area, to: rep)
+        guard let color = rep.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB) else { throw ReadingFailure("missing color") }
+        return color
+    }
+    func change(_ scene: String?, _ width: Int = 808) {
+        theme.select(scene)
+        reader.window.setContentSize(.init(width: width, height: 550))
+        reader.view.apply()
+        reader.view.layoutSubtreeIfNeeded()
+    }
+    let literal = "  let x = 1\n    print(x)"
+    let fence = "```swift\n" + literal + "\n```"
+    let table = "| **姓名** | 年龄 | 科目 | 成绩 |\n|---|---|---|---|\n| 小明 | 15 | 数学 | 92 |\n| 小红同学的名字比较长 | 14 | 物理 | 95 |\n| 小刚 | 16 | 英语 | 88 |"
+    switch action {
+    case "code-cards":
+        reader.show([answer(fence)])
+        var copied = [String]()
+        for scene in ["wulin", "toussaint"] {
+            change(scene)
+            guard let copy = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
+                throw ReadingFailure("missing code control")
+            }
+            let content = try pixel(.init(x: doc.bounds.midX, y: point("print").y))
+            let header = try pixel(.init(x: doc.bounds.midX, y: copy.frame.midY))
+            try check(!theme.usesGlass || (0.25...0.74).contains(content.alphaComponent),
+                      "code occludes scenery \(scene) alpha \(content.alphaComponent)")
+            try check(header != content && (theme.isDark ? content.redComponent < 0.4 : content.redComponent > 0.7),
+                      "flat code surface or stale palette")
+            copy.performClick(nil)
+            copied.append(reader.copyboard.string(forType: .string) ?? "")
+            theme.toggleTransparency()
+            change(scene)
+            try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
+                      "reduced transparency left a hole")
+            theme.toggleTransparency()
+            change(nil)
+            try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
+                      "plain code surface is translucent")
+        }
+        return copied
+    case "table-cells":
+        reader.show([answer(table)])
+        for (scene, width) in [("wulin", 344), ("toussaint", 808)] {
+            change(scene, width)
+            let name = try point("小红"), age = try point("14"), subject = try point("物理")
+            let heading = try point("年龄")
+            try check(abs(name.y - age.y) < 2 && abs(age.y - subject.y) < 2 && abs(age.x - heading.x) < 2,
+                      "adjacent column drift at \(width) \(name), \(age), \(subject)")
+            if width < 400 {
+                let end = try point("较长"), next = try point("小刚")
+                try check(end.y > name.y && end.x < age.x && end.y < next.y, "cell failed to wrap")
+            }
+            let x = doc.textContainerOrigin.x + 6
+            let header = try pixel(.init(x: x, y: point("姓名").y))
+            let row = try pixel(.init(x: x, y: point("小明").y))
+            try check(header.alphaComponent > 0.2 && row.alphaComponent > 0.15 && row != header,
+                      "missing header or table material")
+        }
+        doc.selectAll(nil)
+        let cells = try reader.copy()
+        reader.show([question, answer("| 列 | 列 |\n|:---|---:|\n| A\\|B | 第二列 |\n| | 尾 |")])
+        reader.view.reveal("reply", matching: "列", occurrence: 1)
+        try check(doc.selectedRange() == (doc.string as NSString).range(of: "列", options: .backwards),
+                  "search navigated to another cell of the first row")
+        doc.selectAll(nil)
+        return [cells, try reader.copy()]
+    case "rich-spacing":
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="36"><rect width="100" height="25" fill="red"/></svg>"#
+        var checked = [String]()
+        for (name, text) in [("代码", fence), ("表格", table), ("预览", "```svg\n" + svg + "\n```")] {
+            reader.show([answer(text), question])
+            for (scene, width) in [("wulin", 808), ("toussaint", 344)] {
+                change(scene, width)
+                guard let bubble = doc.blocks.last, bubble.bubbleWidth > 0 else { throw ReadingFailure("no bubble") }
+                guard let rep = doc.bitmapImageRepForCachingDisplay(in: doc.bounds) else { throw ReadingFailure("no transcript pixels") }
+                doc.cacheDisplay(in: doc.bounds, to: rep)
+                let x = Int(bubble.frame.midX * CGFloat(rep.pixelsWide) / doc.bounds.width)
+                let scale = CGFloat(rep.pixelsHigh) / doc.bounds.height
+                var gap = 0
+                for y in 1...64 where bubble.frame.minY >= CGFloat(y) {
+                    let row = Int((bubble.frame.minY - CGFloat(y)) * scale)
+                    if (rep.colorAt(x: x, y: row)?.alphaComponent ?? 0) > 0.15 { break }
+                    gap += 1
+                }
+                try check((14...40).contains(gap), "\(name) gap \(gap) pt before question at \(width)")
+            }
+            checked.append(name)
+        }
+        guard let picture = theme.appIcon.tiffRepresentation else { throw ReadingFailure("missing picture") }
+        reader.show([.init(id: "media", role: "assistant", text: "", thinking: nil, images: Array(repeating: picture, count: 5)), question])
+        guard let image = doc.subviews.compactMap({ $0 as? TranscriptThumbnail }).max(by: { $0.frame.maxX < $1.frame.maxX }),
+              image.isEnabled, let bubble = doc.blocks.last, bubble.bubbleWidth > 0 else { throw ReadingFailure("missing gallery") }
+        try check((14...40).contains(bubble.frame.minY - image.frame.maxY), "gallery touches question")
+        checked.append("图片")
+        return checked
+    default:
+        theme.toggleMotion()
+        let literal = "**原文**\n  保留缩进 🐾"
+        let lines = [TranscriptLine(id: "one", role: "user", text: "上一条消息", thinking: nil),
+                     answer(fence), TranscriptLine(id: "two", role: "user", text: literal, thinking: nil)]
+        reader.show(lines)
+        let bubbles = doc.blocks.filter { $0.bubbleWidth > 0 }.map(\.frame)
+        guard bubbles.count == 2 else { throw ReadingFailure("missing questions") }
+        let selection = (doc.string as NSString).range(of: "print")
+        doc.setSelectedRange(selection)
+        func hover(_ index: Int, entering: Bool) throws -> NSButton {
+            let frame = bubbles[index]
+            let position = NSPoint(x: frame.midX, y: frame.midY)
+            guard let area = doc.subviews.first(where: { $0.frame.contains(position) && !$0.trackingAreas.isEmpty }),
+                  let copy = area.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制消息" }),
+                  let tracking = area.trackingAreas.first, tracking.options.contains(.mouseEnteredAndExited)
+            else { throw ReadingFailure("missing bubble copy tracking") }
+            let key = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited,
+                                             location: doc.convert(position, to: nil), modifierFlags: [], timestamp: 0,
+                                             windowNumber: reader.window.windowNumber, context: nil, eventNumber: 1,
+                                             trackingNumber: 0, userData: nil)!
+            if entering { area.mouseEntered(with: key) } else { area.mouseExited(with: key) }
+            let button = doc.convert(copy.bounds, from: copy)
+            try check(entering == (!copy.isHidden && copy.alphaValue > 0.9) && copy.image != nil &&
+                      copy.accessibilityLabel() == "复制消息", "wrong hover state or label")
+            try check(button.minY >= frame.maxY && button.maxX <= frame.maxX + 1 && area.frame.contains(button),
+                      "copy not below its bubble or unreachable")
+            let hit = area.hitTest(.init(x: button.midX, y: button.midY))
+            try check(area.hitTest(position) == nil && (entering ? hit === copy : hit == nil),
+                      "copy blocked selection, missed pointer or took hidden clicks")
+            return copy
+        }
+        let previous = try hover(0, entering: false)
+        let active = try hover(1, entering: true)
+        try check(previous.isHidden || previous.alphaValue < 0.01, "revealed adjacent action")
+        reader.show(lines + [.init(id: "tail", role: "assistant", text: "追加", thinking: nil)], streamingID: "tail")
+        try check(doc.blocks.filter { $0.bubbleWidth > 0 }.map(\.frame) == bubbles && doc.selectedRange() == selection,
+                  "bubble hover reflowed text")
+        active.performClick(nil)
+        let copied = reader.copyboard.string(forType: .string) ?? ""
+        _ = try hover(1, entering: false)
+        try check(active.becomeFirstResponder() && active.alphaValue == 1, "invisible keyboard focus")
+        try check(active.resignFirstResponder() && active.alphaValue == 0, "copy stayed visible after focus left")
+        try hover(0, entering: true).performClick(nil)
+        reader.show([question], in: "new")
+        try check(previous.window == nil && active.window == nil, "copy action leaked to next conversation")
+        return [copied, reader.copyboard.string(forType: .string) ?? ""]
+    }
+}

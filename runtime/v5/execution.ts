@@ -36,6 +36,7 @@ export type Command =
   | { op: "release" };
 export type Notice =
   | { op: "sentence"; id: string; text?: string }
+  | ({ op: "steer_queued"; parent: Key } & Key)
   | { op: "attached"; worker: string; pid: number; epoch: number; resident: number; jobs: Snapshot[] }
   | { op: "update"; job: Snapshot; resident: number }
   | ({ op: "delta"; text: string; seq: number } & Key)

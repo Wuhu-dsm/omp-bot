@@ -72,13 +72,13 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
     private var selected = -1
     private(set) var busy = false
     private(set) var results = [ReadingHit]()
-    private let items: () -> [TranscriptLine]
+    private weak var transcript: TranscriptView?
     private let choose: (ReadingHit?, Bool) -> Void
 
-    init(_ theme: DesktopAppearance, links: Bool, items: @escaping () -> [TranscriptLine],
+    init(_ theme: DesktopAppearance, links: Bool, transcript: TranscriptView,
          choose: @escaping (ReadingHit?, Bool) -> Void) {
         self.theme = theme
-        self.items = items
+        self.transcript = transcript
         self.choose = choose
         linksOnly = links
         panel = Panel(theme, .notice)
@@ -182,7 +182,8 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
         results = []
         busy = true
         list.rootView = rows()
-        let lines = items()
+        let lines = transcript?.lines ?? []
+        let sources = transcript?.visibleSources ?? []
         let theme = theme
         let links = linksOnly
         func finish(_ hits: [ReadingHit]) {
@@ -191,7 +192,7 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
             list.rootView = rows()
         }
         if links && lines.count < 100 {
-            finish(Self.collect(lines[...], theme, query, scope, links))
+            finish(Self.collect(lines[...], theme, query, scope, links, sources))
             return
         }
         lookup = Task { [weak self] in
@@ -205,7 +206,7 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
             for start in stride(from: 0, to: lines.count, by: 64) {
                 if Task.isCancelled { return }
                 let slice = lines[start..<min(lines.count, start + 64)]
-                hits += Self.collect(slice, theme, query, scope, links)
+                hits += Self.collect(slice, theme, query, scope, links, sources)
                 await Task.yield()
             }
             guard !Task.isCancelled, let self else { return }
@@ -222,17 +223,17 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
     }
 
     private static func collect(_ lines: ArraySlice<TranscriptLine>, _ theme: DesktopAppearance, _ query: String,
-                                _ scope: Int, _ links: Bool) -> [ReadingHit] {
+                                _ scope: Int, _ links: Bool, _ sources: Set<String>) -> [ReadingHit] {
         if scope == 2 { return [] }
         var hits = [ReadingHit]()
         for line in lines {
             if !links && scope == 1 && !["assistant", "user"].contains(line.role) { continue }
             if !links && scope == 6 && line.role != "user" { continue }
             let raw: NSAttributedString
-            if line.role == "user" || !line.text.contains(where: { "#*_`~[|:<>$".contains($0) }) {
+            if line.role == "user" || !line.text.contains(where: { "#*_`~[|:<>$\\".contains($0) }) {
                 raw = NSAttributedString(string: line.text)
             } else {
-                raw = ReadingMarkup(line, theme: theme, width: 520, sources: []).text
+                raw = ReadingMarkup(line, theme: theme, width: 520, sources: sources).text.withTableTabs
             }
             if !links && [0,1,5,6].contains(scope) {
                 let who = line.role == "user" ? "我" : line.role == "assistant" ? "catboy" : "记录"

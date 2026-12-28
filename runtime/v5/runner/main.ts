@@ -115,9 +115,11 @@ function complete(job: Job, result: Result) {
 async function prepare(input: Prepare) {
   if (closing) return;
   if (input.parent) {
-    const owner = jobs.get(input.parent.id);
-    if (owner && !owner.abort && owner.view.phase === "executing" && owner.view.attempt === input.parent.attempt &&
-        owner.input.conversation === input.conversation) adapter.steer(input.conversation, input.id, input.input, input.images);
+    const { parent, id, attempt, conversation } = input;
+    const owner = jobs.get(parent.id);
+    if (owner && !owner.abort && owner.view.phase === "executing" && owner.view.attempt === parent.attempt &&
+        owner.input.conversation === conversation && adapter.steer(conversation, id, input.input, input.images))
+      current?.send({ op: "steer_queued", id, attempt, parent });
     return;
   }
   const prediction = predicting.get(input.conversation);

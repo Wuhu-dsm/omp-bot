@@ -36,10 +36,11 @@ final class SideQuestions {
         guard let prompt = Self.prompt(text, automatic: steer) else { return false }
         guard client.body.state.editable, main.connected, !closed else { return true }
         let attachments = editor.attachments.items
-        editor.attachments.items = []
+        let resume = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/btw"
+        if !resume { editor.attachments.items = [] }
         editor.replace("")
         editor.onEdit?("")
-        create(prompt, attachments: attachments)
+        if resume { panel.open() } else { create(prompt, attachments: attachments) }
         return true
     }
 

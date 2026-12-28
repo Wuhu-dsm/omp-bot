@@ -396,7 +396,7 @@ export class OmpAdapter {
   }
 
   steer(conversation: string, id: string, input: string, images?: PromptImage[]) {
-    this.sessions.get(conversation)?.steering?.join(id, input, images);
+    return this.sessions.get(conversation)?.steering?.join(id, input, images) ?? false;
   }
 
   async execute(

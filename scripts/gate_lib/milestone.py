@@ -1,4 +1,4 @@
-"""Bind macOS M1 to the candidate and the exact application inspected by QA."""
+"""Bind each macOS milestone to the candidate and the exact application inspected by QA."""
 from __future__ import annotations
 
 import json
@@ -51,6 +51,41 @@ def mapping(source: str, plan: dict) -> dict:
     require(not expected, f'requirements without evidence mapping: {sorted(expected)}')
     smokes(plan)
     return layers
+
+
+def conversation(source: str, plan: dict) -> dict:
+    requirements = rows(source, 'M2.')
+    targets = {key: set(level.split(' + ')) for key, _, level in requirements}
+    require(len(targets) == len(requirements) == 44, 'missing or duplicate M2 requirement')
+    refs = {key: set() for key in targets}
+    for case_id, case in plan.items():
+        # Specifications abbreviate adjacent IDs, e.g. M2.4-01、02.
+        for prefix, numbers in re.findall(r'\b(M2\.\d+-)(\d+(?:、\d+)*)', case.behavior):
+            for number in numbers.split('、'):
+                key = prefix + number
+                require(key in targets, f'{case_id}: unknown M2 requirement {key}')
+                refs[key].add(case_id)
+    manual = {layer: [] for layer in ('L3.5a', 'L3.5b', 'L4-ONLY')}
+    gaps = {}
+    for key, wanted in targets.items():
+        require(('L4-ONLY' in wanted) == (not refs[key]), f'{key}: missing or misplaced automatic cases')
+        for layer in manual:
+            if layer in wanted:
+                manual[layer].append(key)
+        missing = wanted - manual.keys() - {plan[case_id].layer for case_id in refs[key]}
+        if missing:
+            gaps[key] = sorted(missing)
+    require(not gaps, f'M2 missing layers: {gaps}')
+    for key, ids in {
+        'M2.2-01': {'M63.1-04', 'M63.1-05'},
+        'M2.4-01': {'M61.4-04'},
+        'M2.4-02': {'M61.3-01', 'M61.3-02', 'M61.4-01', 'M61.4-02', 'M61.4-03', 'M61.4-04'},
+        'M2.5-02': {'M61.3-03', 'M65.1-07', 'M65.1-08'},
+        'M2.5-03': {'M65.1-08'},
+        'M2.7-01': {'M65.1-07', 'M68.1-04'},
+    }.items():
+        require(ids <= refs[key], f'{key}: missing regression cases {sorted(ids - refs[key])}')
+    return manual
 
 
 def receipt(proof: dict, project: Path) -> dict:
@@ -129,10 +164,48 @@ def review(directory: Path, record: dict, run_id: str, bundle: str, expected: di
             require(output.is_file() and output.stat().st_size > 0, f'undecodable screenshot: {image.name}')
 
 
-def appendix(root: Path, record: dict):
+def visible_report(root: Path) -> str:
     report = (root / 'docs/acceptance.md').read_text(encoding='utf-8')
     hidden = r'<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)'
-    visible = re.sub(hidden, '…', report, flags=re.S | re.M)
+    return re.sub(hidden, '…', report, flags=re.S | re.M)
+
+
+def conversation_appendix(root: Path, record: dict):
+    parts = re.split(r'^## M2 真窗复验$', visible_report(root), flags=re.M)
+    require(len(parts) == 2, 'missing or repeated M2 appendix')
+    section = re.split(r'^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1, flags=re.M)[0]
+    require(not re.search(r'<[a-zA-Z!/?]', parts[0] + section), 'use Markdown without raw HTML')
+    builds = re.findall(r'^受检构建 .+$', section, re.M)
+    require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong M2 build')
+    picture = r'^!\[[^\[\]\\\n]+\]\(acceptance-assets/macos/m2/([\w-]+\.webp)\)$'
+    refs = [m[1] for block in re.split(r'\n[ \t]*\n+', section.strip('\n'))
+            if (m := re.fullmatch(picture, block))]
+    require(len(refs) == section.count('!['), 'M2 screenshots must each occupy a separate paragraph')
+    require(len(refs) == len(set(refs)), 'repeated M2 image')
+    reviewed = {name for layer in ('L3.5a', 'L3.5b')
+                for row in record[layer].values() for name in row['evidence']}
+    require(set(refs) <= reviewed, 'M2 image not tied to a review observation')
+    used = set()
+    for layer, case, names in (
+        ('L3.5a', 'M2.2-01', ['tabs']), ('L3.5a', 'M2.2-05', ['commands']),
+        ('L3.5a', 'M2.4-02', ['equations', 'diagram', 'rich', 'bubble', 'reference-4']),
+        ('L3.5a', 'M2.5-02', ['drawer-narrow']), ('L3.5a', 'M2.5-03', ['web']),
+        ('L3.5a', 'M2.7-01', ['aside', 'aside-motion']), ('L3.5b', 'M2.6-03', ['package']),
+    ):
+        evidence = record[layer].get(case, {}).get('evidence', [])
+        for name in names:
+            filename = name + '.webp'
+            require(filename in refs and filename in evidence, f'{case}: missing {filename}')
+    for name in refs:
+        path = root / 'docs/acceptance-assets/macos/m2' / name
+        require(path.resolve() == path and path.is_file(), f'missing M2 screenshot: {name}')
+        checksum = file_hash(path)
+        require(checksum == record['evidence'].get(name) and checksum not in used, f'wrong or reused {name}')
+        used.add(checksum)
+
+
+def appendix(root: Path, record: dict):
+    visible = visible_report(root)
     parts = re.split(r'^## macOS 界面校对$', visible, flags=re.M)
     require(len(parts) == 2, 'expected a single visible UI appendix')
     section = re.split(r'(?m)^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1)[0]
@@ -178,6 +251,8 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
             require(previous.get('skip_bench') is False, 'cannot review a --skip-bench build')
             require(previous.get('case_scope') == run.data['case_scope'], 'case scope differs from QA build')
             require(previous['mode'] == 'milestone' and previous['result'] == 'incomplete'
+                    and previous.get('target', 'm1') == run.data['target']
+                    and previous['review_plan'] == run.data['review_plan']
                     and previous['run_id'] == directory.name
                     and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
@@ -200,7 +275,10 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
         with run.stage('independent window and distribution review'):
             record = json.loads(review_path.read_text(encoding='utf-8'))
             review(directory, record, directory.name, bundle, run.data['review_plan'])
-            appendix(run.root, record)
+            if run.data['target'] == 'm2':
+                conversation_appendix(run.root, record)
+            else:
+                appendix(run.root, record)
             require(record['challenge'] == previous['self_test']['challenge']
                     and record['challenge'] != run.data['self_test']['challenge'], 'reused or mismatched self-test')
             run.data['review'] = {'path': str(review_path), 'sha256': file_hash(review_path),

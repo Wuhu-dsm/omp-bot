@@ -22,7 +22,7 @@ Windows 用 `$base = git rev-parse HEAD` 和 `py -3 -B -X utf8 scripts/gate.py -
 | --- | --- | --- |
 | `--fast` | 上游锁、工作区和版本、模块边界、原型、断链、功能清单、任务依赖、协议对照、规格和静态断言绑定、差异检查 | `static-only`。不代表行为已执行 |
 | `--pr` | 上述检查、Python 门禁自测、TypeScript、Swift 6 编译、真实进程和 Bun 功能用例。按文件分至三个隔离进程，逐一核对 JUnit 与本次 Python 成功项 | `pr-passed` 只属于当前 macOS 候选，离屏通过不替代真窗 |
-| `--milestone` | 运行 PR，构建并核查 macOS 包，在外部目录执行一次 L3 | 首轮待独立复验，`incomplete` 退出 2。带 `--review` 复用受检包并重跑 PR 和 L3。证据一致才给出 `macos-m1-engineering-passed` |
+| `--milestone` | 运行 PR，构建并核查 macOS 包，在外部目录执行一次 L3 | 首轮待独立复验，`incomplete` 退出 2。带 `--review` 复用受检包并重跑 PR 和 L3。证据一致才给出对应的 `macos-m1-engineering-passed` 或 `macos-m2-engineering-passed` |
 
 失败退出码 1。每轮独立输出 `out/gate/<运行号>/result.json`，PR 另有 `run.log` 和 `bun.xml`。可用 `OMP_GATE_OUTPUT` 指向本轮独立目录。记录首个失败阶段、平台、版本、源码与规格指纹、对应执行断言。运行前后核对候选。合入前核对未跟踪、暂存与未暂存差异。自动结果不改写验收总表。
 
@@ -56,6 +56,10 @@ bun --no-env-file install --frozen-lockfile --ignore-scripts
 
 在上述隔离环境中运行。要求本机有 Swift 6、Metal、`codesign` 和打包所需的系统工具。分发包支持 macOS 13 起的本机架构，使用本机 ad hoc 签名，不包含开发者公证、安装器或个人授权。
 
+**M2 使用 `--target m2`，两轮参数一致。** 省略时沿用 M1。两份需求都检查自动化覆盖。以下第二步和第五步的 M1 数量、图片规则只用于 M1。M2 采用[对话需求](manual-acceptance/m2.md)的 44 项，逐条核对实际层级，按本次 `review_plan` 跑 21 项 L3.5a 和 1 项 L3.5b，另列三项 L4。M2 的工程门禁通过后还须按本次交付要求检查可见正式包与真实模型，单独列出结果。
+
+本机用户已授权以后为验收或原位更新正常退出旧版 catboy，无需再询问草稿。先辨认路径与进程，仅向目标应用请求正常退出。若出现保存提示或无法正常退出，保留原进程、暂缓替换。不影响其他应用、服务或用户数据。
+
 ```sh
 python3 -B -X utf8 scripts/gate.py --milestone --base "$base"
 ```
@@ -81,6 +85,13 @@ python3 -B -X utf8 scripts/gate.py --milestone --base "$base"
 python3 -B -X utf8 scripts/gate.py --milestone --base "$base" \
   --review "out/gate/<原运行号>/review.json"
 ```
+
+### M2 对话复验
+
+1. 从用户发现问题的原始形态出发，先保留失败。流式内容、落定内容和重开后的历史逐个看。至少覆盖有注释的猫图、带上下标与分数的整块和行内公式、中文表格、代码紧接下一问、主框与侧问、空结果与有结果。检查实际排版边界、像素、点击命中、焦点和复制原文。
+2. 同一可见窗口核对深浅风景与深浅无景。测量候选和输入托盘的左右边及垂直间距，验证用户消息复制前后和链接、侧问抽屉切换。遮挡项目行、黑色硬底、空白预览、隐藏控件截获点击及原文未渲染均记为失败。交付前由开发者逐张复核独立 QA 结果，偏差保留首错与复测。
+3. 将同批图放到 `docs/acceptance-assets/macos/m2/`，在总表 `## M2 真窗复验` 下写受检构建号和独立图片段落。最少包含 `tabs`、`commands`、`equations`、`diagram`、`rich`、`bubble`、`reference-4`、`drawer-narrow`、`web`、`aside`、`aside-motion`、`package` 各一张 WebP。每张图对应原编号的本次观察，禁止旧图、重复图、注释内图片或只放外链。动态效果另记录起止过程与中途反向。
+4. 获授权的开发者在独立域直接启动上一步核验的签名包。从窗口实际输入并发送合成问题，检查真实模型返回、等待和流式、渲染、切换、附件选择、队列、侧问、重开与退出。只选择合成文件。核对包指纹、投递与回执，记录实测边界，清理临时凭据和数据。实模图片单列，不得与无认证回环混用。仅有离屏窗口、IPC 代发或模型返回文本时，保留可见正式包待验。
 
 ## 验证层与失败处理
 

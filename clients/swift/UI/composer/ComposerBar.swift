@@ -65,3 +65,53 @@ struct ComposerBar: View {
         .environment(\.colorScheme, dark ? .dark : .light)
     }
 }
+
+struct AttachmentStrip: View {
+    @ObservedObject var shelf: AttachmentShelf
+    let motion: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if shelf.failed || shelf.blocked {
+                HStack {
+                    Label(shelf.blocked ? "请选择支持图片的模型" : "失败项不会发送", systemImage: "exclamationmark.triangle")
+                    if shelf.failed {
+                        Button("移除失败项") { shelf.removeFailed() }
+                            .padding(.horizontal, 6).buttonStyle(GlassPress(motion: motion))
+                    }
+                }.font(.caption).foregroundStyle(.secondary).frame(height: 18)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(shelf.items) { item in
+                        HStack(spacing: 0) {
+                            Button { shelf.open?(item) } label: {
+                                HStack(spacing: 5) {
+                                    if let data = item.image?.data, let thumbnail = NSImage(data: data) {
+                                        Image(nsImage: thumbnail).resizable().scaledToFill()
+                                            .frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 6))
+                                    } else {
+                                        Image(systemName: item.failure == nil ? "doc.text" : "exclamationmark.circle")
+                                    }
+                                    Text("#\(item.id)  \(item.caption)").lineLimit(1).truncationMode(.middle).frame(maxWidth: 154)
+                                    if let reason = item.failure { Text(reason).foregroundStyle(.secondary) }
+                                }.padding(.leading, 6).padding(.trailing, 3).frame(height: 30)
+                            }.disabled(item.failure != nil)
+                            .contextMenu {
+                                if item.previewURL != nil {
+                                    Button("编辑文本…") { shelf.edit?(item) }
+                                    Button("展开到输入框") { shelf.expand?(item) }
+                                }
+                            }
+                            Button { shelf.remove?(item) } label: {
+                                Image(systemName: "xmark").frame(width: 23, height: 27)
+                            }.help("移除第 \(item.id) 项")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .buttonStyle(GlassPress(motion: motion, radius: 10))
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 11))
+                    }
+                }
+            }.frame(height: 32)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

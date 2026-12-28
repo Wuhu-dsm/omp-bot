@@ -169,6 +169,63 @@ class GateChecksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             milestone.smokes({'m': cases.Case('fake', 'L3', 'unregistered::test')})
 
+    def test_conversation_coverage(self):
+        from gate_lib import milestone
+        root = Path(__file__).resolve().parents[1]
+        source = (root / 'docs/manual-acceptance/m2.md').read_text(encoding='utf-8')
+        plan = cases.plan(root, gate.paths(root))
+        layers = milestone.conversation(source, plan)
+        self.assertEqual(len(layers['L3.5a']), 21)
+        self.assertEqual(layers['L3.5b'], ['M2.6-03'])
+        self.assertEqual(set(layers['L4-ONLY']), {'M2.1-04', 'M2.5-04', 'M2.5-05'})
+        for key in ('M61.3-01', 'M61.3-02', 'M63.2-01', 'M64.1-01', 'M65.1-08'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                milestone.conversation(source, {k: c for k, c in plan.items() if k != key})
+        with self.assertRaises(ValueError):
+            milestone.conversation(source.replace('| M2.2-04 |', '| M2.2-03 |'), plan)
+        with self.assertRaises(ValueError):
+            milestone.conversation(source, {**plan, 'other': cases.Case('M2.1-04。', 'L2', 'extra')})
+
+    def test_conversation_appendix(self):
+        from gate_lib import milestone
+        import hashlib
+        entries = {'L3.5a': {}, 'L3.5b': {}}
+        files = {}
+        content = '## M2 真窗复验\n\n受检构建 `current`\n'
+        for case, names in {
+            'M2.2-01': ['tabs'], 'M2.2-05': ['commands'],
+            'M2.4-02': ['equations', 'diagram', 'rich', 'bubble', 'reference-4'],
+            'M2.5-02': ['drawer-narrow'], 'M2.5-03': ['web'],
+            'M2.7-01': ['aside', 'aside-motion'], 'M2.6-03': ['package'],
+        }.items():
+            layer = 'L3.5b' if case == 'M2.6-03' else 'L3.5a'
+            refs = [name + '.webp' for name in names]
+            entries[layer][case] = {'evidence': refs}
+            for name in refs:
+                self.write('docs/acceptance-assets/macos/m2/' + name, name)
+                files[name] = hashlib.sha256(name.encode()).hexdigest()
+                content += f'\n![实拍](acceptance-assets/macos/m2/{name})\n'
+        record = dict(run_id='current', evidence=files, **entries)
+        self.write('docs/acceptance-assets/macos/m2/unbound.webp', 'unbound')
+        files['unbound.webp'] = hashlib.sha256(b'unbound').hexdigest()
+        for bad in (content.replace('current', 'other'), content.replace('![实拍]', '[图片]'),
+                    content + '\n![未绑定](acceptance-assets/macos/m2/unbound.webp)\n',
+                    content + '\n旁注 ![旧图](acceptance-assets/macos/m2/stale.webp)\n',
+                    content + '\n![未审图](acceptance-assets/macos/m2/extra.webp) 补充\n',
+                    content.replace('tabs.webp', 'commands.webp'), '<!--' + content + '-->',
+                    content.replace('![实拍](acceptance-assets/macos/m2/web.webp)', '')):
+            self.write('docs/acceptance.md', bad)
+            with self.assertRaises(ValueError):
+                milestone.conversation_appendix(self.root, record)
+        self.write('docs/acceptance.md', content)
+        milestone.conversation_appendix(self.root, record)
+        with self.assertRaises(ValueError):
+            milestone.conversation_appendix(self.root, {**record, 'L3.5b': {}})
+        self.write('docs/acceptance-assets/macos/m2/tabs.webp', 'commands.webp')
+        files['tabs.webp'] = files['commands.webp']
+        with self.assertRaises(ValueError):
+            milestone.conversation_appendix(self.root, record)
+
     def test_application_receipt(self):
         from gate_lib import milestone
         key = '5ad876bd-de4f-4fca-b49c-cf4614a70468'
@@ -243,13 +300,17 @@ class GateChecksTest(unittest.TestCase):
         with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root)):
             run = gate.Run(self.root, 'milestone')
         scope = dict(base='a' * 40, ids=['M58.2-03'])
-        run.data.update(candidate={'report_sha256': 'new'}, upstream={}, case_scope=scope)
+        run.data.update(candidate={'report_sha256': 'new'}, upstream={}, case_scope=scope,
+                        target='m2', review_plan={'L3.5b': ['M2.6-03']})
         review = self.write('first/review.json', '{}')
         previous = dict(mode='milestone', result='incomplete', candidate={'report_sha256': 'old'},
-                        upstream={}, run_id='first', skip_bench=False, bundle_sha256='changed')
+                        upstream={}, run_id='first', skip_bench=False, bundle_sha256='changed',
+                        target='m2', review_plan={'L3.5b': ['M2.6-03']})
         for prior, error in [(dict(skip_bench=True), 'skip-bench'), ({}, 'case scope'),
                              (dict(case_scope=dict(scope, base='b' * 40)), 'case scope'),
                              (dict(case_scope=dict(scope, ids=[])), 'case scope'),
+                             (dict(case_scope=scope, target='m1'), 'candidate differs'),
+                             (dict(case_scope=scope, review_plan={}), 'candidate differs'),
                              (dict(case_scope=scope), 'package changed')]:
             self.write('first/result.json', json.dumps({**previous, **prior}))
             with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, error):

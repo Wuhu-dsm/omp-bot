@@ -208,6 +208,13 @@ export class Coordinator {
         }
         if (this.link?.socket !== socket) return;
         switch (msg.op) {
+          case "steer_queued": {
+            const task = this.db.get(msg.id);
+            if (task?.state === "queued" && task.reason === "steer" && task.attempt === msg.attempt &&
+                task.worker === msg.parent.attempt && this.db.streams(msg.parent.id, msg.parent.attempt, this.link.worker))
+              this.events.push("run.changed", { ...publicTask(task), reason: msg.op });
+            break;
+          }
           case "sentence":
             this.suggestions.get(msg.id)?.(msg.text);
             break;

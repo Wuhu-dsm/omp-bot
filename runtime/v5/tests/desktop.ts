@@ -80,7 +80,13 @@ async function library() {
 }
 
 async function build() {
-  await swiftCompile([...(await compileClient()), join(import.meta.dir, "swift/Desktop.swift"), "-o", client]);
+  await swiftCompile([
+    ...(await compileClient()),
+    join(import.meta.dir, "../../../clients/swift/UI/shell/ServiceLaunch.swift"),
+    join(import.meta.dir, "../../../clients/swift/UI/composer/AttachmentShelf.swift"),
+    join(import.meta.dir, "../../../clients/swift/UI/completion/CommandMenu.swift"),
+    join(import.meta.dir, "swift/Desktop.swift"), "-o", client,
+  ]);
 }
 
 export function desktop<T>(root: string, action: string, binary = client, ...args: string[]): Promise<T> {

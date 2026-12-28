@@ -11,33 +11,6 @@ struct TranscriptLine: Equatable {
     var imageNames: [String] = []
 }
 
-private final class Shortcut: Plane {
-    let theme: DesktopAppearance
-
-    init(_ theme: DesktopAppearance) {
-        self.theme = theme
-        super.init(frame: NSRect(x: 92, y: 8, width: 49, height: 18))
-        passesClicks = true
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-        theme.palette.hover.setFill()
-        pill.fill()
-        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-            theme.palette.ink.setStroke()
-            pill.stroke()
-        }
-        let key = NSAttributedString(string: "Ctrl+T", attributes: [
-            .font: theme.font(11, mono: true), .foregroundColor: theme.palette.secondary
-        ])
-        key.draw(at: NSPoint(x: (bounds.width - key.size().width) / 2, y: (bounds.height - key.size().height) / 2))
-    }
-}
-
 final class TranscriptDocument: NSTextView {
     struct Block {
         enum Kind { case body, summary, disclosure, earlier }
@@ -47,7 +20,7 @@ final class TranscriptDocument: NSTextView {
         let bubbleWidth: CGFloat
         var frame: NSRect = .zero
         var rich: RichControls?
-        var control: Action?
+        var control: NSView?
         var isText: Bool { kind == .body || kind == .summary }
     }
 
@@ -224,7 +197,7 @@ final class TranscriptDocument: NSTextView {
                 span.addAttribute(.paragraphStyle, value: edge.copy(), range: first)
                 edge.paragraphSpacingBefore = 0
             }
-            edge.paragraphSpacing = user ? vertical + (scenic ? 24 : 14) : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
+            edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
             span.addAttribute(.paragraphStyle, value: edge, range: last)
             doc.append(span)
             blocks.append(Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1),
@@ -269,6 +242,9 @@ final class TranscriptDocument: NSTextView {
                 frame.origin.x = frame.maxX - row.bubbleWidth
                 frame.size.width = row.bubbleWidth
                 frame = frame.insetBy(dx: 0, dy: -vertical)
+                let actions = BubbleActions(theme, bubble: frame, source: (storage.string as NSString).substring(with: row.range), board: clipboard)
+                blocks[i].control = actions
+                addSubview(actions)
             } else if !row.isText {
                 let button: Action
                 if row.kind == .earlier {
@@ -292,7 +268,7 @@ final class TranscriptDocument: NSTextView {
                         }
                     }
                     button.setAccessibilityExpanded(expanded)
-                    button.addSubview(Shortcut(theme))
+                    button.addSubview(DisclosureShortcut(theme))
                     button.place(inset - 7, y, 148, 34)
                     button.perform = { [weak self] in self?.onToggle?(row.id) }
                 }
@@ -305,6 +281,7 @@ final class TranscriptDocument: NSTextView {
                 let elements = RichControls()
                 elements.install(rich, in: self, start: row.range.location, theme: theme, board: clipboard)
                 blocks[i].rich = elements
+                blocks[i].frame = frame.union(elements.cardBounds)
             }
         }
         if !animate || moving == nil { entrance = nil }
@@ -335,10 +312,11 @@ final class TranscriptDocument: NSTextView {
 
     func fit(_ size: NSSize) {
         var bottom = blocks.last?.frame.maxY ?? 0
+        let hasBubble = (blocks.last?.bubbleWidth ?? 0) > 0
+        if hasBubble { bottom += BubbleActions.clearance }
         if !progress.isHidden {
             let line: CGFloat = theme.hasScenery ? 25 : 22
-            let top = blocks.last.map { $0.frame.maxY + ($0.bubbleWidth > 0 && theme.hasScenery ? 24 : 14) }
-                ?? textContainerInset.height
+            let top = blocks.isEmpty ? textContainerInset.height : bottom + (hasBubble ? 0 : 14)
             let h = progress.frame.height
             progress.place(textContainerInset.width, top + (line - h) / 2, progress.frame.width, h)
             bottom = top + line
@@ -486,11 +464,11 @@ final class TranscriptDocument: NSTextView {
 
     override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string else { return false }
-        let text = string as NSString
         let parts = blocks.compactMap { row -> String? in
             let range = NSIntersectionRange(row.range, selectedRange())
             guard row.isText, range.length > 0 else { return nil }
-            let visible = text.substring(with: range).replacingOccurrences(of: "\u{200b}\n", with: "")
+            let value = contents.attributedSubstring(from: range).withTableTabs.string
+            let visible = value.replacingOccurrences(of: "\u{200b}\n", with: "")
                 .replacingOccurrences(of: "\u{200b}", with: "")
             return visible.isEmpty ? nil : visible
         }

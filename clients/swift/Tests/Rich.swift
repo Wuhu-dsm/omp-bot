@@ -55,7 +55,10 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try check(doc.selectedRange() == selection, "stream cleared selection")
         doc.copy(nil)
         try check(board.string(forType: .string) == "加粗", "copied delimiters")
-        try check(doc.string.contains("**原文**") && doc.string.contains("甲\t乙") &&
+        let startCell = try offset("甲")
+        doc.setSelectedRange(NSRange(location: startCell, length: try offset("B") + 1 - startCell))
+        doc.copy(nil)
+        try check(doc.string.contains("**原文**") && board.string(forType: .string) == "甲\t乙\nA\tB" &&
                   !doc.string.contains("# 标题") && !doc.string.contains("|---") && !doc.string.contains("https:"),
                   "lost literal or visible markdown")
         let title = try font("标题"), bold = try font("加粗"), code = try font("print")
@@ -102,6 +105,187 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try check(previews().isEmpty && doc.string.contains("[1,bad,3]") && doc.string.contains("\\sqrt{X}"),
                   "unsupported content must preserve source")
         return diagramNames + links
+    case "artwork":
+        let cat = ##"""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80">
+          <defs><linearGradient id="fur"><stop stop-color="#ffcc88"/><stop offset="1" stop-color="#ffaa55"/></linearGradient></defs>
+          <!-- 耳朵与脸 -->
+          <path d="M10 0 L50 14 L110 0 L110 49 Q60 100 10 49 Z" fill="url(#fur)"/>
+          <circle cx="37" cy="26" r="6" fill="#3B2F2F"/>
+          <circle cx="83" cy="26" r="6" fill="#3B2F2F"/>
+          <!-- 鼻子和嘴巴 -->
+          <path d="M50 34 H70 Q60 55 50 34" fill="#e51010"/>
+          <g stroke="#8C6D5D" stroke-width="2.5" stroke-linecap="round"><path d="M24 42 L4 45"/></g>
+        </svg>
+        """##
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + cat
+        func preview() -> NSImageView? { doc.subviews.compactMap { $0 as? NSImageView }.first }
+        var labels = [String]()
+        let forms = ["```svg\n\(cat)\n```", "```xml\n\(xml)\n```", "```\n\(cat)\n```",
+                     "```image/svg+xml\n\(cat)\n```", "上文\n\(xml)\n下文"]
+        for (index, form) in forms.enumerated() {
+            show([answer(String(form.prefix(form.count / 2)))], live: true)
+            try check(preview() == nil, "incomplete SVG displayed")
+            show([answer(form)])
+            guard let picture = preview(), let image = picture.image, picture.frame.width > 0, picture.frame.height > 0,
+                  let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                throw InspectionFailure("SVG form \(index) has no rendered image")
+            }
+            let bitmap = NSBitmapImageRep(cgImage: pixels)
+            let nose = bitmap.colorAt(x: pixels.width / 2, y: pixels.height / 2)?.usingColorSpace(.sRGB)
+            let fur = bitmap.colorAt(x: pixels.width / 3, y: pixels.height / 2)?.usingColorSpace(.sRGB)
+            try check(pixels.width * 2 == pixels.height * 3 && (nose?.redComponent ?? 0) > 0.75 &&
+                      (nose?.greenComponent ?? 1) < 0.4 && (fur?.greenComponent ?? 0) > 0.5 &&
+                      !doc.string.contains("<path"), "SVG lost original dimensions, path or gradient")
+            labels.append(picture.accessibilityLabel() ?? "")
+            if index == 1 {
+                try click("查看 SVG 代码")
+                try click("复制代码")
+                try check(preview() == nil && doc.string.contains(xml) && board.string(forType: .string) == xml,
+                          "XML comments or source lost")
+                try click("预览 SVG")
+                try check(preview() != nil, "source toggle broke SVG preview")
+            }
+        }
+        try check(doc.string.contains("上文") && doc.string.contains("下文"), "raw SVG ate surrounding text")
+        for blocked in ["<!DOCTYPE svg [<!ENTITY e 'text'>]>" + cat, "<?xml-stylesheet href='x'?>" + cat,
+                        cat.replacingOccurrences(of: "<g ", with: "<g onclick='x' "),
+                        cat.replacingOccurrences(of: "url(#fur)", with: "url(https://example.org/secret)"),
+                        cat.replacingOccurrences(of: "</svg>", with: "<script>alert(1)</script></svg>")] {
+            show([answer("```svg\n\(blocked)\n```")])
+            try check(preview() == nil && doc.string.contains(blocked), "unsafe SVG rendered or discarded")
+        }
+        for tag in ["html", "swift"] {
+            show([answer("```\(tag)\n\(cat)\n```")])
+            try check(preview() == nil && doc.string.contains(cat), "SVG overrode explicit \(tag) fence")
+            try click("复制代码")
+            try check(board.string(forType: .string) == cat, "lost literal SVG in \(tag) fence")
+        }
+        for opening in ["<!DOCTYPE html>\n<html>", "<HTML lang=\"zh\">"] {
+            let document = "\(opening)\n<body>\n\(cat)\n$E_k$\n</body>\n</html>"
+            for frame in [String(document.dropLast(7)), document] {
+                show([answer("上文\n" + frame)])
+                try check(preview() == nil && doc.string.contains(frame) && doc.string.contains("上文"),
+                          "raw HTML split into previews or formulas")
+                try click("复制代码")
+                try check(board.string(forType: .string) == frame, "lost the full HTML document")
+            }
+            show([answer(document + "\n下文\n" + cat)])
+            try check(preview() != nil && doc.string.contains(document) && doc.string.contains("下文"),
+                      "HTML swallowed a following illustration")
+        }
+        return labels
+    case "local-vector":
+        let drawer = ReadingDrawer(theme)
+        window.contentView = drawer
+        window.setContentSize(NSSize(width: 380, height: 380))
+        let svg = #"<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>"#
+        let page = "```svg\n\(svg)\n```"
+        drawer.show(URL(string: "local://selected/vector.md")!) { _ in page }
+        func painted() throws -> Bool {
+            drawer.layoutSubtreeIfNeeded()
+            let area = drawer.text.bounds
+            try check(drawer.browser == nil && !drawer.isHidden && !area.isEmpty, "missing local reader")
+            let image = NSImage(size: area.size)
+            image.lockFocus()
+            drawer.text.displayIgnoringOpacity(area, in: NSGraphicsContext.current!)
+            image.unlockFocus()
+            guard let bytes = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: bytes),
+                  let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+            else { throw InspectionFailure("local reader did not draw") }
+            return color.redComponent > 0.8 && color.greenComponent < 0.3 && color.alphaComponent > 0.8
+        }
+        let before = try painted()
+        try check(before, "reader reserved a blank line instead of rendering SVG")
+        guard let toggle = drawer.subviews.flatMap(\.subviews).compactMap({ $0 as? NSButton })
+            .first(where: { $0.toolTip == "显示原文" }) else { throw InspectionFailure("no source toggle") }
+        toggle.performClick(nil)
+        try check(drawer.text.string == page, "missing SVG source document")
+        let raw = try painted()
+        toggle.performClick(nil)
+        let restored = try painted()
+        drawer.show(URL(string: "local://selected/grades.md")!) { _ in "|姓名|成绩|\n|---|---|\n|小红|95|" }
+        drawer.layoutSubtreeIfNeeded()
+        let table = drawer.text
+        func fill(_ word: String) throws -> NSColor {
+            let start = (table.string as NSString).range(of: word).location
+            guard start != NSNotFound, let layout = table.layoutManager else { throw InspectionFailure("missing cell") }
+            layout.ensureLayout(forCharacterRange: NSRange(location: start, length: 1))
+            let line = layout.lineFragmentUsedRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil)
+            let point = NSRect(x: 17, y: floor(line.midY + table.textContainerOrigin.y), width: 1, height: 1)
+            guard let pixels = table.bitmapImageRepForCachingDisplay(in: point) else { throw InspectionFailure("no reader pixels") }
+            table.cacheDisplay(in: point, to: pixels)
+            guard let color = pixels.colorAt(x: 0, y: 0) else { throw InspectionFailure("no reader color") }
+            return color
+        }
+        let head = try fill("姓名"), body = try fill("小红")
+        table.setSelectedRange(NSRange(location: 0, length: table.string.utf16.count))
+        board.declareTypes([.string], owner: nil)
+        let wrote = table.writeSelection(to: board, type: .string)
+        let copied = board.string(forType: .string) ?? ""
+        try check(wrote && head != body && head.alphaComponent > 0.1 && body.alphaComponent > 0.1 &&
+                  copied == "姓名\t成绩\n小红\t95", "reader table: \(head), \(body), \(copied.debugDescription)")
+        return [before, raw, restored]
+    case "equations":
+        let theorem = #"""
+        **动能定理公式：**
+        $$
+        W_{\text{合}}=\Delta E_k=E_{k2}-E_{k1}=\frac{1}{2}mv_2^2-\frac{1}{2}mv_1^2
+        $$
+        - **$W_{\text{合}}$**：合外力做的总功
+        - $E_{k1}=\frac12 mv_1^2$：初动能
+        - \(E_{k2}=\frac12 mv_2^2\)：末动能。[出处](https://example.org/work)
+        """#
+        show([answer(String(theorem.prefix(42)))], live: true)
+        show([answer(theorem)])
+        let visible = doc.string
+        try check(!visible.contains("$") && !visible.contains("\\") && !visible.contains("{") &&
+                  visible.contains("Δ") && visible.components(separatedBy: "W合").count == 3,
+                  "raw TeX in block or list: \(visible)")
+        let heading = try font("动能定理公式：")
+        try check(!visible.contains("**") && heading != theme.font(14), "emphasis lost beside equation")
+        let sub = store.attribute(.baselineOffset, at: try offset("合"), effectiveRange: nil) as? NSNumber
+        try check((sub?.doubleValue ?? 0) < 0, "Chinese subscript has no baseline shift")
+        try check(visible.components(separatedBy: "⁄").count == 5, "fractions missing in one notation")
+        try follow("出处")
+        doc.setSelectedRange(NSRange(location: try offset("W合"), length: 2))
+        doc.copy(nil)
+        let copy = board.string(forType: .string) ?? ""
+        view.setFrameSize(NSSize(width: 230, height: 480))
+        show([answer(theorem)], name: "narrow")
+        try check(doc.string == visible && (doc.layoutManager?.usedRect(for: doc.textContainer!).width ?? .infinity) <= doc.columnWidth + 1,
+                  "narrow theorem clipped or changed")
+        let prose = #"费用 $5 和 $20，`$x_1$`，\$7，$x^2$ 与 $\unknown{a}$。"#
+        show([answer(prose)])
+        try check(doc.string.contains("$5 和 $20") && doc.string.contains("$x_1$") &&
+                  doc.string.contains("$7") && doc.string.contains("x²") && doc.string.contains(#"$\unknown{a}$"#),
+                  "escaped text, currency, code or unsupported TeX changed")
+        show([answer(#"未完 $x^2"#)], live: true)
+        try check(doc.string.contains("$x^2"), "unclosed math dropped")
+        show([answer(#"价格 $5、$20。$ \frac{12}{34} $，$y=\sqrt{9}$，$y_1^{10}$"#)])
+        try check(doc.string.contains("$5、$20") && doc.string.contains("12⁄34") &&
+                  doc.string.contains("√") && !doc.string.contains("\\") && !doc.string.contains("^"),
+                  "adjacent math merged with prices or whitespace: \(doc.string)")
+        let power = store.attribute(.baselineOffset, at: try offset("10"), effectiveRange: nil) as? NSNumber
+        try check((power?.doubleValue ?? 0) > 0, "multi-character exponent has no baseline shift")
+        show([answer(#"$\frac{1}{\frac13}$ 与 $\frac{a+b}{2m}$"#)])
+        try check(doc.string.contains("1⁄(1⁄3)") && doc.string.contains("(a+b)⁄(2m)"),
+                  "ambiguous compound fractions: \(doc.string)")
+        show([answer(#"$\sqrt[3]{8}=2$ 与 $\sqrt{9}$"#)])
+        let roots = doc.string
+        var altered = [String]()
+        for invalid in [#"$\frac{1}{}$"#, #"$\sqrt{}$"#, #"$x^{}$"#, #"$x_{ }$"#, #"$\sqrt[3{}$"#] {
+            show([answer(invalid)])
+            if !doc.string.contains(invalid) { altered.append(invalid) }
+        }
+        try check(roots.contains("∛(8)") && roots.contains("√(9)") && altered.isEmpty,
+                  "incorrect roots: \(roots), silently altered: \(altered)")
+        show([answer("$$ W_{合}=\\Delta E_k\n=\\frac{1}{2}mv^2 $$")])
+        try check(doc.string.contains("Δ") && doc.string.contains("1⁄2") && !doc.string.contains("$"),
+                  "display delimiters across paragraphs leaked")
+        show([answer("\\[x^2\\]\n```latex\n\\sqrt{9}\n```")])
+        try check(doc.string.contains("√") && !doc.string.contains("\\"), "bracket or LaTeX fence lost")
+        return [copy] + links + [doc.string.components(separatedBy: "\n")[0]]
     case "thumbnails":
         var item = answer("图集")
         item.images = try (0..<5).map { index in

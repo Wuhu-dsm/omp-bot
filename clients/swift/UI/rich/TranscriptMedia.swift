@@ -58,26 +58,71 @@ final class TranscriptThumbnail: MotionButton {
 
 @MainActor
 final class RichControls {
+    private struct Card {
+        let rect: NSRect
+        let header: CGFloat
+        let stripes: [NSRect]
+    }
     private var controls: [NSView] = []
-    private var plates: [NSRect] = []
+    private var cards: [Card] = []
+    var cardBounds: NSRect { cards.reduce(.null) { $0.union($1.rect) } }
 
     func remove() {
         for control in controls { control.removeFromSuperview() }
         controls.removeAll()
-        plates.removeAll()
+        cards.removeAll()
     }
 
     func draw(_ dirty: NSRect, theme: DesktopAppearance) {
         let p = theme.palette
-        for rect in plates where rect.intersects(dirty) {
-            let body = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
-            let solid = theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.84 : 0.72).setFill()
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let radius = GlassMetrics.controlRadius + 4
+        for card in cards where card.rect.intersects(dirty) {
+            let rect = card.rect
+            let body = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.16 : 0.08)
+            shadow.shadowOffset = .init(width: 0, height: -2)
+            shadow.shadowBlurRadius = 7
+            shadow.set()
+            p.control.withAlphaComponent(theme.usesGlass ? (theme.isDark ? 0.56 : 0.54) : 1).setFill()
             body.fill()
-            p.hover.setFill()
-            let head = NSRect(x: rect.minX + 5, y: rect.minY + 4, width: max(0, rect.width - 10), height: 26)
-            NSBezierPath(roundedRect: head, xRadius: 9, yRadius: 9).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSGraphicsContext.saveGraphicsState()
+            body.addClip()
+            let light: CGFloat = theme.isDark ? 0.06 : theme.usesGlass ? 0.20 : 0.46
+            NSGradient(starting: p.shine.withAlphaComponent(light), ending: p.accent.withAlphaComponent(0.025))?
+                .draw(from: rect.origin, to: NSPoint(x: rect.maxX, y: rect.maxY), options: [])
+            p.accent.withAlphaComponent(theme.isDark ? 0.085 : 0.07).setFill()
+            NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: card.header).fill()
+            p.ink.withAlphaComponent(contrast ? 0.1 : 0.045).setFill()
+            for band in card.stripes where band.intersects(dirty) { band.fill() }
+            (contrast ? p.ink : p.shine.withAlphaComponent(theme.isDark ? 0.13 : 0.48)).setStroke()
+            body.lineWidth = contrast ? 2 : 1
+            body.stroke()
+            NSGraphicsContext.restoreGraphicsState()
         }
+    }
+
+    func installTable(_ rows: [Int], in doc: NSTextView, start: Int, width: CGFloat) {
+        guard let layout = doc.layoutManager, let storage = doc.textStorage else { return }
+        let x = doc.textContainerOrigin.x
+        let bands: [NSRect] = rows.compactMap { index in
+            let character = start + index
+            guard character < storage.length,
+                  let style = storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle,
+                  let block = style.textBlocks.first else { return nil }
+            let glyph = layout.glyphIndexForCharacter(at: character)
+            let bounds = layout.boundsRect(for: block, at: glyph, effectiveRange: nil)
+            return NSRect(x: x, y: doc.textContainerOrigin.y + bounds.minY, width: width, height: bounds.height)
+        }
+        guard let head = bands.first, let foot = bands.last else { return }
+        let top = head.minY + TranscriptTable.before
+        let height = foot.maxY - top - TranscriptTable.after
+        let stripes = stride(from: 2, to: bands.count, by: 2).map { bands[$0] }
+        cards.append(Card(rect: NSRect(x: x, y: top, width: width, height: height),
+                          header: head.maxY - top, stripes: stripes))
     }
 
     func install(_ rich: ReadingMarkup, in doc: TranscriptDocument, start: Int,
@@ -94,10 +139,12 @@ final class RichControls {
             let chars = NSRange(location: start + range.location, length: range.length)
             let glyphs = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
             guard glyphs.length > 0 else { continue }
-            let first = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
-            let last = layout.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+            let first = layout.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            let last = layout.lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
             let y = doc.textContainerOrigin.y + first.minY
             switch part {
+            case let .table(rows):
+                installTable(rows, in: doc, start: start, width: width)
             case let .gallery(images, indices, side, names):
                 for (j, index) in indices.enumerated() {
                     let button = TranscriptThumbnail(theme, data: images[index], index: index) { [weak doc] in
@@ -122,23 +169,14 @@ final class RichControls {
                 }
             case let .code(language, source, preview, key):
                 let height = last.maxY - first.minY
-                plates.append(NSRect(x: x, y: y, width: width, height: height))
+                cards.append(Card(rect: NSRect(x: x, y: y, width: width, height: height), header: 35, stripes: []))
                 let title = language == "chart" ? "图表" : language == "svg" ? "SVG" : language == "mermaid" ? "Mermaid" : language.isEmpty ? "代码" : language
                 let label = caption(title)
-                label.font = theme.font(12, weight: .medium)
+                label.font = theme.font(12, weight: .semibold)
                 label.textColor = theme.palette.secondary
                 label.lineBreakMode = .byTruncatingTail
-                add(label, NSRect(x: x + 14, y: y + 9, width: max(0, width - 154), height: 18))
-                let copy = Action(theme, "复制代码", icon: "doc.on.doc", text: "复制", size: 12)
-                copy.perform = { [weak copy] in
-                    board.clearContents()
-                    if board.setString(source, forType: .string) {
-                        copy?.image = symbol("checkmark", 13)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak copy] in
-                            copy?.image = symbol("doc.on.doc", 13)
-                        }
-                    }
-                }
+                add(label, NSRect(x: x + 14, y: y + 10, width: max(0, width - (key == nil ? 96 : 154)), height: 18))
+                let copy = TranscriptCopy(theme, "复制代码", text: "复制", source: source, board: board)
                 add(copy, NSRect(x: x + max(0, width - 74), y: y + 4, width: min(67, width), height: 26))
                 if let key {
                     let label = preview == nil ? "预览 \(title)" : "查看 \(title) 代码"
@@ -150,7 +188,7 @@ final class RichControls {
                     let picture = NSImageView(image: preview)
                     picture.setAccessibilityLabel(title)
                     picture.imageScaling = .scaleProportionallyUpOrDown
-                    add(picture, NSRect(x: x + 12, y: y + 36, width: max(1, width - 24), height: max(1, height - 46)))
+                    add(picture, NSRect(x: x + 12, y: y + 40, width: max(1, width - 24), height: max(1, height - 52)))
                 }
             }
         }

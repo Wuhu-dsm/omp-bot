@@ -35,7 +35,11 @@ def fast(root: Path, args: argparse.Namespace, data: dict):
     data['inventory'] = docs_checks.check(root, files)
     plan = cases.plan(root, files)
     data['bindings'] = dict(Counter(c.layer for c in plan.values()))
-    data['review_plan'] = milestone.mapping((root / 'docs/manual-acceptance/m1.md').read_text(encoding='utf-8'), plan)
+    specs = root / 'docs/manual-acceptance'
+    m1 = milestone.mapping((specs / 'm1.md').read_text(encoding='utf-8'), plan)
+    m2 = milestone.conversation((specs / 'm2.md').read_text(encoding='utf-8'), plan)
+    data['target'] = args.target
+    data['review_plan'] = m2 if args.target == 'm2' else m1
     data['case_scope'] = cases.scope(root, args.base, plan, args.cases, args.no_behavior, args.case_reason)
     before = data['case_scope']['base']
     require(not git(root, 'diff', '--name-only', before, '--', 'ui-reference/') and
@@ -136,14 +140,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode, hint in (('fast', 'static checks only'), ('pr', 'static, Python, TypeScript, Swift and Bun'),
-                       ('milestone', 'macOS M1: PR, signed app and L3; exit 2 until reviewed')):
+                       ('milestone', 'macOS PR, signed app and L3; exit 2 until reviewed')):
         modes.add_argument('--' + mode, action='store_const', const=mode, dest='mode', help=hint)
     parser.add_argument('--base', default='HEAD', help='commit recorded at task start')
     parser.add_argument('--cases', default='', help='comma-separated IDs of reused executable cases')
     parser.add_argument('--no-behavior', default='', metavar='REASON', help='explain a non-behavior change')
     parser.add_argument('--case-reason', default='', metavar='REASON', help='explain retired tests or layers')
     parser.add_argument('--skip-bench', action='store_true', help='record an explicitly partial milestone')
-    parser.add_argument('--review', type=Path, help='independent review.json for a previous M1 package')
+    parser.add_argument('--target', choices=['m1', 'm2'], default='m1', help='select the macOS review plan')
+    parser.add_argument('--review', type=Path, help='independent review.json for a previous package')
     args = parser.parse_args()
     if args.review and (args.mode != 'milestone' or args.skip_bench):
         parser.error('--review requires --milestone without --skip-bench')
@@ -172,12 +177,12 @@ def main() -> int:
             with run.stage('same candidate'):
                 scope = result_scope(args.mode, before, candidate(ROOT), verified=bool(run.data.get('cases')))
                 if args.review and run.data.get('review'):
-                    scope = 'macos-m1-engineering-passed'
+                    scope = f'macos-{args.target}-engineering-passed'
         run.data['result'] = scope
         if scope == 'incomplete':
             run.data['pending'] = ['macOS L3.5a', 'macOS L3.5b']
             run.data['skip_bench'] = args.skip_bench
-            print('M1 application ready for independent review. No benchmark started.')
+            print(f'{args.target.upper()} application ready for independent review. No benchmark started.')
             return 2
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, SyntaxError, subprocess.SubprocessError) as exc:

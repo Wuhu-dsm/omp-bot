@@ -5,7 +5,7 @@ private final class VectorPolicy: NSObject, XMLParserDelegate {
     private var count = 0
     private var depth = 0
     private let tags: Set<String> = ["svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline",
-        "polygon", "defs", "marker", "linearGradient", "radialGradient", "stop", "text", "tspan", "title", "desc"]
+        "polygon", "defs", "marker", "clipPath", "linearGradient", "radialGradient", "stop", "text", "tspan", "title", "desc"]
     func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String]) {
         count += 1
@@ -29,10 +29,15 @@ private final class VectorPolicy: NSObject, XMLParserDelegate {
         depth -= 1
     }
     func render(_ source: String) -> NSImage? {
-        guard !source.contains("<!"), !source.contains("<?") else { return nil }
-        let data = Data(source.utf8)
+        let document = source.replacingOccurrences(
+            of: #"^\s*<\?xml\s+version\s*=\s*['"]1\.0['"](?:\s+encoding\s*=\s*['"](?i:utf-8)['"])?(?:\s+standalone\s*=\s*['"](?:yes|no)['"])?\s*\?>"#,
+            with: "", options: .regularExpression)
+        guard document.range(of: #"<\?|<!(?!--)"#, options: .regularExpression) == nil,
+              !document.utf8.contains(0) else { return nil }
+        let data = Data(document.utf8)
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
         parser.delegate = self
         guard parser.parse(), count > 0, depth == 0, let image = NSImage(data: data),
               (1...4096).contains(image.size.width), (1...4096).contains(image.size.height) else { return nil }

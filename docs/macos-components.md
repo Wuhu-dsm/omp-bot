@@ -20,9 +20,17 @@
 | 组件 | 复用方式 | 交互约束 |
 | --- | --- | --- |
 | [命令候选和引用](../clients/swift/UI/completion/Choices.swift)、[编辑历史](../clients/swift/UI/composer/Shortcuts.swift) | SwiftUI 绘制列表与选中态，由原生输入框处理选区和组合输入 | 鼠标与键盘指向同一候选。取消时还原草稿、选区和焦点，过期响应不得写到另一份草稿 |
-| [附件条](../clients/swift/UI/composer/AttachmentShelf.swift)、[图片预览](../clients/swift/UI/composer/ImageGallery.swift) | 胶囊与原生预览共用本次选择的顺序和编号 | 失败项可移除。预览、切换、取消不上传，关闭后返回原图 |
+| [附件条](../clients/swift/UI/composer/ComposerBar.swift)、[附件状态](../clients/swift/UI/composer/AttachmentShelf.swift)、[图片预览](../clients/swift/UI/composer/ImageGallery.swift) | 胶囊与原生预览共用本次选择的顺序和编号。文档预览只能引用同批显式选取的同目录文本 | 失败项可移除。预览、切换、取消不上传。展开与发送只替换对应附件，保留正文里的同名示例 |
 | [富文本](../clients/swift/UI/rich/ReadingMarkup.swift)、[阅读抽屉](../clients/swift/UI/reader/ReadingDrawer.swift) | TextKit 保持连续选区，图表和图片占独立行。抽屉复用右侧面板 | 流式更新保留阅读位置。正文保留可复制源码，网页仅在独立预览内加载 |
 | [用量](../clients/swift/UI/status_bar/UsagePanel.swift)、[队列](../clients/swift/UI/queue/QueueCard.swift)、[侧问](../clients/swift/UI/aside/AsidePanel.swift) | 用量和队列卡片复用 SwiftUI 视图，侧问复用原生编辑器与右侧面板 | 按会话切换读数。队列按消息 ID 操作。侧问概览、详情互斥，便笺留在本机，转交主线前必须确认 |
+
+### 对话里的表面与热区
+
+- [候选层](../clients/swift/UI/completion/Choices.swift)与编辑器一起布局，借用输入托盘的实际宽度与上边缘。玻璃沿用外观快照，图标、悬停和选中行都从当前主题取色。选择 `/btw` 与手动输入走同一入口。
+- [内容抽屉](../clients/swift/UI/shell/ContentDrawer.swift)负责阅读和侧问的外框、缩放与关闭。窄窗与放大态保留窗口标题操作区。退场时正文与外框一起淡出，立即归还焦点并停止响应。切会话或撤销文件时立即清除旧内容。顶栏保留外观操作。
+- [公式](../clients/swift/UI/rich/MathText.swift)在正文、列表、表格与块级表达式里共用原生排版。核对中文下标、分数、幂和复合分母的分组。无法解析的表达式保留原文。金额和反引号内的示例保留字面值。
+- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)和[表格](../clients/swift/UI/rich/TranscriptTable.swift)使用 TextKit 的实际文字范围绘制轻底。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
+- [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。
 
 ## 加一个面板内操作
 

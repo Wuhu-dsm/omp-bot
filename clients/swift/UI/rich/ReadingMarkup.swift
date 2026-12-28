@@ -21,6 +21,7 @@ extension BlockCategory {
 final class ReadingMarkup {
     enum Part {
         case code(language: String, source: String, preview: NSImage?, key: String?)
+        case table([Int])
         case gallery([Data], Range<Int>, CGFloat, [String])
     }
     let text = NSMutableAttributedString()
@@ -53,14 +54,14 @@ final class ReadingMarkup {
         let last = text.length - 1
         let end = (text.string as NSString).paragraphRange(for: NSRange(location: last, length: 0))
         if let style = text.attribute(.paragraphStyle, at: last, effectiveRange: nil) as? NSParagraphStyle,
-           let copy = style.mutableCopy() as? NSMutableParagraphStyle {
+           style.textBlocks.isEmpty, let copy = style.mutableCopy() as? NSMutableParagraphStyle {
             copy.paragraphSpacing += 14
             text.addAttribute(.paragraphStyle, value: copy, range: end)
         }
     }
 
     private func append(_ body: NSAttributedString, height: CGFloat, indent: CGFloat = 0,
-                        gap: CGFloat = 0, columns: Int = 0) {
+                        gap: CGFloat = 0) {
         let start = text.length
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = height
@@ -69,11 +70,6 @@ final class ReadingMarkup {
         style.firstLineHeadIndent = indent
         style.headIndent = indent
         style.tailIndent = -indent
-        if columns > 1 {
-            style.tabStops = (1..<columns).map {
-                NSTextTab(textAlignment: .left, location: width * CGFloat($0) / CGFloat(columns))
-            }
-        }
         text.append(body)
         text.append(NSAttributedString(string: "\n", attributes: [.font: theme.font(14)]))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: text.length - start))
@@ -98,17 +94,45 @@ final class ReadingMarkup {
         let start = text.length
         let graphic = Diagram.preview(language, source, theme: theme)
         let preview = sources.contains(key) ? nil : graphic
-        reserved(34)
+        if relativeTo != nil {
+            if let preview {
+                let ratio = min(max(width - 24, 1) / preview.size.width, 350 / preview.size.height)
+                let attachment = NSTextAttachment()
+                attachment.image = preview
+                attachment.bounds = .init(x: 0, y: 0, width: preview.size.width * ratio, height: preview.size.height * ratio)
+                append(NSAttributedString(attachment: attachment), height: ceil(attachment.bounds.height) + 8, gap: 10)
+            } else {
+                append(CodeStyle.attributed(source, language: language, theme: theme), height: 20, gap: 10)
+            }
+            return
+        }
+        reserved(40)
         if let preview {
             let scale = min((max(1, width - 24)) / preview.size.width, 350 / preview.size.height)
             reserved(max(54, ceil(preview.size.height * scale) + 12), gap: 10)
         } else {
             let code = CodeStyle.attributed(source, language: language, theme: theme)
-            append(code, height: 20, indent: 13)
+            append(code, height: 21, indent: 15)
             reserved(12, gap: 10)
         }
         parts.append((NSRange(location: start, length: text.length - start - 1),
                       .code(language: language, source: source, preview: preview, key: graphic == nil ? nil : key)))
+    }
+
+    private func endOfBlock(_ lines: [String], from start: Int, closing: String) -> Int? {
+        let math = closing != "</svg>"
+        var budget = math ? 8_196 : 256 * 1024
+        for index in start..<lines.count {
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            budget -= lines[index].utf8.count + 1
+            if budget < 0 || line.hasPrefix("```") || line.hasPrefix("~~~") { break }
+            let body = line.dropFirst(index == start && math ? 2 : 0)
+            if let match = body.range(of: closing) {
+                return match.upperBound == body.endIndex ? index : nil
+            }
+            if index > start && math && (body.isEmpty || body.hasPrefix("\\[")) { break }
+        }
+        return nil
     }
 
     private func parse(_ source: String, id: String, sources: Set<String>) {
@@ -118,23 +142,50 @@ final class ReadingMarkup {
             let raw = lines[i]
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             i += 1
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || trimmed == "$$" {
+            if trimmed.hasPrefix("$$") || trimmed.hasPrefix("\\[") {
+                let close = trimmed.hasPrefix("$$") ? "$$" : "\\]"
+                if let end = endOfBlock(lines, from: i - 1, closing: close) {
+                    let source = lines[(i - 1)...end].joined(separator: "\n").trimmingCharacters(in: .whitespaces)
+                    let literal = String(source.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    append(formula(literal), height: 32, indent: 12)
+                    i = end + 1
+                    continue
+                }
+            }
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 let marker = String(trimmed.prefix { $0 == trimmed.first })
-                let language = marker == "$$" ? "math" :
-                    String(trimmed.dropFirst(marker.count).split(whereSeparator: \.isWhitespace).first ?? "").lowercased()
+                let language = String(trimmed.dropFirst(marker.count).split(whereSeparator: \.isWhitespace).first ?? "").lowercased()
                 let start = i
                 while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != marker { i += 1 }
                 let literal = lines[start..<i].joined(separator: "\n")
-                if ["math", "latex", "tex"].contains(language) {
-                    append(formula(literal), height: 31, indent: 12)
+                let opening = literal.drop(while: \.isWhitespace)
+                if ["", "svg", "xml", "image/svg+xml"].contains(language),
+                   opening.hasPrefix("<svg") ||
+                    ((opening.hasPrefix("<?xml ") || opening.hasPrefix("<!--")) && opening.contains("<svg")) {
+                    fence(literal, language: "svg", key: "\(id):\(start)", sources: sources)
+                } else if ["math", "latex", "tex"].contains(language) {
+                    append(formula(literal), height: 32, indent: 12)
                 } else {
                     fence(literal, language: language, key: "\(id):\(start)", sources: sources)
                 }
                 i += 1
                 continue
             }
-            if trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$"), trimmed.count > 4 {
-                append(formula(String(trimmed.dropFirst(2).dropLast(2))), height: 31, indent: 12)
+            if trimmed.first == "<",
+               trimmed.range(of: #"(?i)^<(?:!doctype\s+html|html)(?=\s|>|$)"#, options: .regularExpression) != nil {
+                let start = i - 1
+                while i < lines.count && lines[i - 1].range(of: #"(?i)</html\s*>"#, options: .regularExpression) == nil {
+                    i += 1
+                }
+                fence(lines[start..<i].joined(separator: "\n"), language: "html",
+                      key: "\(id):\(start)", sources: sources)
+                continue
+            }
+            if trimmed.hasPrefix("<svg") || trimmed.hasPrefix("<?xml "),
+               let end = endOfBlock(lines, from: i - 1, closing: "</svg>") {
+                let literal = lines[(i - 1)...end].joined(separator: "\n")
+                fence(literal, language: "svg", key: "\(id):\(i - 1)", sources: sources)
+                i = end + 1
                 continue
             }
             if trimmed.lowercased().hasPrefix("<iframe") {
@@ -147,16 +198,13 @@ final class ReadingMarkup {
                 append(prompt, height: 26)
                 continue
             }
-            if trimmed.hasPrefix("|"), i < lines.count,
-               lines[i].range(of: #"^\s*\|[\s:|-]+\|\s*$"#, options: .regularExpression) != nil, lines[i].contains("---") {
-                let first = i - 1
-                while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") { i += 1 }
-                for row in first..<i where row != first + 1 {
-                    let cells = lines[row].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "|"))
-                        .components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-                    let formatted = inline(cells.joined(separator: "\t"), weight: row == first ? .bold : .regular)
-                    append(formatted, height: 27, indent: 5, columns: min(64, cells.count))
+            if trimmed.contains("|"), i < lines.count, let table = TranscriptTable(lines, start: i - 1) {
+                let start = text.length
+                let rows = table.append(to: text, width: width) { value, heading in
+                    inline(value, weight: heading ? .semibold : .regular)
                 }
+                parts.append((NSRange(location: start, length: text.length - start), .table(rows)))
+                i = table.end
                 continue
             }
             let heading = raw.prefix(while: { $0 == "#" }).count
@@ -200,6 +248,10 @@ final class ReadingMarkup {
     }
 
     private func inline(_ source: String, size: CGFloat = 14, weight: NSFont.Weight = .regular) -> NSAttributedString {
+        MathText.inline(source, size: size, ink: palette.ink) { markdown($0, size: size, weight: weight) }
+    }
+
+    private func markdown(_ source: String, size: CGFloat, weight: NSFont.Weight) -> NSAttributedString {
         let normal: [NSAttributedString.Key: Any] = [.font: theme.font(size, weight: weight), .foregroundColor: palette.ink]
         let input = explicitLinks(source)
         guard input.contains(where: { "*_[~`<\\".contains($0) }),
@@ -233,20 +285,7 @@ final class ReadingMarkup {
     }
 
     private func formula(_ source: String) -> NSAttributedString {
-        var text = source
-        for (name, value) in [("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("pi", "π"), ("sum", "∑"),
-                              ("times", "×"), ("cdot", "·"), ("infty", "∞"), ("int", "∫"), ("leq", "≤"), ("geq", "≥")] {
-            text = text.replacingOccurrences(of: "\\" + name, with: value)
-        }
-        text = text.replacingOccurrences(of: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#, with: "($1)⁄($2)", options: .regularExpression)
-            .replacingOccurrences(of: #"\\sqrt\{([^{}]+)\}"#, with: "√($1)", options: .regularExpression)
-        for (n, digit) in "⁰¹²³⁴⁵⁶⁷⁸⁹".enumerated() {
-            text = text.replacingOccurrences(of: "^\(n)", with: String(digit))
-        }
-        if text.contains("\\") || text.contains("{") || text.contains("}") {
-            return NSAttributedString(string: source, attributes: [.font: theme.font(13, mono: true), .foregroundColor: palette.ink])
-        }
-        return NSAttributedString(string: text, attributes: [.font: NSFont(name: "STIX Two Math", size: 18) ?? theme.font(18),
-                                                            .foregroundColor: palette.ink])
+        MathText.render(source, size: 19, ink: palette.ink)
+            ?? NSAttributedString(string: source, attributes: [.font: theme.font(13, mono: true), .foregroundColor: palette.ink])
     }
 }

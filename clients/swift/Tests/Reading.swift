@@ -3,6 +3,192 @@ import AppKit
 import WebKit
 
 @MainActor
+func inspectSelectedFiles(_ view: Workspace, root: URL) async throws -> [String] {
+    var state = try ShellChecks.state()
+    state.selected = "files"
+    state.rights = .edit
+    view.update(state)
+    ShellChecks.resize(view, 1280, 820)
+    let editor = view.editor, shelf = editor.attachments, drawer = view.reading.drawer
+    let directory = root.appendingPathComponent("隔离 文档", isDirectory: true)
+    let foreign = root.appendingPathComponent("另一目录", isDirectory: true)
+    for url in [directory, foreign] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+    func write(_ name: String, _ text: String, to folder: URL? = nil) throws -> URL {
+        let url = (folder ?? directory).appendingPathComponent(name)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+    let guide = """
+    [同批](notes%20one.md) [网页](page.html) [越界](../root.md) [未选](hidden.md) [其他](foreign.md) [另选](later.md)
+    仅作示例 〔文档 #2〕
+    """
+    let html = """
+    <title>同批网页</title><script>document.title='执行了脚本'</script>
+    <link rel="stylesheet" href="paint.css"><link rel="stylesheet" href="later.css">
+    <link rel="stylesheet" href="hidden.css"><link rel="stylesheet" href="foreign.css">
+    <link rel="stylesheet" href="../root.css"><body>已打开</body>
+    """
+    let valid = "body { background: #178239 !important }"
+    let forbidden = "body { background: #d03020 !important }"
+    let files = try [write("入口 私有.md", guide), write("notes one.md", "原始文档"), write("page.html", html),
+                     write("paint.css", valid), write("foreign.md", "不同目录", to: foreign),
+                     write("foreign.css", forbidden, to: foreign)]
+    _ = try write("hidden.md", "禁止读取")
+    _ = try write("hidden.css", forbidden)
+    _ = try write("root.css", forbidden, to: root)
+    _ = try write("root.md", "上一级", to: root)
+    editor.addFiles(files)
+    await editor.pendingRead?.value
+    editor.addFiles(try [write("later.md", "不同批次"), write("later.css", forbidden)])
+    await editor.pendingRead?.value
+    _ = try write("notes one.md", "磁盘已更改")
+    _ = try write("paint.css", forbidden)
+    try check(shelf.items.count == 8 && !shelf.failed, "file selection rejected valid text")
+    let items = shelf.items
+    guard let page = items[2].previewURL, let css = items[3].previewURL else {
+        throw InspectionFailure("selected HTML lost its type and opened as text")
+    }
+    try check(files.indices.allSatisfy { items[$0].previewURL?.absoluteString.contains(files[$0].lastPathComponent) == false },
+              "selected document URL contained filename")
+    func open(_ item: DraftAttachment) {
+        shelf.open?(item)
+        view.layoutSubtreeIfNeeded()
+    }
+    func follow(_ title: String) throws {
+        let pos = (drawer.text.string as NSString).range(of: title)
+        guard pos.location != NSNotFound,
+              let link = drawer.text.textStorage?.attribute(.link, at: pos.location, effectiveRange: nil)
+        else { throw InspectionFailure("missing document link \(title)") }
+        drawer.text.clicked(onLink: link, at: pos.location)
+        view.layoutSubtreeIfNeeded()
+    }
+    open(items[2])
+    try check(drawer.browser is WKWebView, "selected HTML lost its type and opened as text")
+    open(items[0])
+    try check(drawer.browser == nil && drawer.text.string.contains("同批"), "Markdown did not open natively")
+    let pos = (drawer.text.string as NSString).range(of: "越界")
+    try check(pos.location != NSNotFound &&
+              drawer.text.textStorage?.attribute(.link, at: pos.location, effectiveRange: nil) == nil, "linked to parent folder")
+    for rejected in ["未选", "其他", "另选"] {
+        try follow(rejected)
+        try check(drawer.text.string.contains("未授权"), "unauthorized sibling \(rejected)")
+        open(items[0])
+    }
+    try follow("同批")
+    let native = drawer.text.string
+    try check(native == "原始文档", "lost Markdown snapshot")
+    open(items[0])
+    let tabs = drawer.tabs.numberOfItems
+    try follow("网页")
+    guard let web = drawer.browser as? WKWebView else { throw InspectionFailure("HTML link skipped WebKit") }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+    while web.title == nil || web.isLoading {
+        if ContinuousClock.now > deadline { throw InspectionFailure("HTML loading timed out") }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    let title = web.title ?? ""
+    try check(!web.configuration.defaultWebpagePreferences.allowsContentJavaScript &&
+              !web.configuration.websiteDataStore.isPersistent && title == "同批网页", "local web session not isolated")
+    let snapshot = try await web.takeSnapshot(configuration: nil)
+    guard let data = snapshot.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+          let sample = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.rgba else {
+        throw InspectionFailure("missing web preview pixels")
+    }
+    try check(sample.x < 0.25 && sample.y > 0.4 && sample.z < 0.3, "wrong selected CSS \(sample)")
+    try check(drawer.tabs.numberOfItems == tabs && drawer.tabs.itemTitles.allSatisfy { $0.hasPrefix("本地文档") },
+              "duplicated a tab or exposed a filename")
+    try check(!editor.input.string.contains("local://") && !editor.input.string.contains("私有"),
+              "leaked file metadata into input")
+    let composed = shelf.composed(editor.input.string)
+    shelf.expand?(items[0])
+    try check(shelf.composed(editor.input.string) == guide + "原始文档" + items.dropFirst(2).compactMap(\.text).joined(),
+              "expanded guide substituted its example for the second document")
+    shelf.remove?(items[3])
+    try check(!drawer.presented && drawer.browser == nil && editor.localText(css) == nil &&
+              editor.localText(page.deletingLastPathComponent().appendingPathComponent("paint.css")) == nil,
+              "removed resource still accessible")
+    open(items[1])
+    shelf.items[0].text = "已编辑"
+    try check(!drawer.presented, "edited preview still displayed stale content")
+    open(items[1])
+    let edited = drawer.text.string
+    shelf.expand?(items[1])
+    let expanded = editor.input.string.hasPrefix(guide + "已编辑") && !editor.input.string.contains(native)
+    let unmodified = composed == items.compactMap(\.text).joined()
+    try check(unmodified && expanded, "source preserved \(unmodified), expanded latest edit \(expanded)")
+    let transfer = shelf.items
+    shelf.items = []
+    let side = view.aside.create().editor
+    side.attachments.items = transfer
+    side.replace(transfer.map(\.token).joined())
+    side.addFiles([try write("增加.md", "侧问补充")])
+    await side.pendingRead?.value
+    let ids = side.attachments.items.map(\.id)
+    try check(editor.localText(page) == nil && side.localText(page) == html, "document leaked across composers")
+    try check(ids.count == transfer.count + 1 && ids.last == 9 && Set(ids).count == ids.count,
+              "restored shelf reused a document number \(ids)")
+    let first = transfer[0], tail = side.attachments.items.dropFirst().map(\.token).joined()
+    let before = "🐱\(first.token) 是示例 ", after = " 另一个 \(first.token)"
+    side.input.insertText(before, replacementRange: NSRange(location: 0, length: 0))
+    side.input.insertText(after, replacementRange: NSRange(location: side.input.string.utf16.count, length: 0))
+    let expected = before + transfer.compactMap(\.text).joined() + "侧问补充" + after
+    try check(side.attachments.composed(side.input.string) == expected, "sent a literal copy as an attachment")
+    let saved = side.input.string, restored = side.attachments.items
+    side.attachments.items = []
+    side.replace("其他会话")
+    side.attachments.items = restored
+    side.replace(saved)
+    try check(side.attachments.composed(side.input.string) == expected, "lost attachment on restore")
+    try check(side.window?.makeFirstResponder(side.input) == true, "side composer unavailable")
+    side.input.setSelectedRange(NSRange(location: 0, length: 0))
+    guard let undo = side.input.undoManager else { throw InspectionFailure("side composer lacks undo") }
+    undo.beginUndoGrouping()
+    side.input.replaceSelection("临时")
+    undo.endUndoGrouping()
+    undo.undoNestedGroup()
+    try check(side.input.string == saved, "undo changed draft")
+    try check(side.attachments.composed(saved) == expected, "undo lost document anchor")
+    let history = before + first.token + " 来自历史"
+    side.recall.prompts = { [history] }
+    let pending = side.pasteLocation()
+    try check(side.recall.handle(key(126, "\u{f700}"), input: side.input) && side.input.string == history,
+              "did not enter prompt history")
+    side.input.setSelectedRange(pending.range)
+    side.pasteText("历史前发起的读取", at: pending)
+    try check(side.attachments.composed(side.input.string) == history && side.attachments.items.isEmpty,
+              "history submitted the draft attachment at a matching location")
+    side.input.setSelectedRange(NSRange(location: history.utf16.count, length: 0))
+    try check(side.recall.handle(key(125, "\u{f701}"), input: side.input), "did not return from prompt history")
+    try check(side.input.string == saved && side.attachments.composed(saved) == expected, "history lost document anchor")
+    side.attachments.remove?(first)
+    try check(side.input.string == before + tail + after, "removed a literal copy")
+    side.input.insertText("只剩 \(first.token) 与 \(transfer[1].token)",
+                          replacementRange: NSRange(location: 0, length: side.input.string.utf16.count))
+    try check(side.attachments.items.isEmpty && side.attachments.composed(side.input.string) == side.input.string,
+              "typing a literal reattached a file")
+    editor.attachments.items = restored
+    editor.replace(saved)
+    editor.recall.prompts = { [history] }
+    view.openShortcuts(.history)
+    try check(view.handle(key(36, "\r")) && editor.input.string == history, "failed to choose a history entry")
+    try check(shelf.items.isEmpty && shelf.composed(editor.input.string) == history, "search inherited draft files")
+    editor.attachments.items = restored
+    editor.replace(saved)
+    editor.input.setSelectedRange(NSRange(location: 0, length: 0))
+    try check(editor.recall.handle(key(126, "\u{f700}"), input: editor.input), "history reopening failed")
+    let parked = editor.recall.draftItems
+    editor.replace("另一段草稿")
+    shelf.items = parked
+    editor.replace(saved)
+    try check(shelf.composed(saved) == expected, "switching while reading history lost original attachments")
+    editor.input.setSelectedRange(NSRange(location: 0, length: 0))
+    try check(editor.recall.handle(key(126, "\u{f700}"), input: editor.input), "cannot recall before submission")
+    editor.replace("")
+    try check(editor.recall.draftItems.isEmpty && shelf.items.isEmpty, "history submission restored old files")
+    return [native, title, edited]
+}
+
+@MainActor
 func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
     guard let window = view.window else { throw InspectionFailure("missing window") }
     view.update(WorkspaceState(selected: "test", rights: .edit))
@@ -35,6 +221,115 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
     let other = URL(string: "local://selected/more.md")!
     reader.localText = { $0 == url ? "# 手册\n[下一节](more.md)" : $0 == other ? "# 附录" : nil }
     switch action {
+    case "drawer-switch":
+        view.update(WorkspaceState(selected: "test", connected: true, rights: .edit))
+        let topic = view.aside.create()
+        topic.editor.replace("侧边草稿")
+        func controls(_ root: NSView) -> [Action] {
+            root.subviews.filter { !$0.isHidden }.flatMap { child -> [Action] in
+                if let action = child as? Action { return [action] }
+                return controls(child)
+            }
+        }
+        func frame(_ label: String, _ drawer: NSView) throws -> NSRect {
+            guard let button = controls(drawer).first(where: { $0.accessibilityLabel()?.hasPrefix(label) == true })
+            else { throw InspectionFailure("missing \(label) in \(drawer)") }
+            return button.convert(button.bounds, to: drawer)
+        }
+        func zoom(_ pane: NSView) throws {
+            guard let button = controls(pane).first(where: { $0.accessibilityLabel()?.hasPrefix("放大") == true }) else {
+                throw InspectionFailure("zoom unavailable")
+            }
+            let original = pane.frame
+            button.performClick(nil)
+            view.layoutSubtreeIfNeeded()
+            try check(pane.frame.width > original.width && pane.frame.minY >= 44 && !input.isEditable &&
+                      button.image != nil && button.accessibilityLabel()?.hasPrefix("还原") == true,
+                      "zoom failed to shield composer or expose restore")
+            button.performClick(nil)
+            view.layoutSubtreeIfNeeded()
+            try check(pane.frame == original && input.isEditable, "restore changed drawer size")
+        }
+        for w in [1280, 960, 640] {
+            ShellChecks.resize(view, w, 680)
+            view.aside.show(topic)
+            view.layoutSubtreeIfNeeded()
+            let side = view.aside.frame
+            let close = try frame("关闭", view.aside)
+            view.openReadingURL(url)
+            view.layoutSubtreeIfNeeded()
+            let drawer = reader.drawer
+            try check(view.aside.isHidden && !drawer.isHidden && side == drawer.frame,
+                      "switch displaced drawer \(side) / \(drawer.frame)")
+            let readingClose = try frame("关闭", drawer)
+            try check(readingClose == close, "mismatched close controls")
+            let readingZoom = try? frame("放大", drawer)
+            if w == 1280 {
+                guard let readingZoom else { throw InspectionFailure("missing zoom") }
+                try check(!close.intersects(readingZoom), "mismatched zoom controls")
+                try zoom(drawer)
+            } else {
+                try check(readingZoom == nil, "compact zoom does nothing")
+            }
+            if w == 640 { try check(window.firstResponder !== input, "overlay still types in main editor") }
+            try check(view.handle(key(53, "")), "reader ignored Esc")
+            try check(drawer.isHidden && drawer.text.string.isEmpty && drawer.tabs.numberOfItems == 0,
+                      "non-animated dismissal retained contents")
+            try fallback()
+            view.openReadingURL(url)
+            view.aside.show(topic)
+            view.layoutSubtreeIfNeeded()
+            let sideZoom = try? frame("放大", view.aside)
+            try check(drawer.isHidden && sideZoom == readingZoom && window.firstResponder === topic.editor.input,
+                      "side chat displaced controls or focus")
+            if w == 1280 { try zoom(view.aside) }
+            try check(view.handle(key(53, "")), "side chat ignored Esc")
+            try fallback()
+        }
+        ShellChecks.resize(view, 1280, 680)
+        view.update(WorkspaceState(selected: "test", connected: true, rights: .edit, focused: true))
+        if view.look.animatesControls {
+            let drawer = reader.drawer
+            func closeHalfway() async throws {
+                view.openReadingURL(url)
+                try await ShellChecks.frame(view, "reading failed to open") { drawer.alphaValue == 1 }
+                try check(view.handle(key(53, "")), "ignored reading Esc during animation")
+                try await ShellChecks.frame(view, "no reading exit animation") {
+                    !drawer.isHidden && drawer.alphaValue > 0.2 && drawer.alphaValue < 0.9
+                }
+                try check(drawer.text.string.contains("手册") && !drawer.text.isHiddenOrHasHiddenAncestor &&
+                          drawer.tabs.titleOfSelectedItem == "guide.md", "reading faded as an empty panel")
+                try check(drawer.hitTest(NSPoint(x: drawer.frame.midX, y: drawer.frame.midY)) == nil,
+                          "closing reader intercepted clicks")
+                try fallback()
+            }
+            try await closeHalfway()
+            try await ShellChecks.frame(view, "reading failed to close") { drawer.isHidden }
+            try check(drawer.text.string.isEmpty && drawer.tabs.numberOfItems == 0, "reader retained closed content")
+            try await closeHalfway()
+            view.openReadingURL(other)
+            try await ShellChecks.frame(view, "reading failed to reopen") { drawer.alphaValue == 1 }
+            try check(drawer.tabs.numberOfItems == 1 && drawer.text.string == "附录", "reopened stale content")
+            drawer.revoke(other)
+            try check(drawer.isHidden && drawer.text.string.isEmpty, "revoked reader remained visible")
+            try await closeHalfway()
+            view.update(WorkspaceState(selected: "other", connected: true, rights: .edit, focused: true))
+            try check(drawer.isHidden && drawer.text.string.isEmpty, "reader leaked to a different conversation")
+            view.update(WorkspaceState(selected: "test", connected: true, rights: .edit, focused: true))
+            view.openReadingURL(url)
+            try await ShellChecks.frame(view, "drawer jumped directly to final size") {
+                let progress = reader.drawer.alphaValue
+                return progress > 0 && progress < 1
+            }
+            view.aside.show(topic)
+            try await ShellChecks.frame(view, "interrupted drawer did not settle") {
+                reader.drawer.isHidden && view.aside.alphaValue == 1
+            }
+            view.aside.closeButton.performClick(nil)
+            try await ShellChecks.frame(view, "closing drawer remained visible") { view.aside.isHidden }
+            try fallback()
+        }
+        return [topic.editor.input.string, input.string]
     case "history-window":
         var items = (1...10000).map { TranscriptLine(id: "id\($0)", role: "assistant", text: "第 \($0) 条", thinking: nil) }
         show(items)
@@ -66,10 +361,32 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         var items = (1...35).map { TranscriptLine(id: "a\($0)", role: "assistant", text: "正文\($0)", thinking: nil) }
         items[1] = .init(id: "doc", role: "assistant",
                          text: "# 标题 Cat\n|Cat|返回|\n|---|---|\n[Cat](https://example.org/secret)\n```text\n**Cat**\n```", thinking: nil)
+        let art = #"<svg width="80" height="40"><!-- 测试线条 --><rect width="20" height="10"/></svg>"#
+        items += [.init(id: "inline", role: "assistant", text: #"\(x^2\)"#, thinking: nil),
+                  .init(id: "drawing", role: "assistant", text: "```svg\n\(art)\n```", thinking: nil)]
         show(items)
+        view.openReadingSearch("测试线条")
+        try await until { reader.search?.busy == false }
+        try check(reader.search?.results.isEmpty == true, "hidden SVG source in search")
+        try check(view.handle(key(53, "")), "failed to dismiss search")
+        guard let source = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "查看 SVG 代码" })
+        else { throw InspectionFailure("missing SVG source switch") }
+        source.performClick(nil)
+        view.layoutSubtreeIfNeeded()
+        try check(doc.string.contains("测试线条") && doc.string.contains("x²"), "missing visible source or math")
         try check(view.handle(key(44, "/", .option)), "search shortcut")
         guard let search = reader.search else { throw InspectionFailure("missing reader search") }
         try check(search.scopes.segmentCount == 7, "search scopes")
+        search.query("x²")
+        try await until { !search.busy }
+        let math = search.results.map(\.text)
+        search.query("测试线条")
+        try await until { !search.busy }
+        let sourceResults = search.results.map(\.text)
+        try check(math == ["x²"] && sourceResults == [art], "visible search: \(math), \(sourceResults)")
+        search.query("x^2")
+        try await until { !search.busy }
+        try check(search.results.isEmpty, "matched unrendered TeX")
         search.query("正文")
         search.query("secret")
         try await until { !search.busy }
@@ -145,17 +462,19 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         view.aside.close()
         return [start, end]
     default:
+        view.update(WorkspaceState(selected: "test", connected: true, rights: .edit, focused: true))
         let source = URL(string: "local://selected/page.html")!
         var requests = [URL]()
         let style = URL(string: "local://selected/theme.css")!
         reader.localText = { resource in
             requests.append(resource)
-            if resource == style { return "body { color: green }" }
+            if resource == style { return "body { background: green }" }
             guard resource == source else { return nil }
             return """
             <title>静态页</title><script>document.title='不可执行'</script>
             <link rel="stylesheet" href="theme.css">
             <link rel="stylesheet" href="local://other/denied.css">
+            <body>本地网页</body>
             """
         }
         try check(!PreviewPolicy.accept(URL(string: "file:///outside")!) &&
@@ -174,8 +493,24 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
                   "local stylesheet missing or unauthorized resource exposed")
         let facts: [Any] = [browser?.title ?? "", browser?.configuration.websiteDataStore.isPersistent ?? true,
                             browser?.configuration.defaultWebpagePreferences.allowsContentJavaScript ?? true]
-        try check(view.handle(key(53, "")), "preview dismissal")
-        try await until { browser == nil }
+        let drawer = reader.drawer
+        func showsPage() -> Bool {
+            let point = NSRect(x: drawer.bounds.midX, y: drawer.bounds.midY, width: 1, height: 1)
+            guard let pixels = drawer.panel.bitmapImageRepForCachingDisplay(in: point) else { return false }
+            drawer.panel.cacheDisplay(in: point, to: pixels)
+            guard let sample = pixels.colorAt(x: 0, y: 0)?.rgba else { return false }
+            return sample.y > sample.x + 0.25 && sample.y > sample.z + 0.25
+        }
+        try await ShellChecks.frame(view, "preview never painted its style") { drawer.alphaValue == 1 && showsPage() }
+        try check(view.handle(key(53, "")) && drawer.browser == nil && browser?.superview == nil, "preview dismissal")
+        if view.look.animatesControls {
+            try await ShellChecks.frame(view, "missing preview transition") {
+                !drawer.isHidden && drawer.alphaValue > 0.2 && drawer.alphaValue < 0.85
+            }
+            try check(showsPage(), "preview lost the painted page on exit")
+        }
+        try await ShellChecks.frame(view, "browser survived dismissal") { drawer.isHidden && browser == nil }
+        try check(drawer.tabs.numberOfItems == 0 && !showsPage(), "stale preview after dismissal")
         return facts
     }
 }

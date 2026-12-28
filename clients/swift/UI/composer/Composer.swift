@@ -177,6 +177,7 @@ final class InputText: NSTextView {
 final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegate {
     let attachments = AttachmentShelf()
     var inputVersion = 0
+    var insertingCompletion = false
     var pendingRead: Task<Void, Never>?
     var secretAliases = Set<String>()
     var secretNames: [String] { secretAliases.sorted() }
@@ -199,6 +200,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private var model = "未配置模型"
     private var modelOverride: String?
     var completionChanged, onReplace, onModel, onSelection: (() -> Void)?
+    var submitCompletion: (() -> Bool)?
     var completionSecretNames: () -> [String] = { [] }
     var suggesting = false { didSet { prompt.isHidden = suggesting || !input.string.isEmpty } }
 
@@ -235,8 +237,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private(set) var preferredHeight: CGFloat = 133
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
-    var onCancel: (() -> Void)?
-    var onSteer: (() -> Void)?
+    var onCancel, onSteer: (() -> Void)?
     var onEdit: ((String) -> Void)?
     var onHeight: (() -> Void)?
 
@@ -286,11 +287,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             self?.card.focused = value
             self?.envelope.focused = value
             self?.rim.focused = value
-        }
-        input.onRecall = { [weak self] in
-            self?.sent = false
-            self?.updateButton()
-            self?.needsLayout = true
         }
         input.onSubmit = { [weak self] in self?.submit() }
         send.perform = { [weak self] in
@@ -392,6 +388,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         recall.reset()
         sent = false
         input.string = text
+        attachments.restore(in: text)
         input.undoManager?.removeAllActions(withTarget: input)
         input.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         updateButton()
@@ -400,14 +397,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     func textStorage(_ storage: NSTextStorage, didProcessEditing edits: NSTextStorageEditActions,
                      range: NSRange, changeInLength: Int) {
-        if edits.contains(.editedCharacters) { prompt.isHidden = storage.length > 0 }
+        guard edits.contains(.editedCharacters) else { return }
+        prompt.isHidden = storage.length > 0
+        attachments.pendingEdit = (range, changeInLength)
     }
 
     func textDidChange(_ notification: Notification) {
         inputVersion &+= 1
-        if !input.hasMarkedText() && attachments.items.contains(where: { $0.text != nil && !input.string.contains($0.token) }) {
-            attachments.items.removeAll { $0.text != nil && !input.string.contains($0.token) }
-        }
+        attachments.edited(input.string)
         recall.edited()
         sent = false
         if !input.hasMarkedText() { onEdit?(input.string) }
@@ -418,6 +415,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     private func submit() {
         guard !stopping, send.isEnabled, !input.hasMarkedText(), input.isEditable else { return }
+        if submitCompletion?() == true { return }
         if interruptible { onSubmit?(input.string); return }
         guard !sent else { return }
         sent = true

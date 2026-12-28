@@ -85,6 +85,8 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         add(window, "显示主窗口", #selector(show))
+        add(window, "会话与服务", #selector(service))
+        add(window, "侧边聊天", #selector(sideChat))
         window.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         NSApp.windowsMenu = window
@@ -135,6 +137,16 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
         if item.window.isMiniaturized { item.window.deminiaturize(nil) }
         item.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func service() {
+        show()
+        active?.body.toggleInspector()
+    }
+
+    @objc private func sideChat() {
+        show()
+        active?.body.aside.open()
     }
 
     @objc private func stop() {

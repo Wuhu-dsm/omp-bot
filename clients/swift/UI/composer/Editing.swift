@@ -9,6 +9,9 @@ final class Recall {
     private var history = [String]()
     private var cursor = -1
     private var draft = ""
+    weak var shelf: AttachmentShelf?
+    private var parked: [DraftAttachment]?
+    var draftItems: [DraftAttachment] { parked ?? shelf?.items ?? [] }
     private var position = NSRange()
     private var ring = [String]()
     private var cutEnd: Int?
@@ -27,6 +30,7 @@ final class Recall {
         loading = nil
         history.removeAll()
         draft = ""
+        parked = nil
         cursor = -1
         jumpBack = nil
         cutEnd = nil
@@ -124,6 +128,11 @@ final class Recall {
     }
 
     private func show(_ target: Int, in input: InputText) {
+        if cursor < 0 { parked = shelf?.items }
+        if target < 0 {
+            shelf?.items = parked ?? []
+            parked = nil
+        } else if shelf?.items.isEmpty == false { shelf?.items = [] }
         cursor = target
         input.string = cursor < 0 ? draft : history[cursor]
         input.undoManager?.removeAllActions(withTarget: input)

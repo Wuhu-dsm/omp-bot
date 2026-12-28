@@ -75,6 +75,27 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     defer { first.window.close() }
     if action == "queue-window" { return try await queueJourney(first, root: root) }
     if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
+    if action == "text-files" {
+        let editor = first.body.editor, input = editor.input
+        try await wait { first.session.canSend }
+        editor.replace("前替换后")
+        input.setSelectedRange(.init(location: 1, length: 2))
+        editor.pasteText(String(repeating: "甲\n", count: 100))
+        editor.addFiles([root.appendingPathComponent("private selection/private note.txt")])
+        try await wait { editor.attachments.items.count == 2 }
+        let items = editor.attachments.items
+        try check(items.map(\.caption) == ["100 行文本", "2 行文本"], "filename in caption or wrong counts")
+        try check(input.string == "前" + items[0].token + items[1].token + "后", "selection lost")
+        guard let link = items[1].previewURL, !input.string.contains(link.absoluteString),
+              editor.localText(link) == "V5_NOTE\n乙\n" else {
+            throw InspectionFailure("wrong file preview")
+        }
+        try check(editor.send.isEnabled && first.session.active == nil, "file should be pending")
+        input.keyDown(with: key(36, "\r"))
+        try await wait { first.session.active?.state == .completed && editor.attachments.items.isEmpty }
+        guard let name = first.session.selection else { throw InspectionFailure("no conversation") }
+        return [name]
+    }
     if action == "photo" {
         let photo = root.appendingPathComponent("private selection/private sample.png")
         let raw = try Data(contentsOf: photo)

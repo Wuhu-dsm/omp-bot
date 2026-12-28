@@ -2,7 +2,7 @@ import { photo } from "./photo.ts";
 import { createHash } from "node:crypto";
 import { history, readAll } from "./transcript.ts";
 import { beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
@@ -114,6 +114,25 @@ test("read a cold tail and preserve the earlier reading position through a new t
     expect((await peer.status()).runnerPid).toBeNull();
   }));
 
+test("expand pasted and selected text exactly once through the real runner", () =>
+  withModel(async (lab) => {
+    const dir = join(lab.p.root, "private selection");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "private note.txt"), "V5_NOTE\n乙\n");
+    const [id] = await windowCase<[string]>("text-files", lab.p.root);
+    const prompt = "前" + "甲\n".repeat(100) + "V5_NOTE\n乙\n后";
+    expect(lab.model.posts).toHaveLength(1);
+    const user = lab.model.posts[0]?.messages.filter(message => message.role === "user");
+    expect(user).toHaveLength(1);
+    const parts = user?.[0]?.content;
+    expect(Array.isArray(parts) && parts.at(-1)).toEqual({ type: "text", text: prompt });
+    const wire = JSON.stringify(parts);
+    expect(wire.split("V5_NOTE")).toHaveLength(2);
+    for (const word of [dir, "private note.txt", "local://", "〔粘贴", "〔文档"]) expect(wire.includes(word)).toBe(false);
+    const rows = await history(await lab.connect(), id);
+    expect(rows.filter(r => r.role === "user").map(r => r.text)).toEqual([prompt]);
+  }));
+
 test("send selected media once and recover bytes from cold SDK history", () =>
   run(async (lab) => {
     const raw = photo();
@@ -140,6 +159,12 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     await lab.start();
     const cold = await lab.connect();
     const user = (await history(cold, conversation)).find(item => item.role === "user")!;
+    expect(user.text).toBe("V5_IMAGE @s:sample");
+    const sessions = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const path of [...sessions.map(name => join(lab.p.sessions, name)), join(lab.p.bot, "runner.log")]) {
+      expect(readFileSync(path, "utf8").includes("sk-syntheticPrivateValue0123456789")).toBe(false);
+    }
     expect(user.parts?.filter(p => p.type === "attachment")).toHaveLength(1);
     const image = await readAll(cold, user, 0);
     expect(image.sha256).toBe(createHash("sha256").update(raw).digest("hex"));
@@ -215,6 +240,9 @@ test("restore side question notes without disclosing them to the model", () =>
     expect(await windowCase("aside-branch", lab.p.root)).toEqual(result);
     expect(lab.model.posts).toHaveLength(3);
     expect(JSON.stringify(lab.model.posts)).not.toContain("便笺绝密");
+    const sent = lab.model.posts.map(post => JSON.stringify(post.messages.filter(m => m.role === "user")));
+    expect(sent[1]).toContain("第一问 V5_ASIDE");
+    for (const value of ["/btw", "/stop", "临时想法"]) expect(sent.join("")).not.toContain(value);
     expect(lab.sql("SELECT conversation FROM runs ORDER BY seq")).toEqual([
       { conversation: result.main }, { conversation: result.side }, { conversation: result.side },
     ]);
