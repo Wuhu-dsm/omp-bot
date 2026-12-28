@@ -125,16 +125,31 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     reader.window.setContentSize(.init(width: 808, height: 414))
     reader.view.layoutSubtreeIfNeeded()
     guard top.superview === doc else { throw ReadingFailure("draft growth replaced disclosure control") }
-    top.performClick(nil)
+    // Dispatch the real button action synchronously. performClick can run its own press
+    // cycle before returning, so a sample taken afterwards can miss the entire turn.
+    guard let closed = top.image?.tiffRepresentation, top.isEnabled, !top.isHiddenOrHasHiddenAncestor,
+          top.sendAction(top.action, to: top.target) else { throw ReadingFailure("disclosure action") }
     reader.view.layoutSubtreeIfNeeded()
     guard let opened = doc.subviews.compactMap({ $0 as? NSButton }).min(by: { $0.frame.minY < $1.frame.minY }),
           opened.isAccessibilityExpanded(), opened.image?.size == top.image?.size
     else { throw ReadingFailure("open disclosure shifted its title") }
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let first = opened.image?.tiffRepresentation
+    guard let first = opened.image?.tiffRepresentation else { throw ReadingFailure("missing first arrow") }
+    func horizontal(_ data: Data) throws -> Bool {
+        guard let image = NSBitmapImageRep(data: data) else { throw ReadingFailure("unreadable arrow") }
+        var ink = CGRect.null
+        for y in 0..<image.pixelsHigh {
+            for x in 0..<image.pixelsWide where (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 {
+                ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        guard !ink.isNull, ink.width != ink.height else { throw ReadingFailure("indeterminate arrow") }
+        return ink.width > ink.height
+    }
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
-    guard let down = opened.image?.tiffRepresentation, down != top.image?.tiffRepresentation,
-          (first == down) == reduced else { throw ReadingFailure("disclosure arrow did not settle correctly") }
+    guard let down = opened.image?.tiffRepresentation, down != closed,
+          try !horizontal(closed), try horizontal(down) else { throw ReadingFailure("arrow did not turn down") }
+    guard (first == down) == reduced else { throw ReadingFailure("unexpected first arrow, reduced \(reduced)") }
     let start = try reader.point("用", atEnd: false)
     let end = try reader.point("答", atEnd: true)
     let forward = try reader.drag(start, end)
