@@ -25,37 +25,46 @@ struct ShellChecks {
         let root = URL(fileURLWithPath: args[1], isDirectory: true)
         let assets = URL(fileURLWithPath: args[3], isDirectory: true)
         do {
-            let defaults = DesktopDefaults(root: root)
-            let theme = try DesktopAppearance(directory: assets, defaults: defaults)
-            let path = root.appendingPathComponent(String(repeating: "项目与目录", count: 23))
-            let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
-            let window = AppWindow(contentRect: .init(x: 0, y: 0, width: 1100, height: 680),
-                                   styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.contentView = body
-            body.layoutSubtreeIfNeeded()
             let result: Any
             switch args[2] {
-            case "rails": result = try materials(body)
-            case "drawer": result = try await appearanceDrawer(body)
-            case "personal": result = try localLaunch(root, body)
-            case "guidance": result = try guidance(body)
-            case "size": result = try await size(body)
-            case "error": result = try errors(body)
-            case "drafts": result = try drafts(body)
-            case "composition": result = try composition(body)
-            case "disclosure": result = try inspectDisclosure(theme)
-            case "scroll": result = try inspectScrolling(theme)
-            case "guard": result = try approval(body)
-            case "review": result = try review(body)
-            case "panels": result = try await panels(body)
-            case "stage": result = try await stage(body)
-            default: result = try await journey(args[2], root: root, assets: assets)
+            case "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+                result = try await journey(args[2], root: root, assets: assets)
+            default:
+                result = try await inspect(args[2], root: root, assets: assets)
             }
             let data = try JSONSerialization.data(withJSONObject: result, options: .sortedKeys)
             FileHandle.standardOutput.write(data)
         } catch {
             FileHandle.standardError.write(Data("检查失败 \(args[2]) \(error)\n".utf8))
             exit(1)
+        }
+    }
+
+    static func inspect(_ action: String, root: URL, assets: URL) async throws -> Any {
+        let defaults = DesktopDefaults(root: root)
+        let theme = try DesktopAppearance(directory: assets, defaults: defaults)
+        let path = root.appendingPathComponent(String(repeating: "项目与目录", count: 23))
+        let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
+        let window = AppWindow(contentRect: .init(x: 0, y: 0, width: 1100, height: 680),
+                               styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = body
+        body.layoutSubtreeIfNeeded()
+        switch action {
+        case "rails": return try materials(body)
+        case "drawer": return try await appearanceDrawer(body)
+        case "personal": return try localLaunch(root, body)
+        case "guidance": return try guidance(body)
+        case "size": return try await size(body)
+        case "error": return try errors(body)
+        case "drafts": return try drafts(body)
+        case "composition": return try composition(body)
+        case "disclosure": return try inspectDisclosure(theme)
+        case "scroll": return try inspectScrolling(theme)
+        case "guard": return try approval(body)
+        case "review": return try review(body)
+        case "panels": return try await panels(body)
+        case "stage": return try await stage(body)
+        default: throw InspectionFailure("unknown window check")
         }
     }
 

@@ -52,6 +52,10 @@ test("send through a window and reopen the selected conversation", () =>
     } finally {
       lab.model.release("V5_HOLD16");
     }
+  }, (lab) => {
+    // The first SwiftUI window can outlive the accelerated idle timer before hello.
+    // Use the desktop idle interval. Requests and shutdown still have their own deadlines.
+    lab.options.idleMs = 60_000;
   }));
 
 test("respect a stop from another desktop process until manual reconnect", () =>
