@@ -19,7 +19,7 @@ import {
 import { join } from "node:path";
 import { acquire, credential, profile, type Options } from "../profile.ts";
 import { alive, until } from "./fixture.ts";
-import { attach, errorReply, instance, launch, redirectSdk, start, streamReply, withModel } from "./host.ts";
+import { attach, errorReply, instance, launch, preloadSdk, redirectSdk, start, streamReply, withModel } from "./host.ts";
 import { sample } from "./loopback.ts";
 
 async function withPrivateProfile(testBody: (opts: Options & { port: number }) => Promise<void>) {
@@ -526,6 +526,38 @@ test("do not resurrect an explicitly stopped replacement during restart backoff"
     expect(existsSync(opts.p.api)).toBe(false);
     expect((await start(opts)).epoch).toBe(first.epoch + 2);
   }));
+
+test(
+  "recover a short idle runner after the first launch fails before attachment",
+  () =>
+    withModel(
+      async (lab) => {
+        const client = await attach(lab.options, "a");
+        try {
+          const submit = () => client.submit("V5_FIRSTSTART", "a", "recover-once");
+          const task = await submit();
+          await client.wait(task.id);
+          expect(readFileSync(join(lab.options.sdkRoot, "starts"), "utf8")).toBe("failed;retry;");
+          expect(await submit()).toMatchObject({ id: task.id, duplicate: true });
+          expect(lab.model.posts).toHaveLength(1);
+          expect((await client.page()).items.at(-1)?.text).toContain("FINISH_V5_FIRSTSTART");
+        } finally {
+          client.close();
+        }
+      },
+      (lab) => {
+        lab.options.idleMs = 1200;
+        lab.options.sdkRoot = preloadSdk(lab.options, `
+          import { appendFileSync, existsSync } from "node:fs";
+          const path = import.meta.dir + "/starts";
+          const first = !existsSync(path);
+          appendFileSync(path, first ? "failed;" : "retry;");
+          if (first) process.exit(71);
+        `);
+      },
+    ),
+  30000,
+);
 
 test(
   "stop retrying a broken runner installation before dispatch",

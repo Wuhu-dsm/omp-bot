@@ -75,11 +75,18 @@ export async function withModel(body: Parameters<typeof run>[0], setup?: (lab: L
   });
 }
 
-export function redirectSdk(opts: Options, url: URL) {
+export function preloadSdk(opts: Options, script: string) {
   const sdkRoot = mkdtempSync(join(opts.p.root, "sdk-"));
   symlinkSync(join(opts.sdkRoot, "packages"), join(sdkRoot, "packages"));
-  const redirect = join(sdkRoot, "redirect.ts");
-  writeFileSync(redirect, `
+  const preload = join(sdkRoot, "preload.ts");
+  writeFileSync(preload, script);
+  writeFileSync(join(sdkRoot, "bunfig.toml"),
+    "preload = [" + JSON.stringify(preload) + "]\n" + readFileSync(join(opts.sdkRoot, "bunfig.toml"), "utf8"));
+  return sdkRoot;
+}
+
+export function redirectSdk(opts: Options, url: URL) {
+  return preloadSdk(opts, `
     import { promises, writeFileSync, existsSync } from "node:fs";
     const write = promises.writeFile;
     const hold = import.meta.dir + "/registration";
@@ -103,9 +110,6 @@ export function redirectSdk(opts: Options, url: URL) {
         headers: { source, auth: Bun.hash(request.headers.get("authorization") ?? "").toString() } });
     };
   `);
-  writeFileSync(join(sdkRoot, "bunfig.toml"),
-    "preload = [" + JSON.stringify(redirect) + "]\n" + readFileSync(join(opts.sdkRoot, "bunfig.toml"), "utf8"));
-  return sdkRoot;
 }
 
 export function streamReply(...parts: string[] | [{ type: "redacted_thinking"; data: string }]) {

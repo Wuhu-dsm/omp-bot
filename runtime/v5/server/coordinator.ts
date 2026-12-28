@@ -26,13 +26,15 @@ type Link = {
   resident: number;
 };
 
+const initialProbeDelay = 60;
+
 export class Coordinator {
   private link?: Link;
   private probing = false;
   private pending?: ReturnType<typeof setTimeout>;
   private launched = 0;
   private launches = 0;
-  private backoff = 60;
+  private backoff = initialProbeDelay;
   private closing = false;
   private secret: string;
   constructor(
@@ -152,6 +154,8 @@ export class Coordinator {
         );
         child.on("error", () => console.error("runner launch failed"));
         child.unref();
+        // The new runner's idle clock starts before attachment.
+        this.backoff = initialProbeDelay;
       } finally {
         closeSync(log);
       }
@@ -189,7 +193,7 @@ export class Coordinator {
           clearTimeout(handshake);
           this.link = { socket, send, worker: msg.worker, pid: msg.pid, resident: msg.resident };
           this.probing = false;
-          this.backoff = 60;
+          this.backoff = initialProbeDelay;
           this.launches = 0;
           attached = true;
           for (const task of this.db.live()) {
