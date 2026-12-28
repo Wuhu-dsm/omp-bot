@@ -92,17 +92,19 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
       case "sessions.page":
         return reply({ items: [], revision: 0, next: null });
       case "service.info":
-        reply({ configured: true, active: 1, running: true, stopping: false });
+        const info = { configured: true, active: 1, running: true, stopping: false };
+        if (reads === 5) {
+          const access = locks++ === 0 ? "locked" : "unexpected";
+          if (access === "locked") reply(info);
+          return send({ jsonrpc: "2.0", method: "sessions.access", params: { conversation: "lock", access } });
+        }
+        reply(info);
         if (reads === 2) {
           return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
         }
         if (reads === 3) {
           task.state = "completed";
           return send({ ...frames.changed, params: task });
-        }
-        if (reads === 5) {
-          const access = locks++ === 0 ? "locked" : "unexpected";
-          send({ jsonrpc: "2.0", method: "sessions.access", params: { conversation: "lock", access } });
         }
         return;
       case "sessions.edit":
@@ -150,6 +152,7 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
   });
   expect(reads).toBe(5);
   expect(tickets).toBe(2);
+  expect(locks).toBe(2);
   expect(value).toEqual({
     latest: "recovered",
     selection: "lock",

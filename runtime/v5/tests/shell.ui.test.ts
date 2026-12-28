@@ -61,6 +61,7 @@ test("follow the tail only while the reader stays there", async () => {
           if (reads === 2) {
             for (const text of ["重试甲", "重试乙"]) {
               send({ ...frames.changed, params: { ...task, state: "queued" } });
+              send({ jsonrpc: "2.0", method: "sessions.access", params: { conversation: "a", access: "edit" } });
               send({ ...frames.changed, params: task });
               send({ ...frames.delta, params: { ...frames.delta.params, text } });
             }

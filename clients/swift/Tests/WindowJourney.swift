@@ -81,10 +81,14 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         var fragments = [String](), queued = [[String]]()
         let changed = session.onChange
         session.onChange = { [weak first] in
-            changed?()
             guard let first else { return }
+            let wasQueued = first.body.state.active?.state == .queued
+            changed?()
             let lines = first.transcript.lines
-            if first.session.active?.state == .queued { queued.append(lines.map(\.text)) }
+            if first.session.active?.state == .queued {
+                let text = lines.map(\.text)
+                if !wasQueued || text != queued.last { queued.append(text) }
+            }
             if let end = lines.last, end.role == "assistant", end.text != fragments.last { fragments.append(end.text) }
         }
         try await session.select("a")

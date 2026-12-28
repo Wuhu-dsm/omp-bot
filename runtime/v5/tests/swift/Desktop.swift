@@ -98,7 +98,8 @@ struct Desktop {
         catch ClientError.readOnly {}
         try await session.select("lock")
         locks.append(session.canSend)
-        try await session.refreshService()
+        do { try await session.refreshService(); throw Failure.mismatch("refresh succeeded before invalid access frame") }
+        catch ClientError.invalidFrame {}
         try await until { !session.connected }
         do { try await session.submit("disabled"); throw Failure.unexpected }
         catch ClientError.disconnected {
