@@ -176,9 +176,10 @@ final class Workspace: Plane {
     }
 
     private func settle() {
-        motion.stop()
+        // AppKit can briefly remove focus during a system full-screen transition.
+        motion.stop(except: look.animatesControls ? \.titleTravel : nil)
         pendingArrival = false
-        titleTravel = fullScreen ? 1 : 0
+        if !look.animatesControls { titleTravel = fullScreen ? 1 : 0 }
         side = showSidebar ? 1 : 0
         drawer = showInspector ? 1 : 0
         panelWidth = inspector.showingAppearance ? 286 : 252
@@ -297,7 +298,8 @@ final class Workspace: Plane {
 
     func setFullScreen(_ enabled: Bool) {
         fullScreen = enabled
-        animate(0.32, (\.titleTravel, enabled ? 1 : 0))
+        motion.move(self, seconds: look.animatesControls ? 0.32 : 0,
+                    to: [(\.titleTravel, enabled ? 1 : 0)])
     }
 
     private func updateTitle() {

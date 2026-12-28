@@ -23,9 +23,9 @@ final class WorkspaceMotion {
     private var slides = [Axis: Slide]()
     private let clock = WindowFrameClock()
 
-    func stop() {
-        slides.removeAll()
-        clock.stop()
+    func stop(except axis: Axis? = nil) {
+        slides = slides.filter { $0.key == axis }
+        if slides.isEmpty { clock.stop() }
     }
 
     func move(_ workspace: Workspace, seconds: TimeInterval, to targets: [(Axis, CGFloat)]) {

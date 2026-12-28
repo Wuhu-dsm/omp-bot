@@ -502,16 +502,27 @@ struct ShellChecks {
             throw InspectionFailure("missing window controls")
         }
         try check(regular > zoom.convert(zoom.bounds, to: nil).maxX && regular < 85, "traffic lights overlap or excess gap")
+        live.focused = false
+        view.update(live)
         view.setFullScreen(true)
         try await frame(view, "full screen skipped intermediate frames") {
             (9..<regular).contains(view.heading.frame.minX)
         }
+        live.focused = true
+        view.update(live)
         try await frame(view, "full screen did not reach the left edge") { view.heading.frame.minX == 8 }
         try checkHeading(view, expanded: true)
         view.setFullScreen(false)
         try await frame(view, "return skipped intermediate frames") {
             (9..<regular).contains(view.heading.frame.minX)
         }
+        let midExit = view.heading.frame.minX
+        live.focused = false
+        view.update(live)
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX == midExit, "focus transition snapped title")
+        live.focused = true
+        view.update(live)
         try await frame(view, "return did not clear lights") { view.heading.frame.minX == regular }
         let left = view.sidebar
         guard let right = left.superview?.subviews.first(where: { $0 is Inspector }) else {
