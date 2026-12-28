@@ -8,7 +8,7 @@ import { channel } from "../channel.ts";
 import { childEnv, credential, modelArgs, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
-import type { Command, Notice, Pending, Snapshot, Key, Result } from "../execution.ts";
+import type { Command, Notice, Pending, Snapshot, Key, Result, Prepare } from "../execution.ts";
 import { Ledger, publicTask, receiptFor } from "./ledger.ts";
 import type { Hooks } from "./main.ts";
 
@@ -63,6 +63,20 @@ export class Coordinator {
 
   get hasWork() {
     return this.hasModel ? this.db.hasWork() : this.db.live().length > 0;
+  }
+
+  private suggestions = new Map<string, (text?: string) => void>();
+  sentence(conversation: string): Promise<string | undefined> {
+    const id = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.suggestions.get(id)?.(), 5500);
+      this.suggestions.set(id, (text) => {
+        clearTimeout(timer);
+        this.suggestions.delete(id);
+        resolve(text);
+      });
+      if (!this.link?.send({ op: "sentence", id, conversation })) this.suggestions.get(id)?.();
+    });
   }
 
   private remember(sdk: string, hint: string) {
@@ -193,6 +207,9 @@ export class Coordinator {
         }
         if (this.link?.socket !== socket) return;
         switch (msg.op) {
+          case "sentence":
+            this.suggestions.get(msg.id)?.(msg.text);
+            break;
           case "update":
             this.link.resident = msg.resident;
             this.update(msg.job);
@@ -216,6 +233,7 @@ export class Coordinator {
         if (attached) {
           if (this.link?.socket !== socket) return;
           this.link = undefined;
+          for (const finish of this.suggestions.values()) finish();
           this.closing = false;
           this.events.disconnected();
           this.retry();
@@ -314,6 +332,18 @@ export class Coordinator {
     return publicTask(task);
   }
 
+  private async sendImages(link: Link, source: Prepare) {
+    const { images, ...job } = source;
+    const bytes = JSON.stringify(images);
+    const size = 128 * 1024;
+    for (let offset = 0; offset < bytes.length; offset += size) {
+      while (!link.socket.destroyed && link.socket.writableLength > 512 * 1024) await Bun.sleep(1);
+      if (link !== this.link || !link.send({ op: "images", id: job.id, attempt: job.attempt, offset,
+          data: bytes.slice(offset, offset + size) })) return;
+    }
+    link.send({ op: "prepare", job, mediaBytes: bytes.length });
+  }
+
   pump() {
     if (!this.hasModel || this.busy || this.pending) return;
     if (!this.link) {
@@ -324,7 +354,8 @@ export class Coordinator {
     for (let slots = parallelism - this.db.live().length; slots > 0; slots--) {
       const job = this.db.claim(link.worker);
       if (!job) return;
-      if (!link.send({ op: "prepare", job })) return;
+      if (job.images) void this.sendImages(link, job).catch(() => link.socket.destroy());
+      else if (!link.send({ op: "prepare", job })) return;
       this.changed(job.id);
     }
   }

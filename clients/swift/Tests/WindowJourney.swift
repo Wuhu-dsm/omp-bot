@@ -73,6 +73,32 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     let first = try await window()
     defer { first.window.close() }
+    if action == "photo" {
+        let photo = root.appendingPathComponent("private selection/private sample.png")
+        let raw = try Data(contentsOf: photo)
+        let editor = first.body.editor
+        try await wait { first.session.canSend }
+        editor.addFiles([photo])
+        try await wait { editor.attachments.items.first?.image != nil }
+        try check(first.session.selection == nil && first.session.active == nil, "selecting a file submitted it")
+        editor.input.insertText("V5_IMAGE ", replacementRange: editor.input.selectedRange())
+        editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("sample"))
+        try check(editor.send.isEnabled, "not ready to send media")
+        editor.input.keyDown(with: key(36, "\r"))
+        try await wait { first.session.active?.state == .completed }
+        try await wait {
+            first.transcript.lines.first?.id == first.session.snapshot.items.first?.id &&
+            first.transcript.lines.first?.images.first == raw
+        }
+        try check(editor.attachments.items.isEmpty, "accepted image retained")
+        try check(first.transcript.lines.first?.imageNames == ["private sample.png"], "lost local name")
+        let reopened = try await window()
+        defer { reopened.window.close() }
+        try await wait { reopened.transcript.lines.first?.images.first == raw }
+        try check(reopened.transcript.lines.first?.imageNames == ["private sample.png"], "cold label lost")
+        guard let name = first.session.selection else { throw InspectionFailure("missing session") }
+        return [name, first.transcript.lines.first?.text ?? ""]
+    }
     if action == "archive" || action == "archive-append" {
         return try await archive(first, append: action == "archive-append")
     }
@@ -277,6 +303,13 @@ private func archive(_ client: ChatWindow, append: Bool) async throws -> Any {
                   "lost, changed or duplicate entries after update")
         return transcript.lines.suffix(2).map(\.text)
     }
+    view.sidebar.onSelect?("archive10000")
+    try await wait { client.session.selection == "archive10000" && !client.session.loading }
+    try check(!document.string.contains("line-10000-0 "), "unbounded initial history")
+    view.openReadingSearch("line-10000-0 ")
+    try await wait { view.reading.search?.results.contains { $0.text.hasPrefix("line-10000-0 ") } == true }
+    try check(view.handle(key(125, "")) && document.string.contains("line-10000-0 "), "did not reveal cold match")
+    try check(view.handle(key(53, "")) && document.string.contains("line-10000-9999 "), "cold search lost origin")
     view.sidebar.onSelect?("archive1000")
     try await wait { client.session.selection == "archive1000" && !client.session.loading }
     try check(transcript.lines.first?.text.hasPrefix("line-1000-950 ") == true, "stale page in new session")

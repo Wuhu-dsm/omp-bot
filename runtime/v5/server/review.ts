@@ -1,3 +1,4 @@
+import { unpack } from "./uploads.ts";
 import { randomUUID } from "node:crypto";
 import { current, project, sessionPath } from "@omp-bot/omp-adapter/history";
 import type { Resolution } from "../protocol.ts";
@@ -73,8 +74,8 @@ export class Reviews {
       validForMs: Math.max(0, Math.floor(ticket.deadline - performance.now())),
       version: page.version,
       recentIds: page.items.map((i) => i.id),
-      input: task.kind === "prompt" ? task.input : undefined,
-      target: task.kind === "checkout" ? JSON.parse(task.input!).target : undefined,
+      input: task.kind === "prompt" && task.input ? unpack(task.input).input : undefined,
+      target: task.kind === "checkout" ? JSON.parse(task.input as string).target : undefined,
       ...this.ledger.audit(id, task.attempt),
       hasCompletionEvidence,
       canRetry: ticket.canRetry,

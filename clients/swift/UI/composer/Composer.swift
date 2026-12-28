@@ -1,10 +1,15 @@
 import SwiftUI
+import OmpClient
 
 struct Drafts {
     struct Pending {
         let conversation: String
         let request = UUID().uuidString
         let text: String
+        let original: String
+        let items: [DraftAttachment]
+        var images: [SelectedImage] { items.compactMap(\.image) }
+        var imageNames: [String] { items.filter { $0.image != nil }.map(\.name) }
     }
     private var values = [String?: String]()
     private(set) var pending = [String: Pending]()
@@ -14,11 +19,11 @@ struct Drafts {
         set { values[conversation] = newValue.isEmpty ? nil : newValue }
     }
 
-    mutating func begin(_ conversation: String?) -> Pending? {
-        let text = self[conversation]
+    mutating func begin(_ conversation: String?, content: String? = nil, items: [DraftAttachment] = []) -> Pending? {
+        let text = content ?? self[conversation]
         let id = conversation ?? UUID().uuidString
         guard pending[id] == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let intent = Pending(conversation: id, text: text)
+        let intent = Pending(conversation: id, text: text, original: self[conversation], items: items)
         pending[id] = intent
         self[conversation] = ""
         return intent
@@ -28,11 +33,30 @@ struct Drafts {
         let key = intent.conversation
         guard pending[key]?.request == intent.request else { return }
         pending[key] = nil
-        if !accepted { self[key] = [intent.text, self[key]].filter { !$0.isEmpty }.joined(separator: "\n") }
+        if !accepted { self[key] = [intent.original, self[key]].filter { !$0.isEmpty }.joined(separator: "\n") }
     }
 }
 
 final class InputText: NSTextView {
+    var receivePaste: ((NSPasteboard, Bool) -> Bool)?
+
+    override func paste(_ sender: Any?) {
+        if receivePaste == nil { super.paste(sender) }
+        else { _ = receivePaste?(.general, false) }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if receivePaste != nil && sender.draggingPasteboard.availableType(from: [.fileURL, .png, .tiff]) != nil {
+            return isEditable ? .copy : []
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let receivePaste { return receivePaste(sender.draggingPasteboard, false) }
+        return super.performDragOperation(sender)
+    }
+
     var onSubmit: (() -> Void)?
     let recall = Recall()
     var onRecall: (() -> Void)?
@@ -106,6 +130,11 @@ final class InputText: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 9, !hasMarkedText(), let receivePaste,
+           !event.modifierFlags.intersection([.control, .command]).isEmpty {
+            _ = receivePaste(.general, event.modifierFlags.contains(.shift))
+            return
+        }
         if !hasMarkedText(), [36, 76].contains(event.keyCode) {
             if event.modifierFlags.contains(.shift) {
                 if isEditable { insertNewline(nil) }
@@ -146,6 +175,19 @@ final class InputText: NSTextView {
 }
 
 final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegate {
+    let attachments = AttachmentShelf()
+    var inputVersion = 0
+    var pendingRead: Task<Void, Never>?
+    var secretAliases = Set<String>()
+    var secretNames: [String] { secretAliases.sorted() }
+    private lazy var strip = NSHostingView(rootView: AttachmentStrip(shelf: attachments, motion: theme.animatesControls))
+
+    func attachmentsChanged() {
+        sent = false
+        updateButton()
+        needsLayout = true
+    }
+
     let usage = UsageState()
     let input = InputText()
     var recall: Recall { input.recall }
@@ -155,6 +197,18 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     let branch = ActionLabel()
     private let machine = ActionLabel()
     private var model = "未配置模型"
+    private var modelOverride: String?
+    var completionChanged, onReplace, onModel, onSelection: (() -> Void)?
+    var completionSecretNames: () -> [String] = { [] }
+    var suggesting = false { didSet { prompt.isHidden = suggesting || !input.string.isEmpty } }
+
+    func showModel(_ label: String?) {
+        guard modelOverride != label else { return }
+        modelOverride = label
+        bar.rootView = controls()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) { onSelection?() }
     private(set) lazy var bar = NSHostingView(rootView: controls())
     private let examples: Action
     private let prompt = caption()
@@ -198,6 +252,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         for text in ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"] {
             menu.addItem(withTitle: text, action: #selector(insertExample(_:)), keyEquivalent: "").target = self
         }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "添加图片或文本文件…", action: #selector(chooseAttachments), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "麦克风暂不可用", action: nil, keyEquivalent: "").isEnabled = false
         examples.menu = menu
         examples.perform = { [weak self] in
             guard let self, !input.hasMarkedText() else { return }
@@ -246,7 +303,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.documentView = input
         install(envelope, machine, workspace, branch, card, rim)
         bar.matchContainer()
-        card.install(prompt, scroll, bar)
+        strip.matchContainer()
+        card.install(prompt, scroll, bar, strip)
+        startAttachments()
         apply()
     }
 
@@ -259,7 +318,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func controls() -> ComposerBar {
-        ComposerBar(usage: usage, examples: examples, send: send, model: model, chatOnly: chatOnly,
+        ComposerBar(usage: usage, examples: examples, send: send, model: modelOverride ?? model, chatOnly: chatOnly,
+                    choose: { [weak self] in self?.onModel?() }, motion: theme.animatesControls,
                     palette: theme.palette, dark: theme.isDark)
     }
 
@@ -321,7 +381,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func replace(_ text: String) {
+        inputVersion &+= 1
         input.endComposition()
+        onReplace?()
+        showModel(nil)
         recall.reset()
         sent = false
         input.string = text
@@ -337,9 +400,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func textDidChange(_ notification: Notification) {
+        inputVersion &+= 1
+        if !input.hasMarkedText() && attachments.items.contains(where: { $0.text != nil && !input.string.contains($0.token) }) {
+            attachments.items.removeAll { $0.text != nil && !input.string.contains($0.token) }
+        }
         recall.edited()
         sent = false
         if !input.hasMarkedText() { onEdit?(input.string) }
+        completionChanged?()
         updateButton()
         needsLayout = true
     }
@@ -352,8 +420,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func updateButton() {
-        let nonempty = !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        send.isEnabled = !covered && !stopping && (interruptible || (ready && input.isEditable && !input.hasMarkedText() && nonempty))
+        let nonempty = !attachments.images.isEmpty || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        send.isEnabled = !covered && !stopping && (interruptible || (ready && !attachments.blocked && input.isEditable && !input.hasMarkedText() && nonempty))
     }
 
     override func layout() {
@@ -363,7 +431,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         let edge: CGFloat = welcome ? (scenic ? 3 : 5) : 0
         let header = welcome ? welcomeInset - edge : 0
         let controls: CGFloat = scenic ? 65 : 59
-        let fixed = header + edge + controls
+        let shelf = attachments.height
+        let fixed = header + edge + controls + shelf
         envelope.frame = bounds
         let row: CGFloat = scenic ? 4 : 6
         machine.place(20, row, 58, 28)
@@ -374,8 +443,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         card.place(edge, header, w - 2 * edge, bounds.height - header - edge)
         let width = card.bounds.width, h = card.bounds.height
         rim.frame = bounds
-        prompt.place(16, 14, width - 34, scenic ? 23 : 22)
-        scroll.place(18, 14, width - 36, h - controls)
+        strip.isHidden = shelf == 0
+        strip.place(14, 9, width - 28, shelf)
+        prompt.place(16, 14 + shelf, width - 34, scenic ? 23 : 22)
+        scroll.place(18, 14 + shelf, width - 36, h - controls - shelf)
         input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(22, input.frame.height)))
         if let layout = input.layoutManager, let container = input.textContainer {
             layout.ensureLayout(for: container)

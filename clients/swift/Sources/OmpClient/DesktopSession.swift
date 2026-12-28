@@ -221,7 +221,8 @@ public final class DesktopSession {
     }
 
     @discardableResult
-    public func submit(_ text: String, request: String = UUID().uuidString) async throws -> Run {
+    public func submit(_ text: String, request: String = UUID().uuidString,
+                       images: [SelectedImage] = [], model: String? = nil) async throws -> Run {
         guard !text.isEmpty, text.utf16.count <= 32768 else { throw ClientError.invalidFrame }
         guard let connection else { throw ClientError.disconnected }
         if selection == nil {
@@ -235,7 +236,8 @@ public final class DesktopSession {
         let version = snapshot.version
         onChange?()
         do {
-            let accepted = try await connection.submit(text, conversation: name, request: request, version: version)
+            let accepted = try await connection.submit(text, conversation: name, request: request, version: version,
+                                                       images: images, model: model)
             pending[name] = nil
             if self.connection === connection, !conversations.contains(where: { $0.id == accepted.id }) {
                 record(accepted)

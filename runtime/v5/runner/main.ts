@@ -10,6 +10,13 @@ import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
 import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts";
 
+import { predict } from "./prediction.ts";
+
+if (process.argv[2] === "--predict") {
+  await predict(loadOptions(), OmpAdapter.predictor);
+  process.exit(0);
+}
+
 const options = loadOptions(process.argv.slice(2)),
   { p } = options;
 if (
@@ -66,6 +73,24 @@ type Job = {
   settle?: (answer: Decision) => void;
 };
 const jobs = new Map<string, Job>();
+const predicting = new Map<string, { controller: AbortController; done: Promise<void> }>();
+
+function suggest(id: string, conversation: string) {
+  if (predicting.has(conversation) || options.kimi || closing) {
+    current?.send({ op: "sentence", id });
+    return;
+  }
+  const client = current;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4200)]);
+  const done = adapter.sentence(conversation, signal)
+    .catch(() => undefined)
+    .then((text) => {
+      predicting.delete(conversation);
+      if (client === current) client?.send({ op: "sentence", id, text });
+    });
+  predicting.set(conversation, { controller, done });
+}
 
 function publish(job: Job) {
   const pinned = new Set(
@@ -81,6 +106,7 @@ function complete(job: Job, result: Result) {
   job.view.phase = "ended";
   job.view.result = result;
   job.input.input = "";
+  delete job.input.images;
   // Prefer live redelivery. Without a controller only a durable successful
   // outcome can be handed off to a later scan of the SDK journal.
   publish(job);
@@ -88,6 +114,12 @@ function complete(job: Job, result: Result) {
 }
 async function prepare(input: Prepare) {
   if (closing) return;
+  const prediction = predicting.get(input.conversation);
+  if (prediction) {
+    prediction.controller.abort();
+    await prediction.done;
+    if (closing) return;
+  }
   const prior = jobs.get(input.id);
   if (prior) {
     publish(prior);
@@ -196,6 +228,8 @@ async function release() {
   closing = true;
   current?.send({ op: "closing" });
   try {
+    for (const value of predicting.values()) value.controller.abort();
+    await Promise.allSettled([...predicting.values()].map(value => value.done));
     await adapter.dispose();
   } finally {
     process.exit(0);
@@ -205,7 +239,8 @@ function armIdle() {
   clearTimeout(idle);
   if (idleEligible()) idle = setTimeout(() => void release(), options.idleMs);
 }
-function command(cmd: Exclude<Command, { op: "attach" }>) {
+function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
+  if (cmd.op === "sentence") return suggest(cmd.id, cmd.conversation);
   if (cmd.op === "release") {
     void release();
     return;
@@ -244,6 +279,7 @@ listen(
   createServer((socket) => {
     const timeout = setTimeout(() => socket.destroy(), 3000);
     let authenticated = false;
+    const uploads = new Map<string, string>();
     const send = channel(
       socket,
       (value) => {
@@ -274,7 +310,24 @@ listen(
             resident: adapter.resident,
             jobs: [...jobs.values()].map((j) => j.view),
           });
-        } else if (socket === current?.socket && msg.op !== "attach" && !closing) command(msg);
+        } else if (socket === current?.socket && msg.op !== "attach" && !closing) {
+          if (msg.op === "images") {
+            const key = msg.id + ":" + msg.attempt;
+            const prior = uploads.get(key) ?? "";
+            if (prior.length !== msg.offset || prior.length + msg.data.length > 28 * 1024 * 1024)
+              throw Error("bad_images");
+            uploads.set(key, prior + msg.data);
+            return;
+          }
+          if (msg.op === "prepare" && msg.mediaBytes) {
+            const key = msg.job.id + ":" + msg.job.attempt;
+            const raw = uploads.get(key);
+            uploads.delete(key);
+            if (raw?.length !== msg.mediaBytes) throw Error("missing_images");
+            msg.job.images = JSON.parse(raw);
+          }
+          command(msg);
+        }
       },
       () => {
         clearTimeout(timeout);

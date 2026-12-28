@@ -8,6 +8,8 @@ final class Conversation {
         let previous: String?
         let text: String
         var run: String?
+        let photos: [Data]
+        let names: [String]
 
         func storedID(in items: [Message]) -> String? {
             let end = previous.flatMap { id in items.lastIndex { $0.id == id } }
@@ -17,6 +19,9 @@ final class Conversation {
             return row.id
         }
     }
+
+    private let titles = ImageTitles()
+    func restoreTitles(_ preferences: DesktopDefaults) { titles.restore(preferences) }
 
     private var outgoing = [String: Preview]()
     private var selected: String?
@@ -34,7 +39,8 @@ final class Conversation {
     private(set) var canReadMore = false
 
     func show(_ intent: Drafts.Pending, after previous: String?) {
-        outgoing[intent.conversation] = Preview(request: intent.request, previous: previous, text: intent.text)
+        outgoing[intent.conversation] = Preview(request: intent.request, previous: previous, text: intent.text,
+                                                photos: intent.images.map(\.data), names: intent.imageNames)
     }
 
     func received(_ intent: Drafts.Pending, run: Run?) {
@@ -90,13 +96,21 @@ final class Conversation {
         var pending = false
         if let name, let preview = outgoing[name] {
             if let id = preview.storedID(in: tail.items) {
+                titles.record(preview.names, conversation: name, entry: id)
                 transcript.confirm(preview.request, as: id)
                 outgoing[name] = nil
             } else if preview.run != nil && !session.loading && state?.isTerminal == true {
                 outgoing[name] = nil
             } else {
                 pending = preview.run == nil || finishing
-                lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil))
+                lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil,
+                                            images: preview.photos, imageNames: preview.names))
+            }
+        }
+        if let name {
+            for i in lines.indices where !lines[i].images.isEmpty && lines[i].imageNames.isEmpty {
+                let names = titles.names(conversation: name, entry: lines[i].id)
+                if lines[i].images.count == names.count { lines[i].imageNames = names }
             }
         }
         var streamingID: String?
@@ -119,7 +133,7 @@ final class Conversation {
                           submitted: intent?.request, awaiting: awaiting)
     }
 
-    func earlier(_ session: DesktopSession) async throws {
+    func earlier(_ session: DesktopSession, all: Bool = false) async throws {
         guard !reading, canReadMore, !session.loading else { return }
         reading = true
         defer { reading = false }
@@ -127,17 +141,17 @@ final class Conversation {
         await restoring?.value
         await hydrate?.value
         guard name == selected, version == tail.version, canReadMore else { return }
-        try await load(session)
+        try await load(session, all: all)
     }
 
-    private func load(_ session: DesktopSession, through anchor: String? = nil) async throws {
+    private func load(_ session: DesktopSession, through anchor: String? = nil, all: Bool = false) async throws {
         guard let id = selected else { return }
         let version = tail.version
         var remaining = lines.count + tail.items.count
         let old = Set(lines.map(\.id))
         repeat {
             try Task.checkCancellation()
-            let result = try await session.history(cursor: cursor, limit: anchor == nil ? nil : 100)
+            let result = try await session.history(cursor: cursor, limit: anchor == nil && !all ? nil : 100)
             try Task.checkCancellation()
             var extra = [TranscriptLine]()
             var expanded = false
@@ -189,7 +203,7 @@ final class Conversation {
             if let anchor {
                 remaining -= result.items.count
                 if remaining <= 0 || extra.contains(where: { $0.id == anchor }) { break }
-            } else if expanded { break }
+            } else if expanded && !all { break }
         } while cursor != nil
     }
 }

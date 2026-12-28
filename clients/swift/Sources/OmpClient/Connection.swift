@@ -19,6 +19,7 @@ public final class Connection {
     private let link: LocalSocket
     private let desktop: Bool
     private var capabilities = Set<String>()
+    public var supportsEditor: Bool { capabilities.contains("editor") }
     private(set) var stopping: ServiceInfo?
     private var serial = 0
     private var pending: [Int: (Result<Data, ClientError>) -> Void] = [:]
@@ -40,7 +41,7 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor"] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }
@@ -199,9 +200,18 @@ public final class Connection {
         try await call("runs.lookup", ["request": request])
     }
 
-    public func submit(_ text: String, conversation: String, request: String, version: String? = nil) async throws -> Run {
-        var params = ["conversation": conversation, "request": request, "text": text]
-        params["version"] = version
+    public func submit(_ text: String, conversation: String, request: String,
+                       version: String? = nil, images: [SelectedImage] = [], model: String? = nil) async throws -> Run {
+        struct Params: Encodable {
+            let conversation, request, text: String
+            let version: String?
+            let images: [String]?
+            let model: String?
+        }
+        let manifest = try await upload(images, conversation: conversation, request: request)
+        try Task.checkCancellation()
+        let params = Params(conversation: conversation, request: request, text: text, version: version,
+                            images: manifest, model: model)
         return try await call("runs.submit", params)
     }
 

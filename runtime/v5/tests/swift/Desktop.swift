@@ -389,6 +389,16 @@ struct Desktop {
             case "unsafe":
                 do { _ = try await Connection.open(root: root); throw Failure.unexpected }
                 catch ClientError.unsafeProfile { try emit(["unsafe": true]) }
+            case "reader-paths":
+                let samples = ["doc.md", "文档.html", "../bad.md", "%2e%2e%2fbad.md", "%252e%252e%252fbad.md",
+                               "//other/file", "https://other/path", "local://named/doc", "javascript:bad()", "file:///doc"]
+                let origin = URL(string: "local://mine/docs/source.html")!
+                try emit(["allowed": samples.filter { PreviewPolicy.relative($0, to: origin) }])
+            case "reader-visible":
+                let text = NSMutableAttributedString(string: "FiLe 👨‍👩‍👧\n\u{200b}\n**file**\n无关")
+                text.addAttribute(NSAttributedString.Key("NSLink"), value: "https://example.org/secret",
+                                  range: NSRange(location: 0, length: 4))
+                try emit(["visible": ReadingText.matches(text, query: "file"), "hidden": ReadingText.matches(text, query: "secret")])
             case "wire": try await wire(root)
             case "stale": try await stale(root)
             case "broken": try await broken(root)

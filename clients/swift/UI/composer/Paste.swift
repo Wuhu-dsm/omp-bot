@@ -1,0 +1,187 @@
+import AppKit
+import UniformTypeIdentifiers
+
+private enum ChosenFile: Sendable {
+    case file(Data), rejected(String)
+
+    static func read(_ url: URL, limit: Int) -> Self {
+        guard url.isFileURL else { return .rejected("只支持本地文件") }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return .rejected("无法读取文件") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return .rejected("不支持此文件") }
+        guard info.st_size <= limit else { return .rejected("超过 20 MiB") }
+        guard let bytes = try? file.read(upToCount: limit + 1), bytes.count == info.st_size
+        else { return .rejected("文件为空或内容已变化") }
+        return .file(bytes)
+    }
+}
+
+extension Composer {
+    struct PasteLocation {
+        let version: Int
+        let range: NSRange
+    }
+
+    func pasteLocation() -> PasteLocation { PasteLocation(version: inputVersion, range: input.selectedRange()) }
+
+    func startAttachments() {
+        attachments.changed = { [weak self] in self?.attachmentsChanged() }
+        attachments.remove = { [weak self] item in self?.expand(item, to: "") }
+        attachments.open = { [weak self] item in self?.openAttachment(item) }
+        input.registerForDraggedTypes([.fileURL, .png, .tiff])
+        input.receivePaste = { [weak self] board, raw in
+            guard let self, input.isEditable, !input.hasMarkedText() else { return false }
+            let location = pasteLocation()
+            if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+               !urls.isEmpty {
+                if inputVersion == location.version { addFiles(urls) }
+            } else if let data = board.data(forType: .png) {
+                if inputVersion == location.version { attachments.add("剪贴板.png", bytes: data) }
+            } else if let text = board.string(forType: .string) {
+                pasteText(text, raw: raw, at: location)
+            } else if let tiff = board.data(forType: .tiff), inputVersion == location.version {
+                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+                attachments.add("剪贴板.png", bytes: png)
+            } else { return false }
+            return true
+        }
+    }
+
+    @objc func chooseAttachments() {
+        guard let window, input.isEditable, !input.hasMarkedText() else { return }
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        picker.resolvesAliases = false
+        picker.prompt = "添加到草稿"
+        let version = inputVersion
+        picker.beginSheetModal(for: window) { [weak self] result in
+            if result == .OK && self?.inputVersion == version { self?.addFiles(picker.urls) }
+        }
+    }
+
+    func addFiles(_ urls: [URL]) {
+        let before = pendingRead, version = inputVersion
+        pendingRead = Task { [weak self] in
+            await before?.value
+            guard let self, version == inputVersion else { return }
+            let limit = AttachmentShelf.budget
+            var expected = version
+            for url in urls.prefix(32) {
+                let file = await Task.detached(priority: .userInitiated) { ChosenFile.read(url, limit: limit) }.value
+                guard expected == inputVersion, input.isEditable, !input.hasMarkedText() else { return }
+                let name = url.lastPathComponent
+                switch file {
+                case let .rejected(error): attachments.add(name, bytes: nil, error: error)
+                case let .file(data):
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    if type?.conforms(to: .text) == true || ["md", "json", "xml", "yaml", "csv"].contains(url.pathExtension.lowercased()) {
+                        guard data.count <= 4 * 32768, let text = String(data: data, encoding: .utf8),
+                              text.utf16.count <= 32768, !text.contains("\0")
+                        else { attachments.add("文本", bytes: nil, error: "仅支持 32768 字内的 UTF-8 文本"); continue }
+                        if ProtectedPaste.matches(text) { pasteText(text); return }
+                        insertCapsule(text, local: true)
+                        expected = inputVersion
+                    } else { attachments.add(name, bytes: data) }
+                }
+            }
+        }
+    }
+
+    func pasteText(_ text: String, raw: Bool = false, protection: ProtectedPaste? = nil, at location: PasteLocation? = nil) {
+        let position = location ?? pasteLocation()
+        guard input.isEditable, !input.hasMarkedText(), position.version == inputVersion, position.range == input.selectedRange()
+        else { return }
+        var value = text
+        if ProtectedPaste.matches(text) {
+            guard let protection else { askProtection(text, at: position); return }
+            switch protection {
+            case .cancel: return
+            case .protect(let name):
+                guard name.isEmpty || ProtectedPaste.safeName(name) && !text.contains(name) else { NSSound.beep(); return }
+                if !name.isEmpty { secretAliases.insert(name) }
+                value = "@s:" + (name.isEmpty ? "临时-" + UUID().uuidString.prefix(6) : name)
+            case .original: break
+            }
+        }
+        let style = raw ? PasteStyle.inline : PasteStyle.classify(value)
+        if style == .inline { input.insertText(value, replacementRange: position.range) }
+        else { insertCapsule(value, local: style == .local) }
+    }
+
+    private func askProtection(_ text: String, at location: PasteLocation) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "检测到可能的敏感内容"
+        alert.informativeText = ProtectedPaste.mask(text) + "\n保护只插入引用，原文不会发送或保存。"
+        let field = NSTextField(frame: .init(x: 0, y: 0, width: 292, height: 26))
+        field.placeholderString = "可选名称，留空使用临时引用"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "保护")
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "粘贴原文")
+        alert.beginSheetModal(for: window) { [weak self] reply in
+            let action: ProtectedPaste = switch reply {
+            case .alertFirstButtonReturn: .protect(field.stringValue)
+            case .alertThirdButtonReturn: .original
+            default: .cancel
+            }
+            self?.pasteText(text, protection: action, at: location)
+        }
+    }
+
+    private func insertCapsule(_ text: String, local: Bool) {
+        let token = attachments.addText(text, local: local)
+        input.insertText(token, replacementRange: input.selectedRange())
+    }
+
+    func localText(_ url: URL) -> String? {
+        guard url.scheme == "local" else { return nil }
+        return attachments.items.first(where: { $0.token == url.absoluteString })?.text
+    }
+
+    func expand(_ item: DraftAttachment, to replacement: String? = nil) {
+        guard input.isEditable, !input.hasMarkedText() else { return }
+        if let text = item.text, let range = input.string.range(of: item.token) {
+            input.insertText(replacement ?? text, replacementRange: NSRange(range, in: input.string))
+        }
+        attachments.items.removeAll { $0.id == item.id }
+        window?.makeFirstResponder(input)
+    }
+
+    private func openAttachment(_ item: DraftAttachment) {
+        guard let window else { return }
+        if let text = item.text {
+            let alert = NSAlert(), scroll = NSScrollView(frame: .init(x: 0, y: 0, width: 392, height: 242))
+            let field = NSTextView(frame: scroll.bounds)
+            field.isRichText = false
+            field.string = text
+            scroll.hasVerticalScroller = true
+            scroll.documentView = field
+            alert.messageText = "第 \(item.id) 项 · \(item.caption)"
+            alert.accessoryView = scroll
+            alert.addButton(withTitle: "保存")
+            alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: "展开")
+            let version = inputVersion
+            alert.beginSheetModal(for: window) { [weak self] result in
+                guard let self, version == inputVersion,
+                      let i = attachments.items.firstIndex(where: { $0.id == item.id }) else { return }
+                if result == .alertThirdButtonReturn { expand(item, to: field.string) }
+                else if result == .alertFirstButtonReturn { attachments.items[i].text = field.string }
+            }
+        } else {
+            let photos = attachments.items.filter { $0.image != nil }
+            guard let index = photos.firstIndex(where: { $0.id == item.id }) else { return }
+            showImages(photos.compactMap { $0.image?.data }, index: index, names: photos.map(\.name))
+        }
+    }
+
+    func showImages(_ images: [Data], index: Int, names: [String] = []) {
+        guard let window, images.indices.contains(index) else { return }
+        ImageGallery(images, index: index, names: names).show(in: window)
+    }
+}

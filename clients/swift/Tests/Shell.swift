@@ -27,7 +27,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -50,6 +50,8 @@ struct ShellChecks {
         window.contentView = body
         body.layoutSubtreeIfNeeded()
         switch action {
+        case "commands", "references", "predictions": return try await completionChecks(body, action)
+        case "paste", "protect", "media": return try attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
@@ -66,6 +68,7 @@ struct ShellChecks {
         case "disclosure": return try inspectDisclosure(theme)
         case "scroll": return try inspectScrolling(theme)
         case "markdown", "diagrams", "thumbnails", "categories": return try inspectRich(action, theme)
+        case "history-window", "reader-search", "reader-links", "reader-preview": return try await inspectReading(action, body)
         case "guard": return try approval(body)
         case "review": return try review(body)
         case "panels": return try await panels(body)
@@ -345,14 +348,22 @@ struct ShellChecks {
         try check(view.error.isHidden, "dismiss")
         let button = input.bar.rootView.examples
         guard button.accessibilityLabel() == "插入示例提问", button.isDescendant(of: input.bar),
-              let menu = button.menu, menu.numberOfItems == 3 else { throw InspectionFailure("missing prompt menu") }
+              let menu = button.menu, menu.numberOfItems == 6 else { throw InspectionFailure("missing prompt menu") }
+        let examples = ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"]
+        try check(menu.items.prefix(3).map(\.title) == examples && menu.items[3].isSeparatorItem, "changed examples")
+        let files = menu.items[4], microphone = menu.items[5]
+        try check(files.isEnabled && files.target === input && files.action == #selector(Composer.chooseAttachments)
+                  && files.title.contains("添加图片"), "missing file action")
+        try check(!microphone.isEnabled && microphone.action == nil && microphone.title.contains("麦克风"), "microphone enabled")
         var sent = false
         input.onSubmit = { _ in sent = true }
-        input.replace("甲乙丙")
-        input.input.setSelectedRange(NSRange(location: 1, length: 1))
-        menu.performActionForItem(at: 0)
-        let text = "甲" + menu.items[0].title + "丙"
-        try check(input.input.string == text && !sent, "example overwrote draft or auto-submitted")
+        for (index, example) in examples.enumerated() {
+            input.replace("甲乙丙")
+            input.input.setSelectedRange(NSRange(location: 1, length: 1))
+            menu.performActionForItem(at: index)
+            let text = "甲" + example + "丙"
+            try check(input.input.string == text && !sent, "example overwrote draft or auto-submitted")
+        }
         input.replace("可以发送")
         try check(input.send.isEnabled && input.send.pointer == NSCursor.pointingHand, "enabled cursor")
         var chat = try state()

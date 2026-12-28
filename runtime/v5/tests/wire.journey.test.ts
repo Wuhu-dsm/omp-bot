@@ -1,3 +1,5 @@
+import { attach } from "./host.ts";
+import { photo, upload } from "./photo.ts";
 import { Ledger } from "../server/ledger.ts";
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
@@ -329,3 +331,37 @@ test(
     }),
   45000,
 );
+
+test("reject incomplete repeated and transferred uploads before admission", () =>
+  run(async (lab) => {
+    await lab.start();
+    const peer = await attach(lab.options, "a");
+    const part = upload(photo(32));
+    const send = { conversation: "a", request: "photo", text: "test", images: [part.sha256] };
+    const head = { ...part, data: part.data.slice(0, 100) };
+    const reject = (change: object = {}) => expect(peer.rpc("runs.submit", { ...send, ...change })).rejects.toThrow("attachment_unavailable");
+    try {
+      expect(await peer.rpc("attachments.put", head)).toEqual({ next: 75 });
+      await reject();
+      for (const invalid of [head, { ...head, offset: 80 }, { ...head, offset: 75, total: head.total + 1 }]) {
+        await peer.rpc("attachments.put", head);
+        await expect(peer.rpc("attachments.put", invalid)).rejects.toThrow("attachment_unavailable");
+        await reject();
+      }
+      await expect(peer.rpc("attachments.put", { ...part, sha256: "a".repeat(64) })).rejects.toThrow("attachment_unavailable");
+      await peer.rpc("attachments.put", part);
+      await reject({ request: "other" });
+      await peer.rpc("attachments.put", part);
+      await peer.rpc("sessions.edit", { conversation: "b" });
+      await reject({ conversation: "b" });
+      await peer.rpc("sessions.edit", { conversation: "a" });
+      await reject();
+      await peer.rpc("attachments.put", part);
+      peer.close();
+      const fresh = await attach(lab.options, "a");
+      await expect(fresh.rpc("runs.submit", send)).rejects.toThrow("attachment_unavailable");
+      expect(await fresh.rpc("runs.list")).toEqual([]);
+      expect(lab.model.posts).toHaveLength(0);
+      fresh.close();
+    } finally { peer.close() }
+  }));

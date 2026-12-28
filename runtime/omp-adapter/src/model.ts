@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
 export type ModelTarget = { port: number } | { kimiKey: () => string };
-type Model = { provider: string; id: string; baseUrl: string };
+export type PromptImage = { type: "image"; data: string; mimeType: string };
+type Model = { input?: string[]; provider: string; id: string; baseUrl: string };
 type StreamOptions = {
   signal?: AbortSignal;
   onProviderRetry?: (retry: { reason?: string }) => void;
@@ -17,7 +18,7 @@ export type ModelSource = {
 };
 export type ProtectedSession = {
   agent: {
-    prompt(text: string): Promise<void>;
+    prompt(text: string, images?: PromptImage[]): Promise<void>;
     streamFn(model: Model, context: unknown, options?: StreamOptions): unknown;
   };
   registerNamedSecret(id: string, value: string, options: { ephemeral: true }): Promise<unknown>;
@@ -69,14 +70,15 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
             return (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
           },
         });
-        return async (text: string, cancelled: () => boolean) => {
+        return async (text: string, cancelled: () => boolean, images?: PromptImage[]) => {
+          if (images && !model.input?.includes("image")) throw Error("expected_vision_model");
           const token = target.kimiKey();
           await session.registerNamedSecret("provider-key", token, { ephemeral: true });
           if (cancelled()) return "cancelled" as const;
           key = token;
           try {
             // AgentSession.prompt expands @files and @s: references even with all tools and commands off.
-            await agent.prompt(text);
+            await agent.prompt(text, images);
             if (gate.signal.aborted) throw Error("unexpected_dispatch");
           } finally {
             key = undefined;

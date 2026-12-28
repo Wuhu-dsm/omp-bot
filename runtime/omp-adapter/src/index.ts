@@ -1,6 +1,7 @@
+import { suggestion } from "./suggestion.ts";
 import { measure, type MeteredSession, type ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
-import { selectModel, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
+import { selectModel, type PromptImage, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
@@ -37,7 +38,7 @@ type Store = {
   onPersistenceError(cb: () => void): () => void;
 };
 type Event = { type: string; assistantMessageEvent?: { type: string; delta: string } };
-type Agent = ProtectedSession & MeteredSession & {
+type Agent = ProtectedSession & MeteredSession & Parameters<typeof suggestion>[1] & {
   subscribe(cb: (event: Event) => void): () => void;
   prompt(
     text: string,
@@ -186,7 +187,7 @@ async function initialize(config: Config) {
 type Opened = {
   meter: ContextMeter;
   session: Agent;
-  chat?: (text: string, cancelled: () => boolean) => Promise<"cancelled" | undefined>;
+  chat?: (text: string, cancelled: () => boolean, images?: PromptImage[]) => Promise<"cancelled" | undefined>;
   store: Store;
   binding: Binding;
   approve?: Approval;
@@ -203,6 +204,12 @@ const LOCK_EX = 2,
   LOCK_NB = 4;
 
 export class OmpAdapter {
+  static async predictor(root: string, stateDir: string) {
+    const dir = join(root, "packages/natives/native");
+    const file = fs.existsSync(join(dir, "sdk.js")) ? "sdk.js" : "index.js";
+    const api = await import(pathToFileURL(join(dir, file)).href);
+    return new api.TextPredictor({ method: "ngram", stateDir });
+  }
   reserve(binding: Binding) {
     const path = sessionPath(this.config.sessions, binding);
     const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -363,6 +370,15 @@ export class OmpAdapter {
     }
   }
 
+  async sentence(conversation: string, signal: AbortSignal) {
+    const item = this.sessions.get(conversation);
+    if (!item || item.busy || item.invalid || item.chat || current(sessionPath(this.config.sessions, item.binding)) !== item.version) return;
+    const src = join(this.config.sdkRoot, "packages/coding-agent/src");
+    const file = fs.existsSync(join(src, "session/composer-prediction.ts")) ? "session/composer-prediction.ts" : "index.ts";
+    const source = await import(pathToFileURL(join(src, file)).href);
+    if (!signal.aborted) return suggestion(source, item.session, signal);
+  }
+
   async checkpoint(conversation: string, checkout?: { target: string }, rewind?: string) {
     const item = this.sessions.get(conversation)!;
     const { store } = item;
@@ -385,6 +401,7 @@ export class OmpAdapter {
     task: {
       conversation: string;
       input: string;
+      images?: PromptImage[];
       id: string;
       attempt: string;
       checkout?: { target: string };
@@ -414,11 +431,12 @@ export class OmpAdapter {
       }
       const before = store.getBranch().at(-1)?.id;
       if (item.chat) {
-        const state = await item.chat(task.input, events.cancelled);
+        const state = await item.chat(task.input, events.cancelled, task.images);
         if (state) return { state };
       } else {
         if (events.cancelled()) return { state: "cancelled" } as const;
-        await session.prompt(task.input, {
+        if (task.images) await session.agent.prompt(task.input, task.images);
+        else await session.prompt(task.input, {
           throwOnDrop: true,
           runCommands: false,
           expandPromptTemplates: false,

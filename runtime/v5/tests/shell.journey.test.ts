@@ -1,5 +1,8 @@
+import { photo } from "./photo.ts";
+import { createHash } from "node:crypto";
+import { history, readAll } from "./transcript.ts";
 import { beforeAll, expect, test } from "bun:test";
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
@@ -110,3 +113,38 @@ test("read a cold tail and preserve the earlier reading position through a new t
     expect(JSON.stringify(lab.model.posts[0]!.messages.at(-1))).toContain("V5_ANCHOR");
     expect((await peer.status()).runnerPid).toBeNull();
   }));
+
+test("send selected media once and recover bytes from cold SDK history", () =>
+  run(async (lab) => {
+    const raw = photo();
+    expect(raw.length).toBeGreaterThan(512 * 1024);
+    const chosen = join(lab.p.root, "private selection");
+    mkdirSync(chosen);
+    const file = join(chosen, "private sample.png");
+    writeFileSync(file, raw);
+    await lab.start();
+    const [conversation, text] = await windowCase<[string, string]>("photo", lab.p.root);
+    expect(text).toBe("V5_IMAGE @s:sample");
+    expect(lab.model.posts).toHaveLength(1);
+    const wire = JSON.stringify(lab.model.posts[0]?.messages.at(-1));
+    expect(wire.includes("V5_IMAGE @s:sample")).toBe(true);
+    expect(wire.includes("sk-syntheticPrivateValue0123456789")).toBe(false);
+    expect(wire.includes(raw.toString("base64"))).toBe(true);
+    // The tool-enabled loopback injects its own workspace reminder. No selected name or directory is sent.
+    for (const word of [chosen, "private selection", "private sample.png"]) expect(wire.includes(word)).toBe(false);
+    const first = await lab.connect(), pid = await lab.runnerPid(first);
+    await first.rpc("runner.release");
+    await until(() => !alive(pid));
+    await lab.stopServer();
+    unlinkSync(file);
+    await lab.start();
+    const cold = await lab.connect();
+    const user = (await history(cold, conversation)).find(item => item.role === "user")!;
+    expect(user.parts?.filter(p => p.type === "attachment")).toHaveLength(1);
+    const image = await readAll(cold, user, 0);
+    expect(image.sha256).toBe(createHash("sha256").update(raw).digest("hex"));
+    expect(image.parts).toBeGreaterThan(1);
+    expect((await cold.status()).runnerPid).toBeNull();
+    expect(lab.sql("SELECT input,state FROM runs")).toEqual([{input:null,state:"completed"}]);
+    expect(lab.model.posts).toHaveLength(1);
+  }), 40000);

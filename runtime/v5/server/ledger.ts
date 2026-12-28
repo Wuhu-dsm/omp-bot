@@ -1,3 +1,4 @@
+import { unpack } from "./uploads.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding, Page } from "@omp-bot/omp-adapter/history";
@@ -12,7 +13,7 @@ export type Task = {
   state: State;
   attempt: string | null;
   worker: string | null;
-  input: string | null;
+  input: string | Uint8Array | null;
   kind: "prompt" | "checkout";
   checkpoint: string | null;
   retryVersion: string | null;
@@ -29,7 +30,7 @@ export function receiptFor(task: Task, proof: Page["proof"]) {
     proof.checkout !== (task.kind === "checkout")
   )
     return;
-  if (proof.checkout && proof.answer !== JSON.parse(task.input!).target) return;
+  if (proof.checkout && proof.answer !== JSON.parse(task.input as string).target) return;
   return proof.receipt;
 }
 
@@ -87,13 +88,15 @@ export class Ledger {
       .get(request);
   }
 
-  submit(intent: Submit, validate?: (version: string) => void) {
+  submit(intent: Submit, validate?: (version: string) => void, images?: Prepare["images"]) {
     const { conversation, request, version } = intent;
     const checkout = "target" in intent;
     const kind = checkout ? "checkout" : "prompt";
     const text = checkout ? JSON.stringify({ target: intent.target, version }) : intent.text;
+    const pending = images ? Buffer.from(JSON.stringify({ input: text, images })) : text;
     const digest = createHash("sha256")
       .update(JSON.stringify(version ? [conversation, kind, text, version] : [conversation, text]))
+      .update(images ? JSON.stringify(images) : "")
       .digest("hex");
     return this.db
       .transaction(() => {
@@ -129,7 +132,7 @@ export class Ledger {
         this.db.run(
           `INSERT INTO runs(id,request,digest,input,conversation,state,kind)
         VALUES(?,?,?,?,?,'queued',?)`,
-          [id, request, digest, text, conversation, kind],
+          [id, request, digest, pending, conversation, kind],
         );
         return { ...publicTask(this.get(id)!), duplicate: false };
       })
@@ -382,8 +385,8 @@ export class Ledger {
           id: task.id,
           attempt,
           conversation: task.conversation,
-          input: task.kind === "checkout" ? "" : task.input!,
-          checkout: task.kind === "checkout" ? JSON.parse(task.input!) : undefined,
+          ...(task.kind === "checkout" ? { input: "" } : unpack(task.input!)),
+          checkout: task.kind === "checkout" ? JSON.parse(task.input as string) : undefined,
           rewind: task.checkpoint ?? undefined,
           retryVersion: task.retryVersion ?? undefined,
           binding: this.binding(task.conversation),

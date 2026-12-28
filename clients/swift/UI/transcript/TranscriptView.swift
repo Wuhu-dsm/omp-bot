@@ -106,7 +106,10 @@ final class TranscriptView: Plane {
     private let document: TranscriptDocument
     private let rail: ScrollRail
     private let jump: Action
-    private var lines: [TranscriptLine] = []
+    private(set) var lines: [TranscriptLine] = []
+    var onLinesChanged: (() -> Void)?
+    private var visibleRows = 0..<0
+    private static let capacity = 384
     private var rendered: [TranscriptLine] = []
     private var conversation: String?
     private var streamingID: String?
@@ -116,6 +119,7 @@ final class TranscriptView: Plane {
     private var rebuilding = false
     private var dirty = true
     var onLink: ((URL) -> Void)? { didSet { document.onLink = onLink } }
+    var selectedImageNames: [String] { document.selectedImageNames }
     var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
     var onEarlier: (() -> Void)?
     var onBackdrop: ((NSPoint) -> Void)?
@@ -153,7 +157,7 @@ final class TranscriptView: Plane {
         pane.documentView = document
         pane.onScroll = { [weak self] in self?.positionChanged() }
         pane.onReachTop = { [weak self] in
-            if self?.hasEarlier == true { self?.onEarlier?() }
+            if self?.hasEarlier == true, self?.visibleRows.lowerBound == 0 { self?.onEarlier?() }
         }
         document.onBubbleMoved = { [weak self] in self?.maskBubbles() }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
@@ -164,7 +168,7 @@ final class TranscriptView: Plane {
         document.onReflow = { [weak self] in self?.invalidate() }
         document.onToggle = { [weak self] id in self?.change(id) }
         jump.radius = 14
-        jump.perform = { [weak self] in self?.move(to: 1) }
+        jump.perform = { [weak self] in self?.returnToTail() }
         rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
         rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
         install(glass, pane, rail, jump)
@@ -193,6 +197,7 @@ final class TranscriptView: Plane {
         self.streamingID = streamingID
         self.awaiting = awaiting
         lines = items
+        onLinesChanged?()
         dirty = true
         needsLayout = true
     }
@@ -234,11 +239,23 @@ final class TranscriptView: Plane {
         rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
         jump.place(bounds.width - 48, bounds.height - 32, 28, 28)
         if dirty || reflow {
-            let prefix = reflow ? 0 : zip(rendered, lines).prefix { $0 == $1 }.count
-            document.load(lines, open: open[conversation ?? ""] ?? [], earlier: hasEarlier,
-                          size: pane.contentSize, keeping: prefix, streamingID: streamingID,
-                          awaiting: awaiting)
-            rendered = lines
+            let index = anchor.flatMap { saved in lines.firstIndex { $0.id == saved.id } } ?? lines.count
+            var first = max(0, min(lines.count - Self.capacity, index - 128))
+            // Keep the TextKit backing range stable while appending to a partially scrolled selection.
+            if index < lines.count, let start = rendered.first,
+               let current = lines.firstIndex(where: { $0.id == start.id }),
+               index > current + 32, index < current + Self.capacity - 64 { first = current }
+            let range = first..<min(lines.count, first + Self.capacity)
+            let slice = Array(lines[range])
+            let atEnd = range.upperBound == lines.count
+            let prefix = reflow || visibleRows.lowerBound != first ? 0 : zip(rendered, slice).prefix { $0 == $1 }.count
+            visibleRows = range
+            let restore = prefix == 0 ? selectedSpan() : nil
+            document.load(slice, open: open[conversation ?? ""] ?? [], earlier: hasEarlier && first == 0,
+                          size: pane.contentSize, keeping: prefix, streamingID: atEnd ? streamingID : nil,
+                          awaiting: atEnd && awaiting)
+            restore?()
+            rendered = slice
         } else {
             document.fit(pane.contentSize)
         }
@@ -257,7 +274,74 @@ final class TranscriptView: Plane {
         positionChanged()
     }
 
+    private func selectedSpan() -> (() -> Void)? {
+        let range = document.selectedRange()
+        guard range.length > 0, let block = document.blocks.first(where: { NSLocationInRange(range.location, $0.range) })
+        else { return nil }
+        let delta = range.location - block.range.location
+        let expected = (document.string as NSString).substring(with: range)
+        let kind = block.kind, id = block.id
+        return { [weak document] in
+            guard let document, let next = document.blocks.first(where: { $0.id == id && $0.kind == kind }) else { return }
+            let selection = NSRange(location: next.range.location + delta, length: range.length)
+            guard NSMaxRange(selection) <= document.string.utf16.count,
+                  (document.string as NSString).substring(with: selection) == expected else { return }
+            document.setSelectedRange(selection)
+        }
+    }
+
+    func bookmark() -> () -> Void {
+        let name = conversation
+        let saved = name.flatMap { reading[$0] }
+        let restore = selectedSpan()
+        return { [weak self] in
+            guard let self, let name, conversation == name else { return }
+            reading[name] = saved
+            invalidate()
+            layoutSubtreeIfNeeded()
+            document.setSelectedRange(NSRange(location: 0, length: 0))
+            restore?()
+        }
+    }
+
+    func reveal(_ id: String, matching query: String = "", occurrence: Int = 0) {
+        guard let conversation, lines.contains(where: { $0.id == id }) else { return }
+        reading[conversation] = Anchor(id: id, kind: .body, offset: 0)
+        dirty = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if !query.isEmpty, let block = document.blocks.first(where: { $0.id == id && $0.kind == .body }) {
+            let visible = document.string as NSString
+            var range = block.range
+            for i in 0...occurrence {
+                let found = visible.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
+                guard found.location != NSNotFound else { return }
+                if i == occurrence {
+                    document.setSelectedRange(found)
+                    document.scrollRangeToVisible(found)
+                } else {
+                    let next = NSMaxRange(visible.paragraphRange(for: found))
+                    guard next < NSMaxRange(block.range) else { return }
+                    range = NSRange(location: next, length: NSMaxRange(block.range) - next)
+                }
+            }
+        }
+    }
+
+    func returnToTail() {
+        if let conversation { reading[conversation] = nil }
+        document.setSelectedRange(NSRange(location: 0, length: 0))
+        dirty = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
     private func move(to fraction: CGFloat) {
+        if lines.count > Self.capacity {
+            if fraction >= 1 { returnToTail() }
+            else { reveal(lines[Int(fraction * CGFloat(lines.count - 1))].id) }
+            return
+        }
         pane.contentView.scroll(to: NSPoint(x: 0, y: limit * fraction))
         pane.reflectScrolledClipView(pane.contentView)
     }
@@ -282,16 +366,23 @@ final class TranscriptView: Plane {
         guard !rebuilding && !dirty else { return }
         maskBubbles()
         let y = pane.contentView.bounds.minY
-        let bottom = limit - y <= 5
+        let atLast = visibleRows.upperBound == lines.count
+        let bottom = atLast && limit - y <= 5
         jump.isHidden = bottom
         rail.isHidden = limit <= 1 || rail.bounds.height < 12
         if !rail.isHidden {
             let height = min(rail.bounds.height, max(24, rail.bounds.height * pane.contentSize.height / document.frame.height))
-            rail.thumb.place(4, y / limit * (rail.bounds.height - height), 5, height)
+            let fraction = (CGFloat(visibleRows.lowerBound) + y / limit * CGFloat(visibleRows.count)) /
+                CGFloat(max(1, lines.count))
+            rail.thumb.place(4, fraction * (rail.bounds.height - height), 5, height)
         }
         guard let conversation, !lines.isEmpty else { return }
         if !bottom, let block = document.blocks.first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
             reading[conversation] = Anchor(id: block.id, kind: block.kind, offset: y - block.frame.minY)
+            if limit > 10 && ((y < 5 && visibleRows.lowerBound > 0) || (limit - y < 5 && !atLast)) {
+                dirty = true
+                needsLayout = true
+            }
         } else {
             reading[conversation] = nil
         }

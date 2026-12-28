@@ -8,6 +8,7 @@ struct TranscriptLine: Equatable {
     let thinking: String?
     var category: BlockCategory = .markdownText
     var images: [Data] = []
+    var imageNames: [String] = []
 }
 
 private final class Shortcut: Plane {
@@ -84,6 +85,7 @@ final class TranscriptDocument: NSTextView {
     }
 
     var onLink: ((URL) -> Void)?
+    var selectedImageNames = [String]()
     var onImage: (([Data], Int) -> Void)?
     var onReflow: (() -> Void)?
     var sources: Set<String> = []
@@ -238,7 +240,7 @@ final class TranscriptDocument: NSTextView {
             let user = line.role == "user"
             if user && !line.text.isEmpty { append(line.text, line.id, .body, user: true) }
             if !user && !line.text.isEmpty || !line.images.isEmpty {
-                let input = user ? TranscriptLine(id: line.id, role: "user", text: "", thinking: nil, images: line.images) : line
+                let input = user ? TranscriptLine(id: line.id, role: "user", text: "", thinking: nil, images: line.images, imageNames: line.imageNames) : line
                 let rich = ReadingMarkup(input, theme: theme, width: width, sources: sources)
                 let span = rich.text
                 if scenic { span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length)) }

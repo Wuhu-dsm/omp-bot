@@ -52,7 +52,7 @@ private struct ShortcutRows: View {
 }
 
 final class ShortcutPanel: Plane, NSSearchFieldDelegate {
-    enum Page: String { case history = "搜索输入历史", sessions = "切换会话", help = "快捷键" }
+    enum Page: String { case history = "搜索输入历史", sessions = "切换会话", model = "选择会话模型", help = "快捷键" }
     struct Row { let key: String; let label: String }
     let page: Page
     let search = NSSearchField()
@@ -83,7 +83,7 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
         heading.font = theme.font(14, weight: .semibold)
         heading.textColor = theme.palette.ink
         search.delegate = self
-        search.placeholderString = page == .sessions ? "输入标题或会话编号" : "输入曾经发送的内容"
+        search.placeholderString = page == .model ? "搜索供应商或模型" : page == .sessions ? "输入标题或会话编号" : "输入曾经发送的内容"
         search.setAccessibilityLabel(page.rawValue)
         search.isHidden = page == .help
         close.perform = { [weak self] in self?.choose(nil) }
@@ -201,8 +201,10 @@ extension Workspace {
     }
 
     func openShortcuts(_ page: ShortcutPanel.Page) {
+        completions.dismiss()
         let rows: [ShortcutPanel.Row]
         switch page {
+        case .model: rows = completions.modelRows
         case .help:
             rows = ["切换会话\t⌘ K", "搜索输入历史\t⌘ R", "浏览历史\t首行 ↑ / 末行 ↓", "换行\t⇧ ↩",
                     "向前或向后查找字符\t⌃ ] / ⌃ ⌥ ]", "剪切选区或前一词\t⌃ W",
@@ -217,7 +219,8 @@ extension Workspace {
             guard let self, shortcuts?.page == page else { return }
             closeShortcuts()
             guard let choice else { return }
-            if page == .sessions { sidebar.onSelect?(choice) }
+            if page == .model { completions.confirmModel(choice) }
+            else if page == .sessions { sidebar.onSelect?(choice) }
             else if page == .history, editor.input.isEditable {
                 editor.replace(choice)
                 editor.onEdit?(choice)

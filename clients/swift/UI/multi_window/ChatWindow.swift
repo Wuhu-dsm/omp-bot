@@ -20,6 +20,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     let session = DesktopSession()
     let transcript = Conversation()
     private var drafts = Drafts()
+    private var attachments = [String?: [DraftAttachment]]()
     private var displayed: String?
     private var titles = [String: String]()
     private var titleQueue = [String]()
@@ -58,6 +59,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     private func bind() {
+        body.completions.bind(session)
+        body.completions.search = { [weak body] in body?.openReadingSearch() }
+        transcript.restoreTitles(defaults)
         session.onChange = { [weak self] in self?.render() }
         session.onActivityChange = { [weak self] in
             self?.act { try await $0.session.refreshService() }
@@ -68,6 +72,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.sidebar.onTitle = { [weak self] name in self?.loadTitle(name) }
         body.onChoice = { [weak self] choice in self?.act { try await $0.decide(choice) } }
         body.card.visible = { [weak session] token in session?.approvalVisible(token) }
+        body.transcript.onImage = { [weak body] images, index in
+            guard let body else { return }
+            body.editor.showImages(images, index: index, names: body.transcript.selectedImageNames)
+        }
         body.editor.onEdit = { [weak self] text in
             guard let self else { return }
             drafts[displayed] = text
@@ -95,6 +103,14 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             }
         }
         body.status.usage.onRefresh = { [weak self] in self?.act { try await $0.session.refresh() } }
+        body.reading.loadHistory = { [weak self] in
+            guard let self else { return }
+            let selection = session.selection
+            guard !closed, !session.loading else { return }
+            try await transcript.earlier(session, all: true)
+            try Task.checkCancellation()
+            if !closed && session.selection == selection { render() }
+        }
         body.transcript.onEarlier = { [weak self] in
             self?.act { client in
                 try await client.transcript.earlier(client.session)
@@ -219,9 +235,14 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     private func send(_ text: String) {
         guard session.canSend, !opening, session.selection == displayed else { return }
-        guard text.utf16.count <= 32768 else { body.error.present("消息太长，请分段发送。"); return }
+        let shelf = body.editor.attachments
+        guard !shelf.blocked else { return }
+        let content = shelf.composed(text)
+        guard content.utf16.count <= 32768 else { body.error.present("消息太长，请分段发送。"); return }
         drafts[displayed] = text
-        guard let intent = drafts.begin(displayed) else { return }
+        let model = body.completions.once ?? body.completions.sessionModel
+        guard let intent = drafts.begin(displayed, content: content, items: shelf.items) else { return }
+        shelf.items = []
         transcript.show(intent, after: session.snapshot.items.last?.id)
         body.editor.replace("")
         body.error.present(nil)
@@ -230,7 +251,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             do {
                 if client.session.selection == nil { try await client.session.select(intent.conversation) }
                 guard client.session.selection == intent.conversation else { throw ClientError.staleSelection }
-                let run = try await client.session.submit(intent.text, request: intent.request)
+                let run = try await client.session.submit(intent.text, request: intent.request,
+                                                          images: intent.images, model: model)
                 client.settle(intent, run: run)
             } catch {
                 if client.session.connected { client.settle(intent, run: nil) }
@@ -241,6 +263,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     private func settle(_ intent: Drafts.Pending, run: Run?) {
         drafts.settle(intent, accepted: run != nil)
+        if run == nil && !intent.items.isEmpty {
+            if displayed == intent.conversation { body.editor.attachments.items.insert(contentsOf: intent.items, at: 0) }
+            else { attachments[intent.conversation, default: []].insert(contentsOf: intent.items, at: 0) }
+        }
         transcript.received(intent, run: run)
         if session.selection == intent.conversation {
             if run == nil { body.editor.replace(drafts[intent.conversation]) }
@@ -267,7 +293,12 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     private func render(sending intent: Drafts.Pending? = nil) {
         guard !closed else { return }
         let name = session.selection ?? intent?.conversation
+        let shelf = body.editor.attachments
+        let vision = session.service?.vision == true
+        if shelf.vision != vision { shelf.vision = vision }
         if name != displayed {
+            attachments[displayed] = shelf.items.isEmpty ? nil : shelf.items
+            shelf.items = attachments.removeValue(forKey: name) ?? []
             body.editor.replace(drafts[name])
             displayed = name
             body.error.present(nil)
@@ -380,6 +411,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         closed = true
+        body.reading.close(focus: false)
         poll?.cancel()
         reconnect?.cancel()
         session.disconnect()

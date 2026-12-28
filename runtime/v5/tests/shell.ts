@@ -21,7 +21,7 @@ async function compile() {
     ...(await compileClient()),
     "-whole-module-optimization",
     ...source,
-    ...["Shell", "Editor", "Transcript", "WindowJourney", "Rich", "Usage"].map((name) => join(swift, "Tests", name + ".swift")),
+    ...["Shell", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments"].map((name) => join(swift, "Tests", name + ".swift")),
     "-o",
     binary,
   ]);

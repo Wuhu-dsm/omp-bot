@@ -14,6 +14,8 @@ struct ComposerBar: View {
     let send: Action
     let model: String
     let chatOnly: Bool
+    let choose: () -> Void
+    let motion: Bool
     let palette: Palette
     let dark: Bool
 
@@ -22,7 +24,11 @@ struct ComposerBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ComposerAction(button: examples).frame(width: 30, height: 30)
-            GlassBadge(title: model, symbol: "shippingbox", palette: palette)
+            Button(action: choose) {
+                GlassBadge(title: model, symbol: "shippingbox", palette: palette)
+            }
+                .buttonStyle(GlassPress(motion: motion))
+                .help("选择会话模型")
                 .frame(maxWidth: 182, alignment: .leading)
                 .accessibilityLabel("当前模型，\(model)")
             Spacer(minLength: 0)

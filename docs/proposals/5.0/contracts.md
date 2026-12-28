@@ -21,9 +21,10 @@
 | `sessions.search` | 字面命中、下一页游标与版本 | 只读。同一查询和范围才可续页。 |
 | `sessions.branches` | 可见分支末端、当前标记和可选性 | 只读。预览不改变执行路径。 |
 | `sessions.detail` | 公开条目的 JSON 字节块、总长与摘要 | 只读。版本变化丢弃未完成的块。 |
+| `attachments.put` | 返回已收字节数 `next` | 仅持编辑权的桌面连接，断线、换会话或撤权即清。暂存不建任务。 |
 | `attachments.read` | 记录内指定附件的字节块、媒体类型与摘要 | 只读。按同一记录和偏移续取，拒绝任意文件路径。 |
 | `sessions.checkout` | 任务摘要与 `duplicate` | 调度写操作。要求目标和版本，丢失应答原样重发。 |
-| `runs.submit` | 任务摘要与 `duplicate` | 持久受理。同意图重发使用原 `request`。 |
+| `runs.submit` | 任务摘要与 `duplicate` | 持久受理。同意图重发使用原 `request`。可选 `model` 约束受理时的配置，与当前服务模型不符返回 `not_configured`，不能切换凭据域。 |
 | `runs.list` | 按顺序号倒序的任务摘要数组 | 只读。使用 `before` 加载旧任务，重连后另刷新新项。 |
 | `runs.lookup` | 按 `request` 查任务摘要，未受理返回空 | 回执丢失先查询，不凭相同文本重发。 |
 | `runs.forget` | 对已失败的 `id` 返回 `cleared` | 仅主动清除该项投递原文，重复清除返回假。 |
@@ -33,7 +34,11 @@
 | `runs.review` | 核对证据、近期审批、重试资格和短时票据 | 不改任务。重新核对使该连接上一次的票据失效。 |
 | `runs.resolve` | 任务号、决定号、动作和 `duplicate` | 决定与状态迁移同一事务。丢失应答只重发原决定。 |
 | `service.stop` | `stopping` 与在途的 `active` | 停止新受理，保留排队和在途任务。仅桌面连接。 |
-| `service.info` | 配置、模型名、可选 `chatOnly: true`、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。纯对话不显示工具授权提示。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
+| `editor.complete` | `scope` 为 file 或 git、`query` | 桌面端按当前工作区返回相对名字，拒绝路径越界和隐藏文件，不读文件正文。 |
+| `editor.predict` | `before`、`prefix` | 本地原生词预测。无匹配返回空对象。 |
+| `editor.sentence` | `conversation`、`turn` 和 `allowCharge: true` | 仅在用户显式启用后对最新已完成轮次请求一次 OMP 临时预测。要求编辑权与驻留会话，不写主历史。当前仅支持隔离回环，Kimi 的凭据域禁用模型侧流。 |
+| `editor.feedback` | `ticket`、`accepted` | 只承认本连接最近一个预测的票据一次，本机词预测反馈持久化，整句只确认本次采纳或拒绝。 |
+| `service.info` | 配置、模型名、可选 `vision: true` 和 `chatOnly: true`、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。纯对话不显示工具授权提示。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
@@ -67,7 +72,7 @@ Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.cl
 | --- | --- | --- |
 | 建立连接 | 通过本机 IPC 发送 `hello`，协商 `version: 1`。使用独立的本机连接令牌。 | 返回协议版本与本次 Server 的 `epoch`。认证失败、非法帧、超过 64 个并发调用或写缓冲积压都可能断开连接。业务错误通过 `error.message` 给出原因。 |
 | 恢复视图 | `sessions.list` 取每个会话的最新任务，另用 `runs.list` 查找旧任务和待核对项。 | 旧接口最多 32 个会话。桌面端用 `sessions.page` 遍历，游标失效重新取首屏。任务列表按 `seq` 倒序，默认 32、最多 100。下一页用上一页最小 `seq` 作为 `before`，可选 `conversation` 过滤。新任务从第一页刷新。 |
-| 受理一次意图 | `runs.submit` 传 `conversation`、`request` 与 `text`。切过分支的会话还要传 `version`。 | 同一 `request` 在当前配置域内唯一。重发相同意图返回原任务与 `duplicate: true`，改变会话或输入报 `request_conflict`。当前版本只接收文本。 |
+| 受理一次意图 | `runs.submit` 传 `conversation`、`request` 与 `text`。切过分支的会话还要传 `version`。 | 同一 `request` 在当前配置域内唯一。重发相同意图返回原任务与 `duplicate: true`，改变会话或输入报 `request_conflict`。图文可选传按顺序排列的 SHA-256 数组 `images`。重传图片先重新暂存，名称和路径均不上传。 |
 | 订阅与核对 | 监听 `run.changed` 和 `message.delta`。使用 `runs.get` 查询 `id`，配合重新读取 SDK 快照。 | 已连接的受信客户端都能收到推送。没有持久化事件流。消息增量序号只在单次尝试内递增，重试会从头计数。遇断线、缺号、重试或终态时丢弃未确认片段，按任务状态和快照重建。 |
 | 取消 | `runs.cancel` 传任务 `id`。查询到终态后再结束等待。 | 排队可直接取消，准备、执行或审批时先转 `cancelling`。若完成证据已经产生，最终仍可能是 `completed`。取消不回滚外部操作，不能解除 `uncertain`。 |
 
@@ -115,6 +120,7 @@ Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.cl
 | `sessions.search` | `query`，可选 `conversation`、`leaf`、`limit`、`cursor` | 未指定会话时遍历本工作区所有有 SDK 绑定的会话，按产品会话 ID、各路径从新到旧返回，同一条记录仅返回一次。仅指定单会话时可预览指定分支。每一轮请求都带原查询。 |
 | `sessions.branches` | `conversation`，可选 `limit`、`cursor` | 返回可见分支末端，`active` 表示当前路径，`canSelect` 表示可用于显式切换。仅含后台元数据的尾条不另算一条分支。 |
 | `sessions.detail` | `conversation`、`version`、条目 `id`，可选 `leaf`、`offset` | 完整的公开记录，UTF-8 JSON 分块。文本、工具调用号与参数、结果状态、附件序号与类型按内容块返回。 |
+| `attachments.put` | `conversation`、`request`、从 0 递增的 `index` 与字节 `offset`、`total`、`sha256`、`mimeType`、Base64 `data` | PNG、JPEG、WebP、GIF，单块原始字节 ≤ 128 KiB，整次最多 16 张合计 20 MiB。120 秒无进度失效。摘要不符、重复或缺块整次拒绝，受理时图文原子写入原有待发字段，沿用同一清除策略。 |
 | `attachments.read` | 与详情相同，另传当前记录内从 0 开始的附件 `index` | 只能按同一版本、同一分支上实际存在的记录读取。服务从 SDK 记录解析引用。API 不接受磁盘路径、任意哈希或 URL。 |
 
 历史、分支与搜索的页长为 1 到 100 项，默认 50，另受约 224 KiB 的页内字节预算约束。单条超过 32 KiB 时返回带 `truncated`、字节数与 SHA-256 的摘要。完整文本和块序用详情接口获取。字节接口每次最多返回 128 KiB 原始数据，以 base64 编码。客户端应在重组时逐片核对 `offset`、`next`、总大小和相同的 SHA-256，收齐后再核对总摘要并解码。切换版本、哈希不一致或资源丢失时丢弃未完成结果。SDK 的普通工具外置日志没有原始内容哈希，读时计算的哈希只能确认交付字节的一致性。

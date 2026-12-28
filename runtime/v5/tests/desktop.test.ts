@@ -238,3 +238,14 @@ test("keep Swift transcript reads bound to one selection and version", async () 
   expect(pages).toEqual([undefined, "stale", undefined, "next"]);
   expect(value).toEqual({ names: ["a", "b"], hits: 0, send: true });
 });
+
+test("limit preview paths to selected siblings", async () => {
+  expect(await desktop(import.meta.dir, "reader-paths")).toEqual({ allowed: ["doc.md", "文档.html"] });
+});
+
+test("extract visible paragraphs without link destinations", async () => {
+  expect(await desktop(import.meta.dir, "reader-visible")).toEqual({
+    visible: ["FiLe 👨‍👩‍👧", "**file**"],
+    hidden: [],
+  });
+});

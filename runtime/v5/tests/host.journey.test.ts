@@ -1,3 +1,4 @@
+import { photo, upload } from "./photo.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createServer } from "node:net";
@@ -117,7 +118,7 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
         if (requests.length === 4) return errorReply("overloaded_error", nextKey);
         if (requests.length === 5) return streamReply("");
         if (requests.length === 6) return streamReply({ type: "redacted_thinking", data: "hidden" });
-        if (requests.length === 7) return streamReply(resumed);
+        if (requests.length === 7 || requests.length === 8) return streamReply(resumed);
         if (requests.length > 2) return errorReply("authentication_error", nextKey, 401);
         return streamReply(answer, " " + key.slice(0, 17), key.slice(17));
       },
@@ -204,11 +205,28 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       expect((await peer.page()).items.at(-1)?.text).toBe(resumed);
       expect(requests.at(-1)?.body).toContain(followup);
       expect(requests.at(-1)?.body).toContain(answer);
+      const selected = await attach(opts, "photo");
+      const part = upload(photo(32), "photo");
+      const send = { conversation: "photo", request: part.request, text: "只识别选择的图片", images: [part.sha256] };
+      await selected.rpc("attachments.put", part);
+      expect(requests).toHaveLength(7);
+      const imageRun = await selected.rpc<{ id: string }>("runs.submit", send);
+      await selected.wait(imageRun.id);
+      const last = requests.at(-1)!.body;
+      expect(last.includes(part.data)).toBe(true);
+      expect(last).toContain(send.text);
+      expect(last.includes(p.root.split("/").at(-1)!) || last.includes(prompt)).toBe(false);
+      await selected.rpc("attachments.put", part);
+      expect(await selected.rpc("runs.submit", send)).toMatchObject({ duplicate: true, id: imageRun.id });
+      const other = upload(photo(32), "photo");
+      await selected.rpc("attachments.put", other);
+      await expect(selected.rpc("runs.submit", { ...send, images: [other.sha256] })).rejects.toThrow("conflict");
+      selected.close();
       for (const req of requests) expect(req.body.includes(key) || req.body.includes(nextKey)).toBe(false);
       await peer.rpc("service.stop");
       peer.close();
       await until(() => !existsSync(p.api) && !existsSync(p.internal), 12000, "isolated Kimi service exit");
-      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(7).fill("https://api.kimi.com/coding/v1/messages"));
+      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(8).fill("https://api.kimi.com/coding/v1/messages"));
       expect(lstatSync(workspaceFile).mode & 0o777).toBe(0o400);
       for (const base of [p.bot, p.agent, p.home, p.temp]) {
         for (const path of readdirSync(base, { recursive: true, encoding: "utf8" })) {

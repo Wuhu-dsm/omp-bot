@@ -5,9 +5,11 @@ export const parallelism = 4;
 export type Key = { id: string; attempt: string };
 export type Result = { state: End; receipt?: string; reason?: string };
 
+export type PromptImage = { type: "image"; data: string; mimeType: string };
 export type Prepare = Key & {
   conversation: string;
   input: string;
+  images?: PromptImage[];
   binding: Binding | null;
   checkout?: { target: string; version: string };
   rewind?: string;
@@ -23,12 +25,15 @@ export type Snapshot = Key & {
   result?: Result;
 };
 export type Command =
+  | { op: "sentence"; id: string; conversation: string }
   | { op: "attach"; version: 1; token: string; epoch: number }
-  | { op: "prepare"; job: Prepare }
+  | ({ op: "images"; data: string; offset: number } & Key)
+  | { op: "prepare"; job: Prepare; mediaBytes?: number }
   | ({ op: "execute" | "abort" | "ack" } & Key)
   | ({ op: "decision"; call: string; decision: Decision } & Key)
   | { op: "release" };
 export type Notice =
+  | { op: "sentence"; id: string; text?: string }
   | { op: "attached"; worker: string; pid: number; epoch: number; resident: number; jobs: Snapshot[] }
   | { op: "update"; job: Snapshot; resident: number }
   | ({ op: "delta"; text: string; seq: number } & Key)

@@ -98,12 +98,26 @@ final class RichControls {
             let last = layout.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
             let y = doc.textContainerOrigin.y + first.minY
             switch part {
-            case let .gallery(images, indices, side):
+            case let .gallery(images, indices, side, names):
                 for (j, index) in indices.enumerated() {
                     let button = TranscriptThumbnail(theme, data: images[index], index: index) { [weak doc] in
+                        doc?.selectedImageNames = names
                         doc?.onImage?(images, index)
                     }
                     let frame = NSRect(x: x + (side + 3) * CGFloat(j), y: y, width: side, height: side * 4 / 3)
+                    if names.indices.contains(index) {
+                        let label = caption("#\(index + 1)  " + names[index])
+                        label.font = theme.font(11)
+                        label.textColor = .white
+                        label.lineBreakMode = .byTruncatingMiddle
+                        label.alignment = .center
+                        label.drawsBackground = true
+                        label.backgroundColor = .black.withAlphaComponent(0.56)
+                        label.frame = .init(x: 4, y: 6, width: max(1, side - 8), height: 17)
+                        button.addSubview(label)
+                        button.toolTip = label.stringValue
+                        button.setAccessibilityLabel(label.stringValue)
+                    }
                     add(button, frame)
                 }
             case let .code(language, source, preview, key):

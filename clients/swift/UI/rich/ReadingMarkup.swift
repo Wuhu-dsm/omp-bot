@@ -21,17 +21,19 @@ extension BlockCategory {
 final class ReadingMarkup {
     enum Part {
         case code(language: String, source: String, preview: NSImage?, key: String?)
-        case gallery([Data], Range<Int>, CGFloat)
+        case gallery([Data], Range<Int>, CGFloat, [String])
     }
     let text = NSMutableAttributedString()
     private(set) var parts: [(NSRange, Part)] = []
     private let theme: DesktopAppearance
     private let width: CGFloat
+    private let relativeTo: URL?
     private var palette: Palette { theme.palette }
     private var lineHeight: CGFloat { theme.hasScenery ? 25 : 22 }
 
-    init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>) {
+    init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>, relativeTo: URL? = nil) {
         self.theme = theme
+        self.relativeTo = relativeTo
         self.width = width
         if let title = line.category.title {
             append(NSAttributedString(string: title, attributes: [
@@ -46,7 +48,7 @@ final class ReadingMarkup {
                 append(CodeStyle.attributed(line.text, language: language, theme: theme), height: lineHeight)
             }
         }
-        if !line.images.isEmpty { gallery(line.images) }
+        if !line.images.isEmpty { gallery(line.images, names: line.imageNames) }
         if text.length == 0 { reserved(lineHeight) }
         let last = text.length - 1
         let end = (text.string as NSString).paragraphRange(for: NSRange(location: last, length: 0))
@@ -81,14 +83,14 @@ final class ReadingMarkup {
         append(NSAttributedString(string: "\u{200b}", attributes: [.font: theme.font(10)]), height: height, gap: gap)
     }
 
-    private func gallery(_ images: [Data]) {
+    private func gallery(_ images: [Data], names: [String]) {
         let columns = min(images.count, 5)
         let side = min(168, max(1, (width - CGFloat(columns - 1) * 3) / CGFloat(columns)))
         for i in stride(from: 0, to: images.count, by: columns) {
             let start = text.length
             reserved(side * 4 / 3, gap: 3)
             parts.append((NSRange(location: start, length: 1),
-                          .gallery(images, i..<min(images.count, i + columns), side)))
+                          .gallery(images, i..<min(images.count, i + columns), side, names)))
         }
     }
 
@@ -174,9 +176,7 @@ final class ReadingMarkup {
     }
 
     static func accept(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), ["https", "http", "local"].contains(scheme),
-              url.user == nil, url.password == nil, url.host?.isEmpty == false else { return false }
-        return true
+        PreviewPolicy.accept(url)
     }
 
     // Delimit raw URLs before Foundation consumes an adjacent Chinese comma and the next link.
@@ -219,8 +219,12 @@ final class ReadingMarkup {
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             var visible = String(markup[run.range].characters)
-            if let url = run.link ?? run.imageURL, Self.accept(url) {
-                attrs[.link] = url
+            if let url = run.link ?? run.imageURL {
+                if Self.accept(url) { attrs[.link] = url }
+                else if let relativeTo, PreviewPolicy.relative(url.relativeString, to: relativeTo),
+                        let target = URL(string: url.relativeString, relativeTo: relativeTo)?.absoluteURL {
+                    attrs[.link] = target
+                }
                 if run.imageURL != nil { visible = visible.isEmpty ? "查看图片" : "图片 · " + visible }
             }
             line.append(NSAttributedString(string: visible, attributes: attrs))

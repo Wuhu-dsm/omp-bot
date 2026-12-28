@@ -3,7 +3,7 @@ import { z } from "zod";
 export type End = "completed" | "failed" | "cancelled" | "uncertain";
 export type State = z.infer<typeof state>;
 export type Submit = { conversation: string; request: string } & (
-  { text: string; version?: string } | { target: string; version: string }
+  { text: string; version?: string; images?: string[] } | { target: string; version: string }
 );
 export type Resolution = {
   id: string;
@@ -34,16 +34,29 @@ const envelope = { jsonrpc: z.literal("2.0"), id: rpcId };
 function request<T extends string, U extends z.ZodRawShape>(method: T, params: U) {
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const methods = z.discriminatedUnion("method", [
   request("hello", {
     version: z.literal(1),
     token: z.string().length(64),
     capabilities: z.array(name).max(16).optional(),
   }),
+  request("attachments.put", {
+    conversation: name,
+    request: name,
+    index: z.number().int().min(0).max(15),
+    offset: z.number().int().min(0),
+    total: z.number().int().positive().max(20 * 1024 * 1024),
+    sha256,
+    mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+    data: z.string().min(1).max(174764).base64(),
+  }),
   request("runs.submit", {
+    images: z.array(sha256).min(1).max(16).optional(),
     request: name,
     conversation: name,
     text: z.string().min(1).max(32768),
+    model: z.string().min(1).max(128).optional(),
     version: version.optional(),
   }),
   request("runs.review", { id: name }),
@@ -79,6 +92,10 @@ const methods = z.discriminatedUnion("method", [
   request("sessions.branches", { ...page, conversation: name }),
   request("sessions.detail", part),
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
+  request("editor.complete", { scope: z.enum(["file", "git"]), query: z.string().max(512) }),
+  request("editor.predict", { before: z.string().max(256), prefix: z.string().min(1).max(96) }),
+  request("editor.sentence", { conversation: name, turn: name, allowCharge: z.literal(true) }),
+  request("editor.feedback", { ticket: z.string().uuid(), accepted: z.boolean() }),
   request("service.info", {}),
   request("service.stop", {}),
   request("service.status", {}),
@@ -152,7 +169,7 @@ const message = z.strictObject({
   text: z.string(),
   truncated: z.literal(true).optional(),
 });
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
 const chunk = z.strictObject({
   offset: count,
   total: positive,
@@ -244,7 +261,7 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop"] as const;
+export const desktopCapabilities = ["desktop", "serviceStop", "editor"] as const;
 const results = {
   hello: z.strictObject({
     version: z.literal(1),
@@ -270,7 +287,12 @@ const results = {
   "sessions.branches": history,
   "sessions.detail": chunk,
   "attachments.read": chunk,
+  "attachments.put": z.strictObject({ next: positive }),
   "service.stop": z.strictObject({ stopping: z.literal(true), active: count }),
+  "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
+  "editor.sentence": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),
+  "editor.predict": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),
+  "editor.feedback": z.strictObject({ saved: z.boolean() }),
   "service.info": z.strictObject({
     configured: z.boolean(),
     running: z.boolean(),
@@ -278,6 +300,7 @@ const results = {
     active: count,
     model: z.string().optional(),
     chatOnly: z.literal(true).optional(),
+    vision: z.boolean().optional(),
     memoryMiB: count.optional(),
   }),
   "service.status": z.strictObject({

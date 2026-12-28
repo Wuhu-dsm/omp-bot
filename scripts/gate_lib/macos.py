@@ -100,7 +100,9 @@ await Bun.build({
     entrypoints: [entry],
     files: { [entry]: "export {" + api + "} from " + JSON.stringify(source + "index.ts") +
         "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
-        "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") + ";" },
+        "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") +
+        "; export {renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
+        "; export {TextPredictor} from " + JSON.stringify(source + "../../natives/native/index.js") + ";" },
     target: "bun",
     outdir: process.argv[1],
     naming: {entry: "sdk.js", asset: "[name].[ext]"},

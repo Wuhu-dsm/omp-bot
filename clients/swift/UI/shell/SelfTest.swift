@@ -52,6 +52,10 @@ enum PackageSelfTest {
             guard let epoch = session.connectedEpoch, session.service?.configured == true,
                   session.service?.running == false, session.conversations.isEmpty
             else { throw ClientError.service("unexpected_initial_state") }
+            guard let editor = session.connection,
+                  let (suffix, ticket) = try await editor.predict(before: "Thank ", prefix: "yo"), suffix == "u"
+            else { throw ClientError.service("missing_native_predictor") }
+            try await editor.feedback(ticket, accepted: true)
             let request = UUID().uuidString
             let prompt = "读取 " + ready.file
             let accepted = try await session.submit(prompt, request: request)

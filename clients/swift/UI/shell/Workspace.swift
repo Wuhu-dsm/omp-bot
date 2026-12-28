@@ -19,8 +19,10 @@ final class Workspace: Plane {
     let navigationGlass: NavigationGlassHost
     let sidebar: Sidebar
     let transcript: TranscriptView
+    lazy var reading = ReadingTools(self)
     let editor: Composer
     var shortcuts: ShortcutPanel?
+    lazy var completions = Completions(self)
     let card: DecisionCard
     let error: Banner
     let status: StatusBar
@@ -109,7 +111,10 @@ final class Workspace: Plane {
         divider.wantsLayer = true
         strip.wantsLayer = true
         status.contextAnchor = editor.bar
-        backdrop.install(sky, transcript, connectionLine, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status)
+        backdrop.install(sky, transcript, connectionLine, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
+        backdrop.addSubview(reading.drawer, positioned: .below, relativeTo: veil)
+        reading.localText = { [weak editor] url in editor?.localText(url) }
+        editor.completionSecretNames = { [weak editor] in editor?.secretNames ?? [] }
         heading.matchContainer()
         railStrip.install(heading)
         strip.install(breadcrumb, tools, info, divider, art, theme)
@@ -206,6 +211,7 @@ final class Workspace: Plane {
             resumeInput = input.selectedRange()
             window?.makeFirstResponder(nil)
         }
+        if covered { completions.dismiss() }
         editor.covered = covered
         if !covered, let range = resumeInput {
             resumeInput = nil
@@ -264,9 +270,15 @@ final class Workspace: Plane {
         let stageChanged = value.welcome != state.welcome
         let switched = value.selected != state.selected
         let lostFocus = state.focused && !value.focused
+        let finished = !switched && value.active?.state == .completed && state.active?.state.inFlight == true &&
+            state.active?.id == value.active?.id
+        if switched || value.approval != nil || value.review != nil || !value.editable || !value.connected || lostFocus {
+            completions.dismiss()
+        }
         if switched || value.approval != nil || value.review != nil || !value.editable && shortcuts?.page == .history {
             closeShortcuts(focus: false)
         }
+        if switched || value.approval != nil || value.review != nil { reading.close(focus: false) }
         if switched {
             resumeInput = nil
             pendingArrival = !value.welcome && !value.waitingForReceipt
@@ -298,6 +310,7 @@ final class Workspace: Plane {
                       chatOnly: value.service?.chatOnly == true,
                       model: value.connected ? value.service?.model : "未连接",
                       placeholder: value.placeholder)
+        if finished, let turn = value.active?.id, value.focused && value.connected { completions.finished(turn) }
         inspector.update(value)
         status.update(value.service, connected: value.connected)
         needsLayout = true
@@ -350,6 +363,7 @@ final class Workspace: Plane {
     }
 
     func toggleInspector(appearance: Bool = false) {
+        reading.close()
         let switching = inspector.showingAppearance != appearance
         if drawer == 0 { animate(0, (\.panelWidth, appearance ? 286 : 252)) }
         showInspector = !showInspector || switching
@@ -375,6 +389,7 @@ final class Workspace: Plane {
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
         if let shortcuts { return shortcuts.handle(event) }
+        if reading.search != nil { return reading.handle(event) }
         if event.keyCode == 53 && status.usage.isPresented { status.closeUsage(); return true }
         if backdrop.suspended { return scenery.handleKey(event) }
         if shielded {
@@ -382,7 +397,8 @@ final class Workspace: Plane {
             if window?.firstResponder === editor.input && [36, 76].contains(event.keyCode) { return true }
         }
         if !shielded, card.state?.token == nil, state.review == nil {
-            if handleEditing(event) { return true }
+            if reading.handle(event) { return true }
+            if completions.handle(event) || handleEditing(event) { return true }
         }
         if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
             inspector.onClose?()
@@ -423,9 +439,10 @@ final class Workspace: Plane {
         let visibleSide = (rail * side).rounded()
         let left = narrow ? 0 : visibleSide
         let panel = min(panelWidth, max(0, w - left - 416))
-        let right = (panel * drawer).rounded()
-        let area = w - left - right
+        let inset = (panel * drawer).rounded()
         let floor = h - GlassMetrics.footer
+        let right = inset + reading.layout(available: w - left - inset, left: left, bottom: floor)
+        let area = w - left - right
         backdrop.frame = bounds
         scenery.frame = bounds
         sky.place(0, 0, w, look.hasScenery ? 110 : h)
@@ -441,8 +458,8 @@ final class Workspace: Plane {
         navigationGlass.position(in: bounds.size, rail: rail, visible: visibleSide)
         sidebar.place(visibleSide - rail, 40, rail, floor - 40)
         status.place(0, floor, w, GlassMetrics.footer)
-        inspector.isHidden = right == 0
-        inspector.place(w - right, gutter, panel - gutter, floor - 2 * gutter)
+        inspector.isHidden = inset == 0
+        inspector.place(w - inset, gutter, panel - gutter, floor - 2 * gutter)
         if !changingSpace && !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
             lightsEdge = HeadingHost.lightsEdge(in: window)
         }
@@ -493,8 +510,9 @@ final class Workspace: Plane {
         cat.place(origin + (col - logoWidth) / 2, logoTop, logoWidth, logoHeight)
         let dock = floor - 14
         let centered = logoTop + logoHeight + gap + tray
-        let inputY = dock + (centered - dock) * welcome - draft
+        let inputY = dock + (completions.isHidden ? (centered - dock) * welcome : 0) - draft
         editor.place(origin, inputY, col, draft)
+        completions.position()
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head : inputY - notice
         card.place(origin, promptY, col, card.height)

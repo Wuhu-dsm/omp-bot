@@ -1,11 +1,13 @@
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
+import { Uploads } from "./uploads.ts";
 import { Reviews } from "./review.ts";
 import { Pages, current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
 import { configuredModel, credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
+import { Predictions, references } from "./completion.ts";
 import { Lifetime } from "./lifetime.ts";
 import { api, desktopCapabilities, errors, event, failure, success, type Request } from "../protocol.ts";
 import type { Pending, Key } from "../execution.ts";
@@ -14,6 +16,8 @@ import { Ledger, publicTask } from "./ledger.ts";
 
 type Client = Parameters<Reviews["open"]>[0] & {
   desktop: boolean;
+  prediction?: string;
+  uploads?: Uploads;
   capabilities: string[];
   editing?: string;
   blocked?: string;
@@ -115,12 +119,14 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     hooks,
   );
 
+  const predictions = new Predictions(options);
   const lifetime = new Lifetime(options, db, coordinator, clients);
 
   function serviceInfo() {
     const model = configuredModel(options);
     return {
       configured: !!model,
+      vision: model ? true : undefined,
       running: coordinator.pid !== null,
       stopping: lifetime.stopping,
       active: db.live().length,
@@ -163,6 +169,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   }
 
   function revoke(client: Client, access: "observe" | "locked") {
+    client.uploads?.clear();
     const conversation = client.editing;
     delete client.editing;
     client.blocked = conversation;
@@ -172,6 +179,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
 
   function edit(client: Client, conversation: string | null, takeover = false) {
     if (client.editing && client.editing !== conversation) {
+      client.uploads?.clear();
       delete client.editing;
       focus(client, null);
     }
@@ -224,10 +232,24 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     switch (q.method) {
       case "hello":
         throw Error("already_connected");
+      case "attachments.put":
+        lifetime.ensureAccepting();
+        if (!client.desktop) throw Error("capability_required");
+        requireEdit(client, q.params.conversation, true);
+        if (!configuredModel(options)) throw Error("attachment_unavailable");
+        return (client.uploads ??= new Uploads()).put(q.params);
       case "sessions.checkout":
       case "runs.submit": {
         lifetime.ensureAccepting();
         requireEdit(client, q.params.conversation, true);
+        if (q.method === "runs.submit" && q.params.model && q.params.model !== configuredModel(options)) {
+          client.uploads?.clear();
+          throw Error("not_configured");
+        }
+        const manifest = q.method === "runs.submit" ? q.params.images : undefined;
+        if (!manifest) client.uploads?.clear();
+        const images = manifest && client.uploads?.take(q.params.conversation, q.params.request, manifest);
+        if (manifest && (!images || !configuredModel(options))) throw Error("attachment_unavailable");
         const task = db.submit(q.params, (version) => {
           const b = db.binding(q.params.conversation);
           if (!b) throw Error("not_found");
@@ -238,7 +260,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
             throw Error("history_unavailable");
           }
           if (stamp !== version) throw Error("stale_version");
-        });
+        }, images);
         if (!task.duplicate) initiators.set(task.id, client);
         hooks.afterSubmit?.();
         setImmediate(() => coordinator.pump());
@@ -285,6 +307,29 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         if (q.params.conversation) requireEdit(client, q.params.conversation);
         focus(client, q.params.conversation);
         return { conversation: client.focus };
+      case "editor.complete":
+        if (!client.desktop) throw Error("capability_required");
+        return { items: await references(p.workspace, q.params.query, q.params.scope === "git") };
+      case "editor.feedback":
+        if (!client.desktop) throw Error("capability_required");
+        return predictions.feedback(client, q.params);
+      case "editor.predict": {
+        if (!client.desktop) throw Error("capability_required");
+        lifetime.ensureAccepting();
+        return predictions.complete(client, q.params);
+      }
+      case "editor.sentence": {
+        if (!client.desktop || options.kimi) throw Error("forbidden");
+        lifetime.ensureAccepting();
+        const { conversation, turn } = q.params;
+        requireEdit(client, conversation);
+        const last = db.runs({ conversation, limit: 1 })[0] as { id: string; state: string } | undefined;
+        if (last?.id !== turn || last.state !== "completed" || client.prediction === turn) return {};
+        client.prediction = turn;
+        const result = await coordinator.sentence(conversation);
+        if (!result || !clients.has(client) || client.editing !== conversation || client.prediction !== turn) return {};
+        return predictions.complete(client, { before: "", prefix: "" }, result);
+      }
       case "sessions.page":
         if (!client.desktop) throw Error("capability_required");
         return db.page(q.params);
@@ -403,7 +448,9 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
           },
           () => {
             clearTimeout(timer);
+            client.uploads?.clear();
             if (clients.delete(client)) lifetime.activity();
+            predictions.release(client, ![...clients].some((c) => c.desktop));
             delete client.review;
             for (const [id, initiator] of initiators) if (initiator === client) initiators.delete(id);
             for (const r of approvals.values())

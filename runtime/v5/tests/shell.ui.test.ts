@@ -216,3 +216,43 @@ test("show measured context and clear missing usage", async () => {
 test("delay connection details until sixty seconds without progress", async () => {
   expect(await windowCase("stall")).toEqual([false, true, false, false, true, false, false]);
 });
+
+test("preserve selection and anchor across a large history window", async () => {
+  expect(await windowCase("history-window")).toEqual(["第 5000 条", "第 5102 条", 103]);
+});
+
+test("keep only the latest reading search and restore editor focus", async () => {
+  expect(await windowCase("reader-search")).toEqual(["标题 Cat", "Cat\t返回", "Cat", "**Cat**"]);
+});
+
+test("select history links and adapt the reading drawer without losing focus", async () => {
+  expect(await windowCase("reader-links")).toEqual(["手册", "附录"]);
+});
+
+test("isolate local reader preview without a persistent data store", async () => {
+  expect(await windowCase("reader-preview")).toEqual(["静态页", false, false]);
+});
+
+test("cycle reference scopes and insert only at the original selection", async () => {
+  expect(await windowCase("references")).toEqual(["file", "m", "chat", "git", "int", "ssh", "s", "前文 @\"子目录/中文 1.md\" 后文"]);
+});
+
+test("fit semantic commands and distinguish completion from execution", async () => {
+  expect(await windowCase("commands")).toEqual([10, 10, 0]);
+});
+
+test("scope model choices and accept only current inline predictions", async () => {
+  expect(await windowCase("predictions")).toEqual(["loopback", "Thank you", "reject", "accept"]);
+});
+
+test("paste inline collapse and expand selected long text", async () => {
+  expect(await windowCase("paste")).toEqual(["inline","capsule","capsule","local","inline","capsule"]);
+});
+
+test("cancel or reference protected paste without revealing values", async () => {
+  expect(await windowCase("protect")).toEqual(["前后", "前@s:sample后", "sample"]);
+});
+
+test("retain valid uploads around rejected media and preview at scale", async () => {
+  expect(await windowCase("media")).toEqual([1, 4]);
+});
