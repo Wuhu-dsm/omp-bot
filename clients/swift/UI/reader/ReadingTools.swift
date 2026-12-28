@@ -122,8 +122,19 @@ final class ReadingTools {
         guard !drawer.isHidden else { return 0 }
         let overlay = width < 680 || drawer.expanded
         let size = overlay ? width : min(580, max(340, (width * 0.4).rounded()))
+        return DrawerLayout.place(drawer, left: left, available: width, bottom: bottom, size: size, overlay: overlay)
+    }
+}
+
+@MainActor
+enum DrawerLayout {
+    static func place(_ drawer: NSView, left: CGFloat, available: CGFloat, bottom: CGFloat,
+                      size: CGFloat, overlay: Bool) -> CGFloat {
         let gap = GlassMetrics.gutter
-        drawer.place(left + width - size, gap, size - gap, bottom - 2 * gap)
+        // An overlay sits below the native traffic lights and the second title row.
+        let top: CGFloat = overlay ? (left == 0 ? 66 : 44) : gap
+        let leading: CGFloat = overlay ? gap : 0
+        drawer.place(left + available - size + leading, top, size - gap - leading, bottom - top - gap)
         return overlay ? 0 : size
     }
 }

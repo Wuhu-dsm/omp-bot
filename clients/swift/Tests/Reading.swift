@@ -97,6 +97,28 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         let drawer = reader.drawer
         try check(!drawer.isHidden && drawer.frame.minX >= transcript.frame.maxX && drawer.frame.width >= 320 &&
                   drawer.text.string.contains("手册"), "native preview overlapped transcript")
+        func checkSurface(_ surface: NSView) throws {
+            guard let panel = surface.subviews.compactMap({ $0 as? Panel }).first,
+                  let shade = panel.subviews.compactMap({ $0 as? Wash }).first,
+                  let fill = shade.gradient.backgroundColor.flatMap({ NSColor(cgColor: $0) }) else {
+                throw InspectionFailure("missing drawer finish")
+            }
+            let expected = view.look.palette.chrome.rgba
+            let actual = fill.rgba
+            try check(abs(expected.x - actual.x) + abs(expected.y - actual.y) + abs(expected.z - actual.z) < 0.05,
+                      "drawer still uses old theme")
+        }
+        let range = NSRange(location: 0, length: 2)
+        drawer.text.setSelectedRange(range)
+        for _ in 0..<2 {
+            view.look.toggleTheme()
+            view.layoutSubtreeIfNeeded()
+            try checkSurface(drawer)
+            try checkSurface(view.aside)
+            let color = drawer.text.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            try check(color?.rgba == view.look.palette.ink.rgba && drawer.text.selectedRange() == range,
+                      "drawer content did not follow theme or lost selection")
+        }
         let start = drawer.text.string.components(separatedBy: "\n").first ?? ""
         let pos = (drawer.text.string as NSString).range(of: "下一节")
         guard pos.location != NSNotFound, let link = drawer.text.textStorage?.attribute(.link, at: pos.location, effectiveRange: nil)
@@ -106,11 +128,21 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         try check(drawer.tabs.numberOfItems == 2 && drawer.text.string == "附录", "missing tab")
         let end = drawer.text.string
         ShellChecks.resize(view, 640, 480)
-        try check(drawer.frame.width > 600, "narrow preview too small")
+        try check(drawer.frame.width > 600 && drawer.frame.minY >= 66 && drawer.frame.minX > 0,
+                  "narrow preview clipped title bar")
+        let paste = URL(string: "local://paste/" + UUID().uuidString)!
+        reader.localText = { $0 == paste ? "正文" : nil }
+        view.openReadingURL(paste)
+        try check(drawer.tabs.titleOfSelectedItem?.contains("粘贴文本") == true &&
+                  !drawer.tabs.title.contains(paste.lastPathComponent), "exposed paste identifier")
         view.openReadingURL(URL(string: "local://selected/missing.md")!)
         try check(!drawer.text.string.contains("附录") && drawer.text.string.contains("未授权"), "stale authorization")
         try check(view.handle(key(53, "")), "drawer dismissal")
         try fallback()
+        view.aside.overview()
+        view.layoutSubtreeIfNeeded()
+        try check(view.aside.frame.minY >= 66 && view.aside.frame.minX > 0, "side question hides title bar")
+        view.aside.close()
         return [start, end]
     default:
         let source = URL(string: "local://selected/page.html")!

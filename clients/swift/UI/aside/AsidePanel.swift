@@ -156,10 +156,8 @@ final class AsidePanel: Plane {
 
     func placeDrawer(width: CGFloat, left: CGFloat, bottom: CGFloat) -> CGFloat {
         guard !isHidden else { return 0 }
-        let gap = GlassMetrics.gutter
         let size = width < 710 ? width : min(540, max(370, (width * 0.42).rounded()))
-        place(left + width - size, gap, size - gap, bottom - 2 * gap)
-        return width < 710 ? 0 : size
+        return DrawerLayout.place(self, left: left, available: width, bottom: bottom, size: size, overlay: width < 710)
     }
 
     override func layout() {

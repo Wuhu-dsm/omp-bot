@@ -276,6 +276,8 @@ final class Workspace: Plane {
         connectionLine.title.textColor = p.ink
         inspector.apply()
         aside.apply()
+        reading.drawer.apply()
+        reading.search?.apply()
         error.apply()
         card.apply()
         needsLayout = true

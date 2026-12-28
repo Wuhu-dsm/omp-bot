@@ -112,6 +112,13 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    func apply() {
+        panel.apply()
+        layer?.backgroundColor = theme.palette.scrim.cgColor
+        heading.textColor = theme.palette.ink
+        list.rootView = rows()
+    }
+
     override func layout() {
         super.layout()
         let w = min(570, max(0, bounds.width - 48)), h = min(450, max(0, bounds.height - 80))

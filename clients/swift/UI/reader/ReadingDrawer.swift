@@ -68,14 +68,34 @@ final class ReadingDrawer: Plane, NSTextViewDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    func apply() {
+        panel.apply()
+        [source, zoom, close].forEach { $0.needsDisplay = true }
+        // Never navigate the WebView or re-fetch its content on a palette change.
+        guard let current, !isHidden, browser == nil, current.scheme == "local" else { return }
+        let range = text.selectedRange(), offset = scroll.contentView.bounds.origin
+        display(current)
+        if NSMaxRange(range) <= text.string.utf16.count { text.setSelectedRange(range) }
+        scroll.contentView.scroll(to: offset)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func label(for url: URL) -> String {
+        if url.scheme == "local" && (url.host == "paste" || UUID(uuidString: url.lastPathComponent) != nil) {
+            let index = locations.filter { $0.scheme == "local" && $0.host == url.host }.count
+            return index > 1 ? "粘贴文本 \(index)" : "粘贴文本"
+        }
+        return url.lastPathComponent.isEmpty ? (url.host ?? "网页") : url.lastPathComponent
+    }
+
     func show(_ url: URL, local: @escaping (URL) -> String?) {
         guard PreviewPolicy.accept(url) else { return }
         self.local = local
         if !locations.contains(url) {
             locations.append(url)
-            let title = url.lastPathComponent.isEmpty ? (url.host ?? "网页") : url.lastPathComponent
+            let title = label(for: url)
             tabs.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "")
-            tabs.lastItem?.toolTip = url.absoluteString
+            tabs.lastItem?.toolTip = url.scheme == "local" ? title : url.absoluteString
         }
         tabs.selectItem(at: locations.firstIndex(of: url) ?? 0)
         raw = false
@@ -175,8 +195,8 @@ final class ReadingDrawer: Plane, NSTextViewDelegate {
         super.layout()
         let width = bounds.width
         panel.frame = bounds
-        tabs.place(12, 12, width - 182, 26)
-        outline.place(width - 165, 12, 58, 26)
+        tabs.place(12, 12, width - 202, 26)
+        outline.place(width - 185, 12, 78, 26)
         source.place(width - 104, 9, 30, 30)
         zoom.place(width - 73, 9, 30, 30)
         close.place(width - 42, 9, 30, 30)
