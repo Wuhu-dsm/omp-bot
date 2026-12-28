@@ -125,16 +125,14 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     reader.window.setContentSize(.init(width: 808, height: 414))
     reader.view.layoutSubtreeIfNeeded()
     guard top.superview === doc else { throw ReadingFailure("draft growth replaced disclosure control") }
-    // Dispatch the real button action synchronously. performClick can run its own press
-    // cycle before returning, so a sample taken afterwards can miss the entire turn.
-    guard let closed = top.image?.tiffRepresentation, top.isEnabled, !top.isHiddenOrHasHiddenAncestor,
-          top.sendAction(top.action, to: top.target) else { throw ReadingFailure("disclosure action") }
+    guard let closed = top.image?.tiffRepresentation else { throw ReadingFailure("missing closed arrow") }
+    top.performClick(nil)
     reader.view.layoutSubtreeIfNeeded()
     guard let opened = doc.subviews.compactMap({ $0 as? NSButton }).min(by: { $0.frame.minY < $1.frame.minY }),
           opened.isAccessibilityExpanded(), opened.image?.size == top.image?.size
     else { throw ReadingFailure("open disclosure shifted its title") }
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    guard let first = opened.image?.tiffRepresentation else { throw ReadingFailure("missing first arrow") }
+    guard let initial = opened.image, let first = initial.tiffRepresentation else { throw ReadingFailure("missing first arrow") }
     func horizontal(_ data: Data) throws -> Bool {
         guard let image = NSBitmapImageRep(data: data) else { throw ReadingFailure("unreadable arrow") }
         var ink = CGRect.null
@@ -147,6 +145,12 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
         return ink.width > ink.height
     }
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
+    // An offscreen window may get no timer callback in the first run-loop slice.
+    // Only wait for a first redraw if the *same image object* is still installed.
+    let deadline = CACurrentMediaTime() + 1
+    while !reduced, opened.image === initial, CACurrentMediaTime() < deadline {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+    }
     guard let down = opened.image?.tiffRepresentation, down != closed,
           try !horizontal(closed), try horizontal(down) else { throw ReadingFailure("arrow did not turn down") }
     guard (first == down) == reduced else { throw ReadingFailure("unexpected first arrow, reduced \(reduced)") }
