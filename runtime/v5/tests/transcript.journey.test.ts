@@ -1,3 +1,4 @@
+import { attach } from "./host.ts";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -440,6 +441,7 @@ test(
         )
         .map((t) => t.name);
       expect(tables).toEqual([
+        "aside_topics",
         "controller",
         "conversations",
         "decisions",
@@ -452,10 +454,25 @@ test(
           /正文示例873|V5_ARCHIVE81|PRIVATE_QUERY_098|FINISH_|REPLY_/,
         );
       }
+      expect(lab.sql("SELECT * FROM aside_topics")).toEqual([]);
       expect(lab.sql("SELECT request,state,input,checkpoint FROM runs")).toEqual([
         { request: "independent-intent", state: "completed", input: null, checkpoint: null },
       ]);
       expect(await peer.status()).toMatchObject({ changes: before.changes, runnerPid: null });
+      const editor = await attach(lab.options, "product");
+      const topic = { conversation: "product", id: "side-" + crypto.randomUUID(), title: "本地便笺", note: crypto.randomUUID(), branch: false };
+      try {
+        await expect(peer.rpc("asides.save", topic)).rejects.toThrow("capability_required");
+        expect(await editor.rpc("asides.save", topic)).toEqual({ saved: true });
+        const saved = await peer.status();
+        expect(await editor.rpc("asides.list")).toMatchObject({ items: [topic] });
+        expect(lab.sql("SELECT * FROM aside_topics")).toEqual([{ ...topic, branch: 0 }]);
+        for (const table of tables.filter(name => name !== "aside_topics"))
+          expect(JSON.stringify(lab.sql("SELECT * FROM " + table))).not.toContain(topic.note);
+        expect(await search(peer, topic.note)).toHaveLength(0);
+        expect(JSON.stringify(await history(peer, "product"))).not.toContain(topic.note);
+        expect(await peer.status()).toMatchObject({ changes: saved.changes, runnerPid: null });
+      } finally { editor.close() }
       expect(lab.model.posts).toHaveLength(1);
     }),
   30000,

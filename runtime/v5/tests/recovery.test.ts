@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { test, expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,8 @@ test("migrate prior decisions and atomically resolve only the reviewed attempt",
     db.waiting(key, true);
     db.decide(key, "old_authority", "once");
     db.lost(db.get(first.id)!);
+    // A valid optional side-note table must survive restoring a prior decision schema.
+    db.db.run("INSERT INTO aside_topics VALUES(?,?,?,?,?)", ["side-" + crypto.randomUUID(), "a", "主题", "迁移便笺", 0]);
     // Exact previous decision schema. No old approval can depend on a mutable retry attempt.
     db.db.exec(
       "PRAGMA user_version=0; PRAGMA application_id=0; DROP INDEX failed_expiry; ALTER TABLE runs DROP COLUMN inputExpiresAt;" +
@@ -30,6 +33,7 @@ test("migrate prior decisions and atomically resolve only the reviewed attempt",
     db.close();
     db = new Ledger(path);
     expect(db.get(first.id)).toMatchObject({ kind: "prompt", checkpoint: null, state: "uncertain" });
+    expect(db.db.query("SELECT conversation,note FROM aside_topics").all()).toEqual([{ conversation: "a", note: "迁移便笺" }]);
     expect(db.submit(input)).toMatchObject({ id: first.id, duplicate: true });
     expect(db.decision(key.attempt, "old_authority")).toBe("once");
     const cmd = {
@@ -171,4 +175,31 @@ test("bound review work and disclose past approvals across retries", async () =>
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test("reject an altered aside schema before claiming the epoch", () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-aside-schema-"));
+  try {
+    for (const [id, altered] of [
+      "CREATE TABLE aside_topics(id TEXT,conversation TEXT,title TEXT,note TEXT,branch INTEGER)",
+      "CREATE TABLE aside_topics(id TEXT PRIMARY KEY,conversation TEXT NOT NULL,title TEXT NOT NULL,note TEXT NOT NULL,branch INTEGER NOT NULL)",
+      "CREATE TABLE aside_topics(id TEXT PRIMARY KEY,conversation TEXT NOT NULL,title TEXT NOT NULL,note BLOB NOT NULL,branch INTEGER NOT NULL CHECK(branch IN (0,1)))",
+      "CREATE VIEW aside_topics AS SELECT 1 id, 2 conversation, 3 title, 4 note, 5 branch",
+    ].entries()) {
+      const file = join(root, id + ".db");
+      const prior = new Ledger(file);
+      prior.db.exec("DROP TABLE aside_topics");
+      prior.close();
+      const ready = new Ledger(file);
+      expect(ready.db.query("SELECT * FROM aside_topics").all()).toEqual([]);
+      const epoch = ready.epoch;
+      ready.db.exec("DROP TABLE aside_topics; " + altered);
+      ready.close();
+      expect(() => new Ledger(file)).toThrow("unsupported_schema");
+      const saved = new Database(file, { readonly: true });
+      try { expect(saved.query("SELECT epoch FROM controller").get()).toEqual({ epoch }) }
+      finally { saved.close() }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
 });

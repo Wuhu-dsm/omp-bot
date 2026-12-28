@@ -7,6 +7,22 @@ export const blocker = "('queued','preparing','running','waiting','cancelling','
 export const retentionMs = 7 * 86400000;
 const application = 0x4f4d5035; // SQLite application_id "OMP5"
 
+const asideTable = `aside_topics (
+  id TEXT PRIMARY KEY, conversation TEXT NOT NULL, title TEXT NOT NULL,
+  note TEXT NOT NULL, branch INTEGER NOT NULL CHECK(branch IN (0,1))
+)`;
+
+// This optional table has a single shipped definition. Column names alone would
+// also accept a view or a table missing the primary key, NOT NULL or branch check.
+function validateAsides(db: Database) {
+  const object = db.query<{ sql: string | null }, []>(
+    "SELECT sql FROM sqlite_schema WHERE name='aside_topics' COLLATE NOCASE",
+  ).get();
+  const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ").replace(/\s*([(),])\s*/g, "$1");
+  if (object && normalize(object.sql ?? "") !== normalize("CREATE TABLE " + asideTable))
+    throw Error("unsupported_schema");
+}
+
 function columns(db: Database, table: string) {
   return db
     .query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)")
@@ -19,6 +35,7 @@ function schema(db: Database) {
   const owner = db.query<{ application_id: number }, []>("PRAGMA application_id").get()!.application_id;
   const current = version === 1 && owner === application;
   if (!current && (version !== 0 || owner !== 0)) throw Error("unsupported_schema");
+  validateAsides(db);
   const tables = db
     .query<{ name: string }, []>(
       "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
@@ -26,7 +43,7 @@ function schema(db: Database) {
     .all();
   if (!current && !tables.length) return "empty";
 
-  const known = ["controller", "runs", "conversations", "decisions", "resolutions", "display_offsets"];
+  const known = ["controller", "runs", "conversations", "decisions", "resolutions", "display_offsets", "aside_topics"];
   const base = "seq,id,request,digest,input,conversation,state,worker,attempt,receipt,reason";
   const recoverable = base + ",kind,checkpoint,retryVersion";
   const decision = "call,run,attempt,decision,epoch,decided";
@@ -37,7 +54,6 @@ function schema(db: Database) {
   if (
     columns(db, "controller").join() !== "id,epoch" ||
     columns(db, "conversations").join() !== "id,sdk,file" ||
-    !["", "id,conversation,title,note,branch"].includes(columns(db, "aside_topics").join()) ||
     !["", "sdk,hint"].includes(columns(db, "display_offsets").join())
   )
     throw Error("unsupported_schema");
@@ -153,10 +169,7 @@ export function openStore(file: string) {
         const state = schema(db);
         if (state === "legacy") backup(file);
         if (state !== "current") upgrade(db);
-        db.exec(`CREATE TABLE IF NOT EXISTS aside_topics (
-          id TEXT PRIMARY KEY, conversation TEXT NOT NULL, title TEXT NOT NULL,
-          note TEXT NOT NULL, branch INTEGER NOT NULL CHECK(branch IN (0,1))
-        )`);
+        db.exec("CREATE TABLE IF NOT EXISTS " + asideTable);
         db.exec(`CREATE TABLE IF NOT EXISTS display_offsets (
         sdk TEXT PRIMARY KEY REFERENCES conversations(sdk) ON DELETE CASCADE,
         hint TEXT NOT NULL CHECK(length(hint)<=8192)
