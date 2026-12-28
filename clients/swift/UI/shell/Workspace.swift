@@ -32,6 +32,7 @@ final class Workspace: Plane {
     private let strip = TitleStrip()
     private let sky = Wash()
     private let divider = Plane()
+    private let tools: GlassHost
     private var page = "新建会话"
     private let railStrip = TitleStrip()
     private let breadcrumb = caption()
@@ -93,6 +94,7 @@ final class Workspace: Plane {
         theme = Action(look, "切换明暗主题", icon: "moon")
         art = Action(look, "选择风景", style: .feature)
         art.image = Emblem.mountains.image
+        tools = GlassHost(look, radius: 15)
         info = Action(look, "会话与服务", icon: "sidebar.right")
         super.init(frame: .zero)
         wantsLayer = true
@@ -102,10 +104,9 @@ final class Workspace: Plane {
         divider.wantsLayer = true
         strip.wantsLayer = true
         backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, sidebar, railStrip, status)
-        heading.sizingOptions = []
-        if #available(macOS 13.3, *) { heading.safeAreaRegions = [] }
+        heading.matchContainer()
         railStrip.install(heading)
-        strip.install(breadcrumb, info, divider, art, theme)
+        strip.install(breadcrumb, tools, info, divider, art, theme)
         veil.isBordered = false
         veil.isTransparent = true
         veil.wantsLayer = true
@@ -129,7 +130,7 @@ final class Workspace: Plane {
         editor.onHeight = { [weak self] in
             guard let self else { return }
             let height = editor.preferredHeight
-            animate(0.16, (\.draftHeight, height))
+            animate(GlassMotion.inputDuration, (\.draftHeight, height))
         }
         error.onLayout = { [weak self] in self?.needsLayout = true }
         card.onLayout = { [weak self] in self?.needsLayout = true }
@@ -140,23 +141,23 @@ final class Workspace: Plane {
                 update(state)
             } else { onChoice?(action) }
         }
-        sidebar.create.perform = { [weak self] in self?.onHome?() }
+        sidebar.onCreate = { [weak self] in self?.onHome?() }
         theme.perform = { [weak look] in look?.toggleTheme() }
         art.perform = { [weak self] in
             guard let self else { return }
             scenery.showPicker(from: art)
         }
-        sidebar.settings.perform = { [weak self] in self?.toggleInspector(appearance: true) }
-        inspector.display.preview.perform = { [weak scenery] in scenery?.toggleImmersive() }
-        inspector.display.clue.perform = { [weak scenery] in scenery?.triggerEgg() }
+        sidebar.onSettings = { [weak self] in self?.toggleInspector(appearance: true) }
+        inspector.onPreview = { [weak scenery] in scenery?.toggleImmersive() }
+        inspector.onClue = { [weak scenery] in scenery?.triggerEgg() }
         info.perform = { [weak self] in self?.toggleInspector() }
-        inspector.close.perform = { [weak self] in
+        inspector.onClose = { [weak self] in
             guard let self else { return }
             toggleInspector(appearance: inspector.showingAppearance)
         }
-        inspector.stop.perform = { [weak self] in self?.onStop?() }
-        inspector.retry.perform = { [weak self] in self?.onRetry?() }
-        inspector.forget.perform = { [weak self] in self?.onForget?() }
+        inspector.onStop = { [weak self] in self?.onStop?() }
+        inspector.onRetry = { [weak self] in self?.onRetry?() }
+        inspector.onForget = { [weak self] in self?.onForget?() }
         look.onChange = { [weak self] in self?.apply() }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -229,6 +230,7 @@ final class Workspace: Plane {
         strip.layer?.shadowRadius = 2
         strip.layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
         heading.rootView = titleControls()
+        tools.rootView = GlassSurface(look, radius: 15)
         updateTitle()
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for link in navigation { link.needsDisplay = true }
@@ -314,10 +316,10 @@ final class Workspace: Plane {
 
     private func revealPanels() {
         info.style = showInspector && !inspector.showingAppearance ? .picked : .plain
-        sidebar.settings.style = showInspector && inspector.showingAppearance ? .picked : .plain
+        sidebar.settingsSelected = showInspector && inspector.showingAppearance
         protectControls()
         if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
-        animate(0.23, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
+        animate(GlassMotion.panelDuration, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
                 (\.panelWidth, inspector.showingAppearance ? 286 : 252))
     }
 
@@ -352,7 +354,7 @@ final class Workspace: Plane {
             if window?.firstResponder === editor.input && [36, 76].contains(event.keyCode) { return true }
         }
         if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
-            inspector.close.perform?()
+            inspector.onClose?()
             return true
         }
         if !card.covered && card.key(event) { return true }
@@ -372,7 +374,8 @@ final class Workspace: Plane {
         }
         guard !shielded && card.state?.token == nil && state.review == nil else { return false }
         if let focus = window?.firstResponder as? NSView, !focus.isHiddenOrHasHiddenAncestor,
-           focus is NSControl || focus.isDescendant(of: heading) { return false }
+           focus is NSControl || focus.isDescendant(of: heading) || focus.isDescendant(of: sidebar) ||
+            focus.isDescendant(of: inspector) || focus.isDescendant(of: editor) { return false }
         return scenery.handleKey(event)
     }
 
@@ -402,12 +405,12 @@ final class Workspace: Plane {
             veil.place(0, 0, w, floor)
             veil.layer?.backgroundColor = look.palette.scrim.withAlphaComponent(look.palette.scrim.alphaComponent * side).cgColor
         }
-        sidebar.floating = narrow
+        let gutter = GlassMetrics.gutter
         sidebar.isHidden = visibleSide == 0
-        sidebar.place(visibleSide - rail, 0, rail, floor)
+        sidebar.place(visibleSide - rail + gutter, 42, rail - gutter, floor - 42 - gutter)
         status.place(0, floor, w, 30)
         inspector.isHidden = right == 0
-        inspector.place(w - right, 0, panel, floor)
+        inspector.place(w - right, gutter, panel - gutter, floor - 2 * gutter)
         if !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
             lightsEdge = HeadingHost.lightsEdge(in: window)
         }
@@ -426,6 +429,7 @@ final class Workspace: Plane {
             x -= 33
             button.place(x, 3, 30, 30)
         }
+        tools.place(x - 4, 3, w - right - x - 11, 30)
         let padding: CGFloat = narrow ? 12 : 18
         let available = max(0, area - 2 * padding)
         let homeWidth = look.hasScenery ? min(746, max(600, available * 0.76)) : 746

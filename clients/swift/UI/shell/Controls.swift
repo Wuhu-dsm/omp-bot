@@ -37,15 +37,16 @@ func symbol(_ name: String, _ size: CGFloat = 14) -> NSImage? {
 }
 
 class Action: MotionButton {
+    // These controls paint to their entire bounds, with no AppKit bezel margins.
+    override var alignmentRectInsets: NSEdgeInsets { .init() }
     enum Look { case plain, feature, primary, subtle, line, picked, danger, accent }
     var style: Look { didSet { needsDisplay = true } }
     var radius: CGFloat = 8
-    var chevron = false
     var leading = false
     var perform: (() -> Void)?
     private var gap: CGFloat { title.isEmpty || image == nil ? 0 : leading ? 9 : 6 }
     private var inset: CGFloat { title.isEmpty ? 0 : style == .subtle ? 11 : 8 }
-    private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap + (chevron ? 14 : 0) }
+    private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap }
 
     init(_ theme: DesktopAppearance, _ label: String, icon: String? = nil,
          text: String = "", style: Look = .plain, size: CGFloat = 13) {
@@ -125,10 +126,6 @@ class Action: MotionButton {
                               width: width, height: image.size.height)
             let icon = image.isTemplate ? image.tinted(style == .subtle ? p.accent : color) : image
             icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        }
-        if chevron, let end = symbol("chevron.right", 9)?.tinted(color) {
-            end.draw(in: NSRect(x: bounds.width - 18, y: (bounds.height - end.size.height) / 2,
-                                width: end.size.width, height: end.size.height))
         }
         if !title.isEmpty {
             body.draw(in: NSRect(x: x + width + gap, y: ((bounds.height - ceil(body.size().height)) / 2).rounded(),

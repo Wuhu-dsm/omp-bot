@@ -23,8 +23,8 @@
 
 新增界面优先用 SwiftUI。现有窗口由 AppKit 承载，[标题区](../clients/swift/UI/shell/WindowHeading.swift)通过一个常驻的 `NSHostingView` 接入，字标、按钮、交互和辅助功能作为同一组件更新。[Apple · NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview)
 
-- [Workspace](../clients/swift/UI/shell/Workspace.swift)传入外观和侧栏状态，SwiftUI 只保留悬停等局部状态，操作通过闭包回到原有命令。按窗口刷新回调同步侧栏、标题和内容的几何变化。macOS 26 起按钮组使用系统液态玻璃，低版本使用系统材质，关闭透明度或无风景时使用实色。[Apple · Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)
-- 后续修改外观面板、工具栏和设置表单时按组件迁移。复用现有主题与会话快照，避免复制业务状态或为每个按钮单建宿主。每次迁移复查键盘、焦点、辅助功能、深浅主题、窄窗和正式包。
+- [Workspace](../clients/swift/UI/shell/Workspace.swift)传入外观和侧栏状态，SwiftUI 只保留悬停等局部状态，操作通过闭包回到原有命令。按窗口刷新回调同步侧栏、标题和内容的几何变化。macOS 26 起工具组、浮栏、编辑器与提示卡使用系统液态玻璃，低版本使用系统材质，关闭透明度或无风景时使用实色。[Apple · Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)
+- [SwiftUI 组件](macos-components.md)包含侧栏、会话列表、右侧详情与外观、标题工具组和编辑工具行。每个区域常驻一个内容宿主，配合独立材质底面。可见会话按 ID 请求缺失的标题。编辑工具行通过 `NSViewRepresentable` 沿用示例菜单和发送按钮，保留原生目标动作与焦点。
 - AppKit 继续管理窗口与菜单、输入法组合、富文本选择和滚动锚点。动态风景仍由 Metal 绘制。需要从 SwiftUI 承载这些视图时，沿用现有原生实例和生命周期。[Apple · AppKit integration](https://developer.apple.com/documentation/swiftui/appkit-integration)
 
 ## 窗口与会话

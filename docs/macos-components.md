@@ -1,0 +1,37 @@
+# catboy 的 macOS 界面组件
+
+[架构分工](architecture.md#macos-界面选型) · [原型与校对](ui-spec.md#macos-校对顺序) · [同版实拍](acceptance.md#macos-界面校对)
+
+## 组件索引
+
+[GlassKit.swift](../clients/swift/UI/shell/Appearance/GlassKit.swift) 是共享样式入口。所有颜色从当前风景或纯色主题的 `Palette` 取得。窗口内的动态风景继续由同一张 Metal 画布绘制。
+
+| 组件 | 适用位置 | 用法 |
+| --- | --- | --- |
+| `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。一个按钮组共用一个底面 |
+| [Panel](../clients/swift/UI/shell/Panel.swift) | `.left`、`.right`、`.tray`、`.editor`、`.notice` | 对同一幅背景采样，叠加主题着色、亮边与投影。欢迎页托盘中的编辑器用 `embedded` 关闭第二次采样 |
+| `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者提供内层按钮底色。状态变化仍由使用方负责 |
+| `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中 |
+| `GlassMetrics`、`GlassMotion` | 两栏、编辑框、列表、标题与[原生按钮](../clients/swift/UI/shell/Appearance/MotionButton.swift) | 统一边距、弧度、回弹参数与动效时长。面板位置由[同一个窗口时钟](../clients/swift/UI/shell/WorkspaceMotion.swift)驱动 |
+
+## 加一个面板内操作
+
+在已有玻璃面板中复用内层填色。下例中的 `palette`、`motion` 和 `retry` 来自外观快照和上层命令。
+
+```swift
+Button(action: retry) {
+    Label("重新连接", systemImage: "arrow.clockwise")
+        .frame(maxWidth: .infinity, minHeight: 34)
+        .background(GlassInset(palette: palette))
+}
+.buttonStyle(GlassPress(motion: motion))
+```
+
+## 布局与动效
+
+- 浮栏距窗口外缘和底栏各 10 pt，连续圆角 20 pt。左栏从 y = 42 pt 起，给交通灯、字标和开合按钮留出独立的拖动区。右栏包含自己的标题。内层操作常用 12 pt 圆角。
+- 编辑框圆角 23 pt，欢迎页托盘 26 pt。正文、选择区和代码不铺玻璃。会话标题对齐正文列，欢迎页对齐输入框。
+- 控件按下缩至 96.5%，弹簧响应 0.22 s，阻尼比 0.76。列表共用同一个选中底色，在会话间以 0.32 s 响应、0.86 阻尼比移动。侧栏以 0.30 s 收敛，输入增高以 0.21 s 收敛。反向时从当前位置接续。
+- macOS 26 起用系统液态玻璃，旧系统回退到薄材质。纯色、减少透明度与提高对比度时改为实底。关闭动效或启用系统减少动态效果时，位置和按压状态立即就位，输入焦点与操作结果仍可见。
+
+新增组件时复用所在区域的 `NSHostingView`。保持会话 ID 和焦点稳定，主题切换只更新外观快照。用[窗口规格](manual-acceptance/m57.md)检查 640 × 480、明暗风景、禁用状态和中途反向，再按[正式包复验](testing.md#macos-应用与真窗复验)更新同批截图。

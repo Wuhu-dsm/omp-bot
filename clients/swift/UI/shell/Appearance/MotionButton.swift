@@ -5,7 +5,7 @@ class MotionButton: NSButton {
     private var hover: NSTrackingArea?
     @objc dynamic var rollover: CGFloat = 0 { didSet { needsDisplay = true } }
     @objc dynamic private var press: CGFloat = 0 { didSet { needsDisplay = true } }
-    var rolloverDuration: TimeInterval { 0.15 }
+    var rolloverDuration: TimeInterval { GlassMotion.hoverDuration }
     var pointer: NSCursor { isEnabled ? .pointingHand : .arrow }
 
     init(_ theme: DesktopAppearance) {
@@ -39,7 +39,14 @@ class MotionButton: NSButton {
 
     override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
         switch key {
-        case #keyPath(rollover), #keyPath(press): return CABasicAnimation()
+        case #keyPath(rollover): return CABasicAnimation()
+        case #keyPath(press):
+            let spring = CASpringAnimation(keyPath: key)
+            let omega = 2 * Double.pi / GlassMotion.pressResponse
+            spring.mass = 1
+            spring.stiffness = omega * omega
+            spring.damping = 2 * GlassMotion.pressDamping * omega
+            return spring
         default: return super.defaultAnimation(forKey: key)
         }
     }
@@ -65,14 +72,15 @@ class MotionButton: NSButton {
         guard isEnabled else { return }
         feedback(0.09) { $0.press = 1 }
         super.mouseDown(with: event)
-        feedback(0.14) { $0.press = 0 }
+        feedback(GlassMotion.pressResponse) { $0.press = 0 }
     }
 
     final override func draw(_ dirtyRect: NSRect) {
         let amount = theme.animatesControls ? press : 0
-        if let ctx = NSGraphicsContext.current?.cgContext, amount > 0 {
-            ctx.translateBy(x: bounds.width * 0.0175 * amount, y: bounds.height * 0.0175 * amount)
-            ctx.scaleBy(x: 1 - amount * 0.035, y: 1 - amount * 0.035)
+        if let ctx = NSGraphicsContext.current?.cgContext, amount != 0 {
+            let delta = GlassMotion.compression * amount
+            ctx.translateBy(x: bounds.midX * delta, y: bounds.midY * delta)
+            ctx.scaleBy(x: 1 - delta, y: 1 - delta)
         }
         drawFace(dirtyRect)
     }

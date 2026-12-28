@@ -56,7 +56,7 @@ struct WindowHeading: View {
                         .frame(width: Self.markWidth, height: 30)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(HeadingPress(motion: motion))
+                .buttonStyle(GlassPress(motion: motion, radius: 15))
                 .accessibilityLabel("catboy，返回欢迎页").help("返回欢迎页")
                 Spacer(minLength: 0)
                 HStack(spacing: 0) {
@@ -83,33 +83,11 @@ struct WindowHeading: View {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
                 .frame(width: Self.toolsWidth / 2, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(HeadingPress(motion: motion))
+        .buttonStyle(GlassPress(motion: motion, radius: 15))
         .accessibilityLabel(Text(label)).help(Text(label))
     }
 
-    @ViewBuilder private var surface: some View {
-        if glass {
-            if #available(macOS 26, *) {
-                Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
-            } else {
-                Capsule().fill(.thinMaterial).overlay(Capsule().strokeBorder(Color(nsColor: palette.shine), lineWidth: 0.5))
-            }
-        } else {
-            Capsule().fill(Color(nsColor: palette.control))
-                .overlay(Capsule().strokeBorder(Color(nsColor: palette.border), lineWidth: 0.5))
-        }
-    }
-}
-
-private struct HeadingPress: ButtonStyle {
-    let motion: Bool
-    private var hover = State(initialValue: false)
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Capsule().fill(.primary.opacity(configuration.isPressed ? 0.17 : hover.wrappedValue ? 0.08 : 0)))
-            .scaleEffect(motion && configuration.isPressed ? 0.93 : 1)
-            .animation(motion ? .spring(response: 0.24, dampingFraction: 0.78) : nil, value: configuration.isPressed)
-            .onHover { hover.wrappedValue = $0 }
+    private var surface: some View {
+        GlassSurface(glass: glass, dark: dark, radius: 14, solid: palette.control, border: palette.border)
     }
 }

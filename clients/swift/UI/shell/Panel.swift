@@ -11,40 +11,32 @@ final class Panel: Plane {
     enum Kind { case left, right, tray, editor, notice }
     private let theme: DesktopAppearance
     private let kind: Kind
-    private let blur = NSVisualEffectView()
+    private let material: GlassHost
     private let shade = Wash()
-    private let seam = CALayer()
     private let halo = CALayer()
     private var inside = false
     var focused = false { didSet { if oldValue != focused { outline() } } }
-    var floating = false { didSet { if oldValue != floating { apply() } } }
+    var embedded = false { didSet { if oldValue != embedded { apply() } } }
     private var rail: Bool { kind == .left || kind == .right }
-    private var radius: CGFloat {
-        switch kind {
-        case .left, .right: floating ? 14 : 0
-        case .tray: 26
-        case .editor: theme.hasScenery ? 23 : 24
-        case .notice: 18
-        }
-    }
+    private let radius: CGFloat
 
     init(_ theme: DesktopAppearance, _ kind: Kind = .editor) {
         self.theme = theme
         self.kind = kind
+        switch kind {
+        case .left, .right: radius = GlassMetrics.railRadius
+        case .editor: radius = GlassMetrics.editorRadius
+        case .tray: radius = GlassMetrics.trayRadius
+        case .notice: radius = 18
+        }
+        material = GlassHost(theme, radius: radius)
         super.init(frame: .zero)
         wantsLayer = true
-        blur.blendingMode = .withinWindow
-        blur.material = .hudWindow
-        blur.state = .active
-        for view in [blur, shade] as [NSView] {
-            view.wantsLayer = true
-            view.autoresizingMask = [.width, .height]
-            view.layer?.masksToBounds = true
-            view.layer?.cornerCurve = .continuous
-            if kind == .left { view.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] }
-            addSubview(view)
-        }
-        if rail { shade.layer?.addSublayer(seam) }
+        shade.wantsLayer = true
+        shade.gradient.masksToBounds = true
+        shade.gradient.cornerCurve = .continuous
+        shade.gradient.cornerRadius = radius
+        install(material, shade)
         if kind == .editor {
             halo.borderWidth = 3
             halo.cornerCurve = .continuous
@@ -70,7 +62,7 @@ final class Panel: Plane {
                 let fade = CABasicAnimation(keyPath: "borderColor")
                 fade.fromValue = from
                 fade.toValue = color.cgColor
-                fade.duration = 0.2
+                fade.duration = GlassMotion.hoverDuration
                 line.add(fade, forKey: "focus")
             }
             line.borderColor = color.cgColor
@@ -80,44 +72,41 @@ final class Panel: Plane {
     func apply() {
         let p = theme.palette
         let glass = theme.usesGlass
-        blur.isHidden = !glass
+        // The welcome editor is an inset of the tray. Never refract glass through glass.
+        material.isHidden = !glass || embedded
+        if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
         let gradient = shade.gradient
         let fill = rail || kind == .tray ? p.chrome : theme.hasScenery ? p.stock : p.control
-        let tint: CGFloat = rail ? (theme.isDark ? 0.42 : 0.34) : kind == .tray ? 0.40 : kind == .editor ? 0.53 : 0.84
+        let tint: CGFloat
+        switch kind {
+        case .left, .right: tint = theme.isDark ? 0.31 : 0.23
+        case .tray: tint = 0.26
+        case .editor: tint = embedded ? 0.57 : 0.41
+        case .notice: tint = 0.82
+        }
         gradient.backgroundColor = (glass ? fill.withAlphaComponent(tint) : fill).cgColor
-        gradient.colors = glass && rail ? [p.stock.withAlphaComponent(0.19).cgColor,
+        gradient.colors = glass && rail ? [p.stock.withAlphaComponent(0.17).cgColor,
                                           p.stock.withAlphaComponent(0).cgColor] : nil
         gradient.startPoint = CGPoint(x: 0.15, y: 0)
         gradient.endPoint = CGPoint(x: 0.85, y: 0.60)
-        gradient.cornerRadius = radius
-        blur.layer?.cornerRadius = radius
-        if rail {
-            seam.backgroundColor = (glass ? p.shine.withAlphaComponent(p.shine.alphaComponent * 0.36) : p.line).cgColor
-        } else {
-            gradient.borderWidth = 1
-            gradient.borderColor = (kind == .tray && glass ? p.shine : p.line).cgColor
-            halo.cornerRadius = radius + 3
-            outline()
-        }
-        let lifted = kind == .tray || kind == .notice || floating
+        gradient.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1.5 : 1
+        let rim = p.shine.withAlphaComponent(p.shine.alphaComponent * (rail ? 0.52 : 0.7))
+        gradient.borderColor = (glass ? rim : p.border).cgColor
+        halo.cornerRadius = radius + 3
+        outline()
+        let lifted = !embedded
         layer?.shadowColor = p.shadow.cgColor
-        layer?.shadowOpacity = rail && !floating ? 0 : lifted ? (theme.isDark ? 0.31 : 0.11) : (theme.isDark ? 0.2 : 0.07)
-        layer?.shadowRadius = lifted ? 19 : 4
-        layer?.shadowOffset = .init(width: floating ? 4 : 0, height: lifted ? 10 : 2)
+        layer?.shadowOpacity = lifted ? (theme.isDark ? 0.24 : 0.12) : 0.06
+        layer?.shadowRadius = lifted ? 13 : 3
+        layer?.shadowOffset = .init(width: 0, height: lifted ? 5 : 1)
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        blur.frame = bounds
+        material.frame = bounds
         shade.frame = bounds
-        if rail {
-            seam.frame = CGRect(x: kind == .left ? bounds.width - 1 : 0, y: 0, width: 1, height: bounds.height)
-        } else if kind == .editor {
-            halo.frame = bounds.insetBy(dx: -3, dy: -3)
-        }
-        if !rail || floating {
-            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        }
+        if kind == .editor { halo.frame = bounds.insetBy(dx: -3, dy: -3) }
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 }

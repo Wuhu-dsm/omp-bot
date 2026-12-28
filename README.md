@@ -1,6 +1,6 @@
 # catboy 5.0
 
-macOS 原生桌面客户端。[新界面优先使用 SwiftUI](docs/architecture.md#macos-界面选型)，AppKit 管理窗口和菜单栏。应用包含按需启动的本机服务和独立执行进程。Windows 按[最新决策](docs/decisions.md#当前交付范围)延期。
+macOS 原生桌面客户端。[新界面优先使用 SwiftUI](docs/architecture.md#macos-界面选型)，AppKit 管理窗口和菜单栏。参见 [Mac 组件与用法](docs/macos-components.md)。应用包含按需启动的本机服务和独立执行进程。Windows 按[最新决策](docs/decisions.md#当前交付范围)延期。
 
 `Swift 客户端 → 本机 TypeScript Server ⇄ 独立 Runner → OMP SDK`
 

@@ -120,14 +120,12 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     let windows = [first, observer]
     for client in windows { client.body.toggleInspector() }
     func showsCount(_ count: Int) -> Bool {
-        func visible(_ view: NSView) -> Bool {
-            guard !view.isHidden else { return false }
-            if let field = view as? NSTextField { return field.stringValue == "当前有 \(count) 个任务" }
-            return view.subviews.contains { visible($0) }
-        }
-        return windows.allSatisfy { client in
+        windows.allSatisfy { client in
             client.body.layoutSubtreeIfNeeded()
-            return visible(client.body)
+            guard let drawer = client.body.sidebar.superview?.subviews.compactMap({ $0 as? Inspector }).first,
+                  !drawer.host.isHiddenOrHasHiddenAncestor, !drawer.host.rootView.showingAppearance,
+                  !drawer.host.visibleRect.isEmpty else { return false }
+            return drawer.host.rootView.details.queue == "当前有 \(count) 个任务"
         }
     }
     try enter(first, "请开始生成 V5_HOLD16")
@@ -171,7 +169,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     defer { second.window.close() }
     try check(second.session.selection == a && second.session.access == .observe &&
               !second.body.editor.input.isEditable, "second window acquired first window's lease")
-    second.body.sidebar.create.performClick(nil)
+    second.body.sidebar.host.rootView.create()
     try await wait { second.session.selection == nil && second.session.canSend }
     try enter(second, "新窗口 V5_BETA")
     try await wait { second.session.canSend && second.session.active?.state == .completed }

@@ -1,198 +1,148 @@
-import AppKit
+import SwiftUI
 
-final class AppearanceDrawer: Plane {
-    private let look: DesktopAppearance
-    let preview: ScenicButton
-    let clue: Action
-    private let title = caption()
-    private let tone = caption()
-    private let colors: [Action]
-    private let mode = NSSegmentedControl(labels: ["浅色", "深色"], trackingMode: .selectOne, target: nil, action: nil)
-    private let section = caption("场景互动")
-    private let detail = caption()
-    private let labels = ["显示风景", "播放动效", "减少透明度"].map { caption($0) }
-    private let toggles: [ColorSwitch]
-    private let rule = Plane(), foot = Plane()
-    private let keys = caption("← →  切换    G  全部风景    F  纯风景\n空格  播放或暂停    E  彩蛋    Esc  返回")
+struct AppearanceDrawer: View {
+    let look: DesktopAppearance
+    let palette: Palette
+    let scene: Landscape?
+    let dark, motion: Bool
+    let preview, clue: () -> Void
 
-    init(_ look: DesktopAppearance) {
+    init(_ look: DesktopAppearance, preview: @escaping () -> Void, clue: @escaping () -> Void) {
         self.look = look
-        toggles = (0..<3).map { _ in ColorSwitch(look) }
-        preview = ScenicButton(look, "查看完整风景", icon: "mountain.2", text: "显示风景", style: .subtle)
-        clue = Action(look, "触发场景彩蛋", style: .accent, size: 12)
-        clue.image = Emblem.stars.image
-        colors = (0..<6).map { _ in Action(look, "复制颜色") }
-        super.init(frame: .zero)
-        install(preview, title, tone, mode, section, detail, clue, rule, foot, keys)
-        for view in [rule, foot] { view.wantsLayer = true }
-        for chip in colors {
-            chip.wantsLayer = true
-            chip.layer?.cornerRadius = 7
-            chip.layer?.borderWidth = 1
-            addSubview(chip)
-        }
-        mode.target = self
-        mode.action = #selector(changeTone)
-        mode.setAccessibilityLabel("明暗主题")
-        for (label, toggle) in zip(labels, toggles) {
-            toggle.controlSize = .small
-            toggle.setAccessibilityLabel(label.stringValue)
-            toggle.target = self
-            toggle.action = #selector(change(_:))
-            install(label, toggle)
-        }
-        detail.lineBreakStrategy = .pushOut
-        for label in [detail, keys] {
-            label.maximumNumberOfLines = 3
-            label.lineBreakMode = .byWordWrapping
-        }
+        palette = look.palette
+        scene = look.currentScene
+        dark = look.isDark
+        motion = look.animatesControls
+        self.preview = preview
+        self.clue = clue
     }
 
-    required init?(coder: NSCoder) { nil }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Postcard(look: look, scene: scene, action: preview)
+                .aspectRatio(1.98, contentMode: .fit)
+            Text(scene?.label ?? "纯色背景")
+                .font(Font(NSFont(name: "STSongti-SC-Bold", size: 22) ?? look.font(21, weight: .bold)))
+                .padding(.top, 12)
+            Text([scene?.game, dark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · "))
+                .font(Font(look.font(12))).foregroundStyle(Color(nsColor: palette.secondary))
+                .padding(.top, 3)
+            swatches.padding(.top, 12)
+            HStack {
+                Text("明暗主题")
+                Spacer(minLength: 4)
+                Picker("明暗主题", selection: binding(\.isDark, look.toggleTheme)) {
+                    Text("浅色").tag(false)
+                    Text("深色").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented)
+            }
+            .padding(.top, 15)
 
-    @objc private func changeTone() {
-        if (mode.selectedSegment == 1) != look.isDark { look.toggleTheme() }
+            Text("场景互动").fontWeight(.semibold).accessibilityAddTraits(.isHeader).padding(.top, 19)
+            Text(scene?.landmark.interaction ?? "点顶栏的山景图标选择风景。")
+                .font(Font(look.font(12))).foregroundStyle(Color(nsColor: palette.secondary))
+                .lineSpacing(4).fixedSize(horizontal: false, vertical: true).padding(.top, 7)
+            if let scene {
+                Button(action: clue) {
+                    Label(scene.spell, systemImage: "sparkles")
+                        .font(Font(look.font(12, weight: .medium)))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(GlassInset(palette: palette))
+                }
+                .buttonStyle(GlassPress(motion: motion))
+                .foregroundStyle(Color(nsColor: palette.accent))
+                .accessibilityLabel(Text("播放" + scene.spell))
+                .help(Text("点击" + scene.landmark.target + "，" + scene.spell))
+                .padding(.top, 10)
+            }
+
+            rule.padding(.top, 17).padding(.bottom, 9)
+            option("显示风景", \.hasScenery) {
+                look.hasScenery ? look.select(nil) : look.restoreScene()
+            }
+            option("播放动效", \.motion, look.toggleMotion)
+            option("减少透明度", \.reduceTransparency, look.toggleTransparency)
+            rule.padding(.top, 9).padding(.bottom, 14)
+            Grid(alignment: .leading, horizontalSpacing: 15, verticalSpacing: 6) {
+                GridRow { Text("← → 切换"); Text("G 全部风景") }
+                GridRow { Text("空格 播放或暂停"); Text("E 彩蛋") }
+                GridRow { Text("F 纯风景"); Text("Esc 返回") }
+            }
+            .font(Font(look.font(11))).foregroundStyle(Color(nsColor: palette.muted))
+        }
+        .animation(motion ? GlassMotion.selection : nil, value: scene?.id)
     }
 
-    @objc private func change(_ sender: NSButton) {
-        switch sender {
-        case toggles[0]: look.hasScenery ? look.select(nil) : look.restoreScene()
-        case toggles[1]: look.toggleMotion()
-        default: look.toggleTransparency()
+    private func option(_ title: String, _ key: KeyPath<DesktopAppearance, Bool>, _ change: @escaping () -> Void) -> some View {
+        Toggle(isOn: binding(key, change)) {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toggleStyle(.switch).controlSize(.small).frame(height: 34)
     }
 
-    func apply() {
-        let scene = look.currentScene
-        let p = look.palette
-        preview.scene = scene
-        preview.identify(scene == nil ? "显示风景" : "查看完整风景")
-        title.stringValue = scene?.label ?? "纯色背景"
-        title.font = NSFont(name: "STSongti-SC-Bold", size: 22) ?? look.font(21, weight: .semibold)
-        title.textColor = p.ink
-        tone.stringValue = [scene?.game, look.isDark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · ")
-        mode.selectedSegmentBezelColor = p.accent
-        mode.selectedSegment = look.isDark ? 1 : 0
-        section.font = look.font(13, weight: .semibold)
-        section.textColor = p.ink
-        detail.stringValue = scene?.landmark.interaction ?? "点顶栏的山景图标选择风景。"
-        for label in [tone, detail, keys] {
-            label.font = look.font(12)
-            label.textColor = p.secondary
-        }
-        if let scene {
-            clue.identify("播放\(scene.spell)")
-        }
-        for (chip, color) in zip(colors, [p.stock, p.chrome, p.ink, p.accent, p.alternate, p.prism[2]]) {
-            chip.layer?.backgroundColor = color.cgColor
-            chip.layer?.borderColor = p.line.cgColor
-            guard let rgb = color.usingColorSpace(.sRGB) else { continue }
-            let hex = "#" + [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
-                String(format: "%02X", Int(($0 * 255).rounded()))
-            }.joined()
-            chip.identify("复制 " + hex)
-            chip.perform = { [weak chip] in
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(hex, forType: .string)
-                chip?.toolTip = "已复制 " + hex
+    private func binding(_ key: KeyPath<DesktopAppearance, Bool>, _ change: @escaping () -> Void) -> Binding<Bool> {
+        Binding(get: { look[keyPath: key] }, set: { if $0 != look[keyPath: key] { change() } })
+    }
+
+    private var rule: some View { Rectangle().fill(Color(nsColor: palette.line)).frame(height: 1) }
+
+    private var swatches: some View {
+        let values = [palette.stock, palette.chrome, palette.ink, palette.accent, palette.alternate, palette.primary]
+        return HStack(spacing: 6) {
+            ForEach(values.indices, id: \.self) { index in
+                Swatch(color: values[index], border: palette.line, motion: motion)
             }
         }
-        for label in labels {
-            label.font = look.font(13)
-            label.textColor = p.ink
-        }
-        for (toggle, enabled) in zip(toggles, [look.hasScenery, look.motion, look.reduceTransparency]) {
-            toggle.state = enabled ? .on : .off
-        }
-        for view in [rule, foot] { view.layer?.backgroundColor = p.line.cgColor }
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        let margin: CGFloat = 19, w = bounds.width - margin * 2
-        let short = bounds.height < 580
-        if let scene = look.currentScene {
-            let label = w < 207 ? scene.spell : "点击\(scene.landmark.target)，\(scene.spell)"
-            if clue.title != label { clue.title = label }
-        }
-        let photo = min(w / 1.98, max(68, bounds.height - (short ? 312 : 500)))
-        preview.place(margin, 8, w, photo)
-        let top = preview.frame.maxY + (short ? 6 : 12)
-        title.place(margin - 2, top, w + 4, 30)
-        tone.place(margin - 2, top + 34, w + 4, 18)
-        tone.isHidden = short
-        let y = top + (short ? 36 : 66)
-        let step = (w + 6) / CGFloat(colors.count)
-        for (i, chip) in colors.enumerated() {
-            chip.place(margin + CGFloat(i) * step, y, step - 6, short ? 21 : 30)
-        }
-        mode.place(margin - 2, y + (short ? 30 : 46), w + 4, 30)
-        mode.setWidth(w / 2 - 4, forSegment: 0)
-        mode.setWidth(w / 2 - 4, forSegment: 1)
-        let start = mode.frame.maxY + (short ? 8 : 18)
-        section.isHidden = short
-        detail.isHidden = short
-        section.place(margin - 2, start, w, 19)
-        detail.place(margin - 2, start + 25, w + 4, 56)
-        clue.isHidden = !look.hasScenery
-        clue.place(margin, start + (short ? 0 : 82), w, short ? 30 : 38)
-        let base = (clue.isHidden ? start + (short ? 0 : 65) : clue.frame.maxY) + (short ? 12 : 20)
-        rule.place(margin, base, w, 1)
-        for i in toggles.indices {
-            let row = base + 9 + CGFloat(i) * 34
-            labels[i].place(margin - 2, row + 6, w - 40, 20)
-            toggles[i].place(margin + w - 36, row + 4, 36, 24)
-        }
-        foot.place(margin, base + 119, w, 1)
-        keys.isHidden = base + 194 > bounds.height || w < 221
-        keys.place(margin - 2, base + 139, w + 4, 50)
     }
 }
 
+private struct Postcard: NSViewRepresentable {
+    let look: DesktopAppearance
+    let scene: Landscape?
+    let action: () -> Void
 
-private final class ColorSwitch: NSButton {
-    private let look: DesktopAppearance
-    @objc dynamic private var progress: CGFloat = 0 { didSet { needsDisplay = true } }
-
-    init(_ look: DesktopAppearance) {
-        self.look = look
-        super.init(frame: .zero)
-        setButtonType(.switch)
-        title = ""
-        isBordered = false
-        focusRingType = .exterior
-        setAccessibilityRole(.checkBox)
+    func makeNSView(context: Context) -> ScenicButton {
+        ScenicButton(look, "查看完整风景", icon: "mountain.2", text: "显示风景", style: .subtle)
     }
 
-    required init?(coder: NSCoder) { nil }
-
-    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
-        key == #keyPath(progress) ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    func updateNSView(_ button: ScenicButton, context: Context) {
+        button.scene = scene
+        button.identify(scene == nil ? "显示风景" : "查看完整风景")
+        button.perform = action
     }
 
-    override var state: NSControl.StateValue {
-        didSet {
-            let value: CGFloat = state == .on ? 1 : 0
-            guard window?.isKeyWindow == true, look.animatesControls else { progress = value; return }
-            NSAnimationContext.runAnimationGroup {
-                $0.duration = 0.16
-                animator().progress = value
-            }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ScenicButton, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
+
+private struct Swatch: View {
+    let color, border: NSColor
+    let motion: Bool
+    private var copied = State(initialValue: "")
+    private var hover = State(initialValue: false)
+
+    var body: some View {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        let hex = "#" + [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
+            String(format: "%02X", Int(($0 * 255).rounded()))
+        }.joined()
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button {
+            NSPasteboard.general.clearContents()
+            copied.wrappedValue = NSPasteboard.general.setString(hex, forType: .string) ? hex : ""
+        } label: {
+            shape.fill(Color(nsColor: color)).overlay(shape.strokeBorder(Color(nsColor: border)))
+                .frame(height: 29)
         }
-    }
-
-    override func resetCursorRects() { addCursorRect(visibleRect, cursor: .pointingHand) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let p = look.palette
-        let track = NSRect(x: bounds.midX - 16, y: bounds.midY - 9.5, width: 32, height: 19)
-        let path = NSBezierPath(roundedRect: track, xRadius: 9.5, yRadius: 9.5)
-        p.border.setFill()
-        path.fill()
-        p.accent.withAlphaComponent(progress).setFill()
-        path.fill()
-        p.stock.withAlphaComponent(isHighlighted ? 0.8 : 1).setFill()
-        NSBezierPath(ovalIn: NSRect(x: track.minX + 3 + progress * 13, y: track.minY + 3, width: 13, height: 13)).fill()
+        .buttonStyle(GlassPress(motion: motion, radius: 8))
+        .accessibilityLabel(Text("复制 " + hex)).help(Text((copied.wrappedValue == hex ? "已复制 " : "复制 ") + hex))
+        .offset(y: motion && hover.wrappedValue ? -2 : 0)
+        .animation(motion ? GlassMotion.selection : nil, value: hover.wrappedValue)
+        .onHover {
+            hover.wrappedValue = $0
+            if !$0 { copied.wrappedValue = "" }
+        }
     }
 }

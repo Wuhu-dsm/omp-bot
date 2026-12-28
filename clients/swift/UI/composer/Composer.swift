@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 struct Drafts {
     struct Pending {
@@ -94,8 +94,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     let workspace = ActionLabel()
     let branch = ActionLabel()
     private let machine = ActionLabel()
-    let model: Action
-    private let permission: Action
+    private var model = "未配置模型"
+    private(set) lazy var bar = NSHostingView(rootView: controls())
     private let examples: Action
     private let prompt = caption()
     private let scroll = NSScrollView()
@@ -128,10 +128,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
         self.theme = theme
         send = Action(theme, "发送", icon: "arrow.up", style: .primary)
-        model = Action(theme, "当前模型", style: .line, size: 12)
         examples = Action(theme, "插入示例提问", style: .feature)
         examples.image = symbol("plus", 16)
-        permission = Action(theme, "工具执行前需确认", icon: "checkmark.shield", text: "需确认", size: 12)
         envelope = Panel(theme, .tray)
         card = Panel(theme)
         rim = GlassRimView(theme)
@@ -181,9 +179,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
         install(envelope, machine, workspace, branch, card)
-        card.install(prompt, scroll, examples, model, permission, send, rim)
-        model.isEnabled = false
-        permission.isEnabled = false
+        bar.matchContainer()
+        card.install(prompt, scroll, bar, rim)
         apply()
     }
 
@@ -193,6 +190,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         guard examples.isEnabled, input.isEditable, !input.hasMarkedText() else { return }
         window?.makeFirstResponder(input)
         input.insertText(item.title, replacementRange: input.selectedRange())
+    }
+
+    private func controls() -> ComposerBar {
+        ComposerBar(examples: examples, send: send, model: model, chatOnly: chatOnly,
+                    palette: theme.palette, dark: theme.isDark)
     }
 
     func apply() {
@@ -211,16 +213,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
         }
         input.font = prompt.font
-        send.radius = scenic ? 16.5 : 16
-        model.font = theme.font(scenic ? 12 : 13, weight: .medium)
-        model.image = symbol("shippingbox", 12)?.tinted(p.accent)
-        model.radius = scenic ? 15 : 14
-        permission.font = theme.font(13)
+        send.radius = 16
+        examples.radius = 15
+        bar.rootView = controls()
         input.textColor = p.ink
         input.insertionPointColor = p.accent
         input.selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(0.28)]
         for pill in [machine, workspace, branch] { pill.apply(theme) }
-        for button in [send, model, permission, examples] { button.needsDisplay = true }
+        for button in [send, examples] { button.needsDisplay = true }
         updateButton()
         needsLayout = true
     }
@@ -231,10 +231,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         self.ready = ready
         examples.isEnabled = editable && !covered
         self.stopping = stopping
-        if self.chatOnly != chatOnly {
+        let caption = model ?? "未配置模型"
+        if self.chatOnly != chatOnly || self.model != caption {
             self.chatOnly = chatOnly
-            permission.identify(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
-            permission.image = symbol(chatOnly ? "bubble.left" : "checkmark.shield", 13)
+            self.model = caption
+            bar.rootView = controls()
         }
         prompt.stringValue = placeholder
         if self.editable != editable || input.isEditable != (editable && !covered) || interruptible != active {
@@ -244,8 +245,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             send.image = symbol(active ? "stop.fill" : editable ? "arrow.up" : "lock", active ? 12 : 15)
         }
         send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
-        self.model.title = model ?? "未配置模型"
         envelope.isHidden = !welcome
+        card.embedded = welcome
         for item in [machine, workspace, branch] { item.isHidden = !welcome }
         updateButton()
         needsLayout = true
@@ -313,18 +314,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
                 onHeight?()
             }
         }
-        let side: CGFloat = scenic ? 33 : 32
-        let trailing: CGFloat = scenic ? 12 : 10
-        send.place(width - trailing - side, h - 42, side, side)
-        let compact = width < 390
-        let label: CGFloat = compact ? 32 : 84
-        let permissionX = send.frame.minX - 8 - label
-        let hint = compact ? "" : chatOnly ? "纯对话" : "需确认"
-        if permission.title != hint { permission.title = hint }
-        permission.place(permissionX, send.frame.midY - 15, label, 30)
-        let size: CGFloat = scenic ? 30 : 28
-        examples.place(11, send.frame.midY - 15, 30, 30)
-        model.place(47, send.frame.midY - size / 2, min(scenic ? 150 : 182, permissionX - 54), size)
+        bar.place(0, h - (scenic ? 43 : 39), width, 34)
     }
 }
 
