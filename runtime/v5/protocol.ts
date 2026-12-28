@@ -140,6 +140,11 @@ const publicPart = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("video"), hasPreview: z.boolean(), originalStored: z.literal(false) }),
   z.strictObject({ type: z.literal("unsupported") }),
 ]);
+const usage = z.strictObject({
+  model: z.string().min(1).max(128), capacity: positive, threshold: positive.optional(), used: count,
+  categories: z.array(count).length(6), input: count, output: count, cacheRead: count, cacheWrite: count,
+  total: count, cost: z.number().nonnegative(), missing: count,
+});
 const message = z.strictObject({
   thinking: z.string().optional(),
   id: entry,
@@ -259,7 +264,7 @@ const results = {
   "sessions.checkout": admitted,
   "sessions.list": sessions,
   "sessions.page": z.strictObject({ items: sessions, next: z.string().nullable(), revision: count }),
-  "sessions.snapshot": z.strictObject({ items: z.array(message), version: version.nullable(), hasEarlier: z.literal(true).optional() }),
+  "sessions.snapshot": z.strictObject({ items: z.array(message), usage: usage.optional(), version: version.nullable(), hasEarlier: z.literal(true).optional() }),
   "sessions.history": history,
   "sessions.search": history,
   "sessions.branches": history,

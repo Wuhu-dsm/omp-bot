@@ -1,3 +1,4 @@
+import { publicUsage, type Usage } from "./usage.ts";
 import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync } from "node:fs";
@@ -27,12 +28,13 @@ export type Message = {
   thinking?: string;
   truncated?: true;
 };
-export type Marker = { id: string; attempt: string; sdk: string; answer: string; tip?: string };
+export type Marker = { id: string; attempt: string; sdk: string; answer: string; tip?: string; usage?: Usage };
 export const checkoutType = "omp-bot.v5.checkout";
 export const completeType = "omp-bot.v5.completed";
 export type Page = {
   version: string;
   items: Message[];
+  usage?: Usage;
   hasEarlier?: true;
   proof?: Marker & { receipt: string; checkout: boolean };
   checkpointFound?: boolean;
@@ -70,13 +72,14 @@ function visible(row: Entry): Message | undefined {
   const message: Message = { id: row.id, role, text: prefix(value, 16384) };
   const thinking = role === "assistant" ? publicSummary(content) : undefined;
   if (thinking) message.thinking = prefix(thinking, 4096);
-  if (message.text.length < value.length || thinking !== message.thinking) message.truncated = true;
+  const rich = Array.isArray(content) && content.some(item => ["image", "video", "toolCall"].includes(item?.type));
+  if (rich || message.text.length < value.length || thinking !== message.thinking) message.truncated = true;
   return message;
 }
 
-function encodeHint(b: Binding, version: string, ranges: Range[], earlier: boolean) {
-  if (!ranges.length || ranges.at(-1)![2] - ranges[0]![1] > maxSpan) return;
-  const data = JSON.stringify([2, b.sdk, b.file, version, ranges, earlier]);
+function encodeHint(b: Binding, version: string, ranges: Range[], earlier: boolean, receipt?: Range) {
+  if (!ranges.length || (receipt ?? ranges.at(-1)!)[2] - ranges[0]![1] > maxSpan) return;
+  const data = JSON.stringify([3, b.sdk, b.file, version, ranges, earlier, receipt]);
   if (Buffer.byteLength(data) + 64 > maxHint) return;
   return checksum(data) + data;
 }
@@ -97,6 +100,7 @@ export async function project(
     marker: Page["proof"],
     proof: Page["proof"];
   let allowReceipt = true, earlier = false;
+  let receipt: Range | undefined;
   while (leaf !== null) {
     const item = graph.get(leaf)!;
     const row: Entry = JSON.parse(decode.decode(bytes.subarray(item.offset, item.end)));
@@ -115,6 +119,7 @@ export async function project(
       allowReceipt = false;
       if (row.data?.sdk === binding.sdk && row.parentId === (row.data.tip ?? row.data.answer)) {
         const checkout = row.customType === checkoutType;
+        if (row.data.usage) receipt = [row.id, item.offset, item.end];
         marker = { ...row.data, receipt: row.id, checkout };
       }
     }
@@ -137,7 +142,7 @@ export async function project(
     leaf = item.parent;
   }
   if (current(path) !== version) throw Error("history_changed");
-  const hint = bytes.length >= indexThreshold ? encodeHint(binding, version, ranges.reverse(), earlier) : undefined;
+  const hint = bytes.length >= indexThreshold ? encodeHint(binding, version, ranges.reverse(), earlier, proof && receipt) : undefined;
   let checkpointFound: boolean | undefined;
   if (checkpoint) {
     let cursor = active;
@@ -151,23 +156,24 @@ export async function project(
     // authorization cannot complete the current turn.
     if (proof && !proof.checkout && (!checkpointFound || !passedAnswer)) proof = undefined;
   }
-  return { version, items: items.reverse(), proof, hint, checkpointFound, ...(earlier && { hasEarlier: true }) };
+  return { version, items: items.reverse(), proof, usage: publicUsage(proof?.usage), hint, checkpointFound, ...(earlier && { hasEarlier: true }) };
 }
 
 /** Optional, disposable display offsets. Never return a completion marker from this path. */
 export async function indexed(directory: string, b: Binding, hint: string): Promise<Page> {
   if (hint.length > maxHint || hint.slice(0, 64) !== checksum(hint.slice(64))) throw Error("invalid_hint");
-  const [format, sdk, name, version, ranges, earlier] = JSON.parse(hint.slice(64)) as [
+  const [format, sdk, name, version, ranges, earlier, receipt] = JSON.parse(hint.slice(64)) as [
     number,
     string,
     string,
     string,
     Range[],
     boolean,
+    Range | null,
   ];
   const path = sessionPath(directory, b);
   if (
-    format !== 2 ||
+    format !== 3 ||
     typeof earlier !== "boolean" ||
     sdk !== b.sdk ||
     name !== b.file ||
@@ -178,7 +184,7 @@ export async function indexed(directory: string, b: Binding, hint: string): Prom
   )
     throw Error("stale_hint");
   let end = 0;
-  for (const [id, a, b] of ranges) {
+  for (const [id, a, b] of receipt ? [...ranges, receipt] : ranges) {
     if (typeof id !== "string" || !Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a <= end || a >= b)
       throw Error("bad_offset");
     end = b;
@@ -199,7 +205,15 @@ export async function indexed(directory: string, b: Binding, hint: string): Prom
       return message;
     });
     if (current(path) !== version) throw Error("history_changed");
-    return { version, items, ...(earlier && { hasEarlier: true }) };
+    let usage: Usage | undefined;
+    if (receipt) {
+      const [id, start, stop] = receipt;
+      const row: Entry = JSON.parse(decode.decode(bytes.subarray(start - from, stop - from)));
+      if (row.id !== id || row.type !== "custom" || row.data?.sdk !== b.sdk ||
+          (row.customType !== completeType && row.customType !== checkoutType)) throw Error("mismatched_entry");
+      usage = publicUsage(row.data.usage);
+    }
+    return { version, items, usage, ...(earlier && { hasEarlier: true }) };
   } finally {
     await f.close();
   }
@@ -241,7 +255,7 @@ export class Pages {
       }
       page = await pending;
     }
-    const visible = { version: page.version, items: page.items, ...(page.hasEarlier && { hasEarlier: true as const }) };
+    const visible = { version: page.version, items: page.items, ...(page.usage && { usage: page.usage }), ...(page.hasEarlier && { hasEarlier: true as const }) };
     this.cache.delete(key);
     this.cache.set(key, visible);
     if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);

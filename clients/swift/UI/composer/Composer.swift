@@ -34,6 +34,8 @@ struct Drafts {
 
 final class InputText: NSTextView {
     var onSubmit: (() -> Void)?
+    let recall = Recall()
+    var onRecall: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
     private var displaced = ""
     var animateCaret = false { didSet { if !animateCaret { stopCaret() } } }
@@ -72,6 +74,7 @@ final class InputText: NSTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string
+        if let text, !hasMarkedText(), recall.jump(self, to: text) { return }
         guard replacementRange.length == 0, text?.prefix(2).count == 1 else {
             stopCaret()
             super.insertText(string, replacementRange: replacementRange)
@@ -107,7 +110,7 @@ final class InputText: NSTextView {
             if event.modifierFlags.contains(.shift) {
                 if isEditable { insertNewline(nil) }
             } else if event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
-                onSubmit?()
+                if !event.isARepeat { onSubmit?() }
             } else {
                 super.keyDown(with: event)
             }
@@ -143,7 +146,10 @@ final class InputText: NSTextView {
 }
 
 final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegate {
+    let usage = UsageState()
     let input = InputText()
+    var recall: Recall { input.recall }
+    private var sent = false
     let send: Action
     let workspace = ActionLabel()
     let branch = ActionLabel()
@@ -223,6 +229,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             self?.envelope.focused = value
             self?.rim.focused = value
         }
+        input.onRecall = { [weak self] in
+            self?.sent = false
+            self?.updateButton()
+            self?.needsLayout = true
+        }
         input.onSubmit = { [weak self] in self?.submit() }
         send.perform = { [weak self] in
             guard let self, send.isEnabled else { return }
@@ -248,7 +259,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func controls() -> ComposerBar {
-        ComposerBar(examples: examples, send: send, model: model, chatOnly: chatOnly,
+        ComposerBar(usage: usage, examples: examples, send: send, model: model, chatOnly: chatOnly,
                     palette: theme.palette, dark: theme.isDark)
     }
 
@@ -311,6 +322,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     func replace(_ text: String) {
         input.endComposition()
+        recall.reset()
+        sent = false
         input.string = text
         input.undoManager?.removeAllActions(withTarget: input)
         input.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -324,6 +337,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func textDidChange(_ notification: Notification) {
+        recall.edited()
+        sent = false
         if !input.hasMarkedText() { onEdit?(input.string) }
         updateButton()
         needsLayout = true
@@ -331,6 +346,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     private func submit() {
         guard !interruptible, !stopping, send.isEnabled, !input.hasMarkedText() else { return }
+        guard !sent else { return }
+        sent = true
         onSubmit?(input.string)
     }
 

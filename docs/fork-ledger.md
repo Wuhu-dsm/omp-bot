@@ -10,7 +10,7 @@
 
 ## 升级时需要复核的耦合
 
-1. 执行适配器还依赖上游源码内部的 `src/modes/runtime-init.ts` 和进程级状态隔离选项。该路径可能发生变化。升级同时检查创建、审批、上下文、释放和原生模块加载。不得把上游细节扩散到 Server 或 Swift。
+1. 执行适配器还依赖上游源码内部的 `src/modes/runtime-init.ts` 和进程级状态隔离选项。会话统计使用 `getSessionStatsWithoutAiu()` 与 `src/session/context-usage-runtime.ts` 的 `computeSessionContextBreakdown`。升级核对模型、分类、预留和压缩阈值，保持隔离导出与包内 SDK 一致。升级同时检查创建、审批、上下文、释放和原生模块加载。不得把上游细节扩散到 Server 或 Swift。
 2. [只读日志](../runtime/omp-adapter/src/journal.ts)、[历史与搜索](../runtime/omp-adapter/src/transcript.ts)、[尾页与完成证明](../runtime/omp-adapter/src/history.ts)依赖锁定日志格式和外置文件布局。用合成旧会话跨版本验收。未知格式拒绝写入，禁止修原件或把位置索引当作完成证明。
 3. 同步调整子模块、适配器版本检查、门禁常量和本表。复测热接管、双进程故障、旧审批失效、分支及压缩后的续写。升级和回退必须保证单写者。SDK 会话迁移与业务库迁移分别处理。
 4. 当前验收方式见[测试规格](testing.md)。正式双端验收需要独立的机器、构建和发布记录。

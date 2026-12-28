@@ -1,3 +1,4 @@
+import { measure, type MeteredSession, type ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
 import { selectModel, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
 import { dlopen } from "bun:ffi";
@@ -36,7 +37,7 @@ type Store = {
   onPersistenceError(cb: () => void): () => void;
 };
 type Event = { type: string; assistantMessageEvent?: { type: string; delta: string } };
-type Agent = ProtectedSession & {
+type Agent = ProtectedSession & MeteredSession & {
   subscribe(cb: (event: Event) => void): () => void;
   prompt(
     text: string,
@@ -176,11 +177,14 @@ async function initialize(config: Config) {
   const manifest = JSON.parse(fs.readFileSync(join(pkg, "package.json"), "utf8"));
   if (manifest.name !== "@oh-my-pi/pi-coding-agent" || manifest.version !== "19.8.14")
     throw Error("wrong_sdk_version");
-  const sdk: SDK = await import(pathToFileURL(join(pkg, "src/index.ts")).href);
+  const sdk: SDK & { computeSessionContextBreakdown?: ContextMeter } = await import(pathToFileURL(join(pkg, "src/index.ts")).href);
   const init: Init = await import(pathToFileURL(join(pkg, "src/modes/runtime-init.ts")).href);
-  return { sdk, init, ...await selectModel(sdk, agent, target) };
+  const meter: ContextMeter = sdk.computeSessionContextBreakdown ??
+    (await import(pathToFileURL(join(pkg, "src/session/context-usage-runtime.ts")).href)).computeSessionContextBreakdown;
+  return { sdk, init, meter, ...await selectModel(sdk, agent, target) };
 }
 type Opened = {
+  meter: ContextMeter;
   session: Agent;
   chat?: (text: string, cancelled: () => boolean) => Promise<"cancelled" | undefined>;
   store: Store;
@@ -267,7 +271,7 @@ export class OmpAdapter {
       const verified = await project(dir, prior);
       if (expectedVersion && verified.version !== expectedVersion) throw Error("stale_version");
     }
-    const { sdk, init, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
+    const { sdk, init, meter, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
     const access = chat?.();
     const store = prior
       ? await sdk.SessionManager.open(sessionPath(dir, prior), dir, undefined, {
@@ -321,6 +325,7 @@ export class OmpAdapter {
       session = result.session;
       const item: Opened = {
         session,
+        meter,
         chat: access?.bind(session),
         store,
         binding,
@@ -457,6 +462,7 @@ export class OmpAdapter {
       attempt: task.attempt,
       sdk: binding.sdk,
       answer,
+      usage: measure(item.session, item.meter),
       ...(tip && tip !== answer && type === completeType ? { tip } : {}),
     });
     await store.flush();

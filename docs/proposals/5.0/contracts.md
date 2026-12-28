@@ -110,7 +110,7 @@ Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.cl
 | 方法 | 请求中用于定位的字段 | 行为 |
 | --- | --- | --- |
 | `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
-| `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。触及条数或字节上限且尚有前文，或清空分隔前有记录时，返回 `hasEarlier: true`。大消息只作预览。返回的 `version` 是不透明的文件版本。 |
+| `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。触及条数或字节上限且尚有前文，或清空分隔前有记录时，返回 `hasEarlier: true`。大消息及有图、工具的消息只作预览，`truncated` 提示按版本取回详情。完成记录可提供 `usage`，包含模型、会话用量与上下文估算，缺报时不推断余额。返回的 `version` 是不透明的文件版本。 |
 | `sessions.history` | `conversation`，可选 `leaf`、`limit`、`cursor` | 首次返回当前路径的最后一页，页内从旧到新。后续用 `next` 作 `cursor`，把每页加到已有列表前面，直到 `next` 为 null。完整历史包括压缩前记录、摘要和清空分隔。锁定版本的 `shake-delta-v1` 只显示为 `contextReduction` 位置，不公开其内部编辑载荷。 |
 | `sessions.search` | `query`，可选 `conversation`、`leaf`、`limit`、`cursor` | 未指定会话时遍历本工作区所有有 SDK 绑定的会话，按产品会话 ID、各路径从新到旧返回，同一条记录仅返回一次。仅指定单会话时可预览指定分支。每一轮请求都带原查询。 |
 | `sessions.branches` | `conversation`，可选 `limit`、`cursor` | 返回可见分支末端，`active` 表示当前路径，`canSelect` 表示可用于显式切换。仅含后台元数据的尾条不另算一条分支。 |

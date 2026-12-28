@@ -9,6 +9,7 @@ private struct ComposerAction: NSViewRepresentable {
 }
 
 struct ComposerBar: View {
+    let usage: UsageState
     let examples: Action
     let send: Action
     let model: String
@@ -37,6 +38,7 @@ struct ComposerBar: View {
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
+            UsageRing(meter: usage, palette: palette)
             ComposerAction(button: send).frame(width: 32, height: 32)
         }
         .padding(.horizontal, 10)

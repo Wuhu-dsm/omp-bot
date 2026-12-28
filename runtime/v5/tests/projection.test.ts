@@ -229,3 +229,22 @@ test("classify eight public blocks and expose only marked summaries", () =>
     expect(page.items[1]).toMatchObject({ id: "b", thinking: "公开摘要" });
     expect(JSON.stringify(page.items)).not.toContain("PRIVATE");
   }));
+
+test("mark rich tail entries for authenticated expansion", () =>
+  trial(async (t, write, dir) => {
+    const bytes = Buffer.from("synthetic image bytes");
+    write([{
+      ...answer("rich", null),
+      message: { role: "assistant", stopReason: "stop", content: [
+        { type: "text", text: "正文" },
+        { type: "thinking", thinking: "private" },
+        { type: "image", mimeType: "image/png", data: bytes.toString("base64") },
+        { type: "thinking", summary: true, thinking: "摘要" },
+      ] },
+    }]);
+    const result = await new Pages(dir).read(source);
+    expect(result.items).toEqual([{ id: "rich", role: "assistant", text: "正文", thinking: "摘要", truncated: true }]);
+    const part = await t.part(source, { version: result.version, id: "rich", index: 0 });
+    expect(Buffer.from(part.data, "base64")).toEqual(bytes);
+    expect(JSON.stringify(await t.list(() => [source], "history", {}))).not.toContain("private");
+  }));

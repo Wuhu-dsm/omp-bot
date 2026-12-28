@@ -1,15 +1,22 @@
-import AppKit
+import SwiftUI
 import OmpClient
 
-final class StatusBar: Plane {
+final class StatusBar: Plane, NSPopoverDelegate {
     private let theme: DesktopAppearance
     private let tint = CAGradientLayer()
     private let gleam = CAGradientLayer()
     private let divider = CALayer()
     let model = ActionLabel()
+    let usageButton: Action
+    let usage: UsageState
+    weak var contextAnchor: NSView?
+    private let popover = NSPopover()
+    private var conversation: String?
     let memory = ActionLabel()
 
-    init(_ theme: DesktopAppearance) {
+    init(_ theme: DesktopAppearance, usage: UsageState) {
+        self.usage = usage
+        usageButton = Action(theme, "查看用量")
         self.theme = theme
         super.init(frame: .zero)
         wantsLayer = true
@@ -18,12 +25,45 @@ final class StatusBar: Plane {
         gleam.endPoint = CGPoint(x: 1, y: 0.5)
         gleam.locations = [0, 0.09, 0.46, 1]
         model.set("用量 · 正在连接", symbol: "gauge.with.dots.needle.50percent")
+        usageButton.perform = { [weak self] in self?.showUsage() }
+        usage.onDismiss = { [weak self] in self?.closeUsage() }
+        usage.onContext = { [weak self] in self?.showUsage(.context) }
+        popover.behavior = .transient
+        popover.delegate = self
         memory.set("", symbol: "memorychip")
+        model.install(usageButton)
         install(model, memory)
         apply()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setUsage(_ report: UsageReport?, for name: String?) {
+        if name != conversation {
+            closeUsage()
+            conversation = name
+        }
+        if usage.report != report { usage.report = report }
+    }
+
+    func showUsage(_ section: UsageState.Section = .overview) {
+        usage.section = section
+        usage.isPresented = true
+        popover.animates = theme.animatesControls
+        let panel = UsagePanel(meter: usage, motion: theme.animatesControls)
+        popover.contentViewController = NSHostingController(rootView: panel)
+        let anchor = section == .context ? contextAnchor ?? usageButton : usageButton
+        if anchor.window?.isVisible == true {
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) { usage.isPresented = false }
+
+    func closeUsage() {
+        usage.isPresented = false
+        if popover.isShown { popover.close() }
+    }
 
     func apply() {
         // Tint the same continuous surface. A soft bevel distinguishes the footer from navigation.
@@ -37,6 +77,7 @@ final class StatusBar: Plane {
         gleam.colors = [0.06, dark ? 0.24 : 0.66, 0.14, 0.03].map { edge.withAlphaComponent($0).cgColor }
         divider.backgroundColor = (contrast ? p.ink : p.border).cgColor
         model.apply(theme)
+        usageButton.needsDisplay = true
         memory.apply(theme)
         needsLayout = true
     }
@@ -44,6 +85,7 @@ final class StatusBar: Plane {
     func update(_ info: ServiceInfo?, connected: Bool) {
         let name = info?.model ?? (connected ? "未配置" : "未连接")
         model.value = "用量 · " + name
+        usageButton.identify("查看用量 · " + name)
         let client = Self.resident().map { "\($0) MiB" } ?? "未知"
         let server: String
         if let info {
@@ -72,6 +114,7 @@ final class StatusBar: Plane {
         super.layout()
         let width = min(max(80, bounds.width - 340), model.idealWidth)
         model.place(14, 1, width, 28)
+        usageButton.frame = model.bounds
         memory.place(width + 38, 1, min(memory.idealWidth, bounds.width - width - 48), 28)
         tint.frame = bounds
         gleam.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)

@@ -99,7 +99,8 @@ const api = "AuthStorage, ModelRegistry, SessionManager, AgentRegistry, Settings
 await Bun.build({
     entrypoints: [entry],
     files: { [entry]: "export {" + api + "} from " + JSON.stringify(source + "index.ts") +
-        "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") + ";" },
+        "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
+        "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") + ";" },
     target: "bun",
     outdir: process.argv[1],
     naming: {entry: "sdk.js", asset: "[name].[ext]"},

@@ -46,11 +46,26 @@ public struct Message: Decodable, Equatable, Sendable {
     public let thinking: String?
 }
 
+public struct UsageReport: Decodable, Equatable, Sendable {
+    public let model: String
+    public let capacity, used: Int
+    public let threshold: Int?
+    public let categories: [Int]
+    public let input, output, cacheRead, cacheWrite, total, missing: Int
+    public let cost: Double
+
+    public var cacheRate: Double? {
+        let prompt = Double(input) + Double(cacheRead) + Double(cacheWrite)
+        return prompt > 0 ? Double(cacheRead) / prompt : nil
+    }
+}
+
 public struct Snapshot: Decodable, Equatable, Sendable {
+    public let usage: UsageReport?
     public let items: [Message]
     public let version: String?
     public let hasEarlier: Bool?
-    public static let empty = Snapshot(items: [], version: nil, hasEarlier: nil)
+    public static let empty = Snapshot(usage: nil, items: [], version: nil, hasEarlier: nil)
 }
 
 public struct ServiceInfo: Decodable, Sendable {

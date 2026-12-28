@@ -50,6 +50,7 @@ struct ShellChecks {
         window.contentView = body
         body.layoutSubtreeIfNeeded()
         switch action {
+        case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
         case "personal": return try localLaunch(root, body)
@@ -58,8 +59,13 @@ struct ShellChecks {
         case "error": return try errors(body)
         case "drafts": return try drafts(body)
         case "composition": return try composition(body)
+        case "editing": return try editing(body)
+        case "recall": return try recall(body)
+        case "editor-size": return try editorSize(body)
+        case "clipboard": return try clipboard(body)
         case "disclosure": return try inspectDisclosure(theme)
         case "scroll": return try inspectScrolling(theme)
+        case "markdown", "diagrams", "thumbnails", "categories": return try inspectRich(action, theme)
         case "guard": return try approval(body)
         case "review": return try review(body)
         case "panels": return try await panels(body)

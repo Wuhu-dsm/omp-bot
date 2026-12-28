@@ -72,6 +72,11 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             guard let self else { return }
             drafts[displayed] = text
         }
+        body.editor.recall.prompts = { [weak session] in
+            session?.snapshot.items.reversed().compactMap {
+                $0.role == "user" && $0.truncated != true ? $0.text : nil
+            } ?? []
+        }
         body.editor.onSubmit = { [weak self] text in self?.send(text) }
         body.editor.onCancel = { [weak self] in
             guard let id = self?.session.active?.id else { return }
@@ -89,6 +94,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                 }
             }
         }
+        body.status.usage.onRefresh = { [weak self] in self?.act { try await $0.session.refresh() } }
         body.transcript.onEarlier = { [weak self] in
             self?.act { client in
                 try await client.transcript.earlier(client.session)
@@ -286,12 +292,21 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         if stopped && !session.connected {
             body.error.present("后台服务连接已关闭。可在「会话与服务」重新连接。")
         }
+        if session.snapshot.hasEarlier == true || session.snapshot.items.contains(where: { $0.truncated == true }) {
+            body.editor.recall.older = { [weak session] in
+                guard let session else { throw ClientError.disconnected }
+                return try await session.previousQuestions()
+            }
+        } else { body.editor.recall.older = nil }
         let loading = session.loading || name != session.selection
         body.update(WorkspaceState(selected: name, connected: session.connected, loading: loading,
                                    service: session.service, active: session.active, rights: session.access,
                                    canSend: session.canSend, approval: request, review: review,
                                    focused: session.focused, canApprove: session.canApprove,
                                    waitingForReceipt: pending != nil))
+        body.status.setUsage(session.snapshot.usage, for: name)
+        let active = session.connected && request == nil && session.active?.conversation == name ? session.active : nil
+        body.connectionLine.update(active, bytes: session.streaming.utf8.count)
         body.list(session.conversations, titles: titles)
         transcript.render(session, in: body.transcript, sending: intent)
     }

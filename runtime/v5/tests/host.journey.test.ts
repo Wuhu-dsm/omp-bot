@@ -227,7 +227,11 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
 test("never report ready for a competing workspace during first launch", () =>
   withPrivateProfile(async (opts) => {
     const other = mkdtempSync(join(opts.p.root, "other-"));
+    // Match the private file opened by the host without changing the test process's umask.
+    const lock = join(opts.p.bot, "host.lock");
+    writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
     const lease = acquire(opts.p, "host")!;
+    expect(lstatSync(lock).mode & 0o777).toBe(0o600);
     const a = launch(opts);
     const b = launch(opts, [], { V5_WORKSPACE: other });
     try {

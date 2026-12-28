@@ -29,6 +29,7 @@ final class Conversation {
     private var loaded = false
     private var reading = false
     private var restoring: Task<Void, Never>?
+    private var hydrate: Task<Void, Never>?
     private(set) var lines = [TranscriptLine]()
     private(set) var canReadMore = false
 
@@ -46,6 +47,7 @@ final class Conversation {
         let snapshot = session.snapshot
         let name = session.selection ?? intent?.conversation
         if name != selected || snapshot.version != tail.version {
+            hydrate?.cancel()
             restoring?.cancel()
             restoring = nil
             pages = []
@@ -61,6 +63,16 @@ final class Conversation {
                     catch { if !Task.isCancelled { session.onError?(error) } }
                     guard !Task.isCancelled else { return }
                     restoring = nil
+                    render(session, in: transcript)
+                }
+            } else if let recent = snapshot.items.suffix(8).first(where: { $0.truncated == true }) {
+                // Paint the bounded preview immediately, then resolve recent media and large replies.
+                hydrate = Task { [weak self, weak session, weak transcript] in
+                    guard let self, let session, let transcript, !Task.isCancelled else { return }
+                    do { try await load(session, through: recent.id) }
+                    catch { if !Task.isCancelled { session.onError?(error) } }
+                    guard !Task.isCancelled else { return }
+                    hydrate = nil
                     render(session, in: transcript)
                 }
             }
@@ -113,6 +125,7 @@ final class Conversation {
         defer { reading = false }
         let name = selected, version = tail.version
         await restoring?.value
+        await hydrate?.value
         guard name == selected, version == tail.version, canReadMore else { return }
         try await load(session)
     }
@@ -129,22 +142,46 @@ final class Conversation {
             var extra = [TranscriptLine]()
             var expanded = false
             for row in result.items {
-                var body = row.text, summary = row.thinking
+                var body = row.text, summary = row.thinking, parts = row.parts
                 if row.truncated == true {
-                    struct Content: Decodable { let text: String; let thinking: String? }
+                    struct Content: Decodable {
+                        let text: String
+                        let thinking: String?
+                        let parts: [Entry.Part]?
+                    }
                     let resource = try await session.resource(row)
                     let content = try JSONDecoder().decode(Content.self, from: resource.data)
                     body = content.text
                     summary = content.thinking
+                    parts = content.parts
                 }
-                guard !body.isEmpty || summary != nil else { continue }
+                var images = [Data]()
+                for part in parts ?? [] {
+                    if part.type == "toolCall", let tool = part.name {
+                        body += (body.isEmpty ? "" : "\n") + "调用工具 · " + tool
+                    }
+                    guard part.type == "attachment", part.media == "image", let index = part.index else { continue }
+                    do {
+                        let image = try await session.resource(row, attachment: index)
+                        guard image.data.count <= 20 * 1024 * 1024 else { throw ClientError.invalidFrame }
+                        images.append(image.data)
+                    } catch {
+                        try Task.checkCancellation()
+                        if case ClientError.staleSelection = error { throw error }
+                        body += (body.isEmpty ? "" : "\n") + "第 \(index + 1) 张图片不可用"
+                    }
+                }
+                guard !body.isEmpty || summary != nil || !images.isEmpty else { continue }
                 let prefix = ["user", "assistant"].contains(row.role) ? "" : "历史记录 · "
-                let line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
+                var line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
+                line.category = row.category ?? .markdownText
+                line.images = images
                 extra.append(line)
                 if !old.contains(row.id) || tail.items.contains(where: { $0.id == row.id && $0.truncated == true }) {
                     expanded = true
                 }
             }
+            try Task.checkCancellation()
             guard id == selected, version == tail.version else { throw ClientError.staleSelection }
             pages.insert(contentsOf: extra, at: 0)
             loaded = true

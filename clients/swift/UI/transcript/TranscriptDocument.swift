@@ -1,10 +1,13 @@
 import AppKit
+import OmpClient
 
 struct TranscriptLine: Equatable {
     let id: String
     let role: String
     let text: String
     let thinking: String?
+    var category: BlockCategory = .markdownText
+    var images: [Data] = []
 }
 
 private final class Shortcut: Plane {
@@ -42,6 +45,7 @@ final class TranscriptDocument: NSTextView {
         let range: NSRange
         let bubbleWidth: CGFloat
         var frame: NSRect = .zero
+        var rich: RichControls?
         var control: Action?
         var isText: Bool { kind == .body || kind == .summary }
     }
@@ -77,6 +81,21 @@ final class TranscriptDocument: NSTextView {
     private var moving: Block? {
         guard let entrance else { return nil }
         return blocks.last { $0.bubbleWidth > 0 && $0.id == entrance.id }
+    }
+
+    var onLink: ((URL) -> Void)?
+    var onImage: (([Data], Int) -> Void)?
+    var onReflow: (() -> Void)?
+    var sources: Set<String> = []
+
+    func toggleSource(_ key: String) {
+        sources.formSymmetricDifference([key])
+        onReflow?()
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard let url = link as? URL, ReadingMarkup.accept(url) else { return }
+        onLink?(url)
     }
 
     var onBubbleMoved: (() -> Void)?
@@ -132,6 +151,8 @@ final class TranscriptDocument: NSTextView {
         let vertical: CGFloat = scenic ? 10 : (narrow ? 11 : 12)
         let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? vertical : 0)
         let p = theme.palette
+        linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                              .cursor: NSCursor.pointingHand]
         let font = theme.font(14)
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 2
@@ -149,16 +170,18 @@ final class TranscriptDocument: NSTextView {
         let previous = blocks.last
         let wasOpen = Set(blocks[kept...].compactMap { $0.kind == .summary ? $0.id : nil })
         var retained = 0
+        var previousVisible = ""
         if let previous, previous.kind == .body {
             if !arrivals.isEmpty {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: previous.range)
             }
-            if previous.id == streamingID, let line = lines.last,
-               line.text.utf16.starts(with: (string as NSString).substring(with: previous.range).utf16) {
-                retained = previous.range.length
-            }
+            if previous.id == streamingID { previousVisible = (string as NSString).substring(with: previous.range) }
         }
-        for row in blocks[kept...] { row.control?.removeFromSuperview() }
+        var richBlocks: [Int: ReadingMarkup] = [:]
+        for row in blocks[kept...] {
+            row.control?.removeFromSuperview()
+            row.rich?.remove()
+        }
         blocks.removeSubrange(kept...)
         lineEnds.removeSubrange(prefix...)
 
@@ -212,7 +235,18 @@ final class TranscriptDocument: NSTextView {
                 append("", line.id, .disclosure)
                 if open.contains(line.id) { append(thinking, line.id, .summary) }
             }
-            if !line.text.isEmpty { append(line.text, line.id, .body, user: line.role == "user") }
+            let user = line.role == "user"
+            if user && !line.text.isEmpty { append(line.text, line.id, .body, user: true) }
+            if !user && !line.text.isEmpty || !line.images.isEmpty {
+                let input = user ? TranscriptLine(id: line.id, role: "user", text: "", thinking: nil, images: line.images) : line
+                let rich = ReadingMarkup(input, theme: theme, width: width, sources: sources)
+                let span = rich.text
+                if scenic { span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length)) }
+                if !rich.parts.isEmpty { richBlocks[blocks.count] = rich }
+                let range = NSRange(location: startAt + doc.length, length: span.length - 1)
+                blocks.append(Block(id: line.id, kind: .body, range: range, bubbleWidth: 0))
+                doc.append(span)
+            }
             lineEnds.append(blocks.count)
         }
         storage.replaceCharacters(in: NSRange(location: startAt, length: storage.length - startAt), with: doc)
@@ -265,6 +299,11 @@ final class TranscriptDocument: NSTextView {
                 frame = button.frame
             }
             blocks[i].frame = frame
+            if let rich = richBlocks[i] {
+                let elements = RichControls()
+                elements.install(rich, in: self, start: row.range.location, theme: theme, board: clipboard)
+                blocks[i].rich = elements
+            }
         }
         if !animate || moving == nil { entrance = nil }
         progress.show(awaiting, theme: theme)
@@ -272,7 +311,11 @@ final class TranscriptDocument: NSTextView {
         if kept == 0 { needsDisplay = true }
         if animate, let row = blocks.last, row.kind == .body, row.id == streamingID,
            lines.last?.role == "assistant" {
-            if retained == 0 || previous?.range.location != row.range.location { arrivals.removeAll() }
+            if !previousVisible.isEmpty, previous?.range.location == row.range.location {
+                let current = (string as NSString).substring(with: row.range)
+                if current.hasPrefix(previousVisible) { retained = previousVisible.utf16.count }
+            }
+            if retained == 0 { arrivals.removeAll() }
             if row.range.length > retained {
                 let suffix = NSRange(location: row.range.location + retained, length: row.range.length - retained)
                 arrivals.append((suffix, CACurrentMediaTime()))
@@ -403,6 +446,9 @@ final class TranscriptDocument: NSTextView {
                 shape.stroke()
             }
         }
+        for row in blocks where row.frame.intersects(dirtyRect) {
+            row.rich?.draw(dirtyRect, theme: theme)
+        }
         super.draw(dirtyRect)
     }
 
@@ -442,7 +488,9 @@ final class TranscriptDocument: NSTextView {
         let parts = blocks.compactMap { row -> String? in
             let range = NSIntersectionRange(row.range, selectedRange())
             guard row.isText, range.length > 0 else { return nil }
-            return text.substring(with: range)
+            let visible = text.substring(with: range).replacingOccurrences(of: "\u{200b}\n", with: "")
+                .replacingOccurrences(of: "\u{200b}", with: "")
+            return visible.isEmpty ? nil : visible
         }
         guard !parts.isEmpty else { return false }
         pasteboard.clearContents()

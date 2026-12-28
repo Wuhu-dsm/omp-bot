@@ -98,7 +98,10 @@ test("keep offsets separate from history and recovery proof", async () => {
       id: "r",
       parentId: "a",
       customType: completeType,
-      data: { id: "run", attempt: "attempt", sdk: b.sdk, answer: "a" },
+      data: { id: "run", attempt: "attempt", sdk: b.sdk, answer: "a",
+        usage: { model: "fixture-model", capacity: 400, used: 50, categories: [0,0,0,0,0,50],
+          input: 25, output: 25, cacheRead: 0, cacheWrite: 0, total: 50, cost: 0.7, missing: 0, extra: "private" },
+      },
     },
     {
       type: "message",
@@ -119,6 +122,10 @@ test("keep offsets separate from history and recovery proof", async () => {
     const fast = await indexed(dir, b, hint);
     expect(fast.items.map((i) => i.text)).toEqual(["PRIVATE_INPUT", "VISIBLE_ANSWER"]);
     expect(fast.items).toEqual(complete.items);
+    expect(hint).not.toContain("fixture-model");
+    expect(complete.usage?.total).toBe(50);
+    expect(fast.usage).toEqual(complete.usage);
+    expect(fast.usage).not.toHaveProperty("extra");
     expect(fast).not.toHaveProperty("hasEarlier");
     expect(fast.proof).toBeUndefined();
     await expect(indexed(dir, { ...b, sdk: "different" }, hint)).rejects.toThrow("stale_hint");

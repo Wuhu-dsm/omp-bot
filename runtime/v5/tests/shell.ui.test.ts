@@ -176,3 +176,43 @@ test("change scenery in the appearance drawer without losing the draft", async (
 test("isolate the provisioned desktop profile from other workspaces", async () => {
   expect(await windowCase("personal")).toEqual(["default", "kimi", "workspace"]);
 });
+
+test("jump by grapheme and rotate adjacent kills without stealing marked input", async () => {
+  expect(await windowCase("editing")).toEqual(["甲 alpha beta", "甲 乙甲", "甲 alpha beta\n输入测试"]);
+});
+
+test("recall the first of ten thousand prompts and preserve a reverse selection", async () => {
+  expect(await windowCase("recall")).toEqual(["历史 9999", "草稿 abc", "历史 0", "b"]);
+});
+
+test("scroll thirteen lines inside the capped editor and shrink after clearing", async () => {
+  expect(await windowCase("editor-size")).toEqual([1280, 640]);
+});
+
+test("round trip multiline clipboard content and submit once on repeated return", async () => {
+  expect(await windowCase("clipboard")).toEqual(["甲🙂\n第二行尾"]);
+});
+
+test("render readable markdown while preserving literal code and user input", async () => {
+  expect(await windowCase("markdown")).toEqual(["https://example.org/path", "https://example.org/raw", "https://example.org/img.png", "print(\"**x**\")"]);
+});
+
+test("render native diagrams and reject active content", async () => {
+  expect(await windowCase("diagrams")).toEqual(["SVG", "Mermaid", "https://example.org/doc"]);
+});
+
+test("route the hovered thumbnail without moving adjacent images", async () => {
+  expect(await windowCase("thumbnails")).toEqual([5, 2]);
+});
+
+test("replace streamed diff and reconstruct all public categories", async () => {
+  expect(await windowCase("categories")).toEqual(["文件读取", "文件编辑", "命令执行", "网页与搜索", "任务与计划", "记忆与元数据"]);
+});
+
+test("show measured context and clear missing usage", async () => {
+  expect(await windowCase("usage")).toEqual([64000, 32000, 256, 0.25, "loopback", "暂无用量报告"]);
+});
+
+test("delay connection details until sixty seconds without progress", async () => {
+  expect(await windowCase("stall")).toEqual([false, true, false, false, true, false, false]);
+});

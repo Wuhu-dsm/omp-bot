@@ -506,3 +506,34 @@ test(
     }),
   30000,
 );
+
+test("retain measured usage and streamed text across cold reads", () =>
+  run(async (lab) => {
+    await lab.start();
+    const client = await lab.connect();
+    const conversation = "report";
+    const run = await client.submit("V5_METER", conversation);
+    await client.wait(run.id);
+    const deltas = client.frames.filter(f => f.method === "message.delta" && f.params?.id === run.id);
+    expect(deltas.map(f => f.params?.text).join("")).toBe("REPLY_V5_METER FINISH_V5_METER");
+    const runner = await lab.runnerPid(client);
+    await client.rpc("runner.release");
+    await until(() => !alive(runner));
+    await lab.stopServer();
+    await lab.start();
+    const cold = await lab.connect();
+    const before = await cold.status();
+    const page = await cold.rpc<{
+      items: { text: string }[];
+      usage?: { threshold?: number; categories: number[] };
+    }>("sessions.snapshot", { conversation });
+    expect(page.items.at(-1)?.text).toBe(deltas.map(f => f.params?.text).join(""));
+    expect(page.usage).toMatchObject({ model: "loopback", input: 35, output: 10, total: 45, capacity: 128000 });
+    expect(page.usage!.threshold).toBeGreaterThan(0);
+    expect(page.usage!.threshold).toBeLessThan(128000);
+    expect(page.usage!.categories).toHaveLength(6);
+    expect(page.usage!.categories.some(n => n > 0)).toBe(true);
+    expect(await cold.rpc("sessions.snapshot", { conversation: "other" })).not.toHaveProperty("usage");
+    expect(await cold.status()).toMatchObject({ changes: before.changes, runnerPid: null });
+    expect(lab.model.posts).toHaveLength(1);
+  }), 40000);

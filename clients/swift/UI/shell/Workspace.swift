@@ -20,9 +20,11 @@ final class Workspace: Plane {
     let sidebar: Sidebar
     let transcript: TranscriptView
     let editor: Composer
+    var shortcuts: ShortcutPanel?
     let card: DecisionCard
     let error: Banner
     let status: StatusBar
+    let connectionLine = ConnectionLine(frame: .zero)
     let cat: CatboyView
     private(set) lazy var heading = HeadingHost(rootView: titleControls())
     var changingSpace = false { didSet { needsLayout = true } }
@@ -92,7 +94,7 @@ final class Workspace: Plane {
         inspector = Inspector(look, path: path, branch: branch)
         card = DecisionCard(look)
         error = Banner(look)
-        status = StatusBar(look)
+        status = StatusBar(look, usage: editor.usage)
         cat = CatboyView(look)
         theme = Action(look, "切换明暗主题", icon: "moon")
         art = Action(look, "选择风景", style: .feature)
@@ -106,7 +108,8 @@ final class Workspace: Plane {
         sky.wantsLayer = true
         divider.wantsLayer = true
         strip.wantsLayer = true
-        backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status)
+        status.contextAnchor = editor.bar
+        backdrop.install(sky, transcript, connectionLine, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status)
         heading.matchContainer()
         railStrip.install(heading)
         strip.install(breadcrumb, tools, info, divider, art, theme)
@@ -250,6 +253,7 @@ final class Workspace: Plane {
         transcript.apply()
         editor.apply()
         status.apply()
+        connectionLine.title.textColor = p.ink
         inspector.apply()
         error.apply()
         card.apply()
@@ -260,6 +264,9 @@ final class Workspace: Plane {
         let stageChanged = value.welcome != state.welcome
         let switched = value.selected != state.selected
         let lostFocus = state.focused && !value.focused
+        if switched || value.approval != nil || value.review != nil || !value.editable && shortcuts?.page == .history {
+            closeShortcuts(focus: false)
+        }
         if switched {
             resumeInput = nil
             pendingArrival = !value.welcome && !value.waitingForReceipt
@@ -367,10 +374,15 @@ final class Workspace: Plane {
 
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
+        if let shortcuts { return shortcuts.handle(event) }
+        if event.keyCode == 53 && status.usage.isPresented { status.closeUsage(); return true }
         if backdrop.suspended { return scenery.handleKey(event) }
         if shielded {
             if event.keyCode == 53 { dismissOverlay(); return true }
             if window?.firstResponder === editor.input && [36, 76].contains(event.keyCode) { return true }
+        }
+        if !shielded, card.state?.token == nil, state.review == nil {
+            if handleEditing(event) { return true }
         }
         if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
             inspector.onClose?()
@@ -486,7 +498,9 @@ final class Workspace: Plane {
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head : inputY - notice
         card.place(origin, promptY, col, card.height)
-        transcript.place(left, head + (atTop ? notice : 0), area, inputY - notice - head - 9)
+        let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
+        connectionLine.place(origin, inputY - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
+        transcript.place(left, head + (atTop ? notice : 0), area, inputY - notice - head - progressHeight - 9)
         scenery.readingRect = state.welcome ? .zero : scenery.convert(transcript.readingRect, from: transcript)
     }
 }

@@ -115,6 +115,8 @@ final class TranscriptView: Plane {
     private var reading: [String: Anchor] = [:]
     private var rebuilding = false
     private var dirty = true
+    var onLink: ((URL) -> Void)? { didSet { document.onLink = onLink } }
+    var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
     var onEarlier: (() -> Void)?
     var onBackdrop: ((NSPoint) -> Void)?
     var hasEarlier = false {
@@ -159,6 +161,7 @@ final class TranscriptView: Plane {
             guard let self else { return }
             onBackdrop?(convert(point, from: document))
         }
+        document.onReflow = { [weak self] in self?.invalidate() }
         document.onToggle = { [weak self] id in self?.change(id) }
         jump.radius = 14
         jump.perform = { [weak self] in self?.move(to: 1) }
@@ -181,6 +184,7 @@ final class TranscriptView: Plane {
         guard self.conversation != conversation || lines != items || self.streamingID != streamingID
                 || self.awaiting != awaiting || submitted != nil else { return }
         if self.conversation != conversation {
+            document.sources.removeAll()
             document.setSelectedRange(NSRange(location: 0, length: 0))
             rendered = []
         }
