@@ -55,6 +55,9 @@ test("follow the tail only while the reader stays there", async () => {
           return reply({ items: [], revision: 0, next: null });
         case "service.info":
           reply({ configured: true, active: 1, running: true, stopping: false });
+          if (reads === 1) {
+            return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "跳号" } });
+          }
           if (reads === 2) {
             for (const text of ["重试甲", "重试乙"]) {
               send({ ...frames.changed, params: { ...task, state: "queued" } });
@@ -71,9 +74,8 @@ test("follow the tail only while the reader stays there", async () => {
           return reply([task]);
         case "sessions.snapshot":
           if (++reads === 1) {
-            reply({ items: [], version: "start" });
             send(frames.delta);
-            return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "跳号" } });
+            return reply({ items: [], version: "start" });
           }
           return reply({ items: [{ id: "item", role: "user", text: "重取" }], version: "recovered" });
         default:

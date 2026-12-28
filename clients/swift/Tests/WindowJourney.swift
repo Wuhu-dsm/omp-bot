@@ -88,6 +88,8 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             if let end = lines.last, end.role == "assistant", end.text != fragments.last { fragments.append(end.text) }
         }
         try await session.select("a")
+        try check(fragments == ["示例"], "lost the first delta while waiting for the snapshot")
+        try await session.refreshService()
         try await wait { session.snapshot.version == "recovered" && !session.loading }
         try check(session.active?.state == .running, "gap recovered after terminal state")
         let recovered = first.transcript.lines.map(\.text)
@@ -106,13 +108,37 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         changed?()
         if first?.session.active == nil, let question = first?.transcript.lines.first { echo = question.text }
     }
+    let observer = try await window()
+    defer { if observer.session.connected { observer.window.close() } }
+    let windows = [first, observer]
+    for client in windows { client.body.toggleInspector() }
+    func showsCount(_ count: Int) -> Bool {
+        func visible(_ view: NSView) -> Bool {
+            guard !view.isHidden else { return false }
+            if let field = view as? NSTextField { return field.stringValue == "当前有 \(count) 个任务" }
+            return view.subviews.contains { visible($0) }
+        }
+        return windows.allSatisfy { client in
+            client.body.layoutSubtreeIfNeeded()
+            return visible(client.body)
+        }
+    }
     try enter(first, "请开始生成 V5_HOLD16")
     try await wait { first.transcript.lines.last?.text == "REPLY_V5_HOLD16" && view.editor.interruptible }
+    try await wait { session.service?.running == true && session.service?.active == 1 }
+    guard let memory = session.service?.memoryMiB else { throw InspectionFailure("missing host memory") }
+    try check(view.status.memory.value.hasSuffix("宿主 \(memory) MiB"), "stale host status during generation")
+    try await wait { showsCount(1) }
+    try check(observer.session.selection == nil && observer.session.service?.running == true,
+              "service status depends on the selected conversation")
     try check(echo == "请开始生成 V5_HOLD16", "waiting for server receipt before displaying question")
     let start = ContinuousClock.now
     try check(view.handle(key(53, "\u{1b}")), "Esc not consumed")
     try await wait { session.active?.state == .cancelled && session.canSend }
     try check(start.duration(to: .now) < .seconds(1), "late cancellation")
+    try await wait { showsCount(0) }
+    view.toggleInspector()
+    observer.window.close()
     let partial = first.transcript.lines.map(\.text)
     let code = "A" + String(Int.random(in: 100000...999999))
     try enter(first, "记住编号 " + code + " V5_MEM")

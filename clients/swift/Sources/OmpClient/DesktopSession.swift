@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 public final class DesktopSession {
     public var onChange: (() -> Void)?
+    public var onActivityChange: (() -> Void)?
     public var onError: ((Error) -> Void)?
     public private(set) var connection: Connection?
     public var connected: Bool { connection?.connected == true }
@@ -191,13 +192,13 @@ public final class DesktopSession {
         do {
             let current = try await connection.currentRun(selection)
             guard visit == here, read == at else { return }
-            let latest = try await connection.snapshot(selection)
-            guard visit == here, read == at else { return }
-            snapshot = latest
             if selectedChanges == before {
                 if current?.id != active?.id || current?.state.isTerminal == true { resetStream() }
                 active = current
             }
+            let latest = try await connection.snapshot(selection)
+            guard visit == here, read == at else { return }
+            snapshot = latest
             content = .ready
             onChange?()
         } catch {
@@ -292,6 +293,7 @@ public final class DesktopSession {
         switch event {
         case .changed(let run):
             record(run)
+            if run.state == .preparing || !run.state.inFlight { onActivityChange?() }
         case .delta(let id, let number, let text):
             guard active?.id == id, active?.state.inFlight == true, let sequence else { return }
             guard number == sequence + 1 else {

@@ -93,6 +93,9 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         return reply({ items: [], revision: 0, next: null });
       case "service.info":
         reply({ configured: true, active: 1, running: true, stopping: false });
+        if (reads === 2) {
+          return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
+        }
         if (reads === 3) {
           task.state = "completed";
           return send({ ...frames.changed, params: task });
@@ -133,13 +136,12 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         reads++;
         if (reads === 1) {
           delayed = q.id;
-          return send({ ...frames.changed, params: { ...task, conversation: "marker" } });
+          return send({ ...frames.changed, params: { ...task, conversation: "marker", id: "marker-1" } });
         }
         if (reads === 2) {
           reply(snapshot("new"));
           reply(snapshot("old"), delayed);
-          send(frames.delta);
-          return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
+          return send(frames.delta);
         }
         if (reads === 3) return reply(snapshot("recovered"));
         if (reads === 4) return reply(snapshot("finished"));

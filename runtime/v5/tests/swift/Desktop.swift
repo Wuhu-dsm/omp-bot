@@ -68,6 +68,9 @@ struct Desktop {
         try await session.select("b")
         try await session.select("a")
         try await old.value
+        try await until { !snippets.isEmpty }
+        guard snippets == ["示例"], session.snapshot.version == "new" else { throw Failure.unexpected }
+        try await session.refreshService()
         try await until { session.snapshot.items.last?.id == "recovered" }
         let latest = session.snapshot.items.last?.text
         try await session.refreshService()

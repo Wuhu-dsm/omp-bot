@@ -59,6 +59,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     private func bind() {
         session.onChange = { [weak self] in self?.render() }
+        session.onActivityChange = { [weak self] in
+            self?.act { try await $0.session.refreshService() }
+        }
         session.onError = { [weak self] error in self?.problem(error) }
         body.onHome = { [weak self] in self?.choose(nil) }
         body.sidebar.onSelect = { [weak self] name in self?.choose(name) }
