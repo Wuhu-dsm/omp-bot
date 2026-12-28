@@ -44,11 +44,26 @@ final class TranscriptDocument: NSTextView {
         var isText: Bool { kind == .body || kind == .summary }
     }
 
+    private struct Turn {
+        var button: Action
+        let from, to: CGFloat
+        let start: TimeInterval
+
+        func angle(at time: TimeInterval) -> CGFloat {
+            let remaining = max(0, 1 - (time - start) / 0.14)
+            return to + (from - to) * remaining * remaining * remaining
+        }
+    }
+
     private let theme: DesktopAppearance
     private let clipboard: NSPasteboard
     private let contents = NSTextStorage()
     private(set) var blocks: [Block] = []
     private var lineEnds: [Int] = []
+    private var arrivals: [(range: NSRange, start: TimeInterval)] = []
+    private var turns = [String: Turn]()
+    private var lastFrame: TimeInterval = 0
+    private var tick: Timer?
     var onToggle: ((String) -> Void)?
     var onEarlier: (() -> Void)?
     var onEmptyClick: ((NSPoint) -> Void)?
@@ -77,14 +92,22 @@ final class TranscriptDocument: NSTextView {
 
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
-    func load(_ lines: [TranscriptLine], open: Set<String>, earlier: Bool, size: NSSize, keeping prefix: Int) {
+    func load(_ lines: [TranscriptLine], open: Set<String>, earlier: Bool, size: NSSize,
+              keeping prefix: Int, streamingID: String?) {
         guard let container = textContainer, let layout = layoutManager, let storage = textStorage else { return }
         let narrow = size.width < 660
-        let width = min(820, max(1, size.width - (narrow ? 24 : 48)))
+        let scenic = theme.hasScenery
+        let animate = theme.animatesControls
+        let width = min(scenic ? 788 : 820, max(1, size.width - (narrow ? 24 : 48)))
         let pad: CGFloat = narrow ? 14 : 17
-        let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? 12 : 0)
+        let vertical: CGFloat = scenic ? 10 : (narrow ? 11 : 12)
+        let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? vertical : 0)
         let p = theme.palette
-        let font = theme.font(theme.hasScenery ? 15 : 14)
+        let font = theme.font(14)
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowColor = p.stock.withAlphaComponent(0.76)
         let doc = NSMutableAttributedString()
         let inset = floor((size.width - width) / 2)
         selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(theme.isDark ? 0.43 : 0.28)]
@@ -94,6 +117,18 @@ final class TranscriptDocument: NSTextView {
         let startAt = kept < blocks.count ? blocks[kept].range.location : storage.length
         let selection = selectedRange()
         let selected = selection.length > 0 ? (string as NSString).substring(with: selection) : nil
+        let previous = blocks.last
+        let wasOpen = Set(blocks[kept...].compactMap { $0.kind == .summary ? $0.id : nil })
+        var retained = 0
+        if let previous, previous.kind == .body {
+            if !arrivals.isEmpty {
+                layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: previous.range)
+            }
+            if previous.id == streamingID, let line = lines.last,
+               line.text.utf16.starts(with: (string as NSString).substring(with: previous.range).utf16) {
+                retained = previous.range.length
+            }
+        }
         for row in blocks[kept...] { row.control?.removeFromSuperview() }
         blocks.removeSubrange(kept...)
         lineEnds.removeSubrange(prefix...)
@@ -101,12 +136,12 @@ final class TranscriptDocument: NSTextView {
         func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false) {
             let style = NSMutableParagraphStyle()
             let control = kind == .disclosure || kind == .earlier
-            let lineHeight: CGFloat = control ? 34 : (theme.hasScenery ? 23 : 22)
+            let lineHeight: CGFloat = control ? 34 : (scenic && kind == .body ? 25 : 22)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
             if user {
-                let limit = width * (narrow ? 0.92 : 0.8)
+                let limit = width * (narrow ? 0.92 : scenic ? 0.87 : 0.8)
                 let measured = (item as NSString).boundingRect(
                     with: NSSize(width: max(1, limit - pad * 2), height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
@@ -122,17 +157,20 @@ final class TranscriptDocument: NSTextView {
                 .font: kind == .summary ? theme.font(13.5) : font,
                 .foregroundColor: kind == .summary ? p.secondary : p.ink, .paragraphStyle: style
             ])
+            if scenic && !user && !control {
+                span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length))
+            }
             let start = startAt + doc.length
             let content = span.string as NSString
             let first = content.paragraphRange(for: NSRange(location: 0, length: 0))
             let last = content.paragraphRange(for: NSRange(location: span.length - 1, length: 0))
             let edge = style.mutableCopy() as! NSMutableParagraphStyle
-            edge.paragraphSpacingBefore = user ? 12 : 0
+            edge.paragraphSpacingBefore = user ? vertical : 0
             if first != last {
                 span.addAttribute(.paragraphStyle, value: edge.copy(), range: first)
                 edge.paragraphSpacingBefore = 0
             }
-            edge.paragraphSpacing = user ? 26 : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
+            edge.paragraphSpacing = user ? vertical + (scenic ? 24 : 14) : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
             span.addAttribute(.paragraphStyle, value: edge, range: last)
             doc.append(span)
             blocks.append(Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1),
@@ -165,7 +203,7 @@ final class TranscriptDocument: NSTextView {
             if row.bubbleWidth > 0 {
                 frame.origin.x = frame.maxX - row.bubbleWidth
                 frame.size.width = row.bubbleWidth
-                frame = frame.insetBy(dx: 0, dy: -12)
+                frame = frame.insetBy(dx: 0, dy: -vertical)
             } else if !row.isText {
                 let button: Action
                 if row.kind == .earlier {
@@ -174,10 +212,20 @@ final class TranscriptDocument: NSTextView {
                     button.perform = { [weak self] in self?.onEarlier?() }
                 } else {
                     let expanded = open.contains(row.id)
-                    button = Action(theme, "思考过程", icon: expanded ? "chevron.down" : "chevron.right",
-                                    text: "思考过程", size: 14)
+                    button = Action(theme, "思考过程", text: "思考过程", size: 14)
                     button.leading = true
-                    button.image = symbol(expanded ? "chevron.down" : "chevron.right", 11)
+                    button.font = theme.font(14, weight: .medium)
+                    let angle: CGFloat = expanded ? 1 : 0
+                    button.image = chevron(angle)
+                    if animate, visibleRect.intersects(frame) {
+                        if wasOpen.contains(row.id) != expanded {
+                            let now = CACurrentMediaTime()
+                            let from = turns[row.id]?.angle(at: lastFrame) ?? (1 - angle)
+                            turns[row.id] = Turn(button: button, from: from, to: angle, start: now)
+                        } else {
+                            turns[row.id]?.button = button
+                        }
+                    }
                     button.setAccessibilityExpanded(expanded)
                     button.addSubview(Shortcut(theme))
                     button.place(inset - 7, y, 148, 34)
@@ -189,22 +237,92 @@ final class TranscriptDocument: NSTextView {
             }
             blocks[i].frame = frame
         }
-        let height = max(size.height, ceil((blocks.last?.frame.maxY ?? 0) + top))
-        setFrameSize(NSSize(width: size.width, height: height))
+        fit(size)
         if kept == 0 { needsDisplay = true }
+        if animate, let row = blocks.last, row.kind == .body, row.id == streamingID,
+           lines.last?.role == "assistant" {
+            if retained == 0 || previous?.range.location != row.range.location { arrivals.removeAll() }
+            if row.range.length > retained {
+                let suffix = NSRange(location: row.range.location + retained, length: row.range.length - retained)
+                arrivals.append((suffix, CACurrentMediaTime()))
+            }
+        } else {
+            arrivals.removeAll()
+        }
+        reveal()
+        if tick == nil && (!arrivals.isEmpty || !turns.isEmpty) {
+            let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                MainActor.assumeIsolated { self.reveal() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            tick = timer
+        }
+    }
+
+    func fit(_ size: NSSize) {
+        let height = max(size.height, ceil((blocks.last?.frame.maxY ?? 0) + textContainerInset.height))
+        setFrameSize(NSSize(width: size.width, height: height))
+    }
+
+    private func chevron(_ fraction: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.translateBy(x: rect.midX, y: rect.midY)
+            context.rotate(by: -.pi * fraction / 2)
+            context.setLineWidth(1.3)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.addLines(between: [.init(x: -1.5, y: 3.5), .init(x: 2, y: 0), .init(x: -1.5, y: -3.5)])
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func reveal() {
+        let now = CACurrentMediaTime()
+        lastFrame = now
+        let ink = theme.palette.ink
+        let layout = layoutManager
+        arrivals.removeAll { part in
+            let progress = (now - part.start) / 0.24
+            if progress >= 1 {
+                layout?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: part.range)
+                return true
+            }
+            let alpha = 1 - 0.92 * pow(1 - progress, 3)
+            layout?.addTemporaryAttribute(.foregroundColor, value: ink.withAlphaComponent(alpha),
+                                          forCharacterRange: part.range)
+            return false
+        }
+        turns = turns.filter { _, turn in
+            guard turn.button.superview != nil else { return false }
+            let angle = turn.angle(at: now)
+            turn.button.image = chevron(angle)
+            return angle != turn.to
+        }
+        if arrivals.isEmpty && turns.isEmpty {
+            tick?.invalidate()
+            tick = nil
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let p = theme.palette
+        let solid = theme.hasScenery ? !theme.usesGlass :
+            theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let bubble = p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.78 : 0.73)
         for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
             let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 21, yRadius: 21)
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowBlurRadius = 6
             shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowColor = NSColor.black.withAlphaComponent(theme.isDark ? 0.16 : 0.04)
+            shadow.shadowColor = NSColor.black.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
             shadow.set()
-            p.control.withAlphaComponent(theme.reduceTransparency ? 1 : 0.78).setFill()
+            bubble.setFill()
             shape.fill()
             NSGraphicsContext.restoreGraphicsState()
             p.line.setStroke()

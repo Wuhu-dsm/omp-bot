@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -67,25 +67,45 @@ export function credential(p: Profile, role: Role, create = true) {
   return key;
 }
 
-export type Options = { p: Profile; sdkRoot: string; port: number; approvalMs: number; idleMs: number };
+export type Target = { port: number; kimi?: never } | { kimi: true; port?: never };
+export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
-export function loadOptions(loopback = false): Options {
+function target(args: string[], portValue?: string): Target {
+  if (!args.length) return { port: 0 };
+  if (args.length === 1) {
+    if (args[0] === "--kimi" && portValue === undefined) return { kimi: true };
+    const port = Number(portValue);
+    if (args[0] === "--loopback" && Number.isInteger(port) && port >= 1 && port <= 65535) return { port };
+  }
+  throw Error("invalid_options");
+}
+
+export function modelArgs({ port, kimi }: Target) {
+  return kimi ? ["--kimi"] : port ? ["--loopback"] : [];
+}
+
+export function privateKeyFile(st: Stats | undefined) {
+  return !!st && st.isFile() && st.uid === process.getuid?.() && (st.mode & 0o7777) === 0o600 &&
+    st.nlink === 1 && st.size >= 16 && st.size <= 513;
+}
+
+export function configuredModel({ p, kimi, port }: Options) {
+  if (!kimi) return port ? "loopback" : undefined;
+  const st = lstatSync(join(p.root, "kimi.key"), { throwIfNoEntry: false });
+  return privateKeyFile(st) ? "Kimi K3.2 Flash" : undefined;
+}
+
+export function loadOptions(args: string[] = []): Options {
   process.umask(0o077);
   const env = process.env;
   const p = profile(env.V5_ROOT ?? "", env.V5_WORKSPACE);
   if (!env.V5_SDK_ROOT || !isAbsolute(env.V5_SDK_ROOT)) throw Error("invalid_sdk_root");
   const sdkRoot = realpathSync(env.V5_SDK_ROOT);
-  const port = loopback ? Number(env.V5_MODEL_PORT) : 0;
   const approvalMs = Number(env.V5_APPROVAL_MS ?? 60000);
   const idleMs = Number(env.V5_IDLE_MS ?? 60000);
-  if (
-    !Number.isInteger(port) ||
-    (loopback && port < 1) ||
-    port > 65535 ||
-    ![approvalMs, idleMs].every((v) => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647)
-  )
+  if (![approvalMs, idleMs].every((v) => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647))
     throw Error("invalid_options");
-  return { p, sdkRoot, port, approvalMs, idleMs };
+  return { p, sdkRoot, ...target(args, env.V5_MODEL_PORT), approvalMs, idleMs };
 }
 
 export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }: Options): Record<string, string> {
@@ -122,7 +142,7 @@ export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }: Options): Rec
     V5_ROOT: p.root,
     V5_WORKSPACE: p.workspace,
     V5_SDK_ROOT: sdkRoot,
-    V5_MODEL_PORT: String(port),
+    ...(port && { V5_MODEL_PORT: String(port) }),
     V5_APPROVAL_MS: String(approvalMs),
     V5_IDLE_MS: String(idleMs),
   };

@@ -27,6 +27,7 @@ coverage/
 # Environment & secrets
 .env
 .env.*
+kimi.key
 
 # OS & editor
 .DS_Store

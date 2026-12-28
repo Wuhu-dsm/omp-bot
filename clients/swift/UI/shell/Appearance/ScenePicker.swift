@@ -17,7 +17,7 @@ final class ScenePicker: NSView {
         focus = min(selected, includePlain ? selected : look.scenes.count - 1)
         super.init(frame: NSRect(x: 0, y: 0, width: 612, height: 404))
         wantsLayer = true
-        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.reduceTransparency ? 1 : 0.88).cgColor
+        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.88 : 1).cgColor
         let title = NSTextField(labelWithString: "全部风景")
         title.font = look.font(14, weight: .semibold)
         title.textColor = look.palette.ink
@@ -65,22 +65,18 @@ final class ScenePicker: NSView {
 }
 
 @MainActor
-final class SceneTile: NSButton {
+final class SceneTile: MotionButton {
     let scene: Landscape?
     let selected: Bool
     var focused = false { didSet { needsDisplay = true } }
-    private let look: DesktopAppearance
-    private var hovering = false { didSet { needsDisplay = true } }
-    private var area: NSTrackingArea?
+    override var rolloverDuration: TimeInterval { 0.28 }
 
     override var isFlipped: Bool { true }
 
     init(look: DesktopAppearance, scene: Landscape?, selected: Bool) {
-        self.look = look
         self.scene = scene
         self.selected = selected
-        super.init(frame: .zero)
-        isBordered = false
+        super.init(look)
         title = scene?.label ?? "无背景"
         toolTip = [scene?.game, title].compactMap { $0 }.joined(separator: " · ")
         setAccessibilityLabel(title)
@@ -89,27 +85,15 @@ final class SceneTile: NSButton {
     }
 
     required init?(coder: NSCoder) { nil }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area { removeTrackingArea(area) }
-        let next = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(next)
-        area = next
-    }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    override func draw(_ rect: NSRect) {
-        let palette = look.palette
-        let frame = NSRect(x: 5, y: hovering && look.motion ? 5 : 7, width: bounds.width - 10, height: 77)
+    override func drawFace(_ rect: NSRect) {
+        let palette = theme.palette
+        let frame = NSRect(x: 5, y: theme.animatesControls ? 7 - 2 * rollover : 7, width: bounds.width - 10, height: 77)
         let crop = NSBezierPath(roundedRect: frame, xRadius: 9, yRadius: 9)
         NSGraphicsContext.saveGraphicsState()
         crop.addClip()
         if let scene {
-            scene.preview.draw(in: frame, from: .zero, operation: .copy, fraction: isHighlighted ? 0.8 : 1,
-                               respectFlipped: true, hints: nil)
+            scene.drawPreview(in: frame, zoom: theme.animatesControls ? 1 + 0.075 * rollover : 1,
+                              bias: 0.5, pressed: isHighlighted)
         } else {
             palette.hover.setFill()
             crop.fill()
@@ -124,9 +108,9 @@ final class SceneTile: NSButton {
             ring.lineWidth = 2
             ring.stroke()
         }
-        let color = selected || focused || hovering ? palette.accent : palette.ink
+        let color = selected || focused || rollover > 0.2 ? palette.accent : palette.ink
         (title as NSString).draw(at: NSPoint(x: 6, y: 91), withAttributes: [
-            .font: look.font(12, weight: selected ? .semibold : .regular), .foregroundColor: color
+            .font: theme.font(12, weight: selected ? .semibold : .regular), .foregroundColor: color
         ])
         if let scene {
             symbol(scene.isDark ? "moon" : "sun.max",
@@ -136,7 +120,7 @@ final class SceneTile: NSButton {
 
     private func symbol(_ name: String, at frame: NSRect) {
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
-        let symbol = image.withSymbolConfiguration(.init(paletteColors: [look.palette.muted])) ?? image
+        let symbol = image.withSymbolConfiguration(.init(paletteColors: [theme.palette.muted])) ?? image
         symbol.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
@@ -185,7 +169,7 @@ final class ImmersiveControls: NSView {
 
     func refresh() {
         guard let look = scenery?.look else { return }
-        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.reduceTransparency ? 1 : 0.87).cgColor
+        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.87 : 1).cgColor
         subviews.compactMap { $0 as? NSButton }.forEach { $0.contentTintColor = look.palette.ink }
         choice.attributedTitle = NSAttributedString(string: look.currentScene?.label ?? "", attributes: [
             .font: look.font(13), .foregroundColor: look.palette.ink

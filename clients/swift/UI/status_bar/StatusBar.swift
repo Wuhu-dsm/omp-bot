@@ -3,6 +3,7 @@ import OmpClient
 
 final class StatusBar: Plane {
     private let theme: DesktopAppearance
+    private let edge = CALayer()
     let model = ActionLabel()
     let memory = ActionLabel()
 
@@ -12,6 +13,7 @@ final class StatusBar: Plane {
         wantsLayer = true
         model.set("用量 · 正在连接", symbol: "gauge.with.dots.needle.50percent")
         memory.set("", symbol: "memorychip")
+        layer?.addSublayer(edge)
         install(model, memory)
         apply()
     }
@@ -19,6 +21,7 @@ final class StatusBar: Plane {
     required init?(coder: NSCoder) { nil }
 
     func apply() {
+        edge.backgroundColor = theme.palette.line.cgColor
         layer?.backgroundColor = theme.palette.statusBar.withAlphaComponent(1).cgColor
         model.apply(theme)
         memory.apply(theme)
@@ -53,6 +56,7 @@ final class StatusBar: Plane {
 
     override func layout() {
         super.layout()
+        edge.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
         let width = min(max(80, bounds.width - 340), model.idealWidth)
         model.place(14, 1, width, 28)
         memory.place(width + 30, 1, min(memory.idealWidth, bounds.width - width - 40), 28)

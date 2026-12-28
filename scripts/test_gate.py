@@ -41,23 +41,34 @@ class GateChecksTest(unittest.TestCase):
         from gate_lib import macos
         source = self.root / 'assets/desktop'
         base = gate.ROOT / 'assets/desktop'
-        shutil.copytree(base, source, symlinks=True, ignore=shutil.ignore_patterns('.env*'))
+        assets = {Path(p).relative_to('assets/desktop') for p in gate.paths(gate.ROOT)
+                  if p.startswith('assets/desktop/')}
+        self.assertEqual(assets, set(map(Path, macos.DESKTOP)))
+        for name in assets:
+            original = base / name
+            self.assertTrue(original.is_file() and original.resolve() == original, name)
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, source / name)
+        private = self.write('outside', 'private')
+        (source / 'kimi.key').symlink_to(private)
         self.write('assets/desktop/.env.local', 'private')
         self.write('assets/desktop/copied.test.ts', 'unused')
         destination = self.root / 'resources'
         macos.desktop(self.root, destination, isolated_environment(self.root))
         self.assertEqual((destination / 'AppIcon.icns').read_bytes()[:4], b'icns')
         actual = {p.relative_to(destination / 'desktop') for p in (destination / 'desktop').rglob('*') if p.is_file()}
-        self.assertEqual(actual, {p.relative_to(base) for p in base.rglob('*') if p.is_file() and not p.name.startswith('.')})
+        self.assertEqual(actual, assets)
+        self.assertEqual(private.read_text(), 'private')
         for name in ('Geist.ttf', 'catboy-app.png'):
             path = source / name
+            data = path.read_bytes()
             path.unlink()
             if name.endswith('ttf'):
-                path.symlink_to(self.write('outside', 'private'))
+                path.symlink_to(private)
             with self.assertRaises(ValueError):
                 macos.desktop(self.root, self.root / name, isolated_environment(self.root))
             path.unlink(missing_ok=True)
-            shutil.copyfile(base / name, path)
+            path.write_bytes(data)
 
     def test_mac_bundle(self):
         from gate_lib import macos
@@ -127,7 +138,7 @@ class GateChecksTest(unittest.TestCase):
         source = (root / 'docs/manual-acceptance/m1.md').read_text(encoding='utf-8')
         plan = cases.plan(root, gate.paths(root))
         checks = milestone.mapping(source, plan)
-        self.assertEqual([len(checks[k]) for k in ('L3.5a', 'L3.5b', 'L4-ONLY')], [19, 5, 4])
+        self.assertEqual([len(checks[k]) for k in ('L3.5a', 'L3.5b', 'L4-ONLY')], [20, 5, 4])
         self.assertIn('M1.3-01', checks['L3.5a'])
         self.assertIn('F11', checks['L3.5b'])
         self.assertEqual(len(milestone.smokes(plan)), 1)
@@ -170,17 +181,70 @@ class GateChecksTest(unittest.TestCase):
         with patch('os.kill', return_value=None), self.assertRaises(ValueError):
             milestone.receipt(receipt, self.root)
 
+    def test_ui_appendix(self):
+        from gate_lib import file_hash, milestone
+
+        folder = self.root / 'docs/acceptance-assets/macos'
+        folder.mkdir(parents=True)
+        files = {}
+        names = ('prototype.webp', 'wide.webp', 'motion.webp', 'narrow.webp', 'package.webp')
+        for name, example in zip(names, ('unity', 'wulin', 'toussaint', 'neon', 'lunar')):
+            target = folder / name
+            shutil.copyfile(gate.ROOT / f'assets/desktop/previews/{example}.webp', target)
+            files[name] = file_hash(target)
+        record = {
+            'run_id': 'build-one', 'evidence': files,
+            'L3.5a': {'M1.1-06b': {'evidence': list(names[:2])}, 'M1.1-07': {'evidence': [names[2]]},
+                      'M1.1-08': {'evidence': [names[3]]}},
+            'L3.5b': {'M1.1-06b': {'evidence': [names[4]]}},
+        }
+        text = '# 验收总表\n\n## macOS 界面校对\n\n受检构建 `build-one`\n' + ''.join(
+            f'\n![{name}](acceptance-assets/macos/{name})\n' for name in names)
+        report = self.write('docs/acceptance.md', text)
+        shot = '![motion.webp](acceptance-assets/macos/motion.webp)'
+        for hidden in (f'<!-- {shot} -->', f'<!--\n\n{shot}\n\n-->', f'```md\n\n{shot}\n\n```',
+                       f'~~~\n\n{shot}\n\n~~~', f'`{shot}`', f'`\n{shot}\n`', f'\\{shot}', f'    {shot}',
+                       f'<div hidden>\n\n{shot}\n\n</div>', f'{shot} 说明', f'{shot}\n\n{shot}'):
+            report.write_text(text.replace(shot, hidden), encoding='utf-8')
+            with self.subTest(hidden=hidden), self.assertRaises(ValueError):
+                milestone.appendix(self.root, record)
+        for broken in [text.replace('build-one', 'older'), text.replace('![', '[', 1),
+                       f'<!--\n{text}\n-->', f'```\n{text}\n```',
+                       text.replace('受检构建 `build-one`', '<!-- 受检构建 `build-one` -->'),
+                       text.replace('受检构建', '受检构建 `other`\n\n受检构建'),
+                       text + '\n## macOS 界面校对\n',
+                       text.replace(shot, '## 其他批次\n\n' + shot),
+                       text.replace('motion.webp', 'wide.webp'), text.replace('## macOS 界面校对', '## 旧验收')]:
+            report.write_text(broken, encoding='utf-8')
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                milestone.appendix(self.root, record)
+        report.write_text(f'<!--\n{text}\n-->\n\n```md\n{text}\n```\n\n{text}', encoding='utf-8')
+        milestone.appendix(self.root, record)
+        with self.assertRaises(ValueError):
+            milestone.appendix(self.root, {**record, 'L3.5b': {'M1.1-06b': {'evidence': ['wide.webp']}}})
+        shutil.copyfile(folder / 'wide.webp', folder / 'motion.webp')
+        with self.assertRaises(ValueError):
+            milestone.appendix(self.root, record)
+        files['motion.webp'] = files['wide.webp']
+        with self.assertRaises(ValueError):
+            milestone.appendix(self.root, record)
+
     def test_window_evidence(self):
         from gate_lib import file_hash, milestone
         with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root)):
             run = gate.Run(self.root, 'milestone')
-        run.data.update(candidate={}, upstream={})
+        scope = dict(base='a' * 40, ids=['M58.2-03'])
+        run.data.update(candidate={'report_sha256': 'new'}, upstream={}, case_scope=scope)
         review = self.write('first/review.json', '{}')
-        self.write('first/result.json', json.dumps(dict(
-            mode='milestone', result='incomplete', candidate={}, upstream={}, run_id='first',
-            skip_bench=True, bundle_sha256=milestone.fingerprint(review.parent / 'omp-bot.app'))))
-        with self.subTest('partial build'), self.assertRaisesRegex(ValueError, 'skip-bench'):
-            milestone.product(run, {}, '', {}, review)
+        previous = dict(mode='milestone', result='incomplete', candidate={'report_sha256': 'old'},
+                        upstream={}, run_id='first', skip_bench=False, bundle_sha256='changed')
+        for prior, error in [(dict(skip_bench=True), 'skip-bench'), ({}, 'case scope'),
+                             (dict(case_scope=dict(scope, base='b' * 40)), 'case scope'),
+                             (dict(case_scope=dict(scope, ids=[])), 'case scope'),
+                             (dict(case_scope=scope), 'package changed')]:
+            self.write('first/result.json', json.dumps({**previous, **prior}))
+            with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, error):
+                milestone.product(run, {}, '', {}, review)
         identity = {'run_id': 'first', 'bundle_sha256': 'a' * 64, 'challenge': '5ad876bd-de4f-4fca-b49c-cf4614a70468'}
         attestation = self.write('evidence/attestation.json', json.dumps(identity))
         artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
@@ -431,11 +495,23 @@ class GateChecksTest(unittest.TestCase):
 
     def test_candidate_integrity(self):
         self.write('runtime/v5/server/main.ts', 'export const id = 1;')
-        self.write('.gitignore', '.env*\n')
+        self.write('.gitignore', '.env*\nkimi.key\n')
         self.repo()
         before = candidate(self.root)
-        self.write('.env.fixture', 'SYNTHETIC_ONLY')
-        self.assertEqual(before, candidate(self.root))
+        for name in ('.env.fixture', 'kimi.key'):
+            self.write(name, 'SYNTHETIC_ONLY')
+            self.assertEqual(before, candidate(self.root))
+            subprocess.run(['git', 'add', '-f', '--', name], check=True, cwd=self.root)
+            with self.assertRaisesRegex(ValueError, 'private configuration'):
+                candidate(self.root)
+            subprocess.run(['git', 'reset', '-q', '--', name], check=True, cwd=self.root)
+        from gate_lib import milestone
+        self.write('docs/acceptance.md', 'report')
+        report = candidate(self.root)
+        self.assertNotEqual(before, report)
+        self.assertEqual(milestone.build_inputs(before), milestone.build_inputs(report))
+        self.write('docs/testing.md', 'instructions')
+        self.assertNotEqual(milestone.build_inputs(report), milestone.build_inputs(candidate(self.root)))
         self.write('docs/manual-acceptance/m51.md', 'spec')
         updated = candidate(self.root)
         self.assertNotEqual(before['spec_sha256'], updated['spec_sha256'])

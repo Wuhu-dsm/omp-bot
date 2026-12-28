@@ -50,15 +50,14 @@ final class DecisionCard: Plane {
     var covered = false {
         didSet {
             guard covered != oldValue else { return }
-            allow?.isEnabled = false
-            refusal?.isEnabled = !covered && !sent
+            for button in buttons { button.isEnabled = !covered && !sent && button !== allow }
             reportVisibility()
         }
     }
 
     init(_ theme: DesktopAppearance) {
         self.theme = theme
-        surface = Panel(theme, radius: 18)
+        surface = Panel(theme, .notice)
         super.init(frame: .zero)
         isHidden = true
         preview.isEditable = false
@@ -201,9 +200,10 @@ final class DecisionCard: Plane {
         let button = Action(theme, label, text: label, style: look)
         button.radius = 15
         button.perform = { [weak self, weak button] in
-            guard let button, self?.buttons.contains(button) == true else { return }
+            guard let self, !covered, let button, button.isEnabled, buttons.contains(button) else { return }
             action()
         }
+        button.isEnabled = !covered
         surface.addSubview(button)
         buttons.append(button)
         return button

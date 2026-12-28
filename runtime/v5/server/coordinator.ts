@@ -5,7 +5,7 @@ import { openSync, closeSync, constants, lstatSync } from "node:fs";
 import { project } from "@omp-bot/omp-adapter/history";
 import { instance, releasedRunner } from "../host/endpoint.ts";
 import { channel } from "../channel.ts";
-import { childEnv, credential, privateFile, type Options } from "../profile.ts";
+import { childEnv, credential, modelArgs, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
 import type { Command, Notice, Pending, Snapshot, Key, Result } from "../execution.ts";
@@ -57,8 +57,12 @@ export class Coordinator {
     return lstatSync(join(this.options.sdkRoot, "bunfig.toml"), { throwIfNoEntry: false })?.isFile() === true;
   }
 
+  private get hasModel() {
+    return this.options.kimi || !!this.options.port;
+  }
+
   get hasWork() {
-    return this.options.port ? this.db.hasWork() : this.db.live().length > 0;
+    return this.hasModel ? this.db.hasWork() : this.db.live().length > 0;
   }
 
   private remember(sdk: string, hint: string) {
@@ -99,7 +103,7 @@ export class Coordinator {
     } finally {
       guard.close();
     }
-    if (!this.options.port || !this.db.hasWork()) return;
+    if (!this.hasModel || !this.db.hasWork()) return;
     if (Date.now() - this.launched > 1500) {
       if (!this.installed || this.launches >= 3) {
         this.launches = 0;
@@ -122,10 +126,11 @@ export class Coordinator {
             "--no-env-file", "--no-install",
             "--config=" + join(this.options.sdkRoot, "bunfig.toml"),
             join(import.meta.dir, "../runner/main.ts"),
+            ...modelArgs(this.options),
           ],
           {
             env: childEnv(this.options),
-            cwd: this.options.p.workspace,
+            cwd: this.options.kimi ? this.options.p.home : this.options.p.workspace,
             detached: true,
             stdio: ["ignore", "ignore", log],
             windowsHide: true,
@@ -310,7 +315,7 @@ export class Coordinator {
   }
 
   pump() {
-    if (!this.options.port || this.busy || this.pending) return;
+    if (!this.hasModel || this.busy || this.pending) return;
     if (!this.link) {
       if (this.db.hasWork()) this.start();
       return;

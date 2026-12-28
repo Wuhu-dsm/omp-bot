@@ -38,7 +38,7 @@ enum PackageSelfTest {
     }
 
     private static func exercise(root: URL, workspace: URL) async throws -> Data {
-        let model = try ServiceLaunch(root: root, workspace: workspace, port: nil).child(.selftest)
+        let model = try ServiceLaunch(root: root, workspace: workspace, mode: .browse).child(.selftest)
         var session = DesktopSession()
         let result: Run
         let answer: String
@@ -46,7 +46,7 @@ enum PackageSelfTest {
         do {
             let ready = try model.read(Ready.self)
             guard ready.workspace == workspace.path else { throw ClientError.service("workspace_mismatch") }
-            let launch = try ServiceLaunch(root: root, workspace: workspace, port: ready.port)
+            let launch = try ServiceLaunch(root: root, workspace: workspace, mode: .loopback(ready.port))
             try await launch.start()
             try await session.connect(root: root)
             guard let epoch = session.connectedEpoch, session.service?.configured == true,

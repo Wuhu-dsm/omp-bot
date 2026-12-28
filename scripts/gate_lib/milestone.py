@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -128,6 +129,40 @@ def review(directory: Path, record: dict, run_id: str, bundle: str, expected: di
             require(output.is_file() and output.stat().st_size > 0, f'undecodable screenshot: {image.name}')
 
 
+def appendix(root: Path, record: dict):
+    report = (root / 'docs/acceptance.md').read_text(encoding='utf-8')
+    hidden = r'<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)'
+    visible = re.sub(hidden, '…', report, flags=re.S | re.M)
+    parts = re.split(r'^## macOS 界面校对$', visible, flags=re.M)
+    require(len(parts) == 2, 'expected a single visible UI appendix')
+    section = re.split(r'(?m)^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1)[0]
+    require(not re.search(r'<[a-zA-Z!/?]', parts[0] + section), 'use Markdown without raw HTML')
+    blocks = re.split(r'\n[ \t]*\n+', section.strip('\n'))
+    builds = [block for block in blocks if block.startswith('受检构建 ')]
+    require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong or missing reviewed build')
+    picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(acceptance-assets/macos/([\w-]+\.webp)\)')
+    refs = [m[2] for block in blocks if (m := picture.fullmatch(block)) and m[1].strip()]
+    shots = {
+        'prototype.webp': ('L3.5a', 'M1.1-06b'), 'wide.webp': ('L3.5a', 'M1.1-06b'),
+        'motion.webp': ('L3.5a', 'M1.1-07'), 'narrow.webp': ('L3.5a', 'M1.1-08'),
+        'package.webp': ('L3.5b', 'M1.1-06b'),
+    }
+    require(sorted(refs) == sorted(shots), 'expected five distinct visible UI pictures')
+    seen = set()
+    for name, (layer, case) in shots.items():
+        path = root / 'docs/acceptance-assets/macos' / name
+        require(name in record[layer][case]['evidence']
+                and path.resolve() == path and path.is_file(), f'{case}: missing UI screenshot: {name}')
+        checksum = file_hash(path)
+        require(record['evidence'].get(name) == checksum and checksum not in seen,
+                f'{case}: wrong or repeated UI screenshot: {name}')
+        seen.add(checksum)
+
+
+def build_inputs(candidate: dict) -> dict:
+    return {key: value for key, value in candidate.items() if key != 'report_sha256'}
+
+
 def fingerprint(app: Path) -> str:
     return digest(app, {str(path.relative_to(app)) for path in app.rglob('*') if path.is_file()})
 
@@ -141,8 +176,10 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
             previous = json.loads((directory / 'result.json').read_text(encoding='utf-8'))
             require(isinstance(previous, dict), 'invalid QA build record')
             require(previous.get('skip_bench') is False, 'cannot review a --skip-bench build')
+            require(previous.get('case_scope') == run.data['case_scope'], 'case scope differs from QA build')
             require(previous['mode'] == 'milestone' and previous['result'] == 'incomplete'
-                    and previous['run_id'] == directory.name and previous['candidate'] == run.data['candidate']
+                    and previous['run_id'] == directory.name
+                    and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
             app = directory / 'omp-bot.app'
             require(not app.is_symlink() and fingerprint(app) == previous['bundle_sha256'], 'package changed')
@@ -163,6 +200,7 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
         with run.stage('independent window and distribution review'):
             record = json.loads(review_path.read_text(encoding='utf-8'))
             review(directory, record, directory.name, bundle, run.data['review_plan'])
+            appendix(run.root, record)
             require(record['challenge'] == previous['self_test']['challenge']
                     and record['challenge'] != run.data['self_test']['challenge'], 'reused or mismatched self-test')
             run.data['review'] = {'path': str(review_path), 'sha256': file_hash(review_path),

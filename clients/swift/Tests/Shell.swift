@@ -35,6 +35,9 @@ struct ShellChecks {
             body.layoutSubtreeIfNeeded()
             let result: Any
             switch args[2] {
+            case "rails": result = try materials(body)
+            case "drawer": result = try appearanceDrawer(body)
+            case "personal": result = try localLaunch(root, body)
             case "guidance": result = try guidance(body)
             case "size": result = try await size(body)
             case "error": result = try errors(body)
@@ -44,6 +47,8 @@ struct ShellChecks {
             case "scroll": result = try inspectScrolling(theme)
             case "guard": result = try approval(body)
             case "review": result = try review(body)
+            case "panels": result = try await panels(body)
+            case "stage": result = try await stage(body)
             default: result = try await journey(args[2], root: root, assets: assets)
             }
             let data = try JSONSerialization.data(withJSONObject: result, options: .sortedKeys)
@@ -109,7 +114,7 @@ struct ShellChecks {
                           "cat overlap \(view.cat.frame) / \(view.editor.frame)")
                 try check(view.editor.frame.maxY <= view.card.frame.minY && view.card.frame.maxY <= floor.frame.minY,
                           "composer overlap")
-                try check(view.sidebar.frame.maxX == (w < 840 ? 0 : 252), "automatic sidebar layout")
+                try check(view.sidebar.frame.maxX == (w < 840 ? 0 : 252), "automatic sidebar at \(w): \(view.sidebar.frame)")
                 view.toggleInspector()
                 view.layoutSubtreeIfNeeded()
             }
@@ -151,6 +156,29 @@ struct ShellChecks {
         let input = view.editor
         let panels = { input.subviews.compactMap { $0 as? Panel }.filter { !$0.isHidden } }
         try check(panels().count == 2 && panels().first?.frame == input.bounds, "missing workspace shell")
+        for scenery in [false, true] {
+            if scenery { view.look.restoreScene() }
+            view.layoutSubtreeIfNeeded()
+            guard let editor = panels().last, let layout = input.input.layoutManager,
+                  let scroll = input.input.enclosingScrollView else { throw InspectionFailure("editor absent") }
+            let edge: CGFloat = scenery ? 3 : 5
+            try check(editor.frame.minX == edge && editor.frame.maxX == input.bounds.maxX - edge &&
+                      editor.frame.maxY == input.bounds.maxY - edge && editor.frame.minY > input.branch.frame.maxY,
+                      "welcome tray flush against editor: \(editor.frame) in \(input.bounds)")
+            try check(scroll.contentSize.height >= 27 && abs(input.send.frame.midY - input.model.frame.midY) <= 0.5,
+                      "single-line editor and controls out of alignment")
+            input.replace(String(repeating: "编辑框\n", count: 20))
+            view.layoutSubtreeIfNeeded()
+            let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+            try check(input.input.font?.pointSize == (scenery ? 15 : 14) && line.height == (scenery ? 23 : 22),
+                      "draft font or line height \(String(describing: input.input.font)) \(line.height)")
+            try check(scroll.contentSize.height >= 100 && scroll.contentSize.height <= min(256, floor(view.bounds.height * 0.26)),
+                      "long draft covered the conversation")
+            resize(view, 1100, 1200)
+            try check((180...256).contains(scroll.contentSize.height), "long draft ignored tall viewport cap")
+            input.replace("")
+            resize(view, 640, 480)
+        }
         try check(input.workspace.frame.maxX < input.branch.frame.minX &&
                   input.branch.frame.maxX <= input.bounds.maxX, "long labels")
         try check(!input.send.isEnabled && input.send.pointer == NSCursor.arrow, "disabled cursor")
@@ -158,6 +186,16 @@ struct ShellChecks {
                   view.error.frame.maxY < input.frame.minY, "banner margin")
         view.error.dismiss.performClick(nil)
         try check(view.error.isHidden, "dismiss")
+        guard let button = panels().last?.subviews.compactMap({ $0 as? Action }).first(where: {
+            $0.accessibilityLabel() == "插入示例提问"
+        }), let menu = button.menu, menu.numberOfItems == 3 else { throw InspectionFailure("missing prompt menu") }
+        var sent = false
+        input.onSubmit = { _ in sent = true }
+        input.replace("甲乙丙")
+        input.input.setSelectedRange(NSRange(location: 1, length: 1))
+        menu.performActionForItem(at: 0)
+        let text = "甲" + menu.items[0].title + "丙"
+        try check(input.input.string == text && !sent, "example overwrote draft or auto-submitted")
         input.replace("可以发送")
         try check(input.send.isEnabled && input.send.pointer == NSCursor.pointingHand, "enabled cursor")
         var chat = try state()
@@ -166,6 +204,10 @@ struct ShellChecks {
         view.update(chat)
         view.layoutSubtreeIfNeeded()
         try check(panels().count == 1 && input.workspace.isHidden, "second layer in conversation")
+        chat.rights = .observe
+        view.update(chat)
+        menu.performActionForItem(at: 1)
+        try check(!button.isEnabled && input.input.string == "可以发送" && !sent, "read-only example insertion")
         return [String(input.workspace.value.prefix(5)), String(input.branch.value.prefix(5))]
     }
 
@@ -293,6 +335,14 @@ struct ShellChecks {
         try check(view.handle(key(53, "\u{1b}")) && actions == before, "hidden rejection")
         view.layoutSubtreeIfNeeded()
         try check(view.sidebar.frame.maxX == 0 && !card.buttons[0].isEnabled, "resumed without guard")
+        for appearance in [false, true] {
+            view.toggleInspector(appearance: appearance)
+            view.layoutSubtreeIfNeeded()
+            try check(view.handle(key(53, "\u{1b}")) && actions == before, "drawer Escape refused a tool")
+            view.layoutSubtreeIfNeeded()
+            try check(view.sidebar.superview?.subviews.first(where: { $0 is Inspector })?.isHidden == true,
+                      "drawer remained open")
+        }
         return values
     }
 
@@ -329,7 +379,15 @@ struct ShellChecks {
         for i in 0...2 { card.buttons[i].performClick(nil) }
         view.update(state)
         try check(card.state == .risk("r") && actions.count == 5, "missing repeat warning")
-        card.buttons[0].performClick(nil)
+        let retry = card.buttons[0]
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        retry.performClick(nil)
+        retry.perform?()
+        try check(actions.count == 5 && !retry.isEnabled, "risk accepted behind overlay")
+        view.dismissOverlay()
+        view.layoutSubtreeIfNeeded()
+        retry.performClick(nil)
         try check(actions == [.refreshLock, .takeover, .inspect("r"), .resolve(.confirm, "r", false),
                               .resolve(.abandon, "r", false), .resolve(.retry, "r", true)], "decision scope")
         state.connected = false
@@ -337,5 +395,299 @@ struct ShellChecks {
         try check(card.isHidden && !view.editor.send.isEnabled && view.editor.input.string.isEmpty, "disconnected")
         try check(view.editor.model.title == "未连接", "disconnected model label")
         return labels
+    }
+
+    static func frame(_ view: Workspace, _ message: String, when reached: () -> Bool) async throws {
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        repeat {
+            view.layoutSubtreeIfNeeded()
+            if reached() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        } while ContinuousClock.now < limit
+        throw InspectionFailure(message)
+    }
+
+    static func panels(_ view: Workspace) async throws -> [Int] {
+        var live = try state()
+        live.focused = true
+        view.update(live)
+        resize(view, 1280, 807)
+        let left = view.sidebar
+        guard let right = left.superview?.subviews.first(where: { $0 is Inspector }) else {
+            throw InspectionFailure("missing inspector")
+        }
+        try check(view.handle(key(11, "b", .control)), "Ctrl+B")
+        try await frame(view, "left panel skipped intermediate frames") {
+            left.frame.maxX > 0 && left.frame.maxX < 252 && !left.isHidden
+        }
+        let pivot = left.frame.maxX
+        try check(abs(view.editor.frame.midX - (1280 + pivot) / 2) <= 1, "composer left the moving center")
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        try check(abs(left.frame.maxX - pivot) <= 1, "reversal jumped")
+        try await frame(view, "sidebar did not reopen") { left.frame.maxX == 252 && !left.isHidden }
+        var edges = [Int(left.frame.maxX)]
+        view.toggleInspector()
+        try await frame(view, "right panel skipped intermediate frames") {
+            right.frame.minX > 1028 && right.frame.minX < 1280 && !right.isHidden
+        }
+        try check(right.frame.width == 252 && abs(view.editor.frame.midX - (252 + right.frame.minX) / 2) <= 1,
+                  "inspector shrank or overlapped editor")
+        view.look.toggleMotion()
+        view.layoutSubtreeIfNeeded()
+        edges.append(Int(right.frame.minX))
+        view.toggleSidebar()
+        view.toggleInspector()
+        view.layoutSubtreeIfNeeded()
+        try check(left.isHidden && right.isHidden && view.editor.frame.midX == 640, "paused panels stayed visible")
+        view.look.toggleMotion()
+        resize(view, 640, 480)
+        live.selected = "审批"
+        live.rights = .edit
+        live.approval = .approve(token: "pending", description: "需要确认")
+        live.canApprove = true
+        view.update(live)
+        view.layoutSubtreeIfNeeded()
+        let card = view.card
+        try check(card.buttons[0].isEnabled, "approval did not start enabled")
+        view.editor.replace("保留")
+        try check(view.window?.makeFirstResponder(view.editor.input) == true, "editor focus")
+        let selection = NSRange(location: 0, length: 1)
+        view.editor.input.setSelectedRange(selection)
+        view.toggleSidebar()
+        try check(card.covered && !card.buttons[0].isEnabled, "opening overlay left approval enabled")
+        try await frame(view, "overlay did not unfold") { left.frame.maxX == 252 }
+        view.window?.sendEvent(key(51, "\u{7f}"))
+        view.window?.sendEvent(key(36, "\r"))
+        try check(view.window?.firstResponder !== view.editor.input && view.editor.input.string == "保留",
+                  "overlay passed keys to editor")
+        let target = card.buttons[0]
+        let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: view.superview)
+        guard let shield = view.hitTest(point) as? NSButton, shield !== target else {
+            throw InspectionFailure("click reached the covered approval")
+        }
+        shield.performClick(nil)
+        try check(card.covered && !target.isEnabled, "approval resumed during dismissal")
+        try await frame(view, "overlay or its shadow remained") { left.isHidden && !card.covered }
+        try check(!target.isEnabled && view.hitTest(point) === target, "approval guard or hit testing was not restored")
+        try check(view.window?.firstResponder === view.editor.input && view.editor.input.selectedRange() == selection,
+                  "lost editor selection")
+        view.window?.sendEvent(key(51, "\u{7f}"))
+        try check(view.editor.input.string == "留", "editor did not receive Delete")
+        edges.append(Int(left.frame.maxX))
+        return edges
+    }
+
+    static func stage(_ view: Workspace) async throws -> [String] {
+        var live = try state()
+        view.look.select("unity")
+        try await view.scenery.ready()
+        view.update(live)
+        let editor = view.editor
+        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 244, 202)] {
+            resize(view, w, h)
+            try check(editor.frame == NSRect(x: x, y: y, width: w == 1280 ? 746 : 600, height: 133)
+                      && Int(view.cat.frame.width) == logo,
+                      "scenery spacing at \(w): \(view.cat.frame), \(editor.frame)")
+            try check(view.cat.frame.midX == editor.frame.midX && editor.frame.maxY < view.status.frame.minY,
+                      "logo and editor no longer aligned")
+        }
+        resize(view, 1280, 807)
+        live.focused = true
+        view.update(live)
+        let single = editor.frame.height
+        editor.replace("首行\n次行")
+        try await frame(view, "multiline editor jumped") {
+            editor.frame.height > single && editor.frame.height < editor.preferredHeight
+        }
+        try await frame(view, "multiline editor did not settle") { editor.frame.height == editor.preferredHeight }
+        let welcome = editor.frame
+        var chat = live
+        chat.selected = "A"
+        chat.rights = .edit
+        view.update(chat)
+        try await frame(view, "welcome switched without moving the editor") {
+            editor.frame.maxY > welcome.maxY && editor.frame.maxY < view.status.frame.minY - 14
+                && view.cat.alphaValue > 0 && view.cat.alphaValue < 1
+        }
+        view.update(live)
+        try await frame(view, "welcome left stale content") {
+            editor.frame == welcome && view.transcript.isHidden && !view.cat.isHidden && view.cat.alphaValue == 1
+        }
+        var results = [editor.input.string, view.cat.isHidden ? "会话" : "欢迎"]
+        guard let chrome = editor.superview else { throw InspectionFailure("missing stage") }
+        view.scenery.toggleImmersive()
+        try await frame(view, "chrome did not fade away") { chrome.alphaValue > 0 && chrome.alphaValue < 1 }
+        try check(view.card.covered && view.handle(key(53, "\u{1b}")), "Esc did not exit immersive mode")
+        try await frame(view, "chrome did not return") { chrome.alphaValue == 1 && !view.card.covered }
+        chat.focused = false
+        view.update(chat)
+        view.layoutSubtreeIfNeeded()
+        try check(!view.transcript.isHidden && view.transcript.alphaValue == 1
+                  && editor.frame.maxY == 763, "inactive transition lingered")
+        results.append(view.cat.isHidden ? "会话" : "欢迎")
+        let transcript = view.transcript
+        transcript.render([.init(id: "a", role: "user", text: "旧消息", thinking: nil)], conversation: "A", streamingID: nil)
+        view.layoutSubtreeIfNeeded()
+        guard let pane = transcript.subviews.first(where: { $0 is NSScrollView }) as? NSScrollView,
+              let text = pane.documentView as? NSTextView, text.string.contains("旧消息")
+        else { throw InspectionFailure("missing first conversation") }
+        chat.focused = true
+        chat.selected = "B"
+        chat.loading = true
+        view.update(chat)
+        transcript.render([], conversation: "B", streamingID: nil)
+        try await Task.sleep(for: .milliseconds(300))
+        chat.loading = false
+        view.update(chat)
+        transcript.render([.init(id: "b", role: "user", text: "新消息", thinking: nil)], conversation: "B", streamingID: nil)
+        try await frame(view, "conversation did not fade in") {
+            transcript.alphaValue > 0.1 && transcript.alphaValue < 1
+        }
+        try check(text.string.contains("新消息") && !text.string.contains("旧消息"), "stale transcript")
+        view.look.toggleMotion()
+        try check(transcript.alphaValue == 1, "paused transition left muted text")
+        view.look.toggleMotion()
+        view.update(chat)
+        try check(transcript.alphaValue == 1, "refresh repeated the fade")
+        return results
+    }
+}
+
+extension ShellChecks {
+    static func materials(_ view: Workspace) throws -> [String] {
+        resize(view, 1280, 820)
+        view.update(try state())
+        view.toggleInspector()
+        view.layoutSubtreeIfNeeded()
+        let rails = view.sidebar.superview!.subviews.filter { $0 is Sidebar || $0 is Inspector }
+        let panels = rails.flatMap(\.subviews).compactMap { $0 as? Panel }
+        try check(panels.count == 2, "both rails")
+        var seen = [String]()
+        for id in ["toussaint", "unity", nil] {
+            view.look.select(id)
+            for _ in 0..<2 {
+                view.layoutSubtreeIfNeeded()
+                let glass = id != nil && !view.look.reduceTransparency &&
+                    !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
+                    !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                for panel in panels {
+                    guard let real = panel.subviews.compactMap({ $0 as? NSVisualEffectView }).first,
+                          let layer = panel.subviews.last(where: { $0 !== real })?.layer else { throw InspectionFailure("lost backdrop or tint") }
+                    try check(real.isHidden != glass, "transparency override")
+                    if glass {
+                        try check(real.blendingMode == .withinWindow && real.frame == panel.bounds,
+                                  "wrong source or incomplete backdrop")
+                    }
+                    let w = Int(panel.bounds.width), h = Int(panel.bounds.height)
+                    let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    panel.displayIfNeeded()
+                    try check(!layer.isHidden && layer.frame == panel.bounds, "tint does not cover rail")
+                    layer.render(in: bitmap)
+                    let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
+                    func alpha(_ x: Int, _ y: Int) -> Int { Int(bytes[4 * (y * w + x) + 3]) }
+                    let ends = [alpha(w/2, 32), alpha(w/2, h - 32)]
+                    if glass {
+                        try check(ends.min()! > 32 && ends.max()! < 230 && abs(ends[0] - ends[1]) > 6,
+                                  "flat or opaque glass \(ends)")
+                        try check(max(alpha(0, h/2), alpha(w - 1, h/2)) > alpha(w/2, h/2),
+                                  "missing light along the inner edge")
+                    } else {
+                        try check(ends == [255, 255], "solid panel leaked artwork")
+                    }
+                }
+                view.look.toggleTransparency()
+            }
+            seen.append(view.look.sceneID ?? "plain")
+        }
+        return seen
+    }
+
+    static func appearanceDrawer(_ view: Workspace) throws -> [String] {
+        resize(view, 640, 480)
+        view.look.select("unity")
+        view.update(try state())
+        view.editor.replace("保留我的草稿")
+        func switches(_ root: NSView) -> [NSButton] {
+            let controls = root.subviews.compactMap { $0 as? NSButton }.filter { $0.accessibilityRole() == .checkBox }
+            return controls + root.subviews.flatMap(switches)
+        }
+        let toggles = switches(view)
+        try check(toggles.count == 3 && toggles.allSatisfy(\.isHiddenOrHasHiddenAncestor), "missing appearance drawer")
+        view.toggleSidebar()
+        view.sidebar.settings.performClick(nil)
+        view.layoutSubtreeIfNeeded()
+        var scenes = [view.look.sceneID ?? "plain"]
+        try check(view.window?.makeFirstResponder(toggles[0]) == true && view.window?.firstResponder === toggles[0],
+                  "cannot focus a drawer switch")
+        try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
+                  && view.look.sceneID == "unity", "drawer navigation changed scenery")
+        view.window?.makeFirstResponder(nil)
+        try check(view.handle(key(49, " ")) && !view.look.motion && view.handle(key(49, " ")) && view.look.motion,
+                  "lost scenery shortcuts outside controls")
+        for name in ["显示风景", "显示风景", "播放动效", "减少透明度"] {
+            guard let toggle = toggles.first(where: { $0.accessibilityLabel() == name }) else {
+                throw InspectionFailure("missing toggle \(name)")
+            }
+            let box = toggle.convert(toggle.bounds, to: view)
+            try check(!toggle.isHiddenOrHasHiddenAncestor && view.bounds.contains(box)
+                      && !box.intersects(view.editor.frame), "toggle covered editor \(box)")
+            let wasOn = toggle.state
+            toggle.performClick(nil)
+            view.layoutSubtreeIfNeeded()
+            try check(wasOn != toggle.state, "switch did not change state")
+            if name == "显示风景" { scenes.append(view.look.sceneID ?? "plain") }
+        }
+        try check(!view.look.motion && view.look.reduceTransparency, "motion / transparency did not take effect")
+        view.toggleInspector()
+        view.layoutSubtreeIfNeeded()
+        try check(toggles.allSatisfy(\.isHiddenOrHasHiddenAncestor), "drawer overlap")
+        view.toggleInspector()
+        view.layoutSubtreeIfNeeded()
+        try check(view.editor.input.string == "保留我的草稿" && view.sidebar.scene.stringValue == "巴黎暮钟",
+                  "lost state on drawer changes")
+        let input = view.editor.input
+        try check(view.window?.makeFirstResponder(input) == true, "focus before overlay")
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        view.window?.sendEvent(key(51, "\u{7f}"))
+        try check(view.window?.firstResponder !== input && input.string == "保留我的草稿", "hidden draft changed")
+        view.dismissOverlay()
+        view.layoutSubtreeIfNeeded()
+        try check(view.window?.firstResponder === input, "focus after overlay")
+        view.window?.makeFirstResponder(nil)
+        return scenes
+    }
+
+    static func localLaunch(_ home: URL, _ view: Workspace) throws -> [String] {
+        let old = try ServiceLaunch.local(home: home, project: nil)
+        let profile = old.root.deletingLastPathComponent().appendingPathComponent("kimi", isDirectory: true)
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let personal = try ServiceLaunch.local(home: home, project: nil)
+        let external = try ServiceLaunch.local(home: home, project: old.workspace)
+        try check(personal.mode == .kimi && personal.root.path == profile.path && personal.workspace != old.workspace, "new launch reused the old service")
+        try check(old.mode == .browse && external.mode == .browse && external.root == old.root, "explicit workspace inherited personal provider")
+        let loop = try ServiceLaunch(root: home, workspace: old.workspace, mode: .loopback(12345))
+        try check(loop.mode == .loopback(12345) && loop.root == home && loop.root != personal.root, "loopback changed profile")
+        var live = try state()
+        let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","chatOnly":true}"#
+        live.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(service.utf8))
+        for (status, label) in [(live, "纯对话"), (try state(), "需确认")] {
+            view.update(status)
+            view.layoutSubtreeIfNeeded()
+            let buttons = view.editor.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
+            try check(buttons.contains { $0.title == label && !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled },
+                      "misleading capability, expected \(label)")
+        }
+        let away = home.appendingPathComponent("away")
+        try FileManager.default.moveItem(at: profile, to: away)
+        try FileManager.default.createSymbolicLink(at: profile, withDestinationURL: away)
+        do {
+            _ = try ServiceLaunch.local(home: home, project: nil)
+            throw InspectionFailure("followed redirected model directory")
+        } catch ClientError.unsafeProfile {}
+        return [old.root.lastPathComponent, personal.root.lastPathComponent, personal.workspace.lastPathComponent]
     }
 }

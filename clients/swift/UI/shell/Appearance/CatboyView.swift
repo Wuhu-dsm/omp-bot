@@ -63,7 +63,7 @@ final class GlassRimView: ArtView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func appearanceChanged() {
-        isHidden = !look.hasScenery || look.reduceTransparency
+        isHidden = !look.usesGlass
         if !look.motion { focus = focused ? 1 : 0 }
         install(isHidden ? nil : .glass)
     }

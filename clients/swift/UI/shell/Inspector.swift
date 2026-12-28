@@ -12,6 +12,17 @@ final class Inspector: Plane {
     private let service = ActionLabel()
     private let queue = caption()
     private let section = caption("后台服务")
+    let display: AppearanceDrawer
+    private let details = Plane()
+    var showingAppearance = false {
+        didSet {
+            display.isHidden = !showingAppearance
+            details.isHidden = showingAppearance
+            title.stringValue = showingAppearance ? "外观设置" : "会话与服务"
+            close.identify(showingAppearance ? "关闭外观设置" : "关闭详情")
+            if showingAppearance { display.apply() }
+        }
+    }
     let close: Action
     let stop: Action
     let retry: Action
@@ -19,13 +30,16 @@ final class Inspector: Plane {
 
     init(_ look: DesktopAppearance, path: URL, branch name: String) {
         self.look = look
-        surface = Panel(look, radius: 0, sidebar: true)
+        surface = Panel(look, .right)
+        display = AppearanceDrawer(look)
         close = Action(look, "关闭详情", icon: "xmark")
         stop = Action(look, "停止后台服务", text: "停止后台服务", style: .line)
         retry = Action(look, "重新连接服务", text: "重新连接", style: .accent)
         forget = Action(look, "清除本次失败请求的原文", text: "清除失败原文", style: .line)
         super.init(frame: .zero)
-        install(surface, title, section, project, branch, permission, progress, service, queue, close, stop, retry, forget)
+        install(surface, title, close, details, display)
+        display.isHidden = true
+        details.install(section, project, branch, permission, progress, service, queue, stop, retry, forget)
         project.set(path.lastPathComponent, symbol: "folder")
         project.toolTip = path.path
         branch.set(name, symbol: "point.3.connected.trianglepath.dotted")
@@ -40,6 +54,7 @@ final class Inspector: Plane {
 
     func apply() {
         surface.apply()
+        if showingAppearance { display.apply() }
         for label in [title, section] {
             label.font = look.font(14, weight: .semibold)
             label.textColor = look.palette.ink
@@ -54,7 +69,9 @@ final class Inspector: Plane {
         let info = state.service
         progress.value = state.active.map { $0.state.label + " · " + String($0.id.prefix(8)) } ?? "新建会话"
         progress.toolTip = state.active?.id
-        if state.welcome {
+        if state.welcome && info?.chatOnly == true {
+            permission.value = "纯对话 · 工具已关闭"
+        } else if state.welcome {
             permission.value = "工具调用需确认"
         } else {
             switch state.rights {
@@ -76,15 +93,16 @@ final class Inspector: Plane {
         super.layout()
         surface.frame = bounds
         let w = bounds.width - 32
-        title.place(16, 58, w - 32, 22)
-        close.place(w - 8, 54, 28, 28)
+        title.place(17, 9, w - 32, 22)
+        close.place(w - 9, 5, 28, 28)
+        for body in [details, display] { body.place(0, 46, bounds.width, bounds.height - 46) }
         for (i, pill) in [project, branch, permission, progress].enumerated() {
-            pill.place(16, 96 + CGFloat(i * 34), w, 28)
+            pill.place(18, 18 + CGFloat(i * 34), w, 28)
         }
-        forget.place(16, 236, w, 30)
-        section.place(16, 290, w, 22)
-        service.place(16, 320, w, 28)
-        queue.place(16, 352, w, 20)
-        for button in [retry, stop] { button.place(16, 390, w, 32) }
+        forget.place(18, 160, w, 30)
+        section.place(18, 214, w, 22)
+        service.place(18, 244, w, 28)
+        queue.place(18, 276, w, 20)
+        for button in [retry, stop] { button.place(18, 314, w, 32) }
     }
 }

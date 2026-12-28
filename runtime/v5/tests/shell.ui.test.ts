@@ -100,3 +100,23 @@ test("restart the approval guard from a visible card", async () => {
 test("distinguish external locks and uncertain recovery", async () => {
   expect(await windowCase("review")).toEqual(["确认已完成", "放弃", "重试…"]);
 });
+
+test("reverse moving panels and block approval behind the narrow overlay", async () => {
+  expect(await windowCase("panels")).toEqual([252, 1028, 0]);
+});
+
+test("restore the editor after reversing welcome and immersive transitions", async () => {
+  expect(await windowCase("stage")).toEqual(["首行\n次行", "欢迎", "会话"]);
+});
+
+test("keep both rails translucent over scenery and solid on request", async () => {
+  expect(await windowCase("rails")).toEqual(["toussaint", "unity", "plain"]);
+});
+
+test("change scenery in the appearance drawer without losing the draft", async () => {
+  expect(await windowCase("drawer")).toEqual(["unity", "plain", "unity"]);
+});
+
+test("isolate the provisioned desktop profile from other workspaces", async () => {
+  expect(await windowCase("personal")).toEqual(["default", "kimi", "workspace"]);
+});

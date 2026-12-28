@@ -4,7 +4,7 @@ import { Transcripts } from "@omp-bot/omp-adapter/transcript";
 import { Reviews } from "./review.ts";
 import { Pages, current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
-import { credential, loadOptions } from "../profile.ts";
+import { configuredModel, credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { Lifetime } from "./lifetime.ts";
 import { api, desktopCapabilities, errors, event, failure, success, type Request } from "../protocol.ts";
@@ -40,7 +40,7 @@ export type Hooks = {
 };
 
 /** Test injection happens at construction only. No fault-control methods exist on either wire. */
-export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnostics)) {
+export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics ? ["--loopback"] : [])) {
   const { p } = options;
   const listen = ownEndpoint(options, "server");
   const secret = credential(p, "server");
@@ -118,12 +118,14 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
   const lifetime = new Lifetime(options, db, coordinator, clients);
 
   function serviceInfo() {
+    const model = configuredModel(options);
     return {
-      configured: !!options.port,
+      configured: !!model,
       running: coordinator.pid !== null,
       stopping: lifetime.stopping,
       active: db.live().length,
-      model: options.port ? "loopback" : undefined,
+      model,
+      chatOnly: options.kimi,
       memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
     };
   }
@@ -419,7 +421,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
 
 if (import.meta.main) {
   try {
-    serve({}, loadOptions(process.argv[2] === "--loopback"));
+    serve({}, loadOptions(process.argv.slice(2)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : "startup_failed");
     process.exit(78);

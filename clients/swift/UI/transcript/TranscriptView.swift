@@ -74,6 +74,8 @@ final class TranscriptView: Plane {
     }
 
     private let theme: DesktopAppearance
+    private let glass = NSVisualEffectView()
+    private let bubbles = CAShapeLayer()
     private let pane = ReadingPane()
     private let document: TranscriptDocument
     private let rail = ScrollRail()
@@ -81,6 +83,7 @@ final class TranscriptView: Plane {
     private var lines: [TranscriptLine] = []
     private var rendered: [TranscriptLine] = []
     private var conversation: String?
+    private var streamingID: String?
     private var open: [String: Set<String>] = [:]
     private var reading: [String: Anchor] = [:]
     private var rebuilding = false
@@ -106,6 +109,12 @@ final class TranscriptView: Plane {
         document = TranscriptDocument(theme, pasteboard: pasteboard)
         jump = Action(theme, "回到底部", icon: "arrow.down", style: .subtle)
         super.init(frame: .zero)
+        glass.state = .active
+        glass.blendingMode = .withinWindow
+        glass.material = .headerView
+        glass.wantsLayer = true
+        glass.layer?.mask = bubbles
+        glass.isHidden = true
         pane.drawsBackground = false
         pane.hasVerticalScroller = false
         pane.hasHorizontalScroller = false
@@ -126,7 +135,7 @@ final class TranscriptView: Plane {
         jump.perform = { [weak self] in self?.move(to: 1) }
         rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
         rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
-        install(pane, rail, jump)
+        install(glass, pane, rail, jump)
         apply()
     }
 
@@ -138,13 +147,14 @@ final class TranscriptView: Plane {
         invalidate()
     }
 
-    func render(_ items: [TranscriptLine], conversation: String?) {
-        guard self.conversation != conversation || lines != items else { return }
+    func render(_ items: [TranscriptLine], conversation: String?, streamingID: String?) {
+        guard self.conversation != conversation || lines != items || self.streamingID != streamingID else { return }
         if self.conversation != conversation {
             document.setSelectedRange(NSRange(location: 0, length: 0))
             rendered = []
         }
         self.conversation = conversation
+        self.streamingID = streamingID
         lines = items
         dirty = true
         needsLayout = true
@@ -176,14 +186,20 @@ final class TranscriptView: Plane {
         guard !bounds.isEmpty, !rebuilding, dirty || pane.frame != bounds else { return }
         rebuilding = true
         let anchor = conversation.flatMap { reading[$0] }
-        let prefix = pane.frame == bounds ? zip(rendered, lines).prefix { $0 == $1 }.count : 0
+        let reflow = pane.frame.width != bounds.width
+        glass.frame = bounds
         pane.frame = bounds
         pane.layoutSubtreeIfNeeded()
         rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
         jump.place(bounds.width - 48, bounds.height - 32, 28, 28)
-        document.load(lines, open: open[conversation ?? ""] ?? [], earlier: hasEarlier,
-                      size: pane.contentSize, keeping: prefix)
-        rendered = lines
+        if dirty || reflow {
+            let prefix = reflow ? 0 : zip(rendered, lines).prefix { $0 == $1 }.count
+            document.load(lines, open: open[conversation ?? ""] ?? [], earlier: hasEarlier,
+                          size: pane.contentSize, keeping: prefix, streamingID: streamingID)
+            rendered = lines
+        } else {
+            document.fit(pane.contentSize)
+        }
         var target = limit
         if let anchor {
             if let block = document.blocks.first(where: { $0.id == anchor.id && $0.kind == anchor.kind }) {
@@ -204,8 +220,24 @@ final class TranscriptView: Plane {
         pane.reflectScrolledClipView(pane.contentView)
     }
 
+    private func maskBubbles() {
+        guard theme.usesGlass else { glass.isHidden = true; return }
+        let path = CGMutablePath()
+        let visible = pane.documentVisibleRect
+        for row in document.blocks where row.bubbleWidth > 0 && row.frame.intersects(visible) {
+            path.addRoundedRect(in: glass.convert(row.frame, from: document), cornerWidth: 21, cornerHeight: 21)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bubbles.frame = glass.bounds
+        bubbles.path = path
+        glass.isHidden = path.isEmpty
+        CATransaction.commit()
+    }
+
     private func positionChanged() {
         guard !rebuilding && !dirty else { return }
+        maskBubbles()
         let y = pane.contentView.bounds.minY
         let bottom = limit - y <= 5
         jump.isHidden = bottom

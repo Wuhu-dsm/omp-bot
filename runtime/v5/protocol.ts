@@ -272,6 +272,7 @@ const results = {
     stopping: z.boolean(),
     active: count,
     model: z.string().optional(),
+    chatOnly: z.literal(true).optional(),
     memoryMiB: count.optional(),
   }),
   "service.status": z.strictObject({

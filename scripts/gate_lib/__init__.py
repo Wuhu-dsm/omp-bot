@@ -45,9 +45,18 @@ def git(root: Path, *args: str) -> str:
     ).rstrip('\n')
 
 
+def reject_private(path: Path):
+    name = path.name.casefold()
+    if name.startswith('.env') or name in ('auth.db', 'credentials.json', 'kimi.key'):
+        raise ValueError('remove private configuration from the candidate')
+
+
 def paths(root: Path) -> set[str]:
     entries = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
-    return {p for p in entries.split('\0') if p and (root / p).exists()}
+    files = set(entries.split('\0')) - {''}
+    for name in files:
+        reject_private(Path(name))
+    return {name for name in files if (root / name).exists()}
 
 
 def file_hash(path: Path) -> str:
@@ -62,8 +71,7 @@ def digest(root: Path, files: set[str]) -> str:
     combined = hashlib.sha256()
     for name in sorted(files):
         path = root / name
-        if path.name.startswith('.env') or path.name in ('auth.db', 'credentials.json'):
-            raise ValueError('remove private configuration from the candidate')
+        reject_private(path)
         if not path.is_file() or path.is_symlink() or path.resolve() != root.resolve() / name:
             raise ValueError(f'invalid source path: {name}')
         combined.update(name.encode() + b'\0' + bytes.fromhex(file_hash(path)))
@@ -73,6 +81,7 @@ def digest(root: Path, files: set[str]) -> str:
 def candidate(root: Path) -> dict:
     files = paths(root) - {SDK}
     specs = {p for p in files if p.startswith('docs/manual-acceptance/')}
+    report = {p for p in files if p == 'docs/acceptance.md' or p.startswith('docs/acceptance-assets/')}
     sources = {p for p in files if p.startswith(('clients/', 'runtime/', 'scripts/', 'assets/'))
                or p in ('package.json', 'bun.lock', '.gitmodules', 'bunfig.toml')}
     return {
@@ -80,5 +89,6 @@ def candidate(root: Path) -> dict:
         'sdk': git(root, 'ls-files', '--stage', '--', SDK),
         'source_sha256': digest(root, sources),
         'spec_sha256': digest(root, specs),
-        'docs_sha256': digest(root, {p for p in files - specs if p.endswith('.md')}),
+        'docs_sha256': digest(root, {p for p in files - specs - report if p.endswith('.md')}),
+        'report_sha256': digest(root, report),
     }

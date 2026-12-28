@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdtempSync,
   readdirSync,
@@ -17,10 +18,10 @@ import {
 import { join } from "node:path";
 import { acquire, credential, profile, type Options } from "../profile.ts";
 import { alive, until } from "./fixture.ts";
-import { attach, instance, launch, start, withModel } from "./host.ts";
+import { attach, errorReply, instance, launch, redirectSdk, start, streamReply, withModel } from "./host.ts";
 import { sample } from "./loopback.ts";
 
-async function withoutModel(testBody: (opts: Options) => Promise<void>) {
+async function withPrivateProfile(testBody: (opts: Options & { port: number }) => Promise<void>) {
   const p = profile(mkdtempSync("/private/tmp/ob-host-"));
   const options = { p, sdkRoot: process.env.V5_SDK_ROOT!, port: 17238, approvalMs: 5000, idleMs: 1000 };
   try {
@@ -37,7 +38,8 @@ async function withoutModel(testBody: (opts: Options) => Promise<void>) {
 }
 
 test("discover one private service without implicitly enabling a model", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
+    writeFileSync(join(opts.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
     const [a, b] = await Promise.all([start(opts), start(opts)]);
     expect(a).toEqual({ version: 1, epoch: 1 });
     expect(b).toEqual(a);
@@ -57,12 +59,177 @@ test("discover one private service without implicitly enabling a model", () =>
     peer.close();
   }));
 
+test("keep local model selection explicit and reject unsafe or revoked credentials", () =>
+  withPrivateProfile(async (opts) => {
+    const { p } = opts;
+    const key = join(p.root, "kimi.key"), other = join(p.root, "other");
+    expect(await launch(opts, ["--loopback", "--kimi"]).exited).not.toBe(0);
+    expect(await launch(opts, ["--kimi"]).exited).not.toBe(0);
+    const enabled = { ...opts, port: 0 };
+    const child = launch(enabled, ["--kimi"]);
+    expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+    const peer = await attach(opts);
+    const disabled = async () => {
+      expect(await peer.rpc("service.info")).toMatchObject({ configured: false, running: false });
+      await expect(peer.submit("本轮不可投递")).rejects.toThrow("not_configured");
+    };
+    await disabled();
+    writeFileSync(key, "", { mode: 0o600 });
+    await disabled();
+    writeFileSync(key, "x".repeat(514));
+    await disabled();
+    writeFileSync(key, crypto.randomUUID());
+    chmodSync(key, 0o644);
+    await disabled();
+    chmodSync(key, 0o600);
+    linkSync(key, other);
+    await disabled();
+    unlinkSync(key);
+    symlinkSync(other, key);
+    await disabled();
+    unlinkSync(key);
+    renameSync(other, key);
+    expect(await peer.rpc("service.info")).toMatchObject({ configured: true, model: "Kimi K3.2 Flash", chatOnly: true });
+    expect(await launch(opts, ["--loopback"]).exited).not.toBe(0);
+    expect(await launch(opts).exited).not.toBe(0);
+    unlinkSync(key);
+    await disabled();
+    expect(await peer.rpc("runs.list")).toEqual([]);
+    expect(existsSync(p.internal)).toBe(false);
+    peer.close();
+  }));
+
+test("send a private chat through the pinned Kimi model at the isolated transport boundary", () =>
+  withPrivateProfile(async (opts) => {
+    const { p } = opts;
+    const key = crypto.randomUUID(), answer = crypto.randomUUID(), resumed = crypto.randomUUID();
+    const absolute = join(p.temp, "absolute.txt");
+    const prompt = "/skill:demo @AGENTS.md @../kimi.key @s:provider-key @" + absolute + " " + crypto.randomUUID();
+    const followup = "!touch live-command @AGENTS.md";
+    const privateText = crypto.randomUUID(), nextKey = crypto.randomUUID();
+    const requests: { source: string | null; auth: string | null; body: string }[] = [];
+    const local = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        if (req.headers.has("authorization") || req.headers.has("x-api-key")) return new Response(null, { status: 400 });
+        requests.push({ source: req.headers.get("source"), auth: req.headers.get("auth"), body: await req.text() });
+        if (requests.length === 2) return errorReply("api_error", nextKey, 503);
+        if (requests.length === 4) return errorReply("overloaded_error", nextKey);
+        if (requests.length === 5) return streamReply("");
+        if (requests.length === 6) return streamReply({ type: "redacted_thinking", data: "hidden" });
+        if (requests.length === 7) return streamReply(resumed);
+        if (requests.length > 2) return errorReply("authentication_error", nextKey, 401);
+        return streamReply(answer, " " + key.slice(0, 17), key.slice(17));
+      },
+    });
+    try {
+      const sdkRoot = redirectSdk(opts, local.url);
+      const workspaceFile = join(p.workspace, ":memory:");
+      writeFileSync(workspaceFile, privateText);
+      chmodSync(workspaceFile, 0o400);
+      writeFileSync(join(p.workspace, "AGENTS.md"), privateText);
+      writeFileSync(absolute, privateText);
+      writeFileSync(join(p.agent, "models.yml"), JSON.stringify({
+        providers: { "kimi-code": { baseUrl: local.url + privateText } },
+      }));
+      writeFileSync(join(p.root, "kimi.key"), key + "\n", { mode: 0o600 });
+      const child = launch({ ...opts, port: 0, sdkRoot }, ["--kimi"]);
+      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+      const peer = await attach(opts, "a");
+      const hold = join(sdkRoot, "registration");
+      const cancelled = await peer.submit("待撤回");
+      try {
+        await until(() => existsSync(hold), 10000, "SDK registration");
+        expect((await peer.get(cancelled.id)).state).toBe("running");
+        expect(await peer.rpc("runs.cancel", { id: cancelled.id })).toMatchObject({ state: "cancelling" });
+        const before = readdirSync(p.sessions);
+        const rejectedProfile = await attach(opts, "bad");
+        writeFileSync(join(p.root, "kimi.key"), "wrong\n" + key);
+        const invalid = await rejectedProfile.submit("无效格式", "bad");
+        await rejectedProfile.wait(invalid.id, "failed");
+        expect(readdirSync(p.sessions)).toEqual(before);
+        rejectedProfile.close();
+        writeFileSync(join(p.root, "kimi.key"), key + "\n");
+      } finally {
+        if (existsSync(hold)) unlinkSync(hold);
+      }
+      const state = await until(async () => {
+        const { state } = await peer.get(cancelled.id);
+        return state !== "cancelling" && state;
+      });
+      expect({ state, posts: requests.length }).toEqual({ state: "cancelled", posts: 0 });
+      expect((await peer.page()).items).toEqual([]);
+      const turn = await peer.submit(prompt);
+      await peer.wait(turn.id);
+      const visible = (await peer.page()).items.map((m) => m.text);
+      expect(visible[0]).toBe(prompt);
+      const deltas = peer.frames.filter((f) => f.method === "message.delta").map((f) => f.params?.text).join("");
+      for (const text of [visible[1]!, deltas]) {
+        expect(text).toContain(answer);
+        expect(text.includes(key)).toBe(false);
+      }
+      expect(requests).toHaveLength(1);
+      const { source, auth, body } = requests[0]!;
+      expect(source?.split("?")[0]).toBe("https://api.kimi.com/coding/v1/messages");
+      expect(auth).toBe(Bun.hash("Bearer " + key).toString());
+      expect(JSON.parse(body)).toMatchObject({
+        model: "k3.2-flash", thinking: { type: "adaptive" }, output_config: { effort: "low" }, stream: true,
+      });
+      expect(JSON.parse(body).tools ?? []).toHaveLength(0);
+      expect(body).toContain(prompt);
+      expect(body).not.toContain("待撤回");
+      for (const word of [p.root, privateText, key]) expect(body.replace(prompt, "").includes(word)).toBe(false);
+      writeFileSync(join(p.root, "kimi.key"), nextKey);
+      const rejected = await peer.submit(followup);
+      await peer.wait(rejected.id, "uncertain");
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
+      for (const turn of [prompt, answer, followup]) expect(requests[1]?.body).toContain(turn);
+      for (const word of [p.root, privateText, key, nextKey]) expect(requests[1]?.body.replace(prompt, "").includes(word)).toBe(false);
+      for (const cwd of [p.workspace, p.home]) expect(existsSync(join(cwd, "live-command"))).toBe(false);
+      expect(JSON.stringify(await peer.page()).includes(nextKey)).toBe(false);
+      for (const conversation of ["unauthorized", "overloaded", "empty", "private-only"]) {
+        const other = await attach(opts, conversation);
+        const run = await other.submit(conversation, conversation);
+        await other.wait(run.id, "uncertain");
+        expect(requests.at(-1)?.body).toContain(conversation);
+        expect(requests.at(-1)?.body.includes(answer)).toBe(false);
+        other.close();
+      }
+      expect(requests).toHaveLength(6);
+      const id = rejected.id;
+      const { token } = await peer.rpc<{ token: string }>("runs.review", { id });
+      await peer.rpc("runs.resolve", { id, token, request: crypto.randomUUID(), action: "retry", acceptReplayRisk: true });
+      await peer.wait(id);
+      expect((await peer.page()).items.at(-1)?.text).toBe(resumed);
+      expect(requests.at(-1)?.body).toContain(followup);
+      expect(requests.at(-1)?.body).toContain(answer);
+      for (const req of requests) expect(req.body.includes(key) || req.body.includes(nextKey)).toBe(false);
+      await peer.rpc("service.stop");
+      peer.close();
+      await until(() => !existsSync(p.api) && !existsSync(p.internal), 12000, "isolated Kimi service exit");
+      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(7).fill("https://api.kimi.com/coding/v1/messages"));
+      expect(lstatSync(workspaceFile).mode & 0o777).toBe(0o400);
+      for (const base of [p.bot, p.agent, p.home, p.temp]) {
+        for (const path of readdirSync(base, { recursive: true, encoding: "utf8" })) {
+          const file = join(base, path);
+          if (lstatSync(file).isFile()) {
+            const bytes = readFileSync(file);
+            expect(bytes.includes(key) || bytes.includes(nextKey), path).toBe(false);
+          }
+        }
+      }
+    } finally {
+      local.stop(true);
+    }
+  }));
+
 test("never report ready for a competing workspace during first launch", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const other = mkdtempSync(join(opts.p.root, "other-"));
     const lease = acquire(opts.p, "host")!;
     const a = launch(opts);
-    const b = launch(opts, false, { V5_WORKSPACE: other });
+    const b = launch(opts, [], { V5_WORKSPACE: other });
     try {
       await Bun.sleep(250);
       expect([a.exitCode, b.exitCode]).toEqual([null, null]);
@@ -78,7 +245,7 @@ test("never report ready for a competing workspace during first launch", () =>
   }));
 
 test("leave untrusted profiles and foreign listeners intact", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const { p } = opts;
     chmodSync(p.root, 0o755);
     expect(await launch(opts).exited).not.toBe(0);
@@ -113,7 +280,7 @@ test("leave untrusted profiles and foreign listeners intact", () =>
   }));
 
 test("refuse competing identities and incompatible versions without replacing a live writer", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const ready = await start(opts);
     const peer = await attach(opts);
     const { p } = opts;
@@ -125,7 +292,7 @@ test("refuse competing identities and incompatible versions without replacing a 
       writeFileSync(token, "e".repeat(64));
       expect(await launch(opts).exited).not.toBe(0);
       writeFileSync(token, secret);
-      expect(await launch(opts, false, { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
+      expect(await launch(opts, [], { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
       writeFileSync(marker, JSON.stringify({ ...original, version: 99 }));
       expect(await launch(opts).exited).not.toBe(0);
     } finally {
@@ -139,7 +306,7 @@ test("refuse competing identities and incompatible versions without replacing a 
   }));
 
 test("recover interrupted socket publication without replacing unrelated files", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const { p } = opts;
     const leftover = join(p.bot, "server.instance.new");
     writeFileSync(leftover, "unrelated", { mode: 0o600 });
@@ -274,7 +441,7 @@ test("drain accepted work before stopping and keep its receipts on relaunch", ()
   }));
 
 test("retire an idle service only after every client disconnects", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const first = await start(opts);
     const server = instance(opts).pid;
     const peer = await attach(opts);
@@ -288,7 +455,7 @@ test("retire an idle service only after every client disconnects", () =>
   }));
 
 test("do not resurrect an explicitly stopped replacement during restart backoff", () =>
-  withoutModel(async (opts) => {
+  withPrivateProfile(async (opts) => {
     const first = await start(opts);
     const old = instance(opts);
     process.kill(old.supervisor, "SIGSTOP");

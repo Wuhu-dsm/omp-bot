@@ -1,4 +1,5 @@
 import { canSelect } from "./entry.ts";
+import { selectModel, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
@@ -35,7 +36,7 @@ type Store = {
   onPersistenceError(cb: () => void): () => void;
 };
 type Event = { type: string; assistantMessageEvent?: { type: string; delta: string } };
-type Agent = {
+type Agent = ProtectedSession & {
   subscribe(cb: (event: Event) => void): () => void;
   prompt(
     text: string,
@@ -132,12 +133,7 @@ function controlledBash(workspace: string) {
   };
 }
 
-type SDK = {
-  AuthStorage: { create(path: string): Promise<unknown> };
-  ModelRegistry: new (
-    auth: unknown,
-    file: string,
-  ) => { find(provider: string, id: string): { baseUrl: string } | undefined };
+type SDK = ModelSource & {
   SessionManager: {
     open(
       file: string,
@@ -169,27 +165,24 @@ type Config = {
   workspace: string;
   agent: string;
   sessions: string;
-  port: number;
+  model: ModelTarget;
   offsets: (sdk: string, hint: string) => void;
 };
 type Approval = (description: string) => Promise<"once" | "deny">;
 
 async function initialize(config: Config) {
-  const { sdkRoot, agent, port } = config;
+  const { sdkRoot, agent, model: target } = config;
   const pkg = join(sdkRoot, "packages/coding-agent");
   const manifest = JSON.parse(fs.readFileSync(join(pkg, "package.json"), "utf8"));
   if (manifest.name !== "@oh-my-pi/pi-coding-agent" || manifest.version !== "19.8.14")
     throw Error("wrong_sdk_version");
   const sdk: SDK = await import(pathToFileURL(join(pkg, "src/index.ts")).href);
   const init: Init = await import(pathToFileURL(join(pkg, "src/modes/runtime-init.ts")).href);
-  const authStorage = await sdk.AuthStorage.create(join(agent, "validation-auth.db"));
-  const modelRegistry = new sdk.ModelRegistry(authStorage, join(agent, "models.yml"));
-  const model = modelRegistry.find("validation", "loopback");
-  if (!model || model.baseUrl !== "http://127.0.0.1:" + port + "/v1") throw Error("expected_loopback");
-  return { sdk, init, authStorage, modelRegistry, model };
+  return { sdk, init, ...await selectModel(sdk, agent, target) };
 }
 type Opened = {
   session: Agent;
+  chat?: (text: string, cancelled: () => boolean) => Promise<"cancelled" | undefined>;
   store: Store;
   binding: Binding;
   approve?: Approval;
@@ -274,7 +267,8 @@ export class OmpAdapter {
       const verified = await project(dir, prior);
       if (expectedVersion && verified.version !== expectedVersion) throw Error("stale_version");
     }
-    const { sdk, init, authStorage, modelRegistry, model } = await (this.ready ??= initialize(this.config));
+    const { sdk, init, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
+    const access = chat?.();
     const store = prior
       ? await sdk.SessionManager.open(sessionPath(dir, prior), dir, undefined, {
           throwIfMissing: true,
@@ -297,13 +291,14 @@ export class OmpAdapter {
         cwd,
         agentDir,
         sessionManager: store,
-        authStorage,
         modelRegistry,
         model,
+        ...access?.options,
         agentRegistry: new sdk.AgentRegistry(),
         agentId: "v5-" + conversation,
         bindProcessState: false,
         settings: sdk.Settings.isolated({
+          ...(chat && { "retry.enabled": false }),
           "tools.approvalMode": "always-ask",
           "tools.approval": { read: "prompt", bash: "prompt" },
         }),
@@ -318,14 +313,15 @@ export class OmpAdapter {
         enableLsp: false,
         skipPythonPreflight: true,
         spawns: "",
-        allowRestrictedCustomTools: true,
-        customTools: [controlledBash(cwd)],
-        toolNames: ["read", "bash"],
+        allowRestrictedCustomTools: !chat,
+        customTools: chat ? [] : [controlledBash(cwd)],
+        toolNames: chat ? [] : ["read", "bash"],
         restrictToolNames: true,
       });
       session = result.session;
       const item: Opened = {
         session,
+        chat: access?.bind(session),
         store,
         binding,
         busy: false,
@@ -389,7 +385,7 @@ export class OmpAdapter {
       checkout?: { target: string };
       rewind?: string;
     },
-    events: { delta: (part: string) => void; approve: Approval },
+    events: { delta: (part: string) => void; approve: Approval; cancelled: () => boolean },
   ) {
     const item = this.sessions.get(task.conversation);
     if (!item || item.invalid || item.busy) throw Error("not_ready");
@@ -412,11 +408,17 @@ export class OmpAdapter {
         if (task.checkout) return await this.record(item, task, target, checkoutType);
       }
       const before = store.getBranch().at(-1)?.id;
-      await session.prompt(task.input, {
-        throwOnDrop: true,
-        runCommands: false,
-        expandPromptTemplates: false,
-      });
+      if (item.chat) {
+        const state = await item.chat(task.input, events.cancelled);
+        if (state) return { state };
+      } else {
+        if (events.cancelled()) return { state: "cancelled" } as const;
+        await session.prompt(task.input, {
+          throwOnDrop: true,
+          runCommands: false,
+          expandPromptTemplates: false,
+        });
+      }
       await session.waitForRunEnd();
       await store.flush();
       if (!ended || session.isRunActive || item.invalid) throw Error("unconfirmed_turn");

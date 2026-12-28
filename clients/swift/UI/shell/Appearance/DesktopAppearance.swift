@@ -22,7 +22,7 @@ private struct ThemeFile: Decodable {
         let alpha: CGFloat
     }
     struct Colors: Decodable {
-        let id, label, mode, stock, chrome, ink, accent, primaryButton, sendFg: String
+        let id, label, mode, stock, chrome, ink, accent, secondaryAccent, primaryButton, sendFg: String
         let game: String?
         let welcomePrism: [String]
     }
@@ -33,7 +33,8 @@ private struct ThemeFile: Decodable {
 struct Palette {
     let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
     let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
-    let error, warning, success: NSColor
+    let error, warning, success, alternate, shine, shadow: NSColor
+    let scrim = NSColor(srgbRed: 12/255, green: 17/255, blue: 25/255, alpha: 0.26)
     let prism: [NSColor]
 
     fileprivate init(_ file: ThemeFile, dark: Bool, colors: ThemeFile.Colors? = nil) throws {
@@ -42,6 +43,8 @@ struct Palette {
             guard let color = base?[name] else { throw DesktopAssetError("theme-colors.json · \(name)") }
             return try NSColor(hex: color.srgb, alpha: color.alpha)
         }
+        shine = try NSColor(hex: dark ? "#ffe4c9" : "#ffffff", alpha: dark ? 0.21 : 0.94)
+        shadow = try NSColor(hex: dark ? "#05080f" : "#301f22")
         error = try NSColor(hex: dark ? "#ffaaa0" : "#aa352d")
         warning = try NSColor(hex: dark ? "#f5c779" : "#885309")
         success = try NSColor(hex: dark ? "#83e1b1" : "#226746")
@@ -50,6 +53,7 @@ struct Palette {
             stock = try NSColor(hex: colors.stock)
             chrome = try NSColor(hex: colors.chrome)
             accent = try NSColor(hex: colors.accent)
+            alternate = try NSColor(hex: colors.secondaryAccent)
             secondary = ink.blended(withFraction: 0.17, of: chrome) ?? ink
             muted = ink.blended(withFraction: 0.17, of: stock) ?? ink
             faint = ink.blended(withFraction: 0.35, of: stock) ?? ink
@@ -79,6 +83,7 @@ struct Palette {
             line = try swatch("line")
             border = try swatch("border")
             accent = try swatch("active")
+            alternate = try swatch("cyan")
             glassFocus = try swatch("glass_focus")
             primary = try swatch("primary")
             sendForeground = try swatch("send_fg")
@@ -99,16 +104,18 @@ struct Landscape {
 }
 
 struct Landmark {
-    let id, spell: String
+    let id, spell, target, interaction: String
     let shader: Int
     let point: CGPoint
     let radius: CGFloat
     let duration: TimeInterval
 
     private init(_ id: String, _ spell: String, _ shader: Int, _ x: CGFloat, _ y: CGFloat,
-                 _ radius: CGFloat, _ duration: TimeInterval = 4.8) {
+                 _ radius: CGFloat, _ duration: TimeInterval = 4.8, target: String, interaction: String) {
         self.id = id
         self.spell = spell
+        self.target = target
+        self.interaction = interaction
         self.shader = shader
         self.point = CGPoint(x: x, y: y)
         self.radius = radius
@@ -116,17 +123,28 @@ struct Landmark {
     }
 
     static let gallery = [
-        Landmark("toussaint", "暮色蝠群", 7, 0.79, 0.35, 0.16, 6.5),
-        Landmark("commonwealth", "辐射风暴", 8, 0.786, 0.355, 0.195, 5.3),
-        Landmark("wulin", "七星连斩", 9, 0.824, 0.405, 0.092, 2.32),
-        Landmark("unity", "信仰之跃", 10, 0.802, 0.301, 0.093, 5.3),
-        Landmark("neon", "港湾末班车", 0, 0.816, 0.459, 0.162),
-        Landmark("lunar", "卫星过境", 1, 0.697, 0.330, 0.128),
-        Landmark("rooftops", "山城灯火", 2, 0.890, 0.529, 0.136),
-        Landmark("farm", "雨后彩虹", 3, 0.846, 0.657, 0.117),
-        Landmark("wild", "旷野长风", 4, 0.840, 0.464, 0.166),
-        Landmark("mushroom", "浮光气泡", 5, 0.896, 0.570, 0.142),
-        Landmark("frontier", "台地落日", 6, 0.900, 0.579, 0.105)
+        Landmark("toussaint", "暮色蝠群", 7, 0.79, 0.35, 0.16, 6.5,
+                 target: "鲍克兰宫殿", interaction: "指针掠过湖面会带起细波。轻点葡萄园，看风卷起花瓣。"),
+        Landmark("commonwealth", "辐射风暴", 8, 0.786, 0.355, 0.195, 5.3,
+                 target: "红火箭", interaction: "靠近车棚，让油泵通电。轻点公路，跟着绿光找出废车的轮廓。"),
+        Landmark("wulin", "七星连斩", 9, 0.824, 0.405, 0.092, 2.32,
+                 target: "客栈红灯", interaction: "指针掠过石板，雨水会沿指尖荡开。轻点长街试刀，留意灯火上方的红绳。"),
+        Landmark("unity", "信仰之跃", 10, 0.802, 0.301, 0.093, 5.3,
+                 target: "塔楼木梁", interaction: "轻点屋顶，让蓝色波纹掠过石墙。找找三色旗下的木梁和街边的干草车。"),
+        Landmark("neon", "港湾末班车", 0, 0.816, 0.459, 0.162,
+                 target: "右岸高塔", interaction: "指针掠过港湾，倒影会随波折射。等列车穿过高架，看岸灯依次亮起。"),
+        Landmark("lunar", "卫星过境", 1, 0.697, 0.330, 0.128,
+                 target: "地球", interaction: "沿着陨石坑滑动，观察月壤的亮边。卫星会从地球背面绕出。"),
+        Landmark("rooftops", "山城灯火", 2, 0.890, 0.529, 0.136,
+                 target: "铜穹顶", interaction: "远山雾带沿着河谷缓缓移动。点亮穹顶，观察三道金光掠过窗棂。"),
+        Landmark("farm", "雨后彩虹", 3, 0.846, 0.657, 0.117,
+                 target: "红谷仓", interaction: "沿溪流移动指针，让两岸的草叶摇摆。等彩虹升起，看看溪面的倒影。"),
+        Landmark("wild", "旷野长风", 4, 0.840, 0.464, 0.166,
+                 target: "石拱", interaction: "轻点草坡，看草浪从落点散开。石拱里的风会一直吹到湖畔。"),
+        Landmark("mushroom", "浮光气泡", 5, 0.896, 0.570, 0.142,
+                 target: "大蘑菇", interaction: "轻点浅滩，远处的小岛随水波弹起。看看气泡里弯曲的地平线。"),
+        Landmark("frontier", "台地落日", 6, 0.900, 0.579, 0.105,
+                 target: "牧场风车", interaction: "滑过河谷，让薄雾染上暖色。太阳落下时，河面会流过一片碎金。")
     ]
 }
 
@@ -165,6 +183,14 @@ final class DesktopAppearance {
     var motion: Bool { settings.motion }
     var reduceTransparency: Bool { settings.reduceTransparency }
     var hasScenery: Bool { settings.scenery }
+    var usesGlass: Bool {
+        hasScenery && !reduceTransparency && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    var animatesControls: Bool {
+        motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     var sceneID: String? { hasScenery ? settings.lastID : nil }
     var currentScene: Landscape? { scenes.first { $0.id == sceneID } }
     var palette: Palette { currentScene?.palette ?? (isDark ? darkPalette : lightPalette) }

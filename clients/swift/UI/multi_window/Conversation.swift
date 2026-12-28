@@ -72,15 +72,17 @@ final class Conversation {
                 lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil))
             }
         }
+        var streamingID: String?
         let live = session.streaming
         if let run = session.active, !live.isEmpty,
            run.state.inFlight || run.state == .cancelled,
            lines.last?.role != "assistant" || lines.last?.text != live {
             lines.append(TranscriptLine(id: run.id, role: "assistant", text: live, thinking: nil))
+            if run.state.inFlight { streamingID = run.id }
         }
         canReadMore = loaded ? cursor != nil : expandable
         transcript.hasEarlier = canReadMore
-        transcript.render(lines, conversation: name)
+        transcript.render(lines, conversation: name, streamingID: streamingID)
     }
 
     func earlier(_ session: DesktopSession) async throws {

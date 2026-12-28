@@ -50,7 +50,7 @@ bun --no-env-file install --frozen-lockfile --ignore-scripts
 4. 运行前限制测试网络到本机回环，禁止访问真实用户目录。门禁检查本机上游提交、导出目录的两个锁文件、SDK 清单、两个源码入口与原生模块指纹。检查范围不等于对导出目录每个文件做了完整性证明。门禁进程对子进程使用[环境白名单](../scripts/gate_lib/__init__.py)。真实 SDK 仅在测试域内运行，模型由[回环服务](../runtime/v5/tests/loopback.ts)提供。
 5. 独立运行 `python3 -B -X utf8 scripts/test_gate.py` 可复核门禁本身。定向复现使用 `bun --no-env-file run check:types` 或 `bun --no-env-file run test ./tests/ledger.test.ts`。这些命令也要在隔离域中执行。结束后核对本轮进程和私有目录，保存脱敏证据，清理本次导出和缓存。
 
-后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。默认只浏览。显式传 `--loopback` 才使用隔离域的本机模型端口。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，只共享本轮系统模块缓存。
+后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。普通服务默认只浏览。显式传 `--loopback` 使用隔离域的本机模型端口。`--kimi` 仅供本机验收域。门禁以合成凭据和隔离回环验证 Kimi 协议，阻断公网，另查成功、取消、失败和重试实际请求次数。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，只共享本轮系统模块缓存。
 
 ## macOS 应用与真窗复验
 
@@ -61,10 +61,19 @@ python3 -B -X utf8 scripts/gate.py --milestone --base "$base"
 ```
 
 1. 检查 `out/gate/<运行号>/result.json`。先确认 PR 全部用例和 [M59](manual-acceptance/m59.md) 成功，再核对待验项。L3 从隔离的外部工作目录执行 `omp-bot.app/Contents/MacOS/omp-bot --self-test`，校验随机读取结果、两次请求、断开重连、进程身份和清理。此时退出 2 表示仍缺真窗复验。`--skip-bench` 只生成部分记录，不可用于签收。
-2. [独立 QA](../.agents/agents/omp-bot-ui-qa.md) 串行检查同一候选的原生窗口和本轮 `omp-bot.app`。按[原需求](manual-acceptance/m1.md#macos-证据对照)与 `review_plan` 核对 19 项 L3.5a、5 项 L3.5b。一次操作可覆盖多个观察，逐项写实际结果。审批必须有真实窗口焦点与可见性。合成问答核对回环收到的原文、实际工具效果和数据库终态。结束后先核对进程与私有目录，避免对已退出应用再发可能重启它的界面查询。
+2. [独立 QA](../.agents/agents/omp-bot-ui-qa.md) 串行检查同一候选的原生窗口和本轮 `omp-bot.app`。按[原需求](manual-acceptance/m1.md#macos-证据对照)与 `review_plan` 核对 20 项 L3.5a、5 项 L3.5b。一次操作可覆盖多个观察，逐项写实际结果。审批必须有真实窗口焦点与可见性。合成问答核对回环收到的原文、实际工具效果和数据库终态。结束后先核对进程与私有目录，避免对已退出应用再发可能重启它的界面查询。
 3. 在原运行目录写 `review.json`。从本次记录引用 `run_id`、`bundle_sha256` 和 `self_test.challenge`（填入 `challenge`），另填 `reviewer`、`cleanup`、`defects`。`L3.5a`、`L3.5b` 按各自原编号索引。每项含 `status`、具体且独立的 `observation`（至少 12 个非空白字符） 及非空附件名数组 `evidence`。有失败、待验、未清理或遗留缺陷，保留原状，不能填 `passed`。
-4. 顶层 `evidence` 将引用的文件名映射到 SHA-256。附件放在原运行目录的 `evidence/`，只留脱敏记录及必要的 WebP 真窗截图。至少一条观察须引用实际截图。登记 `attestation.json`，含与报告一致的 `run_id`、`bundle_sha256` 和 `challenge`。每行须有实测记录或截图。门禁核对完整性，现场判读由独立 QA 负责。
-5. 在同一候选与同一输出根目录运行以下命令。替换原运行号，沿用相同基线和用例参数。核对新一轮随机值、包指纹及报告摘要。改源码、规格、提交或包之后，从第一步重做。
+4. 顶层 `evidence` 将引用的文件名映射到 SHA-256。附件放在原运行目录的 `evidence/`，只留脱敏记录及必要的 WebP 真窗截图。截图随对应的观察绑定。登记 `attestation.json`，含与报告一致的 `run_id`、`bundle_sha256` 和 `challenge`。每行须有实测记录或截图。门禁核对完整性，现场判读由独立 QA 负责。
+5. 开发者按下表核验原型和真窗，复制五个原始 WebP 到 `docs/acceptance-assets/macos/`。在[验收总表](acceptance.md)加入二级标题 `## macOS 界面校对`。单独写一行 `` 受检构建 `原运行号` ``，把占位词换成本次受检的运行号。每张图用 `![非空说明]` 紧接括号内的相对路径，如 `(acceptance-assets/macos/motion.webp)`。运行号与各图顶格独占一段，段间留空行。场景、尺寸、Mac 调整与未覆盖项另起段落。总表用纯 Markdown，避免原始 HTML。注释、代码和转义文本不计。门禁核对原运行号、附件归属与五张不同图片的摘要。只留当前组，历史组随提交留档。
+
+| 独立 QA 观察 | 文件 | 必须能看到 |
+| --- | --- | --- |
+| L3.5a M1.1-06b | `prototype.webp`、`wide.webp` | 实时原型与同场景宽窗。对照取景、透色、模糊、景深、亮边、阴影和弧度 |
+| L3.5a M1.1-07 | `motion.webp` | 真实折展中间帧。起止帧及中途反向结果随观察留档 |
+| L3.5a M1.1-08 | `narrow.webp` | 640 × 480 的折叠外壳与输入区域 |
+| L3.5b M1.1-06b | `package.webp` | 实际分发包，覆盖另一种明暗背景与抽屉 |
+
+6. 两轮之间只补总表和截图，原 HEAD 不变。报告有独立摘要，每轮内校验不变。在同一候选与同一输出根目录运行以下命令。替换原运行号，沿用相同基线和用例参数。门禁比对两轮 `case_scope`，包括基线提交、变更的产品文件、自动关联与 `--cases` 合并后的编号，以及删减和重构说明。核对新一轮随机值、包指纹及报告摘要。改源码、规格、提交或包之后，从第一步重做。
 
 ```sh
 python3 -B -X utf8 scripts/gate.py --milestone --base "$base" \

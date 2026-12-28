@@ -12,7 +12,7 @@ from . import BUN, VERSION, file_hash, paths
 from .deps_checks import load, require
 
 ADDON = f'pi_natives.darwin-{"x64" if platform.machine() == "x86_64" else platform.machine()}.node'
-BUNDLE_ID = 'org.omp-bot.desktop'
+BUNDLE_ID = 'org.omp-bot.desktop.acceptance'
 ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts')
 NATIVE = 'sdk/packages/natives/native'
 CODING = 'sdk/packages/coding-agent'
@@ -192,7 +192,7 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
             'CFBundleName': 'omp-bot', 'CFBundleIdentifier': BUNDLE_ID, 'CFBundlePackageType': 'APPL',
             'CFBundleExecutable': 'omp-bot', 'CFBundleIconFile': 'AppIcon.icns',
             'CFBundleShortVersionString': load(root / 'runtime/v5/package.json')['version'],
-            'CFBundleVersion': '1', 'CFBundleDevelopmentRegion': 'zh-Hans',
+            'CFBundleVersion': '2', 'CFBundleDevelopmentRegion': 'zh-Hans',
             'NSHighResolutionCapable': True, 'LSMinimumSystemVersion': '13.0',
         }))
         desktop(root, contents / 'Resources', env)

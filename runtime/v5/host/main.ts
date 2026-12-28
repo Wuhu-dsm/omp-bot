@@ -2,13 +2,13 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { channel } from "../channel.ts";
-import { acquire, childEnv, credential, loadOptions, type Options } from "../profile.ts";
+import { acquire, childEnv, credential, loadOptions, modelArgs, type Options } from "../profile.ts";
 import { success } from "../protocol.ts";
 import { checkWorkspace, instance } from "./endpoint.ts";
 
 type Ready = { version: 1; epoch: number };
 
-async function discover({ p, port }: Options): Promise<Ready | undefined> {
+async function discover({ p, port, kimi }: Options): Promise<Ready | undefined> {
   const owner = instance(p, "server");
   if (!owner) return;
   // Two first launches can race before the winning server binds its workspace.
@@ -21,7 +21,7 @@ async function discover({ p, port }: Options): Promise<Ready | undefined> {
     const send = channel(socket, (raw) => {
       const frame = success("hello", raw);
       const ready = frame.result as Ready;
-      if (frame.id !== 1 || ready.version !== owner.version || owner.port !== port)
+      if (frame.id !== 1 || ready.version !== owner.version || owner.port !== port || owner.kimi !== kimi)
         reject(Error("incompatible_service"));
       else resolve({ version: ready.version, epoch: ready.epoch });
       socket.destroy();
@@ -53,7 +53,7 @@ function launch(options: Options) {
   const service = join(import.meta.dir, "../server/main.ts");
   const child = spawn("/bin/sh", [
     "-c", supervise, "omp-service", process.execPath, "--no-env-file", "--no-install",
-    service, ...(options.port ? ["--loopback"] : []),
+    service, ...modelArgs(options),
   ], {
     detached: true, cwd: options.p.home, env: childEnv(options), stdio: "ignore",
   });
@@ -91,9 +91,7 @@ async function start(options: Options) {
 
 if (import.meta.main) {
   try {
-    const args = process.argv.slice(2);
-    if (args.length && (args.length !== 1 || args[0] !== "--loopback")) throw Error("invalid_options");
-    const ready = await start(loadOptions(args.length === 1));
+    const ready = await start(loadOptions(process.argv.slice(2)));
     console.log(JSON.stringify(ready));
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

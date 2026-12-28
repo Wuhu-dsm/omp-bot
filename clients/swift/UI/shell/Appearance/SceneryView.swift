@@ -79,7 +79,7 @@ final class SceneryView: ArtView {
         layer?.backgroundColor = look.palette.stock.cgColor
         if current?.id != look.sceneID {
             let previous = crop?.vector
-            prior = look.motion && previous != nil && look.hasScenery ? source : nil
+            prior = look.animatesControls && previous != nil && look.hasScenery ? source : nil
             previousCrop = previous ?? .zero
             fade = prior == nil ? 1 : 0
             look.clock.reset()
@@ -95,7 +95,7 @@ final class SceneryView: ArtView {
                 setAccessibilityLabel("无背景")
             }
         }
-        if !look.motion { fade = 1; prior = nil }
+        if !look.animatesControls { fade = 1; prior = nil }
         controls?.refresh()
         redraw()
     }
@@ -213,7 +213,7 @@ final class SceneryView: ArtView {
         popover.contentViewController = controller
         popover.contentSize = content.frame.size
         popover.behavior = .transient
-        popover.animates = look.motion
+        popover.animates = look.animatesControls
         popover.appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
         content.onDismiss = { [weak popover] in popover?.close() }
         picker = popover

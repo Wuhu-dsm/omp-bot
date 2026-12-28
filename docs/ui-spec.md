@@ -10,13 +10,20 @@
 4. **统一动效与高对比度兜底**：桌面运行时使用统一动效，不提供减弱动效设置开关；但原型中的 `@media (forced-colors: active)` 高对比度边框与高亮焦点语义须保留，确保高对比度下状态文字、焦点环与选中态完整可读。
 5. **生产代码禁引原型**：Swift 客户端和服务端生产代码不得引用 `ui-reference/` 路径或任何离线样例数据、模拟时钟与场景开关。
 
+### macOS 校对顺序
+
+1. 风景模式以[游戏风景交互稿](../ui-reference/00-brand-shell/scenery/preview/games.html)的实际渲染为准。原型以同一场景、相同窗口内容尺寸和相同开合状态取景。记录系统限制引起的尺寸差。无背景、会话、审批按对应签收稿。保留真实项目、会话和模型状态。
+2. 同时检查明亮与暗色背景。观察同一幅景物在左右栏、正文与输入框下的延续、颜色衰减、模糊和亮边。对比活动窗口与失焦、编辑框内外圆角与投影、系统高对比度及减少透明度的实色回退。不能只查透明度常数。
+3. 核对折叠、展开和切页的起点、中途与落点。中途反向、拖窄窗口、暂停动效后，检查输入框是否随可用区居中，正文、焦点、滚动位置与草稿是否保留。窄窗遮罩不得把点击或回车传给审批和发送。
+4. 原稿以大桌面为主。Mac 保留交通灯与拖动区，短窗优先保留开关和输入。示例问题仅插入草稿。两段主题选择切换实际明暗外观。根据[复验流程](testing.md#macos-应用与真窗复验)在总表写清平台调整和可见差异，并内嵌同批截图。
+
 ## 原型状态矩阵（Prototype Gate）
 
 `scripts/gate.py --fast` 自动解析下表。模块前缀是计划中的 Swift 路径，并不表示已经建成。macOS 可见模块归入 `clients/swift/UI/`，共享协议和状态不属于可见模块。路径调整须同步更新矩阵。**`原型状态` 列仅允许使用 `Signed`、`TextDecisionOnly`、`Draft`、`Unprototyped` 四种枚举值**；任何处于 `Draft` 或 `Unprototyped` 的切片，严禁在 Swift 客户端中提前建立对应业务功能模块。**`参考资产` 列禁止引用 `.png`/`.webp`/`.jpg`/`.jpeg`/`.gif` 静态图片；`Signed` 行必须引用至少 1 个 `.html` 原型文件。**
 
 | 切片 | 原型状态 | 源码模块前缀 | 参考资产 |
 | --- | --- | --- | --- |
-| 00 Brand Shell | Signed | `clients/swift/UI/shell` | `ui-reference/M2-conversation/m2-3/index.html`（复用外壳原型）、`ui-reference/00-brand-shell/theme-colors.json`、`ui-reference/00-brand-shell/welcome/dark-coat/catboy.wgsl`（注：`00-brand-shell/welcome/index.html` 仅为截图画廊页，不作壳层事实） |
+| 00 Brand Shell | Signed | `clients/swift/UI/shell` | `ui-reference/00-brand-shell/scenery/preview/games.html`（风景与外观抽屉）、`ui-reference/M2-conversation/m2-3/index.html`（复用外壳原型）、`ui-reference/00-brand-shell/theme-colors.json`、`ui-reference/00-brand-shell/welcome/dark-coat/catboy.wgsl`（注：`00-brand-shell/welcome/index.html` 仅为截图画廊页，不作壳层事实） |
 | M2.1 | Signed | `clients/swift/UI/composer`、`clients/swift/UI/panels` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
 | M2.2 | Signed | `clients/swift/UI/completion` | `ui-reference/M2-conversation/m2-2/index.html`、`ui-reference/M2-conversation/m2-3/index.html` |
 | M2.3 | Signed | `clients/swift/UI/attachments` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |

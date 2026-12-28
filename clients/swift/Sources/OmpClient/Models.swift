@@ -59,6 +59,7 @@ public struct ServiceInfo: Decodable, Sendable {
     public let stopping: Bool
     public let active: Int
     public let model: String?
+    public let chatOnly: Bool?
     public let memoryMiB: Int?
 }
 

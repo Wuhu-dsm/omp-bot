@@ -1,28 +1,47 @@
 import { createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
+import { constants, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { join } from "node:path";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
-import { credential, loadOptions } from "../profile.ts";
+import { credential, loadOptions, privateKeyFile } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
 import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts";
 
-const options = loadOptions(true),
+const options = loadOptions(process.argv.slice(2)),
   { p } = options;
 if (
+  (!options.kimi && !options.port) ||
   process.env.PI_CODING_AGENT_DIR !== p.agent ||
   process.env.OMP_BOT_HOME !== p.bot ||
   process.env.HOME !== p.home ||
   process.env.OMP_DAEMON_DIR !== p.daemon
 )
   throw Error("invalid_runner_profile");
+
+function kimiKey() {
+  const fd = openSync(join(p.root, "kimi.key"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const st = fstatSync(fd);
+    if (!privateKeyFile(st)) throw Error("invalid_credential");
+    const data = Buffer.alloc(st.size + 1);
+    if (readSync(fd, data) !== st.size) throw Error("invalid_credential");
+    const key = data.toString("latin1", 0, st.size);
+    if (!/^[!-~]{16,512}\n?$/.test(key)) throw Error("invalid_credential");
+    return key.trimEnd();
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const listen = ownEndpoint(options, "runner");
 const secret = credential(p, "runner");
 const adapter = new OmpAdapter({
   ...p,
   sdkRoot: options.sdkRoot,
-  port: options.port,
+  model: options.kimi ? { kimiKey } : { port: options.port },
   offsets: (sdk, hint) => {
     // The controller may be disconnected at completion. Keep at most one bounded
     // offset list on the job until ACK. A later disposal may refresh it separately.
@@ -87,6 +106,7 @@ async function prepare(input: Prepare) {
     // The reviewed evidence may have changed during a restart or while queued.
     // A committed retry is scoped to the version that the reviewer actually saw.
     if (input.rewind && !input.retryVersion) throw Error("stale_version");
+    if (options.kimi && !input.checkout) kimiKey();
     if (input.binding) job.unlock = adapter.reserve(input.binding);
     job.view.binding = await adapter.prepare(
       input.conversation,
@@ -145,6 +165,7 @@ async function execute(job: Job) {
           });
       },
       approve: (description) => ask(job, description),
+      cancelled: () => job.abort,
     });
     complete(job, result);
   } catch (e) {

@@ -8,7 +8,8 @@ struct ServiceLaunch: Sendable {
     let workspace: URL
     let branch: String
     let defaults: DesktopDefaults
-    private let port: UInt16?
+    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), kimi }
+    let mode: Mode
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
 
@@ -18,7 +19,7 @@ struct ServiceLaunch: Sendable {
         if args == ["--loopback"] {
             guard let root = env["V5_ROOT"], let path = env["V5_WORKSPACE"],
                   let port = UInt16(env["V5_MODEL_PORT"] ?? ""), port != 0 else { throw ClientError.unsafeProfile }
-            return try ServiceLaunch(root: directory(root), workspace: directory(path), port: port)
+            return try ServiceLaunch(root: directory(root), workspace: directory(path), mode: .loopback(port))
         }
         guard let path = env["HOME"] else { throw ClientError.unsafeProfile }
         let home = try directory(path)
@@ -30,9 +31,22 @@ struct ServiceLaunch: Sendable {
             guard args.count == 2, args[0] == "--workspace" else { throw ClientError.unsafeProfile }
             project = try directory(args[1])
         }
+        return try local(home: home, project: project)
+    }
+
+    static func local(home: URL, project: URL?) throws -> ServiceLaunch {
         func location(_ name: String) -> URL {
             let support = home.appendingPathComponent("Library/Application Support/omp-bot")
             return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
+        }
+        let personal = location("kimi").appendingPathComponent("kimi", isDirectory: true)
+        var st = stat()
+        if project == nil && lstat(personal.path, &st) == 0 {
+            let base = try privateDirectory(personal.deletingLastPathComponent())
+            let root = try privateDirectory(base.appendingPathComponent("kimi"))
+            guard root.path == personal.path else { throw ClientError.unsafeProfile }
+            let space = try privateDirectory(root.appendingPathComponent("workspace"))
+            return try ServiceLaunch(root: root, workspace: space, mode: .kimi)
         }
         let standard = try? directory(location("default").appendingPathComponent("default/workspace").path)
         let external = project == standard ? nil : project
@@ -42,7 +56,7 @@ struct ServiceLaunch: Sendable {
         let base = try privateDirectory(location(name))
         let root = try privateDirectory(base.appendingPathComponent(name))
         let workspace = try external ?? privateDirectory(root.appendingPathComponent("workspace"))
-        return try ServiceLaunch(root: root, workspace: workspace, port: nil)
+        return try ServiceLaunch(root: root, workspace: workspace, mode: .browse)
     }
 
     static func directory(_ path: String) throws -> URL {
@@ -71,14 +85,14 @@ struct ServiceLaunch: Sendable {
         root.path.utf8.count + "/server.sock".utf8.count <= 102
     }
 
-    init(root: URL, workspace: URL, port: UInt16?) throws {
+    init(root: URL, workspace: URL, mode: Mode) throws {
         var st = stat()
         guard Self.fitsSocket(root),
               lstat(root.path, &st) == 0, st.st_uid == geteuid(), st.st_mode & 0o077 == 0,
               try Self.directory(root.path).path == root.path,
               workspace.path != "/", !Self.insideBundle(workspace),
               try Self.directory(workspace.path).path == workspace.path else { throw ClientError.unsafeProfile }
-        if let port {
+        if case .loopback(let port) = mode {
             guard port > 0, root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/")
             else { throw ClientError.unsafeProfile }
         }
@@ -87,7 +101,7 @@ struct ServiceLaunch: Sendable {
         }
         self.root = root
         self.workspace = workspace
-        self.port = port
+        self.mode = mode
         self.defaults = DesktopDefaults(root: root)
         self.branch = Self.gitBranch(in: workspace)
     }
@@ -136,9 +150,14 @@ struct ServiceLaunch: Sendable {
             "XDG_CACHE_HOME": home + "/.cache", "XDG_CONFIG_HOME": home + "/.config", "XDG_DATA_HOME": home + "/.data",
             "V5_ROOT": root.path, "V5_WORKSPACE": workspace.path, "V5_SDK_ROOT": sdk
         ]
-        if let port {
+        switch mode {
+        case .browse: break
+        case .loopback(let port):
             arguments.append("--loopback")
             env["V5_MODEL_PORT"] = String(port)
+        case .kimi:
+            guard entry == .main else { throw ClientError.unsafeProfile }
+            arguments.append("--kimi")
         }
         process.environment = env
         process.arguments = arguments

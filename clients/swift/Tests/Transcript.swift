@@ -23,8 +23,8 @@ private final class Reader {
         document = text
     }
 
-    func show(_ lines: [TranscriptLine], in id: String = "a") {
-        view.render(lines, conversation: id)
+    func show(_ lines: [TranscriptLine], in id: String = "a", streamingID: String? = nil) {
+        view.render(lines, conversation: id, streamingID: streamingID)
         view.layoutSubtreeIfNeeded()
     }
 
@@ -74,6 +74,19 @@ private final class Reader {
         else { throw ReadingFailure("missing or square user bubble") }
     }
 
+    func ink(_ text: String) throws -> CGFloat {
+        let from = view.convert(try point(text, atEnd: false), from: nil)
+        let to = view.convert(try point(text, atEnd: true), from: nil)
+        let box = NSRect(x: from.x + 1, y: from.y - 7, width: to.x - from.x - 2, height: 14).integral
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: box) else { throw ReadingFailure("missing glyphs") }
+        view.cacheDisplay(in: box, to: rep)
+        var maximum: CGFloat = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide { maximum = max(maximum, rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) }
+        }
+        return maximum
+    }
+
     func drag(_ start: NSPoint, _ end: NSPoint) throws -> String {
         document.setSelectedRange(NSRange(location: 0, length: 0))
         NSApp.postEvent(event(.leftMouseUp, end), atStart: true)
@@ -109,8 +122,19 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     guard top.superview === doc, !top.isBordered, top.image != nil,
           top.frame.maxY < doc.convert(try reader.point("第一段", atEnd: false), from: nil).y
     else { throw ReadingFailure("duplicate rebuilt or covered the body") }
+    reader.window.setContentSize(.init(width: 808, height: 414))
+    reader.view.layoutSubtreeIfNeeded()
+    guard top.superview === doc else { throw ReadingFailure("draft growth replaced disclosure control") }
     top.performClick(nil)
     reader.view.layoutSubtreeIfNeeded()
+    guard let opened = doc.subviews.compactMap({ $0 as? NSButton }).min(by: { $0.frame.minY < $1.frame.minY }),
+          opened.isAccessibilityExpanded(), opened.image?.size == top.image?.size
+    else { throw ReadingFailure("open disclosure shifted its title") }
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let first = opened.image?.tiffRepresentation
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
+    guard let down = opened.image?.tiffRepresentation, down != top.image?.tiffRepresentation,
+          (first == down) == reduced else { throw ReadingFailure("disclosure arrow did not settle correctly") }
     let start = try reader.point("用", atEnd: false)
     let end = try reader.point("答", atEnd: true)
     let forward = try reader.drag(start, end)
@@ -126,7 +150,17 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     let body = (doc.string as NSString).range(of: "第一段")
     doc.setSelectedRange(body)
     lines[2] = .init(id: "c", role: "assistant", text: "最终回答，继续生成", thinking: "摘要乙")
-    reader.show(lines)
+    reader.show(lines, streamingID: "c")
+    let arrival = try reader.ink("继续生成")
+    let previous = try reader.ink("最终回答")
+    guard arrival > 0, reduced ? arrival > 0.8 : arrival < 0.5, previous > 0.8
+    else { throw ReadingFailure("expected only new glyphs to fade, got \(arrival) and \(previous)") }
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.28))
+    guard try reader.ink("继续生成") > 0.8 else { throw ReadingFailure("stream stayed faded") }
+    theme.toggleMotion()
+    lines[2] = .init(id: "c", role: "assistant", text: "最终回答，继续生成全文", thinking: "摘要乙")
+    reader.show(lines, streamingID: "c")
+    guard try reader.ink("全文") > 0.8 else { throw ReadingFailure("paused animation hid text") }
     guard try reader.copy() == "第一段", doc.string.contains("继续生成") else { throw ReadingFailure("stream cleared selection") }
     let blank = NSPoint(x: doc.frame.midX, y: try reader.point("第一段", atEnd: false).y)
     var received: NSPoint?
@@ -135,6 +169,21 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     doc.mouseDown(with: reader.event(.leftMouseDown, blank))
     _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
     guard received == reader.view.convert(blank, from: nil) else { throw ReadingFailure("backdrop click swallowed") }
+    theme.restoreScene()
+    reader.view.apply()
+    reader.view.layoutSubtreeIfNeeded()
+    let effects = reader.view.subviews.compactMap { $0 as? NSVisualEffectView }
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+        guard let glass = effects.first, !glass.isHidden, let mask = (glass.layer?.mask as? CAShapeLayer)?.path,
+              mask.contains(glass.convert(try reader.point("用户提问", atEnd: false), from: nil)),
+              !mask.contains(glass.convert(try reader.point("第一段", atEnd: false), from: nil))
+        else { throw ReadingFailure("glass missing or covering reply") }
+    }
+    theme.toggleTransparency()
+    reader.view.apply()
+    reader.view.layoutSubtreeIfNeeded()
+    guard effects.allSatisfy(\.isHidden) else { throw ReadingFailure("glass ignored transparency setting") }
     return ["forward": forward, "backward": backward, "expanded": expanded, "collapsed": collapsed]
 }
 

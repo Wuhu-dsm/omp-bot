@@ -22,6 +22,9 @@ private final class ConversationCell: NSTableCellView {
     private let title = caption()
     private let activity = caption()
     private let dot = Plane()
+    private let speech = NSImageView()
+    private var selected = false
+    private var hover = NSColor.clear
 
     init() {
         super.init(frame: .zero)
@@ -30,19 +33,36 @@ private final class ConversationCell: NSTableCellView {
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3
         activity.alignment = .right
-        install(title, dot, activity)
+        install(title, dot, speech, activity)
+        speech.image = symbol("bubble.left", 12)
+        addTrackingArea(.init(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
+                              owner: self))
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func resetCursorRects() { addCursorRect(visibleRect, cursor: .pointingHand) }
+    override func mouseEntered(with event: NSEvent) {
+        if !selected { layer?.backgroundColor = hover.cgColor }
+    }
+    override func mouseExited(with event: NSEvent) {
+        if !selected { layer?.backgroundColor = nil }
+    }
+
     func configure(_ theme: DesktopAppearance, title name: String, run: Run, selected: Bool) {
         let p = theme.palette
-        title.font = theme.font(13)
+        self.selected = selected
+        hover = p.hover
+        speech.isHidden = selected
+        speech.contentTintColor = p.secondary
+        title.font = theme.font(13, weight: selected ? .medium : .regular)
         title.textColor = selected ? p.ink : p.secondary
         title.stringValue = name
         dot.isHidden = !selected
         dot.layer?.backgroundColor = p.accent.cgColor
         layer?.backgroundColor = (selected ? p.picked : .clear).cgColor
+        layer?.borderColor = p.border.cgColor
+        layer?.borderWidth = selected ? 1 : 0
         activity.font = theme.font(11, weight: .medium)
         switch run.state {
         case .waiting, .uncertain: activity.textColor = p.warning
@@ -59,8 +79,9 @@ private final class ConversationCell: NSTableCellView {
     override func layout() {
         super.layout()
         let width: CGFloat = activity.stringValue.isEmpty ? 0 : 56
-        dot.place(10, 14, 6, 6)
-        title.place(24, 7, bounds.width - 36 - width, 19)
+        speech.place(8, 8, 16, 17)
+        dot.place(13, 14, 6, 6)
+        title.place(33, 7, bounds.width - 44 - width, 19)
         activity.place(bounds.width - width - 10, 7, width, 19)
     }
 }
@@ -85,23 +106,37 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
     let motion: Action
     let scene = caption()
     let game = caption()
-    private let thumbnails = NSStackView()
+    let immersive: Action
+    private let sigil = NSImageView()
+    private var thumbnails = [ScenicButton]()
+    var floating: Bool {
+        get { surface.floating }
+        set { surface.floating = newValue }
+    }
     var onSelect: ((String) -> Void)?
     var onTitle: ((String) -> Void)?
 
     init(_ theme: DesktopAppearance, workspace: String) {
         self.theme = theme
-        surface = Panel(theme, radius: 0, sidebar: true)
+        surface = Panel(theme, .left)
         create = Action(theme, "新建会话", icon: "plus", text: "新建会话", style: .subtle)
-        windowButton = Action(theme, "打开另一个窗口", icon: "macwindow.badge.plus", text: "另一个窗口")
-        gallery = Action(theme, "全部风景", icon: "mountain.2", text: "全部风景   11")
+        windowButton = Action(theme, "打开另一个窗口", icon: "macwindow.badge.plus")
+        gallery = Action(theme, "全部风景", text: "全部风景   \(theme.scenes.count)")
+        gallery.image = emblem("mountains", size: 16)
+        immersive = Action(theme, "纯风景", icon: "arrow.up.left.and.arrow.down.right")
         settings = Action(theme, "外观设置", icon: "gearshape", text: "外观设置")
         motion = Action(theme, "暂停动效", icon: "pause")
         super.init(frame: .zero)
         project.set(workspace, symbol: "folder")
-        install(surface, create, group, project, heading, list, empty, scene, game, motion, thumbnails,
-                windowButton, gallery, settings)
-        for button in [create, windowButton, settings, gallery] { button.leading = true }
+        install(surface, create, group, project, heading, list, empty, scene, game, sigil, motion, immersive,
+                gallery, settings)
+        create.font = theme.font(13, weight: .medium)
+        create.radius = 10
+        create.leading = true
+        for button in [settings, gallery] {
+            button.leading = true
+            button.chevron = true
+        }
         table.headerView = nil
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .none
@@ -119,20 +154,12 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
         list.scrollerStyle = .overlay
         list.hasVerticalScroller = true
         list.autohidesScrollers = true
-        thumbnails.orientation = .horizontal
-        thumbnails.spacing = 7
-        thumbnails.distribution = .fillEqually
         for art in theme.scenes.prefix(4) {
-            let item = NSButton(image: art.preview, target: self, action: #selector(choose(_:)))
-            item.identifier = .init(art.id)
-            item.toolTip = art.label
-            item.setAccessibilityLabel(art.label)
-            item.isBordered = false
-            item.imageScaling = .scaleAxesIndependently
-            item.wantsLayer = true
-            item.layer?.cornerRadius = 7
-            item.layer?.masksToBounds = true
-            thumbnails.addArrangedSubview(item)
+            let item = ScenicButton(theme, art.label)
+            item.scene = art
+            item.perform = { [weak theme] in theme?.select(art.id) }
+            thumbnails.append(item)
+            addSubview(item)
         }
         motion.perform = { [weak theme] in theme?.toggleMotion() }
         apply()
@@ -140,7 +167,6 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func choose(_ sender: NSButton) { theme.select(sender.identifier?.rawValue) }
     @objc private func open() {
         let index = table.clickedRow < 0 ? table.selectedRow : table.clickedRow
         if runs.indices.contains(index) { onSelect?(runs[index].conversation) }
@@ -154,18 +180,21 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
             label.textColor = p.muted
             label.font = theme.font(label === game ? 11 : 12)
         }
-        scene.font = theme.font(15, weight: .medium)
+        let font = theme.font(17, weight: .semibold)
+        scene.font = theme.sceneID == "commonwealth" ? font : NSFont(name: "STSongti-SC-Bold", size: 18) ?? font
+        sigil.image = emblem(theme.sceneID ?? "")
+        sigil.contentTintColor = p.accent
         scene.textColor = p.ink
-        scene.stringValue = theme.currentScene?.label ?? ""
+        scene.attributedStringValue = NSAttributedString(string: theme.currentScene?.label ?? "",
+            attributes: [.font: scene.font ?? font, .foregroundColor: p.ink, .kern: 1.0])
         game.stringValue = theme.currentScene?.game ?? ""
-        motion.image = symbol(theme.motion ? "pause" : "play")
+        motion.image = symbol(theme.motion ? "pause.fill" : "play.fill", 10)
         motion.identify(theme.motion ? "暂停动效" : "开启动效")
-        for v in [scene, game, thumbnails, motion] { v.isHidden = !theme.hasScenery }
-        for item in thumbnails.arrangedSubviews {
-            item.layer?.borderWidth = item.identifier?.rawValue == theme.sceneID ? 2 : 0
-            item.layer?.borderColor = p.accent.cgColor
+        for item in thumbnails {
+            item.setAccessibilityValue(item.scene?.id == theme.sceneID ? "已选择" : "未选择")
+            item.needsDisplay = true
         }
-        for item in [motion, windowButton, gallery, settings, create] { item.needsDisplay = true }
+        for item in [motion, immersive, windowButton, gallery, settings, create] { item.needsDisplay = true }
         table.reloadData()
         needsLayout = true
     }
@@ -196,21 +225,28 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
         super.layout()
         let w = bounds.width, h = bounds.height
         surface.frame = bounds
-        create.place(12, 51, w - 24, 36)
-        group.place(20, 107, w - 32, 20)
-        project.place(19, 129, w - 35, 28)
-        heading.place(20, 170, w - 35, 20)
-        empty.place(22, 202, w - 42, 20)
-        let expanded = theme.hasScenery && h > 535
-        list.place(10, 196, w - 20, h - 310 - (expanded ? 93 : 0))
+        create.place(14, 51, w - 28, 37)
+        group.place(20, 111, w - 32, 20)
+        project.place(22, 136, w - 42, 28)
+        heading.place(20, 176, w - 35, 20)
+        empty.place(22, 207, w - 42, 20)
+        let expanded = theme.hasScenery && h > 525
+        let tile = ((w - 58) / 4).rounded(.down)
+        let bottom = h - 90 - (tile / 1.34).rounded()
+        list.place(14, 202, w - 28, (expanded ? bottom - 66 : h - 90) - 202)
         column.width = max(0, list.contentSize.width)
-        for v in [scene, game, thumbnails, motion] { v.isHidden = !expanded }
-        scene.place(20, h - 202, w - 70, 24)
-        game.place(20, h - 179, w - 48, 18)
-        motion.place(w - 49, h - 196, 30, 30)
-        thumbnails.place(19, h - 152, w - 38, 34)
-        windowButton.place(11, h - 109, w - 22, 32)
-        gallery.place(11, h - 75, w - 22, 32)
-        settings.place(11, h - 41, w - 22, 32)
+        for v in [scene, game, motion, sigil, immersive] { v.isHidden = !expanded }
+        let center = bottom - 36
+        sigil.place(18, center - 14, 28, 28)
+        scene.place(54, center - (game.stringValue.isEmpty ? 12 : 20), w - 128, 25)
+        game.place(54, center + 4, w - 129, 18)
+        motion.place(w - 74, center - 15, 30, 30)
+        immersive.place(w - 44, center - 15, 30, 30)
+        for (i, item) in thumbnails.enumerated() {
+            item.isHidden = !expanded
+            item.place(14 + CGFloat(i) * (w - 34 + 8) / 4, bottom - 3, tile + 6, h - bottom - 84)
+        }
+        gallery.place(14, h - 78, w - 28, 34)
+        settings.place(14, h - 44, w - 28, 34)
     }
 }

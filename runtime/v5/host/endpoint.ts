@@ -2,20 +2,19 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:net";
-import { acquire, privateFile, type Options, type Profile, type Role } from "../profile.ts";
+import { acquire, privateFile, type Options, type Profile, type Role, type Target } from "../profile.ts";
 
 const version = 1;
 const socketPath = (p: Profile, role: Role) => role === "server" ? p.api : p.internal;
 const recordPath = (p: Profile, role: Role) => join(p.bot, role + ".instance");
 
-interface Owner {
+type Owner = Target & {
   version: number;
   pid: number;
   supervisor: number;
-  port: number;
   socket: string;
   stage: string;
-}
+};
 
 function socketIdentity(path: string) {
   const st = lstatSync(path, { throwIfNoEntry: false, bigint: true });
@@ -88,7 +87,7 @@ export function releasedRunner(p: Profile) {
 }
 
 export function ownEndpoint(options: Options, role: Role) {
-  const { p, port } = options;
+  const { p, port, kimi } = options;
   const lock = acquire(p, role);
   if (!lock) throw Error("instance_alive");
   const path = socketPath(p, role);
@@ -98,7 +97,7 @@ export function ownEndpoint(options: Options, role: Role) {
     const restarting = Number(process.env.V5_RESTART_DELAY) > 0;
     if (restarting && previous?.supervisor !== process.ppid) throw Error("superseded");
     const runner = instance(p, "runner");
-    if (runner && port && runner.port !== port) {
+    if (runner && (runner.port !== port || runner.kimi !== kimi)) {
       const guard = acquire(p, "runner");
       if (!guard) throw Error("incompatible_runner");
       guard.close();
@@ -123,7 +122,7 @@ export function ownEndpoint(options: Options, role: Role) {
   return (server: Server) => server.listen(temporary, () => {
     chmodSync(temporary, 0o600);
     identity = socketIdentity(temporary);
-    const row = { version, stage, pid: process.pid, supervisor: process.ppid, port, socket: identity };
+    const row = { version, stage, pid: process.pid, supervisor: process.ppid, port, kimi, socket: identity };
     writeFileSync(record, JSON.stringify(row), { flag: "wx", mode: 0o600 });
     renameSync(temporary, path);
   });
