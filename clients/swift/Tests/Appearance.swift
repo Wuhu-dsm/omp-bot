@@ -111,11 +111,18 @@ private struct AppearanceTests {
 
     static func assets(_ look: DesktopAppearance, _ prefs: UserDefaults) throws -> [String] {
         guard let renderer = look.renderer else { throw Failure("no Metal device") }
-        for (image, width) in [(look.homeIcon, 18), (look.trayIcon, 18), (look.appIcon, 256)] {
+        for (image, width) in [(look.trayIcon, 18), (look.appIcon, 256)] {
             let data = Pixels(try renderer.texture(image))
             let opaque = data.count(CGRect(x: 0, y: 0, width: width, height: width)) { data.bytes[$0 + 3] > 100 }
             try require(data.width == width && data.height == width && image.isTemplate == (width == 18), "icon dimensions")
             try require(data.bytes[3] == 0 && opaque > width * width / 10, "missing or opaque icon \(width)")
+        }
+        let mark = Pixels(try renderer.texture(look.wordmark))
+        try require(look.wordmark.isTemplate && mark.width == 274 && mark.height == 81 && mark.bytes[3] == 0,
+                    "wordmark template or transparent margin")
+        for x in [0, 46, 92, 138, 184, 230] {
+            let ink = mark.count(CGRect(x: x, y: 0, width: 44, height: 81)) { mark.bytes[$0 + 3] > 100 }
+            try require(ink > 200, "missing wordmark ink near \(x)")
         }
         let fallback = CTFontCreateForString(look.font(13), "景" as CFString, CFRange(location: 0, length: 1))
         var character: UniChar = 0x666f, glyph: CGGlyph = 0

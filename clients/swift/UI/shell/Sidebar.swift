@@ -100,7 +100,6 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
     private var selected: String?
     private var titles = [String: String]()
     let create: Action
-    let windowButton: Action
     let settings: Action
     var floating: Bool {
         get { surface.floating }
@@ -113,7 +112,6 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
         self.theme = theme
         surface = Panel(theme, .left)
         create = Action(theme, "新建会话", icon: "plus", text: "新建会话", style: .subtle)
-        windowButton = Action(theme, "打开另一个窗口", icon: "macwindow.badge.plus")
         settings = Action(theme, "外观设置", icon: "gearshape", text: "外观设置")
         super.init(frame: .zero)
         project.set(workspace, symbol: "folder")
@@ -158,7 +156,7 @@ final class Sidebar: Plane, NSTableViewDataSource, NSTableViewDelegate {
             label.textColor = p.muted
             label.font = theme.font(12)
         }
-        for item in [windowButton, settings, create] { item.needsDisplay = true }
+        for item in [settings, create] { item.needsDisplay = true }
         table.reloadData()
         needsLayout = true
     }

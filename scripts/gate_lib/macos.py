@@ -20,7 +20,7 @@ CODING = 'sdk/packages/coding-agent'
 SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-agent/THIRD-PARTY-NOTICES.txt',
              'packages/natives/package.json', 'packages/natives/THIRD-PARTY-NOTICES.txt')
 ASSETS = (
-    'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg', 'catboy-home.svg',
+    'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg',
     'Geist.ttf', 'IoskeleyMono.ttf', 'theme-colors.json', 'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
     'landscape.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
 )

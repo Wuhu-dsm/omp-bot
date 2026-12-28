@@ -12,7 +12,11 @@ final class WorkspaceMotion {
 
         func value(after elapsed: TimeInterval) -> CGFloat {
             let t = elapsed / duration
-            return t >= 1 ? to : to + (from - to) * pow(1 - t, 4)
+            guard t < 1 else { return to }
+            // Critically damped spring, normalized to settle without crossing the frame edge.
+            let decay = (1 + 8 * t) * exp(-8 * t)
+            let tail = 9 * exp(-8.0)
+            return to + (from - to) * (decay - tail) / (1 - tail)
         }
     }
 

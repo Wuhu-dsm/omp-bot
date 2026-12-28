@@ -112,7 +112,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
                               workspace: config.workspace, branch: config.branch, prepare: config.start)
         item.onClose = { [weak self, weak item] in self?.windows.removeAll { $0 === item } }
         item.onStop = { [weak self] in self?.stop() }
-        item.body.sidebar.windowButton.perform = { [weak self] in self?.another() }
+        item.body.onNewWindow = { [weak self] in self?.another() }
         if let current = active?.window {
             _ = item.window.cascadeTopLeft(from: NSPoint(x: current.frame.minX + 22, y: current.frame.maxY - 22))
         }

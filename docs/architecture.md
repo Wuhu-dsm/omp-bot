@@ -19,6 +19,14 @@
 | 服务寿命 | [生命周期](../runtime/v5/server/lifetime.ts)区分关闭窗口、无工作时回收、显式停止。停止前提示在途风险。系统休眠或关机时可离线。 |
 | 分发 | [打包入口](../scripts/gate_lib/macos.py)组装本机架构的应用，含 Bun、服务、锁定 SDK、原生扩展和桌面资源。本地 ad hoc 签名。开发者证书、公证和安装升级不在 M1 范围。 |
 
+## macOS 界面选型
+
+新增界面优先用 SwiftUI。现有窗口由 AppKit 承载，[标题区](../clients/swift/UI/shell/WindowHeading.swift)通过一个常驻的 `NSHostingView` 接入，字标、按钮、交互和辅助功能作为同一组件更新。[Apple · NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview)
+
+- [Workspace](../clients/swift/UI/shell/Workspace.swift)传入外观和侧栏状态，SwiftUI 只保留悬停等局部状态，操作通过闭包回到原有命令。按窗口刷新回调同步侧栏、标题和内容的几何变化。macOS 26 起按钮组使用系统液态玻璃，低版本使用系统材质，关闭透明度或无风景时使用实色。[Apple · Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)
+- 后续修改外观面板、工具栏和设置表单时按组件迁移。复用现有主题与会话快照，避免复制业务状态或为每个按钮单建宿主。每次迁移复查键盘、焦点、辅助功能、深浅主题、窄窗和正式包。
+- AppKit 继续管理窗口与菜单、输入法组合、富文本选择和滚动锚点。动态风景仍由 Metal 绘制。需要从 SwiftUI 承载这些视图时，沿用现有原生实例和生命周期。[Apple · AppKit integration](https://developer.apple.com/documentation/swiftui/appkit-integration)
+
 ## 窗口与会话
 
 - [ChatWindow](../clients/swift/UI/multi_window/ChatWindow.swift) 管理窗口内草稿、连接和上次选择。[DesktopSession](../clients/swift/Sources/OmpClient/DesktopSession.swift)按连接、会话与读取代次隔离迟到结果。多个窗口可以观察同一会话。接管需确认，外部写租约不可强抢。

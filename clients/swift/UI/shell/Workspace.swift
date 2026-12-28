@@ -23,13 +23,14 @@ final class Workspace: Plane {
     let error: Banner
     let status: StatusBar
     let cat: CatboyView
-    let home: Action
-    let collapse: Action
+    private(set) lazy var heading = HeadingHost(rootView: titleControls())
+    private var fullScreen = false
+    private var titleTravel: CGFloat = 0 { didSet { needsLayout = true } }
+    private var lightsEdge: CGFloat = 0
     private let backdrop = WorkspaceChrome()
     private let veil = NSButton()
     private let strip = TitleStrip()
     private let sky = Wash()
-    private let brand = caption("catboy")
     private let divider = Plane()
     private var page = "新建会话"
     private let railStrip = TitleStrip()
@@ -70,11 +71,12 @@ final class Workspace: Plane {
     private let motion = WorkspaceMotion()
 
     var onChoice: ((Choice) -> Void)?
+    var onNewWindow: (() -> Void)?
     var onHome: (() -> Void)?
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var onForget: (() -> Void)?
-    private var navigation: [Action] { [collapse, home, theme, art, info] }
+    private var navigation: [Action] { [theme, art, info] }
 
     init(_ look: DesktopAppearance, workspace path: URL, branch: String) {
         self.look = look
@@ -88,9 +90,6 @@ final class Workspace: Plane {
         error = Banner(look)
         status = StatusBar(look)
         cat = CatboyView(look)
-        home = Action(look, "返回欢迎页", style: .feature)
-        home.image = look.homeIcon
-        collapse = Action(look, "收起侧边栏", icon: "sidebar.left")
         theme = Action(look, "切换明暗主题", icon: "moon")
         art = Action(look, "选择风景", style: .feature)
         art.image = Emblem.mountains.image
@@ -103,7 +102,9 @@ final class Workspace: Plane {
         divider.wantsLayer = true
         strip.wantsLayer = true
         backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, sidebar, railStrip, status)
-        railStrip.install(home, brand, sidebar.windowButton, collapse)
+        heading.sizingOptions = []
+        if #available(macOS 13.3, *) { heading.safeAreaRegions = [] }
+        railStrip.install(heading)
         strip.install(breadcrumb, info, divider, art, theme)
         veil.isBordered = false
         veil.isTransparent = true
@@ -140,8 +141,6 @@ final class Workspace: Plane {
             } else { onChoice?(action) }
         }
         sidebar.create.perform = { [weak self] in self?.onHome?() }
-        home.perform = sidebar.create.perform
-        collapse.perform = { [weak self] in self?.toggleSidebar() }
         theme.perform = { [weak look] in look?.toggleTheme() }
         art.perform = { [weak self] in
             guard let self else { return }
@@ -179,6 +178,7 @@ final class Workspace: Plane {
     private func settle() {
         motion.stop()
         pendingArrival = false
+        titleTravel = fullScreen ? 1 : 0
         side = showSidebar ? 1 : 0
         drawer = showInspector ? 1 : 0
         panelWidth = inspector.showingAppearance ? 286 : 252
@@ -227,8 +227,7 @@ final class Workspace: Plane {
         strip.layer?.shadowOffset = .init(width: 0, height: 1)
         strip.layer?.shadowRadius = 2
         strip.layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
-        brand.font = look.font(15, weight: .semibold)
-        brand.textColor = p.ink
+        heading.rootView = titleControls()
         updateTitle()
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for link in navigation { link.needsDisplay = true }
@@ -286,7 +285,19 @@ final class Workspace: Plane {
         sidebar.update(runs, current: state.selected, names: titles)
         page = state.selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
         updateTitle()
-        window?.title = brand.stringValue + " · " + page
+        window?.title = "catboy · " + page
+    }
+
+    private func titleControls() -> WindowHeading {
+        WindowHeading(look, expanded: showSidebar,
+                      home: { [weak self] in self?.onHome?() },
+                      newWindow: { [weak self] in self?.onNewWindow?() },
+                      toggleSidebar: { [weak self] in self?.toggleSidebar() })
+    }
+
+    func setFullScreen(_ enabled: Bool) {
+        fullScreen = enabled
+        animate(0.32, (\.titleTravel, enabled ? 1 : 0))
     }
 
     private func updateTitle() {
@@ -302,6 +313,7 @@ final class Workspace: Plane {
         info.style = showInspector && !inspector.showingAppearance ? .picked : .plain
         sidebar.settings.style = showInspector && inspector.showingAppearance ? .picked : .plain
         protectControls()
+        if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
         animate(0.23, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
                 (\.panelWidth, inspector.showingAppearance ? 286 : 252))
     }
@@ -356,7 +368,8 @@ final class Workspace: Plane {
             if window?.firstResponder === editor.input { window?.makeFirstResponder(nil); return true }
         }
         guard !shielded && card.state?.token == nil && state.review == nil else { return false }
-        if let control = window?.firstResponder as? NSControl, !control.isHiddenOrHasHiddenAncestor { return false }
+        if let focus = window?.firstResponder as? NSView, !focus.isHiddenOrHasHiddenAncestor,
+           focus is NSControl || focus.isDescendant(of: heading) { return false }
         return scenery.handleKey(event)
     }
 
@@ -366,6 +379,7 @@ final class Workspace: Plane {
         if narrow != wasNarrow {
             wasNarrow = narrow
             overlay = false
+            if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
             animate(0, (\.side, showSidebar ? 1 : 0))
         }
         let rail = min(286, max(252, (w * 0.183 / 2).rounded() * 2))
@@ -392,18 +406,16 @@ final class Workspace: Plane {
         status.place(0, floor, w, 30)
         inspector.isHidden = right == 0
         inspector.place(w - right, 0, panel, floor)
-        let titleLeft = 154 + (rail - 138) * side
-        railStrip.place(0, 0, titleLeft - 14, 46)
-        home.place(78, 3, 28, 28)
-        collapse.place(112 + (rail - 154) * side, 3, 28, 28)
-        collapse.identify(showSidebar ? "收起侧边栏" : "展开侧边栏")
-        let reveal = max(0, (side - 0.82) / 0.18)
-        for item in [brand, sidebar.windowButton] as [NSView] {
-            item.isHidden = reveal == 0
-            item.alphaValue = reveal
+        if !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
+            lightsEdge = HeadingHost.lightsEdge(in: window)
         }
-        brand.place(107, 7, rail - 182, 22)
-        sidebar.windowButton.place(rail - 74, 3, 28, 28)
+        let normal = max(8, lightsEdge + 5)
+        let leading = normal + (8 - normal) * titleTravel
+        let compact = WindowHeading.compactWidth
+        let width = compact + (rail - 12 - leading - compact) * side
+        let titleLeft = leading + width + 16 + 12 * side
+        railStrip.place(0, 0, titleLeft - 14, 46)
+        heading.place(leading, 0, width, 36)
         var x = w - right - 15
         for button in [theme, art, info] {
             if button === info {

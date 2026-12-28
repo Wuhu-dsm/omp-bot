@@ -172,7 +172,7 @@ final class DesktopAppearance {
     private let lightCat, darkCat: NSImage
     private let fonts: [String: CTFontDescriptor]
     private var settings: Settings
-    let homeIcon, trayIcon, appIcon: NSImage
+    let wordmark, trayIcon, appIcon: NSImage
     let scenes: [Landscape]
     let directory: URL
     let clock = ArtClock()
@@ -208,11 +208,18 @@ final class DesktopAppearance {
             }
             return icon
         }
-        homeIcon = try image("catboy-home.svg", template: true)
         trayIcon = try image("catboy-tray-48.png", template: true)
         appIcon = try image("catboy-app.png")
         lightCat = try image("catboy-light.svg")
         darkCat = try image("catboy-dark.svg")
+        // The ink and drops occupy the lower band of the 540 × 320 welcome SVG.
+        let band = NSRect(x: 132, y: 26, width: 274, height: 81)
+        wordmark = NSImage(size: band.size, flipped: false) { [lightCat] rect in
+            NSBezierPath(rect: rect).addClip()
+            lightCat.draw(in: rect, from: band, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        wordmark.isTemplate = true
 
         var descriptors: [String: CTFontDescriptor] = [:]
         for name in ["Geist.ttf", "IoskeleyMono.ttf"] {

@@ -30,7 +30,7 @@ struct ShellChecks {
             let path = root.appendingPathComponent(String(repeating: "项目与目录", count: 23))
             let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
             let window = AppWindow(contentRect: .init(x: 0, y: 0, width: 1100, height: 680),
-                                   styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                                   styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.contentView = body
             body.layoutSubtreeIfNeeded()
             let result: Any
@@ -98,8 +98,44 @@ struct ShellChecks {
         return labels
     }
 
+    // Offscreen SwiftUI has no AX children. Sample the actual hosting view and
+    // exercise the bound commands here. Physical clicks are covered by L3.5.
+    static func checkHeading(_ view: Workspace, expanded: Bool) throws {
+        let host = view.heading
+        host.layoutSubtreeIfNeeded()
+        guard !host.isHiddenOrHasHiddenAncestor, host.rootView.expanded == expanded,
+              let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)
+        else { throw InspectionFailure("missing or stale heading") }
+        host.cacheDisplay(in: host.bounds, to: image)
+        let scale = CGFloat(image.pixelsWide) / host.bounds.width
+        let inkColor = view.look.palette.ink.rgba
+        func ink(_ range: Range<Int>, icon: Bool = false) -> Int {
+            var count = 0
+            for x in range {
+                for y in 4..<32 {
+                    let u = Int(CGFloat(x) * scale), v = Int(CGFloat(y) * scale)
+                    guard let color = image.colorAt(x: u, y: v), color.alphaComponent > 0.85 else { continue }
+                    let diff = color.rgba - inkColor
+                    if !icon || (diff * diff).sum() < 0.18 { count += 1 }
+                }
+            }
+            return count
+        }
+        let width = Int(host.bounds.width)
+        try check((expanded ? width >= 158 : (120...130).contains(width)), "button spacing \(width)")
+        try check(ink(5..<25) > 50 && ink(32..<55) > 50 && ink(63..<83) > 50, "clipped wordmark")
+        try check(ink((width - 25)..<(width - 7), icon: true) > 10, "missing sidebar toggle")
+        if expanded { try check(ink((width - 57)..<(width - 39), icon: true) > 10, "missing window button") }
+        for x in [6, 80, width - 16] + (expanded ? [width - 48] : []) {
+            let point = host.convert(NSPoint(x: x, y: 17), to: view.superview)
+            let hit = view.hitTest(point)
+            try check(hit === host || hit?.isDescendant(of: host) == true, "heading hit at \(x) went to \(String(describing: hit))")
+        }
+    }
+
     static func size(_ view: Workspace) async throws -> [Int] {
-        var homes = 0
+        var homes = 0, windows = 0
+        view.onNewWindow = { windows += 1 }
         view.onHome = { homes += 1 }
         view.update(try state(false))
         var widths = [Int]()
@@ -121,13 +157,17 @@ struct ShellChecks {
             try check(view.handle(key(11, "b", .control)), "Ctrl+B")
             view.layoutSubtreeIfNeeded()
             try check(view.sidebar.frame.maxX == (w < 840 ? 252 : 0), "sidebar toggle")
-            view.collapse.performClick(nil)
+            try checkHeading(view, expanded: w < 840)
+            view.heading.rootView.toggleSidebar()
             view.layoutSubtreeIfNeeded()
-            view.home.performClick(nil)
+            try check(view.sidebar.isHidden == (w < 840), "toggle action")
+            try checkHeading(view, expanded: w >= 840)
+            view.heading.rootView.home()
+            if w >= 840 { view.heading.rootView.newWindow() }
             widths.append(Int(view.status.bounds.width))
             if w == 1280 { view.look.toggleTheme() } else { view.look.restoreScene() }
         }
-        try check(homes == 3, "cat home")
+        try check(homes == 3 && windows == 2, "heading actions")
         var chat = try state()
         chat.selected = "A"
         chat.rights = .edit
@@ -448,6 +488,22 @@ struct ShellChecks {
         live.focused = true
         view.update(live)
         resize(view, 1280, 807)
+        let regular = view.heading.frame.minX
+        guard let window = view.window, let zoom = window.standardWindowButton(.zoomButton) else {
+            throw InspectionFailure("missing window controls")
+        }
+        try check(regular > zoom.convert(zoom.bounds, to: nil).maxX && regular < 85, "traffic lights overlap or excess gap")
+        view.setFullScreen(true)
+        try await frame(view, "full screen skipped intermediate frames") {
+            (9..<regular).contains(view.heading.frame.minX)
+        }
+        try await frame(view, "full screen did not reach the left edge") { view.heading.frame.minX == 8 }
+        try checkHeading(view, expanded: true)
+        view.setFullScreen(false)
+        try await frame(view, "return skipped intermediate frames") {
+            (9..<regular).contains(view.heading.frame.minX)
+        }
+        try await frame(view, "return did not clear lights") { view.heading.frame.minX == regular }
         let left = view.sidebar
         guard let right = left.superview?.subviews.first(where: { $0 is Inspector }) else {
             throw InspectionFailure("missing inspector")
@@ -476,6 +532,19 @@ struct ShellChecks {
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
         try check(left.isHidden && right.isHidden && view.editor.frame.midX == 640, "paused panels stayed visible")
+        view.setFullScreen(true)
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX == 8, "paused title did not settle")
+        try checkHeading(view, expanded: false)
+        view.setFullScreen(false)
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX == regular, "paused title did not restore")
+        let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        for lamp in lights { lamp.isHidden = true }
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX <= 16, "phantom traffic-light gap with sidebar collapsed")
+        for lamp in lights { lamp.isHidden = false }
         view.look.toggleMotion()
         resize(view, 640, 480)
         live.selected = "审批"
@@ -669,8 +738,7 @@ extension ShellChecks {
         let sidebar = view.sidebar
         guard !sidebar.isHiddenOrHasHiddenAncestor,
               let list = sidebar.subviews.first(where: { $0 is NSScrollView }),
-              let strip = view.scenery.pickerAnchor?.superview,
-              let brand = view.home.superview?.subviews.compactMap({ $0 as? NSTextField }).first
+              let strip = view.scenery.pickerAnchor?.superview
         else { throw InspectionFailure("missing sidebar, conversation list or title bar") }
         func actions(_ parent: NSView, by axis: KeyPath<NSRect, CGFloat>) throws -> [String] {
             let buttons = parent.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
@@ -685,8 +753,9 @@ extension ShellChecks {
                   "scene caption or emblem in sidebar")
         let gap = sidebar.settings.frame.minY - list.frame.maxY
         try check((0...12).contains(gap) && !list.isHiddenOrHasHiddenAncestor, "list to settings gap \(gap)")
-        try check(brand.stringValue == "catboy" && !brand.isHiddenOrHasHiddenAncestor &&
-                  brand.frame.width >= brand.intrinsicContentSize.width, "missing or clipped catboy title")
+        try checkHeading(view, expanded: true)
+        view.list([], titles: [:])
+        try check(view.window?.title.hasPrefix("catboy · ") == true, "window brand")
     }
 
     static func appearanceDrawer(_ view: Workspace) async throws -> [String] {
@@ -716,6 +785,13 @@ extension ShellChecks {
                   "cannot focus a drawer switch")
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
                   && view.look.sceneID == "unity", "drawer navigation changed scenery")
+        guard view.window?.makeFirstResponder(view.heading) == true,
+              let focus = view.window?.firstResponder as? NSView,
+              focus === view.heading || focus.isDescendant(of: view.heading) else {
+            throw InspectionFailure("no heading focus \(String(describing: view.window?.firstResponder))")
+        }
+        try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
+                  && view.look.sceneID == "unity", "heading navigation changed scenery")
         view.window?.makeFirstResponder(nil)
         try check(view.handle(key(49, " ")) && !view.look.motion && view.handle(key(49, " ")) && view.look.motion,
                   "lost scenery shortcuts outside controls")
