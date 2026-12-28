@@ -43,7 +43,7 @@ struct SceneCrop {
 }
 
 @MainActor
-final class SceneryView: ArtView {
+final class SceneryView: ArtView, NSPopoverDelegate {
     var onImmersiveChange: ((Bool) -> Void)?
     weak var pickerAnchor: NSView?
     var readingRect: NSRect = .zero { didSet { if readingRect != oldValue { redraw() } } }
@@ -204,6 +204,11 @@ final class SceneryView: ArtView {
         look.select(choices[(index + step + choices.count) % choices.count].id)
     }
 
+    func popoverWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSPopover, closing === picker else { return }
+        picker = nil
+    }
+
     func showPicker(from anchor: NSView) {
         if let picker, picker.isShown { picker.close(); return }
         let content = ScenePicker(look, includePlain: !immersive)
@@ -212,6 +217,7 @@ final class SceneryView: ArtView {
         controller.view = content
         popover.contentViewController = controller
         popover.contentSize = content.frame.size
+        popover.delegate = self
         popover.behavior = .transient
         popover.animates = look.animatesControls
         popover.appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)

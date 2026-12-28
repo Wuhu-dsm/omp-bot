@@ -6,6 +6,7 @@ final class ScenePicker: NSView {
     private let columns = 4
     private(set) var items: [SceneTile] = []
     private var focus: Int
+    private var dismissed = false
     var onDismiss: (() -> Void)?
 
     override var isFlipped: Bool { true }
@@ -38,9 +39,13 @@ final class ScenePicker: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func pick(_ tile: SceneTile) {
+    @objc private func pick(_ tile: SceneTile) { dismiss(selecting: tile) }
+
+    private func dismiss(selecting tile: SceneTile? = nil) {
+        guard !dismissed else { return }
+        dismissed = true
         onDismiss?()
-        look.select(tile.scene?.id)
+        if let tile { look.select(tile.scene?.id) }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -50,7 +55,7 @@ final class ScenePicker: NSView {
         }
         let step: Int
         switch event.keyCode {
-        case 53: onDismiss?(); return
+        case 53: dismiss(); return
         case 36, 49, 76: items[focus].performClick(nil); return
         case 123: step = -1
         case 124: step = 1

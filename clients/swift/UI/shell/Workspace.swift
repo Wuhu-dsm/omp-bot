@@ -424,7 +424,7 @@ final class Workspace: Plane {
                 x -= 14
                 divider.place(x + 6, 11, 1, 15)
             }
-            let width: CGFloat = button === egg && showSpell ? 88 : 30
+            let width: CGFloat = button === egg && showSpell ? max(88, button.idealWidth) : 30
             x -= width + 3
             button.place(x, 3, width, 30)
         }

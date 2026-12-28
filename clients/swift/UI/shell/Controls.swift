@@ -43,6 +43,13 @@ class Action: MotionButton {
     var chevron = false
     var leading = false
     var perform: (() -> Void)?
+    private var gap: CGFloat { title.isEmpty || image == nil ? 0 : leading ? 9 : 6 }
+    private var inset: CGFloat { title.isEmpty ? 0 : style == .subtle ? 11 : 8 }
+    private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap + (chevron ? 14 : 0) }
+    var idealWidth: CGFloat {
+        decoration + ceil((title as NSString).size(withAttributes: [.font: font ?? theme.font(13)]).width)
+    }
+
     init(_ theme: DesktopAppearance, _ label: String, icon: String? = nil,
          text: String = "", style: Look = .plain, size: CGFloat = 13) {
         self.style = style
@@ -113,9 +120,7 @@ class Action: MotionButton {
         let body = NSAttributedString(string: title, attributes: [.font: font ?? theme.font(13),
             .foregroundColor: color, .paragraphStyle: para])
         let width = image?.size.width ?? 0
-        let gap: CGFloat = title.isEmpty || image == nil ? 0 : leading ? 9 : 6
-        let inset: CGFloat = title.isEmpty ? 0 : style == .subtle ? 11 : 8
-        let available = max(0, bounds.width - inset * 2 - width - gap - (chevron ? 14 : 0))
+        let available = max(0, bounds.width - decoration)
         let len = min(available, ceil(body.size().width))
         let x = leading ? inset : max(inset, ((bounds.width - width - gap - len) / 2).rounded())
         if let image {

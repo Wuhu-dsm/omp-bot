@@ -601,6 +601,19 @@ extension ShellChecks {
             }
             seen.append(view.look.sceneID ?? "plain")
         }
+        view.look.select("neon")
+        view.layoutSubtreeIfNeeded()
+        let name = "港湾末班车"
+        guard let button = view.sidebar.superview?.subviews.flatMap(\.subviews).compactMap({ $0 as? Action })
+            .first(where: { $0.accessibilityLabel() == name }), let font = button.font, let icon = button.image else {
+            throw InspectionFailure("missing named scene action")
+        }
+        let minimum = ceil((name as NSString).size(withAttributes: [.font: font]).width) + icon.size.width + 22
+        try check(!button.isHiddenOrHasHiddenAncestor && button.title == name && button.bounds.width >= minimum,
+                  "truncated scene title \(button.bounds.width) / \(minimum)")
+        resize(view, 640, 480)
+        try check(button.title.isEmpty && !button.isHiddenOrHasHiddenAncestor && button.image != nil &&
+                  button.accessibilityLabel() == name, "narrow scene action lost its identity")
         return seen
     }
 
