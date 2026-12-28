@@ -199,7 +199,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private let machine = ActionLabel()
     private var model = "未配置模型"
     private var modelOverride: String?
-    var completionChanged, onReplace, onModel, onSelection: (() -> Void)?
+    var completionChanged, onReplace, onSelection: (() -> Void)?
+    var onModel: (() -> Void)? { didSet { bar.rootView = controls() } }
     var submitCompletion: (() -> Bool)?
     var completionSecretNames: () -> [String] = { [] }
     var suggesting = false { didSet { prompt.isHidden = suggesting || !input.string.isEmpty } }
@@ -237,14 +238,15 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private(set) var preferredHeight: CGFloat = 133
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
-    var onCancel, onSteer: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onSteer: (() -> Void)? { didSet { bar.rootView = controls() } }
     var onEdit: ((String) -> Void)?
     var onHeight: (() -> Void)?
 
     init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
         self.theme = theme
         send = Action(theme, "发送", icon: "arrow.up", style: .primary)
-        examples = Action(theme, "插入示例提问", style: .feature)
+        examples = Action(theme, "添加附件或插入示例提问", style: .feature)
         examples.image = symbol("plus", 16)
         envelope = Panel(theme, .tray)
         card = Panel(theme)
@@ -315,10 +317,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func controls() -> ComposerBar {
-        ComposerBar(usage: usage, examples: examples, send: send, model: modelOverride ?? model, chatOnly: chatOnly,
-                    choose: { [weak self] in self?.onModel?() }, motion: theme.animatesControls,
-                    active: interruptible, enqueue: { [weak self] in self?.submit() },
-                    steer: { [weak self] in self?.onSteer?() },
+        ComposerBar(usage: usage.onContext == nil ? nil : usage, examples: examples, send: send,
+                    model: modelOverride ?? model, chatOnly: chatOnly, choose: onModel, motion: theme.animatesControls,
+                    enqueue: { [weak self] in self?.submit() }, steer: interruptible ? onSteer : nil,
                     palette: theme.palette, dark: theme.isDark)
     }
 

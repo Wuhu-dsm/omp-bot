@@ -17,6 +17,18 @@ func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []
                      context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeated, keyCode: code)!
 }
 
+@MainActor
+func checkComposerBar(_ editor: Composer, main: Bool) throws {
+    let bar = editor.bar.rootView
+    let choose: (() -> Void)? = bar.choose, steer: (() -> Void)? = bar.steer
+    let usage: UsageState? = bar.usage
+    try check(!bar.model.isEmpty && (choose != nil) == main, "misleading model action")
+    try check((usage != nil) == main && (!main || usage?.onContext != nil), "wrong context entry")
+    try check((steer != nil) == (main && editor.interruptible), "wrong queue entry")
+    let label = "添加附件或插入示例提问"
+    try check(bar.examples.accessibilityLabel() == label && bar.examples.toolTip == label, "incorrect plus label")
+}
+
 @main @MainActor
 struct ShellChecks {
     static func main() async {
@@ -27,7 +39,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "queue-window", "aside-live", "aside-note", "aside-branch", "text-files", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -354,7 +366,10 @@ struct ShellChecks {
         view.error.dismiss.performClick(nil)
         try check(view.error.isHidden, "dismiss")
         let button = input.bar.rootView.examples
-        guard button.accessibilityLabel() == "插入示例提问", button.isDescendant(of: input.bar),
+        let label = "添加附件或插入示例提问"
+        try check(button.accessibilityLabel() == label, "plus button omits attachments from accessibility")
+        try check(button.toolTip == label, "plus button omits attachments on hover")
+        guard button.isDescendant(of: input.bar),
               let menu = button.menu, menu.numberOfItems == 6 else { throw InspectionFailure("missing prompt menu") }
         let examples = ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"]
         try check(menu.items.prefix(3).map(\.title) == examples && menu.items[3].isSeparatorItem, "changed examples")

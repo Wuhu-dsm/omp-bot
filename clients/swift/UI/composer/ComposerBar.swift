@@ -4,19 +4,28 @@ import SwiftUI
 private struct ComposerAction: NSViewRepresentable {
     let button: Action
 
-    func makeNSView(context: Context) -> Action { button }
-    func updateNSView(_ button: Action, context: Context) {}
+    // SwiftUI resets a directly hosted NSButton to its environment's enabled state on mount.
+    // Keep Composer in charge of the button, including when readiness precedes layout.
+    func makeNSView(context: Context) -> NSView {
+        let host = NSView()
+        button.frame = host.bounds
+        button.autoresizingMask = [.width, .height]
+        host.addSubview(button)
+        return host
+    }
+    func updateNSView(_ host: NSView, context: Context) {}
 }
 
 struct ComposerBar: View {
-    let usage: UsageState
+    let usage: UsageState?
     let examples: Action
     let send: Action
     let model: String
     let chatOnly: Bool
-    let choose: () -> Void
-    let motion, active: Bool
-    let enqueue, steer: () -> Void
+    let choose: (() -> Void)?
+    let motion: Bool
+    let enqueue: () -> Void
+    let steer: (() -> Void)?
     let palette: Palette
     let dark: Bool
 
@@ -25,13 +34,17 @@ struct ComposerBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ComposerAction(button: examples).frame(width: 30, height: 30)
-            Button(action: choose) {
-                GlassBadge(title: model, symbol: "shippingbox", palette: palette)
-            }
-                .buttonStyle(GlassPress(motion: motion))
-                .help("选择会话模型")
-                .frame(maxWidth: 182, alignment: .leading)
-                .accessibilityLabel("当前模型，\(model)")
+            let badge = GlassBadge(title: model, symbol: "shippingbox", palette: palette)
+            Group {
+                if let choose {
+                    Button(action: choose) { badge }
+                        .buttonStyle(GlassPress(motion: motion))
+                        .help("选择会话模型")
+                        .accessibilityLabel("当前模型，\(model)")
+                } else {
+                    badge
+                }
+            }.frame(maxWidth: 182, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 5) {
                 Image(systemName: chatOnly ? "bubble.left" : "checkmark.shield")
@@ -45,7 +58,7 @@ struct ComposerBar: View {
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
-            if active {
+            if let steer {
                 Menu {
                     Button("当前轮次结束后发送 ↩", action: enqueue)
                     Button("本轮插话 ⌥ ↩", action: steer)
@@ -58,7 +71,7 @@ struct ComposerBar: View {
                 .fixedSize()
                 .help("待发消息 · 回车续发，⌥ 回车插话")
             }
-            UsageRing(meter: usage, palette: palette)
+            if let usage { UsageRing(meter: usage, palette: palette) }
             ComposerAction(button: send).frame(width: 32, height: 32)
         }
         .padding(.horizontal, 10)

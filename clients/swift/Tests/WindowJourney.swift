@@ -74,6 +74,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     let first = try await window()
     defer { first.window.close() }
     if action == "queue-window" { return try await queueJourney(first, root: root) }
+    if action == "queue-reopen" { return try await queueReopen(first, root: root) }
     if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
     if action == "text-files" {
         let editor = first.body.editor, input = editor.input
@@ -220,6 +221,8 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
               !second.body.editor.input.isEditable, "second window acquired first window's lease")
     second.body.sidebar.host.rootView.create()
     try await wait { second.session.selection == nil && second.session.canSend }
+    try checkComposerBar(first.body.editor, main: true)
+    try checkComposerBar(second.body.editor, main: true)
     try enter(second, "新窗口 V5_BETA")
     try await wait { second.session.canSend && second.session.active?.state == .completed }
     guard let b = second.session.selection else { throw InspectionFailure("missing new conversation") }

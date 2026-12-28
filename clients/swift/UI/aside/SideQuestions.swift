@@ -215,7 +215,8 @@ final class SideQuestions {
         let message = retry ? text : shelf.composed(text)
         let items = retry ? [] : shelf.items
         let images = items.compactMap(\.image)
-        guard !shelf.blocked, !message.isEmpty, message.utf16.count <= 32768 else {
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !shelf.blocked, message.utf16.count <= 32768 else {
             topic.inform("请检查附件或缩短消息后再发送。")
             return
         }

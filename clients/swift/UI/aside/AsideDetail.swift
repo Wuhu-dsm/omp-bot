@@ -16,7 +16,8 @@ final class AsideDetail: Plane {
     lazy var confirm = Action(look, "确认并发送至主会话", text: "确认发送", style: .primary)
     lazy var dismiss = Action(look, "取消转交", text: "取消")
     lazy var retry = Action(look, "重试侧问", icon: "arrow.clockwise")
-    private lazy var copyReply = Action(look, "复制回答", icon: "doc.on.doc")
+    lazy var pasteboard: NSPasteboard = .general
+    lazy var copyReply = Action(look, "复制回答", icon: "doc.on.doc")
     private lazy var heading = caption()
     private lazy var status = caption()
     private lazy var preview = NSScrollView()
@@ -82,10 +83,9 @@ final class AsideDetail: Plane {
             editor.showImages(items, index: number, names: transcript.selectedImageNames)
         }
         copyReply.perform = { [weak self] in
-            guard let text = self?.answer else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            self?.inform("回答已复制")
+            guard let self, let answer else { return }
+            pasteboard.clearContents()
+            inform(pasteboard.setString(answer, forType: .string) ? "回答已复制" : "复制失败，请重试。")
         }
         transfer.perform = { [weak self] in
             guard let self, writable, injected == nil, let answer, let request else { return }

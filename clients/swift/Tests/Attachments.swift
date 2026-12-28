@@ -1,5 +1,7 @@
 import AppKit
 
+let testPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+
 @MainActor
 func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
     let editor = body.editor, input = editor.input
@@ -56,7 +58,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         }
         return [cancelled, named, editor.secretNames.first ?? ""]
     }
-    let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+    let png = testPNG
     shelf.add("1.png", bytes: png)
     shelf.add("坏图.png", bytes: png.prefix(8))
     shelf.add("大图.png", bytes: Data(count: 20 * 1024 * 1024 + 1))

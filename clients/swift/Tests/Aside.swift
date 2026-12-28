@@ -15,7 +15,15 @@ func inspectAside(_ view: Workspace) throws -> Any {
     panel.overview()
     try check(!panel.home.isHidden && panel.back.isHidden && !panel.new.isHidden, "empty controls")
     let a = panel.create("side-a")
+    // Service readiness may arrive before SwiftUI first hosts the native send button.
+    a.editor.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
+                    chatOnly: true, model: "loopback", placeholder: "")
+    var emptySent = false
+    a.editor.onSubmit = { _ in emptySent = true }
     view.layoutSubtreeIfNeeded()
+    a.editor.input.keyDown(with: key(36, "\r"))
+    try check(a.editor.send.isDescendant(of: a.editor.bar) && !a.editor.send.isEnabled && !emptySent,
+              "mounting side toolbar enabled empty return")
     a.editor.replace("单独的草稿")
     let range = NSRange(location: 1, length: 2)
     a.editor.input.setSelectedRange(range)
@@ -76,6 +84,39 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
         try check(editor.input.string == "欢迎草稿" && editor.input.selectedRange() == NSRange(location: 1, length: 2),
                   "welcome draft lost")
         let topic = panel.topics[0]
+        let sideEditor = topic.editor, field = sideEditor.input, shelf = sideEditor.attachments
+        first.body.layoutSubtreeIfNeeded()
+        try await until { sideEditor.send.isDescendant(of: sideEditor.bar) }
+        try check(first.window.makeFirstResponder(field), "side input not focusable")
+        let issue = "请检查附件或缩短消息后再发送。"
+        func warned() -> Bool {
+            topic.subviews.contains { !$0.isHidden && ($0 as? NSTextField)?.stringValue == issue }
+        }
+        first.window.sendEvent(key(36, "\r"))
+        sideEditor.onSubmit?("")
+        try check(!warned() && topic.session.active == nil, "empty side return reported invalid attachments")
+        try check(!sideEditor.send.isEnabled, "empty side send enabled")
+        field.insertText("问", replacementRange: field.selectedRange())
+        try check(sideEditor.send.isEnabled, "first side character not sendable")
+        field.deleteBackward(nil)
+        try check(field.string.isEmpty && !sideEditor.send.isEnabled, "deleting last side character left send enabled")
+        sideEditor.replace("　 \n")
+        first.window.sendEvent(key(36, "\r"))
+        try check(!sideEditor.send.isEnabled && !warned(), "whitespace side send")
+        let vision = shelf.vision
+        shelf.vision = true
+        shelf.add("坏图.png", bytes: nil)
+        try check(!sideEditor.send.isEnabled, "failed side attachment counted as content")
+        shelf.add("图.png", bytes: testPNG)
+        try check(sideEditor.send.isEnabled, "side image alone not sendable")
+        sideEditor.replace("描述图片")
+        shelf.vision = false
+        try check(!sideEditor.send.isEnabled, "side image sent to text-only model")
+        shelf.items = []
+        shelf.vision = vision
+        sideEditor.replace(String(repeating: "问", count: 32769))
+        first.window.sendEvent(key(36, "\r"))
+        try check(warned() && topic.session.active == nil, "oversize side message missing warning")
         topic.editor.replace("临时想法")
         panel.close()
         let input = editor.input
@@ -109,9 +150,22 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
     try await until { panel.topics.count == (live ? 1 : 2) }
     let topic = panel.topics[0], session = topic.session
     try await until { live ? session.streaming.contains("REPLY_V5_HOLD682") : session.active?.state == .completed && session.canSend }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    topic.pasteboard = board
     if live {
-        topic.editor.onCancel?()
+        try check(board.setString("原剪贴板", forType: .string), "failed to seed side clipboard")
+        topic.copyReply.performClick(nil)
+        try check(!topic.copyReply.isEnabled && board.string(forType: .string) == "原剪贴板",
+                  "copied unfinished side answer")
+        try check(topic.editor.input.string.isEmpty && topic.editor.interruptible && topic.editor.send.isEnabled,
+                  "empty side editor disabled stop")
+        try checkComposerBar(topic.editor, main: false)
+        try checkComposerBar(first.body.editor, main: true)
+        topic.editor.send.performClick(nil)
         try await until { session.active?.state == .cancelled && session.canSend }
+        try check(!topic.editor.send.isEnabled && !topic.retry.isHidden && topic.retry.isEnabled,
+                  "cancelled side question lost retry or re-enabled empty send")
         try check(main.active?.state.inFlight == true, "stopped wrong run")
         try await main.cancel(main.active!.id)
         try await until { main.canSend }
@@ -125,6 +179,10 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
     topic.editor.input.keyDown(with: key(36, "\r"))
     try await until { session.active?.id != previous && session.active?.state == .completed && session.canSend }
     guard live else { return ["main": parent, "side": topic.id] }
+    let reply = "REPLY_V5_FOLLOW FINISH_V5_FOLLOW"
+    topic.copyReply.performClick(nil)
+    try check(topic.copyReply.isEnabled && board.string(forType: .string) == reply,
+              "copy did not write the completed side answer verbatim")
     let before = main.snapshot.version
     first.body.editor.replace("主线草稿")
     topic.transfer.perform?()
@@ -134,7 +192,6 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
     topic.transfer.perform?()
     topic.confirm.perform?()
     topic.confirm.perform?()
-    let reply = "REPLY_V5_FOLLOW FINISH_V5_FOLLOW"
     try await until { main.active?.state == .completed && main.canSend && topic.injected != nil }
     let id = topic.injected
     panel.close()

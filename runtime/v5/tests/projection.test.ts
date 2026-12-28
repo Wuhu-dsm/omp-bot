@@ -1,6 +1,6 @@
-import { Pages } from "@omp-bot/omp-adapter/history";
+import { Pages, project } from "@omp-bot/omp-adapter/history";
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
@@ -228,6 +228,41 @@ test("classify eight public blocks and expose only marked summaries", () =>
     const page = await new Pages(dir).read(source);
     expect(page.items[1]).toMatchObject({ id: "b", thinking: "公开摘要" });
     expect(JSON.stringify(page.items)).not.toContain("PRIVATE");
+  }));
+
+test("refresh a snapshot crossed by a new turn without accepting damaged records", () =>
+  trial(async (t, write, dir) => {
+    const pages = new Pages(dir);
+    const path = join(dir, source.file);
+    write([answer("original", null)]);
+    const old = await new Pages(dir).read(source);
+    // Let an independent recovery read observe each collision before the next append.
+    async function append(id: string, parent: string) {
+      const proof = project(dir, source);
+      appendFileSync(path, JSON.stringify(answer(id, parent)) + "\n");
+      await expect(proof).rejects.toThrow("changed_or_oversized");
+    }
+    const pending = pages.read(source);
+    await append("new", "original");
+    await append("reply", "new");
+    const latest = await pending;
+    expect(latest.items.map(row => row.id)).toEqual(["original", "new", "reply"]);
+    expect(latest.version).not.toEqual(old.version);
+    await expect(t.part(source, { version: old.version, id: "original", index: 0 })).rejects.toThrow("stale_version");
+    const busy = new Pages(dir).read(source);
+    await append("a", "reply");
+    await append("b", "a");
+    appendFileSync(path, JSON.stringify(answer("c", "b")) + "\n");
+    await expect(busy).rejects.toThrow("changed_or_oversized");
+    const replaced = new Pages(dir).read(source);
+    renameSync(path, path + ".old");
+    write([answer("other", null, "x".repeat(2048))]);
+    await expect(replaced).rejects.toThrow("changed_or_oversized");
+    const damaged = new Pages(dir).read(source);
+    appendFileSync(path, '{"incomplete"');
+    await expect(damaged).rejects.toThrow("incomplete");
+    write([answer("broken", "missing")]);
+    await expect(pages.read(source)).rejects.toThrow("broken_graph");
   }));
 
 test("mark rich tail entries for authenticated expansion", () =>
