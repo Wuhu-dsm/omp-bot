@@ -55,6 +55,12 @@ final class TranscriptDocument: NSTextView {
         }
     }
 
+    private struct Entrance {
+        var id: String
+        var start: TimeInterval?
+        var remaining: CGFloat = 1
+    }
+
     private let theme: DesktopAppearance
     private let clipboard: NSPasteboard
     private let contents = NSTextStorage()
@@ -63,7 +69,15 @@ final class TranscriptDocument: NSTextView {
     private var arrivals: [(range: NSRange, start: TimeInterval)] = []
     private var turns = [String: Turn]()
     private var lastFrame: TimeInterval = 0
-    private var tick: Timer?
+    private let tick = WindowFrameClock()
+    private let progress = ReplyProgress()
+    private var entrance: Entrance?
+    private var moving: Block? {
+        guard let entrance else { return nil }
+        return blocks.last { $0.bubbleWidth > 0 && $0.id == entrance.id }
+    }
+
+    var onBubbleMoved: (() -> Void)?
     var onToggle: ((String) -> Void)?
     var onEarlier: (() -> Void)?
     var onEmptyClick: ((NSPoint) -> Void)?
@@ -86,14 +100,23 @@ final class TranscriptDocument: NSTextView {
         textContainer?.lineFragmentPadding = 0
         textContainer?.widthTracksTextView = false
         setAccessibilityLabel("会话正文")
+        addSubview(progress)
     }
 
     required init?(coder: NSCoder) { nil }
 
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
+    func beginEntrance(_ request: String?) {
+        entrance = request.map { Entrance(id: $0) }
+    }
+
+    func confirm(_ request: String, as id: String) {
+        if entrance?.id == request { entrance?.id = id }
+    }
+
     func load(_ lines: [TranscriptLine], open: Set<String>, earlier: Bool, size: NSSize,
-              keeping prefix: Int, streamingID: String?) {
+              keeping prefix: Int, streamingID: String?, awaiting: Bool) {
         guard let container = textContainer, let layout = layoutManager, let storage = textStorage else { return }
         let narrow = size.width < 660
         let scenic = theme.hasScenery
@@ -237,6 +260,8 @@ final class TranscriptDocument: NSTextView {
             }
             blocks[i].frame = frame
         }
+        if !animate || moving == nil { entrance = nil }
+        progress.show(awaiting, theme: theme)
         fit(size)
         if kept == 0 { needsDisplay = true }
         if animate, let row = blocks.last, row.kind == .body, row.id == streamingID,
@@ -249,19 +274,25 @@ final class TranscriptDocument: NSTextView {
         } else {
             arrivals.removeAll()
         }
-        reveal()
-        if tick == nil && (!arrivals.isEmpty || !turns.isEmpty) {
-            let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
-                guard let self else { timer.invalidate(); return }
-                MainActor.assumeIsolated { self.reveal() }
+        reveal(at: CACurrentMediaTime())
+        if !arrivals.isEmpty || !turns.isEmpty || entrance != nil {
+            tick.start(in: window) { [weak self] now, interval in
+                self?.reveal(at: now, interval: interval)
             }
-            RunLoop.main.add(timer, forMode: .common)
-            tick = timer
         }
     }
 
     func fit(_ size: NSSize) {
-        let height = max(size.height, ceil((blocks.last?.frame.maxY ?? 0) + textContainerInset.height))
+        var bottom = blocks.last?.frame.maxY ?? 0
+        if !progress.isHidden {
+            let line: CGFloat = theme.hasScenery ? 25 : 22
+            let top = blocks.last.map { $0.frame.maxY + ($0.bubbleWidth > 0 && theme.hasScenery ? 24 : 14) }
+                ?? textContainerInset.height
+            let h = progress.frame.height
+            progress.place(textContainerInset.width, top + (line - h) / 2, progress.frame.width, h)
+            bottom = top + line
+        }
+        let height = max(size.height, ceil(bottom + textContainerInset.height))
         setFrameSize(NSSize(width: size.width, height: height))
     }
 
@@ -281,9 +312,19 @@ final class TranscriptDocument: NSTextView {
         return image
     }
 
-    private func reveal() {
-        let now = CACurrentMediaTime()
+    private func reveal(at now: TimeInterval, interval: TimeInterval? = nil) {
         lastFrame = now
+        if var entry = entrance, let row = moving, let interval {
+            let start = entry.start ?? (now - interval)
+            entry.start = start
+            entry.remaining = pow(max(0, 1 - (now - start) / 0.22), 3)
+            entrance = entry.remaining == 0 ? nil : entry
+            let dirty = row.frame.insetBy(dx: -8, dy: -18)
+            if dirty.intersects(visibleRect) {
+                setNeedsDisplay(dirty)
+                onBubbleMoved?()
+            }
+        }
         let ink = theme.palette.ink
         let layout = layoutManager
         arrivals.removeAll { part in
@@ -303,13 +344,39 @@ final class TranscriptDocument: NSTextView {
             turn.button.image = chevron(angle)
             return angle != turn.to
         }
-        if arrivals.isEmpty && turns.isEmpty {
-            tick?.invalidate()
-            tick = nil
-        }
+        if arrivals.isEmpty && turns.isEmpty && entrance == nil { tick.stop() }
+    }
+
+    func bubbleFrame(_ row: Block) -> NSRect {
+        guard let entrance, entrance.id == row.id else { return row.frame }
+        return row.frame.offsetBy(dx: 0, dy: 9 * entrance.remaining)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let entrance, let row = moving, let context = NSGraphicsContext.current?.cgContext,
+              row.frame.insetBy(dx: -8, dy: -18).intersects(dirtyRect) else {
+            drawRows(dirtyRect)
+            return
+        }
+        // Keep the TextKit layout and scroll anchor fixed while the sent paragraph moves.
+        let band = row.frame.insetBy(dx: -8, dy: -7)
+        context.saveGState()
+        context.addRect(bounds)
+        context.addRect(band)
+        context.clip(using: .evenOdd)
+        drawRows(dirtyRect)
+        context.restoreGState()
+        context.saveGState()
+        context.translateBy(x: 0, y: bubbleFrame(row).minY - row.frame.minY)
+        context.clip(to: band)
+        context.setAlpha(1 - 0.48 * entrance.remaining)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        drawRows(band)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    private func drawRows(_ dirtyRect: NSRect) {
         let p = theme.palette
         let solid = theme.hasScenery ? !theme.usesGlass :
             theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency

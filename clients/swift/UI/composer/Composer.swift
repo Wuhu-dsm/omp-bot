@@ -88,7 +88,7 @@ final class InputText: NSTextView {
     }
 }
 
-final class Composer: Plane, NSTextViewDelegate {
+final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegate {
     let input = InputText()
     let send: Action
     let workspace = ActionLabel()
@@ -165,6 +165,7 @@ final class Composer: Plane, NSTextViewDelegate {
         input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         input.setAccessibilityLabel("输入消息")
         input.delegate = self
+        input.textStorage?.delegate = self
         input.onFocus = { [weak self] value in
             self?.card.focused = value
             self?.rim.focused = value
@@ -259,6 +260,11 @@ final class Composer: Plane, NSTextViewDelegate {
         needsLayout = true
     }
 
+    func textStorage(_ storage: NSTextStorage, didProcessEditing edits: NSTextStorageEditActions,
+                     range: NSRange, changeInLength: Int) {
+        if edits.contains(.editedCharacters) { prompt.isHidden = storage.length > 0 }
+    }
+
     func textDidChange(_ notification: Notification) {
         if !input.hasMarkedText() { onEdit?(input.string) }
         updateButton()
@@ -271,7 +277,6 @@ final class Composer: Plane, NSTextViewDelegate {
     }
 
     private func updateButton() {
-        prompt.isHidden = !input.string.isEmpty
         let nonempty = !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         send.isEnabled = !covered && !stopping && (interruptible || (ready && input.isEditable && !input.hasMarkedText() && nonempty))
     }

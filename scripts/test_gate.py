@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -82,9 +83,9 @@ class GateChecksTest(unittest.TestCase):
         with patch.object(macos, 'run') as run, self.assertRaisesRegex(ValueError, 'out/old.swift'):
             macos.compile_swift(self.root, self.root / 'client', isolated_environment(self.root))
         run.assert_not_called()
-        app = self.root / 'omp-bot.app'
-        prefix = 'omp-bot.app/Contents/'
-        for path in ('MacOS/omp-bot', 'Helpers/bun', 'Info.plist', '_CodeSignature/CodeResources',
+        app = self.root / 'catboy.app'
+        prefix = 'catboy.app/Contents/'
+        for path in ('MacOS/catboy', 'Helpers/bun', 'Info.plist', '_CodeSignature/CodeResources',
                      'Resources/AppIcon.icns', 'Resources/service/Zod-LICENSE', 'Resources/sdk/LICENSE',
                      'Resources/service/host/main.ts', 'Resources/service/host/selftest.ts',
                      'Resources/service/server/main.ts', 'Resources/service/runner/main.ts', 'Resources/sdk/bunfig.toml',
@@ -102,6 +103,14 @@ class GateChecksTest(unittest.TestCase):
                        json.dumps({'name': f'@oh-my-pi/pi-{name}', 'version': VERSION}))
             for name in ('coding-agent', 'natives')
         ]
+        plist = app / 'Contents/Info.plist'
+        info = dict(CFBundleName='catboy', CFBundleDisplayName='catboy', CFBundleExecutable='catboy',
+                    CFBundleIdentifier='org.omp-bot.desktop.acceptance', CFBundleIconFile='AppIcon.icns')
+        for key in ('CFBundleName', 'CFBundleDisplayName', 'CFBundleExecutable'):
+            plist.write_bytes(plistlib.dumps({**info, key: 'omp-bot'}))
+            with self.assertRaisesRegex(ValueError, 'bundle identity', msg=key):
+                macos.inventory(app)
+        plist.write_bytes(plistlib.dumps(info))
         macos.inventory(app)
         for path in (addon, app / 'Contents/Resources/sdk/bunfig.toml',
                      app / 'Contents/Resources/service/host/selftest.ts', *manifests):

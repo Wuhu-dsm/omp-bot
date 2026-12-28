@@ -76,6 +76,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     if action == "archive" || action == "archive-append" {
         return try await archive(first, append: action == "archive-append")
     }
+    if action == "feedback" { return try await feedback(first) }
     if action == "stream" {
         let session = first.session
         var fragments = [String](), queued = [[String]]()
@@ -97,9 +98,11 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         try await wait { session.snapshot.version == "recovered" && !session.loading }
         try check(session.active?.state == .running, "gap recovered after terminal state")
         let recovered = first.transcript.lines.map(\.text)
+        try check(working(first), "reloading an active task lost its waiting state")
         try await session.refreshService()
         try await wait { fragments.last == "重试乙" }
         session.disconnect()
+        try check(!working(first), "disconnected task still waiting")
         return ["fragments": fragments, "recovered": recovered, "queued": queued,
                 "disconnected": first.transcript.lines.map(\.text)] as [String: Any]
     }
@@ -128,6 +131,9 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         }
     }
     try enter(first, "请开始生成 V5_HOLD16")
+    try check(working(first) && first.session.active == nil, "no waiting state before the first receipt")
+    try check(view.card.state == nil && !view.state.placeholder.contains("只读"),
+              "new conversation showed observer controls while opening")
     try await wait { first.transcript.lines.last?.text == "REPLY_V5_HOLD16" && view.editor.interruptible }
     try await wait { session.service?.running == true && session.service?.active == 1 }
     guard let memory = session.service?.memoryMiB else { throw InspectionFailure("missing host memory") }
@@ -136,20 +142,24 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     try check(observer.session.selection == nil && observer.session.service?.running == true,
               "service status depends on the selected conversation")
     try check(echo == "请开始生成 V5_HOLD16", "waiting for server receipt before displaying question")
+    try check(!working(first) && !working(observer), "waiting state overlapped first answer")
     let start = ContinuousClock.now
     try check(view.handle(key(53, "\u{1b}")), "Esc not consumed")
     try await wait { session.active?.state == .cancelled && session.canSend }
     try check(start.duration(to: .now) < .seconds(1), "late cancellation")
     try await wait { showsCount(0) }
+    try check(!working(first), "stopped task still waiting")
     view.toggleInspector()
     observer.window.close()
     let partial = first.transcript.lines.map(\.text)
     let code = "A" + String(Int.random(in: 100000...999999))
     try enter(first, "记住编号 " + code + " V5_MEM")
+    try check(working(first), "missing follow-up feedback on return")
     try await wait { session.canSend && session.active?.state == .completed }
     guard let a = session.selection else { throw InspectionFailure("missing first session") }
     try enter(first, "上次告诉你的编号是什么？ V5_RECALL")
     try await wait { session.canSend && session.snapshot.items.count == 6 }
+    try check(!working(first), "completed task still waiting")
     let response = first.transcript.lines.last?.text
     let ids = first.transcript.lines.map(\.id)
     let input = view.editor.input
@@ -182,6 +192,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     defer { restored.window.close() }
     try check(restored.session.selection == a && restored.transcript.lines.map(\.id) == ids,
               "selection or records changed on reopen")
+    try check(!working(restored), "history showed a busy indicator")
     try check(restored.body.editor.input.string.isEmpty && restored.body.look.hasScenery, "state not isolated")
     let result: [String: Any] = ["partial": partial, "code": code, "answer": response as Any, "drafts": drafts,
                                  "ids": ids, "a": a, "b": b, "again": restored.session.selection as Any]
@@ -276,4 +287,68 @@ private func archive(_ client: ChatWindow, append: Bool) async throws -> Any {
     try check(transcript.lines == items, "reopen changed tail")
     return ["summary": items.last?.thinking as Any, "count": items.count,
             "order": result.map { String($0.text.prefix(while: { $0 != " " })) }] as [String: Any]
+}
+
+@MainActor
+private func working(_ client: ChatWindow) -> Bool {
+    client.body.layoutSubtreeIfNeeded()
+    func visible(_ view: NSView) -> Bool {
+        guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty else { return false }
+        if view.accessibilityRole() == .progressIndicator && view.accessibilityLabel() == "工作中" { return true }
+        return view.subviews.contains { visible($0) }
+    }
+    return visible(client.body.transcript)
+}
+
+@MainActor
+private func feedback(_ client: ChatWindow) async throws -> [String] {
+    let session = client.session
+    try await session.select("a")
+    let view = client.body
+    guard let scroll = view.transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
+          let doc = scroll.documentView as? TranscriptDocument else { throw InspectionFailure("missing transcript") }
+    try check(!working(client), "idle history is busy")
+    try enter(client, "相同的问题")
+    try check(working(client), "no feedback on the frame that submitted the question")
+    try check(client.transcript.lines.map(\.text) == ["相同的问题", "历史回答", "相同的问题"],
+              "missing, duplicate or persisted waiting line")
+    try await inspectSentBubble(doc, animates: view.look.animatesControls)
+    try await wait { session.streaming == " \n" }
+    try check(working(client), "whitespace hid the waiting state")
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    doc.selectAll(nil)
+    try check(doc.writeSelection(to: board, type: .string) && board.string(forType: .string) == "相同的问题\n\n历史回答\n\n相同的问题",
+              "copy included waiting text or empty content")
+    try await session.select("b")
+    try check(!working(client) && doc.string.isEmpty, "waiting state leaked into another conversation")
+    try await session.select("a")
+    try check(working(client), "live task lost waiting state when reopened")
+    try await inspectSentBubble(doc, animates: false)
+    guard let id = session.active?.id, let connection = session.connection else { throw InspectionFailure("lost task") }
+    _ = try await connection.run(id)
+    try await wait { client.transcript.lines.last?.text == "示例" }
+    try check(!working(client), "first visible delta did not replace waiting state")
+    try await session.cancel(id)
+    try await wait { session.canSend && session.active?.state == .cancelled }
+    view.look.toggleMotion()
+    try enter(client, "拒收")
+    try check(working(client), "paused motion hid the status")
+    try await inspectSentBubble(doc, animates: false)
+    try await wait { view.editor.input.string == "拒收" }
+    try check(!working(client) && !doc.string.contains("拒收"), "rejected message remained in transcript")
+    view.look.toggleMotion()
+    view.editor.replace("")
+    try enter(client, "秒答")
+    try check(working(client), "next send lost its feedback")
+    try await wait { session.canSend && session.snapshot.items.last?.id == "a3" }
+    try check(!working(client) && doc.string.contains("收到"), "held back a fast answer")
+    try await inspectSentBubble(doc, animates: view.look.animatesControls)
+    let messages = client.transcript.lines.map(\.text)
+    try enter(client, "仍在等待")
+    try await wait { session.active?.id == "offline" }
+    try check(working(client), "waiting state ended on receipt")
+    session.disconnect()
+    try check(!working(client), "disconnect left a waiting state")
+    return messages
 }

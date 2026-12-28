@@ -19,9 +19,8 @@ final class AppearanceDrawer: Plane {
         self.look = look
         toggles = (0..<3).map { _ in ColorSwitch(look) }
         preview = ScenicButton(look, "查看完整风景", icon: "mountain.2", text: "显示风景", style: .subtle)
-        preview.postcard = true
         clue = Action(look, "触发场景彩蛋", style: .accent, size: 12)
-        clue.image = emblem("stars", size: 16)
+        clue.image = Emblem.stars.image
         colors = (0..<6).map { _ in Action(look, "复制颜色") }
         super.init(frame: .zero)
         install(preview, title, tone, mode, section, detail, clue, rule, foot, keys)
@@ -76,7 +75,7 @@ final class AppearanceDrawer: Plane {
         mode.selectedSegment = look.isDark ? 1 : 0
         section.font = look.font(13, weight: .semibold)
         section.textColor = p.ink
-        detail.stringValue = scene?.landmark.interaction ?? "打开风景后，可以在侧边栏切换场景。"
+        detail.stringValue = scene?.landmark.interaction ?? "点顶栏的山景图标选择风景。"
         for label in [tone, detail, keys] {
             label.font = look.font(12)
             label.textColor = p.secondary

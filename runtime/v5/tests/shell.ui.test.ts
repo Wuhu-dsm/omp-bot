@@ -93,6 +93,62 @@ test("follow the tail only while the reader stays there", async () => {
   });
 });
 
+test("show progress and animate only the submitted bubble", async () => {
+  const history = [
+    { id: "q1", role: "user", text: "相同的问题" },
+    { id: "a1", role: "assistant", text: "历史回答" },
+  ];
+  const sent: string[] = [];
+  const run = { ...frames.changed.params, state: "running" };
+  const visible = await peer(
+    "feedback",
+    (q, send) => {
+      const reply = (result: object) => send({ jsonrpc: "2.0", id: q.id, result });
+      const conversation = q.params.conversation;
+      switch (q.method) {
+        case "sessions.page":
+          return reply({ items: [], revision: 0, next: null });
+        case "service.info":
+          return reply({ configured: true, active: 0, running: true, stopping: false });
+        case "sessions.edit":
+          return reply({ conversation, access: "edit" });
+        case "approvals.focus":
+          return reply({ conversation });
+        case "runs.list":
+          return reply(conversation === "a" && sent.length ? [run] : []);
+        case "sessions.snapshot":
+          return reply({ items: conversation === "a" ? history : [], version: String(history.length) });
+        case "runs.submit":
+          sent.push(String(q.params.text));
+          if (sent.length === 2) return send({ ...frames.conflict, id: q.id });
+          if (sent.length === 3) {
+            history.push({ id: "q3", role: "user", text: "秒答" }, { id: "a3", role: "assistant", text: "收到" });
+            Object.assign(run, { id: "fast", state: "completed", seq: 2 });
+            return reply(run);
+          }
+          if (sent.length === 4) return reply({ ...run, id: "offline", seq: 3, state: "running" });
+          reply(run);
+          send({ ...frames.changed, params: run });
+          history.push({ id: "q2", role: "user", text: sent[0]! });
+          return send({ ...frames.delta, params: { ...frames.delta.params, text: " \n" } });
+        case "runs.get":
+          send(frames.delta);
+          return reply(run);
+        case "runs.cancel":
+          run.state = "cancelled";
+          history.push({ id: "a2", role: "assistant", text: "示例" });
+          send({ ...frames.changed, params: run });
+          return reply(run);
+        default:
+          throw Error("unexpected method " + q.method);
+      }
+    },
+    (root, action) => windowCase(action, root),
+  );
+  expect(sent).toEqual(["相同的问题", "拒收", "秒答", "仍在等待"]);
+  expect(visible).toEqual(["相同的问题", "历史回答", "相同的问题", "示例", "秒答", "收到"]);
+});
+
 test("restart the approval guard from a visible card", async () => {
   expect(await windowCase("guard")).toEqual(["499 false", "500 true"]);
 });

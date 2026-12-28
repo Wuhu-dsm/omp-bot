@@ -29,15 +29,13 @@ final class Workspace: Plane {
     private let veil = NSButton()
     private let strip = TitleStrip()
     private let sky = Wash()
-    private let brand = caption("omp-bot")
+    private let brand = caption("catboy")
     private let divider = Plane()
     private var page = "新建会话"
     private let railStrip = TitleStrip()
     private let breadcrumb = caption()
     private let theme: Action
     private let art: Action
-    private let egg: Action
-    private let fullscreen: Action
     private let info: Action
     private let inspector: Inspector
     private var workspace: String
@@ -76,7 +74,7 @@ final class Workspace: Plane {
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var onForget: (() -> Void)?
-    private var navigation: [Action] { [collapse, home, theme, art, egg, fullscreen, info] }
+    private var navigation: [Action] { [collapse, home, theme, art, info] }
 
     init(_ look: DesktopAppearance, workspace path: URL, branch: String) {
         self.look = look
@@ -95,10 +93,7 @@ final class Workspace: Plane {
         collapse = Action(look, "收起侧边栏", icon: "sidebar.left")
         theme = Action(look, "切换明暗主题", icon: "moon")
         art = Action(look, "选择风景", style: .feature)
-        art.image = emblem("mountains", size: 16)
-        egg = Action(look, "触发彩蛋", style: .feature, size: 12)
-        egg.image = emblem("stars", size: 16)
-        fullscreen = Action(look, "纯风景", icon: "arrow.up.left.and.arrow.down.right")
+        art.image = Emblem.mountains.image
         info = Action(look, "会话与服务", icon: "sidebar.right")
         super.init(frame: .zero)
         wantsLayer = true
@@ -109,7 +104,7 @@ final class Workspace: Plane {
         strip.wantsLayer = true
         backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, sidebar, railStrip, status)
         railStrip.install(home, brand, sidebar.windowButton, collapse)
-        strip.install(breadcrumb, egg, fullscreen, info, divider, art, theme)
+        strip.install(breadcrumb, info, divider, art, theme)
         veil.isBordered = false
         veil.isTransparent = true
         veil.wantsLayer = true
@@ -152,13 +147,9 @@ final class Workspace: Plane {
             guard let self else { return }
             scenery.showPicker(from: art)
         }
-        sidebar.gallery.perform = art.perform
-        egg.perform = { [weak scenery] in scenery?.triggerEgg() }
-        fullscreen.perform = { [weak scenery] in scenery?.toggleImmersive() }
-        sidebar.immersive.perform = fullscreen.perform
         sidebar.settings.perform = { [weak self] in self?.toggleInspector(appearance: true) }
-        inspector.display.preview.perform = fullscreen.perform
-        inspector.display.clue.perform = egg.perform
+        inspector.display.preview.perform = { [weak scenery] in scenery?.toggleImmersive() }
+        inspector.display.clue.perform = { [weak scenery] in scenery?.triggerEgg() }
         info.perform = { [weak self] in self?.toggleInspector() }
         inspector.close.perform = { [weak self] in
             guard let self else { return }
@@ -241,9 +232,6 @@ final class Workspace: Plane {
         updateTitle()
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for link in navigation { link.needsDisplay = true }
-        egg.isHidden = !look.hasScenery
-        egg.identify(look.currentScene?.spell ?? "触发彩蛋")
-        fullscreen.isHidden = !look.hasScenery
         sidebar.apply()
         transcript.apply()
         editor.apply()
@@ -260,7 +248,8 @@ final class Workspace: Plane {
         let lostFocus = state.focused && !value.focused
         if switched {
             resumeInput = nil
-            pendingArrival = !value.welcome
+            pendingArrival = !value.welcome && !value.waitingForReceipt
+            if !pendingArrival { animate(0, (\.arrival, 1)) }
             card.update(nil)
             layer?.removeAnimation(forKey: "palette")
         }
@@ -297,7 +286,7 @@ final class Workspace: Plane {
         sidebar.update(runs, current: state.selected, names: titles)
         page = state.selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
         updateTitle()
-        window?.title = "omp-bot · " + page
+        window?.title = brand.stringValue + " · " + page
     }
 
     private func updateTitle() {
@@ -415,18 +404,14 @@ final class Workspace: Plane {
         }
         brand.place(107, 7, rail - 182, 22)
         sidebar.windowButton.place(rail - 74, 3, 28, 28)
-        let showSpell = w - right - titleLeft > 430
-        let spell = showSpell ? look.currentScene?.spell ?? "" : ""
-        if egg.title != spell { egg.title = spell }
         var x = w - right - 15
-        for button in [theme, art, info, fullscreen, egg] where !button.isHidden {
+        for button in [theme, art, info] {
             if button === info {
                 x -= 14
                 divider.place(x + 6, 11, 1, 15)
             }
-            let width: CGFloat = button === egg && showSpell ? max(88, button.idealWidth) : 30
-            x -= width + 3
-            button.place(x, 3, width, 30)
+            x -= 33
+            button.place(x, 3, 30, 30)
         }
         breadcrumb.isHidden = x - titleLeft < 118 || shielded
         breadcrumb.place(titleLeft, 9, x - titleLeft - 14, 21)

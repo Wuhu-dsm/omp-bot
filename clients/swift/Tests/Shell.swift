@@ -36,7 +36,7 @@ struct ShellChecks {
             let result: Any
             switch args[2] {
             case "rails": result = try materials(body)
-            case "drawer": result = try appearanceDrawer(body)
+            case "drawer": result = try await appearanceDrawer(body)
             case "personal": result = try localLaunch(root, body)
             case "guidance": result = try guidance(body)
             case "size": result = try await size(body)
@@ -240,6 +240,41 @@ struct ShellChecks {
         return [one["A"], one["B"], one[nil], two[nil], two["B"], two["A"]]
     }
 
+    static func checkPlaceholder(_ view: Workspace) throws {
+        let editor = view.editor, input = editor.input
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        try check(clipboard.setString("粘贴", forType: .string), "private pasteboard")
+        for conversation in ["会话", nil] {
+            var page = try state()
+            page.selected = conversation
+            page.rights = .edit
+            view.update(page)
+            let hint = conversation == nil ? "输入你的问题…" : "输入后续问题…"
+            guard let label = editor.subviews.flatMap(\.subviews).compactMap({ $0 as? NSTextField })
+                .first(where: { $0.stringValue == hint }) else { throw InspectionFailure("missing \(hint)") }
+            editor.replace("切换的草稿")
+            try check(label.isHidden, "prompt covered existing draft")
+            editor.replace("")
+            try check(!label.isHiddenOrHasHiddenAncestor, "missing empty prompt")
+            for marked in ["z", "zhong"] {
+                input.setMarkedText(marked, selectedRange: NSRange(location: marked.count, length: 0),
+                                    replacementRange: NSRange(location: NSNotFound, length: 0))
+                try check(input.hasMarkedText() && input.string == marked, "missing marked input \(marked)")
+                try check(label.isHidden, "marked text \(marked) overlapped \(hint)")
+                try check(!editor.send.isEnabled, "marked text enabled send")
+            }
+            input.endComposition()
+            try check(input.string.isEmpty && !label.isHidden, "prompt did not return on cancel")
+            input.insertText("字", replacementRange: input.selectedRange())
+            try check(input.string == "字" && label.isHidden, "prompt overlapped first character")
+            input.deleteBackward(nil)
+            try check(input.string.isEmpty && !label.isHidden, "prompt did not return on delete")
+            try check(input.readSelection(from: clipboard, type: .string) && input.string == "粘贴" && label.isHidden,
+                      "prompt overlapped pasted text")
+        }
+    }
+
     static func composition(_ view: Workspace) throws -> [String] {
         view.update(try state())
         let editor = view.editor
@@ -247,6 +282,7 @@ struct ShellChecks {
         var sent: [String] = []
         editor.onSubmit = { sent.append($0) }
         try check(view.window?.makeFirstResponder(input) == true, "text focus")
+        try checkPlaceholder(view)
         let middle = NSRange(location: 1, length: 1)
         for cancel in [true, false] {
             editor.replace("甲乙丙")
@@ -509,6 +545,10 @@ struct ShellChecks {
         var chat = live
         chat.selected = "A"
         chat.rights = .edit
+        chat.waitingForReceipt = true
+        view.update(chat)
+        try check(view.transcript.alphaValue == 1, "first question hidden behind conversation fade")
+        chat.waitingForReceipt = false
         view.update(chat)
         try await frame(view, "welcome switched without moving the editor") {
             editor.frame.maxY > welcome.maxY && editor.frame.maxY < view.status.frame.minY - 14
@@ -554,6 +594,13 @@ struct ShellChecks {
         view.look.toggleMotion()
         view.update(chat)
         try check(transcript.alphaValue == 1, "refresh repeated the fade")
+        chat.selected = "C"
+        view.update(chat)
+        view.update(live)
+        chat.selected = "D"
+        chat.waitingForReceipt = true
+        view.update(chat)
+        try check(transcript.alphaValue == 1, "new question inherited the previous conversation fade")
         return results
     }
 }
@@ -603,25 +650,46 @@ extension ShellChecks {
                 }
                 view.look.toggleTransparency()
             }
+            try checkChrome(view)
             seen.append(view.look.sceneID ?? "plain")
         }
+        view.list([], titles: [:])
+        try check(view.window?.title == "catboy · 新建会话", "wrong app title")
         view.look.select("neon")
         view.layoutSubtreeIfNeeded()
-        let name = "港湾末班车"
-        guard let button = view.sidebar.superview?.subviews.flatMap(\.subviews).compactMap({ $0 as? Action })
-            .first(where: { $0.accessibilityLabel() == name }), let font = button.font, let icon = button.image else {
-            throw InspectionFailure("missing named scene action")
-        }
-        let minimum = ceil((name as NSString).size(withAttributes: [.font: font]).width) + icon.size.width + 22
-        try check(!button.isHiddenOrHasHiddenAncestor && button.title == name && button.bounds.width >= minimum,
-                  "truncated scene title \(button.bounds.width) / \(minimum)")
+        try checkChrome(view)
         resize(view, 640, 480)
-        try check(button.title.isEmpty && !button.isHiddenOrHasHiddenAncestor && button.image != nil &&
-                  button.accessibilityLabel() == name, "narrow scene action lost its identity")
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        try checkChrome(view)
         return seen
     }
 
-    static func appearanceDrawer(_ view: Workspace) throws -> [String] {
+    static func checkChrome(_ view: Workspace) throws {
+        let sidebar = view.sidebar
+        guard !sidebar.isHiddenOrHasHiddenAncestor,
+              let list = sidebar.subviews.first(where: { $0 is NSScrollView }),
+              let strip = view.scenery.pickerAnchor?.superview,
+              let brand = view.home.superview?.subviews.compactMap({ $0 as? NSTextField }).first
+        else { throw InspectionFailure("missing sidebar, conversation list or title bar") }
+        func actions(_ parent: NSView, by axis: KeyPath<NSRect, CGFloat>) throws -> [String] {
+            let buttons = parent.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
+            try check(buttons.allSatisfy { $0.image != nil && !$0.bounds.isEmpty }, "missing control icon or frame")
+            return buttons.sorted { $0.frame[keyPath: axis] < $1.frame[keyPath: axis] }.map { $0.accessibilityLabel() ?? "" }
+        }
+        let top = try actions(strip, by: \.minX), left = try actions(sidebar, by: \.minY)
+        try check(top == ["会话与服务", "选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
+        try check(left == ["新建会话", "外观设置"], "unexpected sidebar \(left)")
+        let labels = sidebar.subviews.filter { ($0 is NSTextField || $0 is NSImageView) && !$0.isHiddenOrHasHiddenAncestor }
+        try check(labels.map { ($0 as? NSTextField)?.stringValue } == ["项目", "会话", "暂无会话"],
+                  "scene caption or emblem in sidebar")
+        let gap = sidebar.settings.frame.minY - list.frame.maxY
+        try check((0...12).contains(gap) && !list.isHiddenOrHasHiddenAncestor, "list to settings gap \(gap)")
+        try check(brand.stringValue == "catboy" && !brand.isHiddenOrHasHiddenAncestor &&
+                  brand.frame.width >= brand.intrinsicContentSize.width, "missing or clipped catboy title")
+    }
+
+    static func appearanceDrawer(_ view: Workspace) async throws -> [String] {
         resize(view, 640, 480)
         view.look.select("unity")
         view.update(try state())
@@ -636,6 +704,14 @@ extension ShellChecks {
         view.sidebar.settings.performClick(nil)
         view.layoutSubtreeIfNeeded()
         var scenes = [view.look.sceneID ?? "plain"]
+        guard let drawer = toggles.first?.superview as? AppearanceDrawer else { throw InspectionFailure("missing drawer") }
+        let labels = drawer.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        try check(labels.contains { $0.stringValue == "巴黎暮钟" }, "missing drawer scene title")
+        drawer.preview.performClick(nil)
+        try check(view.scenery.immersive && view.handle(key(53, "\u{1b}")) && !view.scenery.immersive, "preview or Esc")
+        try await view.scenery.ready()
+        drawer.clue.performClick(nil)
+        try check(view.look.clock.egg == 0 && view.handle(key(53, "\u{1b}")), "drawer scene action or Esc")
         try check(view.window?.makeFirstResponder(toggles[0]) == true && view.window?.firstResponder === toggles[0],
                   "cannot focus a drawer switch")
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
@@ -662,7 +738,7 @@ extension ShellChecks {
         try check(toggles.allSatisfy(\.isHiddenOrHasHiddenAncestor), "drawer overlap")
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
-        try check(view.editor.input.string == "保留我的草稿" && view.sidebar.scene.stringValue == "巴黎暮钟",
+        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "unity",
                   "lost state on drawer changes")
         let input = view.editor.input
         try check(view.window?.makeFirstResponder(input) == true, "focus before overlay")

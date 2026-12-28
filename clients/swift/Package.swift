@@ -6,10 +6,10 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "OmpClient", targets: ["OmpClient"]),
-        .executable(name: "omp-bot", targets: ["OmpBot"])
+        .executable(name: "catboy", targets: ["Catboy"])
     ],
     targets: [
         .target(name: "OmpClient"),
-        .executableTarget(name: "OmpBot", dependencies: ["OmpClient"], path: "UI")
+        .executableTarget(name: "Catboy", dependencies: ["OmpClient"], path: "UI")
     ]
 )

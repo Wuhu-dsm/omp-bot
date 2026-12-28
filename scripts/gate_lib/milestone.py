@@ -181,7 +181,7 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
                     and previous['run_id'] == directory.name
                     and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
-            app = directory / 'omp-bot.app'
+            app = directory / f'{macos.APP_NAME}.app'
             require(not app.is_symlink() and fingerprint(app) == previous['bundle_sha256'], 'package changed')
         else:
             app = macos.build(run.root, run.out, Path(sdk), env)
@@ -189,7 +189,7 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
         bundle = run.data['bundle_sha256'] = fingerprint(app)
     with run.stage('external workspace self-test'):
         with tempfile.TemporaryDirectory(prefix='外部 项目-', dir=env['TMPDIR']) as cwd:
-            program = app / 'Contents/MacOS/omp-bot'
+            program = app / 'Contents/MacOS' / macos.APP_NAME
             process = subprocess.run([program, '--self-test'], cwd=cwd, timeout=90,
                                      env={**env, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'},
                                      stdin=subprocess.DEVNULL, capture_output=True, check=True)

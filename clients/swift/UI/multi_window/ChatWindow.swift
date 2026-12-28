@@ -219,6 +219,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         transcript.show(intent, after: session.snapshot.items.last?.id)
         body.editor.replace("")
         body.error.present(nil)
+        render(sending: intent)
         act { client in
             do {
                 if client.session.selection == nil { try await client.session.select(intent.conversation) }
@@ -257,9 +258,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    private func render() {
+    private func render(sending intent: Drafts.Pending? = nil) {
         guard !closed else { return }
-        let name = session.selection
+        let name = session.selection ?? intent?.conversation
         if name != displayed {
             body.editor.replace(drafts[name])
             displayed = name
@@ -285,13 +286,14 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         if stopped && !session.connected {
             body.error.present("后台服务连接已关闭。可在「会话与服务」重新连接。")
         }
-        body.update(WorkspaceState(selected: name, connected: session.connected, loading: session.loading,
+        let loading = session.loading || name != session.selection
+        body.update(WorkspaceState(selected: name, connected: session.connected, loading: loading,
                                    service: session.service, active: session.active, rights: session.access,
                                    canSend: session.canSend, approval: request, review: review,
                                    focused: session.focused, canApprove: session.canApprove,
                                    waitingForReceipt: pending != nil))
         body.list(session.conversations, titles: titles)
-        transcript.render(session, in: body.transcript)
+        transcript.render(session, in: body.transcript, sending: intent)
     }
 
     private func title(_ text: String) -> String {

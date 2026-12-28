@@ -84,6 +84,7 @@ final class TranscriptView: Plane {
     private var rendered: [TranscriptLine] = []
     private var conversation: String?
     private var streamingID: String?
+    private var awaiting = false
     private var open: [String: Set<String>] = [:]
     private var reading: [String: Anchor] = [:]
     private var rebuilding = false
@@ -125,6 +126,7 @@ final class TranscriptView: Plane {
         pane.onReachTop = { [weak self] in
             if self?.hasEarlier == true { self?.onEarlier?() }
         }
+        document.onBubbleMoved = { [weak self] in self?.maskBubbles() }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
         document.onEmptyClick = { [weak self] point in
             guard let self else { return }
@@ -147,17 +149,25 @@ final class TranscriptView: Plane {
         invalidate()
     }
 
-    func render(_ items: [TranscriptLine], conversation: String?, streamingID: String?) {
-        guard self.conversation != conversation || lines != items || self.streamingID != streamingID else { return }
+    func render(_ items: [TranscriptLine], conversation: String?, streamingID: String?,
+                submitted: String? = nil, awaiting: Bool = false) {
+        guard self.conversation != conversation || lines != items || self.streamingID != streamingID
+                || self.awaiting != awaiting || submitted != nil else { return }
         if self.conversation != conversation {
             document.setSelectedRange(NSRange(location: 0, length: 0))
             rendered = []
         }
+        if self.conversation != conversation || submitted != nil { document.beginEntrance(submitted) }
         self.conversation = conversation
         self.streamingID = streamingID
+        self.awaiting = awaiting
         lines = items
         dirty = true
         needsLayout = true
+    }
+
+    func confirm(_ request: String, as id: String) {
+        document.confirm(request, as: id)
     }
 
     func toggleThinking() {
@@ -195,7 +205,8 @@ final class TranscriptView: Plane {
         if dirty || reflow {
             let prefix = reflow ? 0 : zip(rendered, lines).prefix { $0 == $1 }.count
             document.load(lines, open: open[conversation ?? ""] ?? [], earlier: hasEarlier,
-                          size: pane.contentSize, keeping: prefix, streamingID: streamingID)
+                          size: pane.contentSize, keeping: prefix, streamingID: streamingID,
+                          awaiting: awaiting)
             rendered = lines
         } else {
             document.fit(pane.contentSize)
@@ -225,7 +236,8 @@ final class TranscriptView: Plane {
         let path = CGMutablePath()
         let visible = pane.documentVisibleRect
         for row in document.blocks where row.bubbleWidth > 0 && row.frame.intersects(visible) {
-            path.addRoundedRect(in: glass.convert(row.frame, from: document), cornerWidth: 21, cornerHeight: 21)
+            let frame = document.bubbleFrame(row)
+            path.addRoundedRect(in: glass.convert(frame, from: document), cornerWidth: 21, cornerHeight: 21)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

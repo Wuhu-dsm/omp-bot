@@ -223,6 +223,9 @@ func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
     let anchor = try reader.point("消息 5", atEnd: false).y
     guard !atTail(), anchor > 0, anchor < reader.view.frame.height, !rail.isHidden
     else { throw ReadingFailure("scrollbar failed to reveal the anchor") }
+    reader.view.render(lines, conversation: "a", streamingID: nil, awaiting: true)
+    reader.view.layoutSubtreeIfNeeded()
+    try check(try reader.point("消息 5", atEnd: false).y == anchor && !jump.isHidden, "waiting moved reader")
     lines.append(.init(id: "later", role: "assistant", text: "下一轮回答", thinking: nil))
     reader.show(lines)
     let anchored = try reader.point("消息 5", atEnd: false).y == anchor && !jump.isHidden
@@ -256,4 +259,32 @@ func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
     guard retained.contains("下一轮回答") else { throw ReadingFailure("cancel discarded text") }
     return ["follow": follow, "anchored": anchored, "jumpHidden": jump.isHidden,
             "retained": retained.trimmingCharacters(in: .newlines), "earlier": earlier]
+}
+
+@MainActor
+func inspectSentBubble(_ document: TranscriptDocument, animates: Bool) async throws {
+    let bubbles = document.blocks.filter { $0.bubbleWidth > 0 }
+    guard bubbles.count >= 2, let old = bubbles.first, let sent = bubbles.last else {
+        throw InspectionFailure("expected existing and newly sent bubbles")
+    }
+    func top(_ row: TranscriptDocument.Block) throws -> Int {
+        let rect = NSRect(x: floor(row.frame.midX), y: floor(row.frame.minY), width: 1, height: 16)
+        guard let rep = document.bitmapImageRepForCachingDisplay(in: rect) else { throw ReadingFailure("bubble bitmap") }
+        document.cacheDisplay(in: rect, to: rep)
+        guard let pixel = (0..<rep.pixelsHigh).first(where: { (rep.colorAt(x: 0, y: $0)?.alphaComponent ?? 0) > 0.2 })
+        else { throw InspectionFailure("bubble was invisible") }
+        return pixel
+    }
+    let history = try top(old), start = try top(sent)
+    try check(history <= 2 && (animates ? start > history + 3 : start <= 2), "bubble first frame \(history), \(start)")
+    guard animates else { return }
+    let end = ContinuousClock.now.advanced(by: .seconds(1))
+    var middle = false
+    while ContinuousClock.now < end {
+        try await Task.sleep(for: .milliseconds(10))
+        let current = try top(sent)
+        if current < start && current > 2 { middle = true }
+        if current <= 2 && middle { return }
+    }
+    throw InspectionFailure("outgoing bubble skipped motion or never settled")
 }

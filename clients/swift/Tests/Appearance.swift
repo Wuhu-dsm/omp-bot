@@ -202,6 +202,22 @@ private struct AppearanceTests {
     }
 
     static func cat(_ look: DesktopAppearance) async throws -> [String] {
+        var ticks = [TimeInterval]()
+        var clock: WindowFrameClock? = WindowFrameClock()
+        clock?.start(in: nil) { now, interval in ticks.append(interval > 0 ? now : 0) }
+        clock?.start(in: nil) { _, _ in ticks.append(-1) }
+        for _ in 0..<100 where ticks.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try require(ticks.count >= 2 && ticks[0] > 0 && ticks[1] > ticks[0], "missing or repeated frame subscription")
+        clock?.stop()
+        let stopped = ticks
+        try await Task.sleep(for: .milliseconds(55))
+        try require(ticks == stopped && clock?.isRunning == false, "frame after stop")
+        clock?.start(in: nil) { _, _ in ticks.append(-1) }
+        let released = { [weak clock] in clock == nil }
+        clock = nil
+        try await Task.sleep(for: .milliseconds(55))
+        try require(released() && ticks == stopped, "clock kept alive by the run loop")
+
         let face = CatboyView(look), still = CatboyView(look)
         for view in [face, still] { view.setFrameSize(NSSize(width: 540, height: 320)) }
         var eyes: [String] = []
@@ -220,14 +236,18 @@ private struct AppearanceTests {
                 eyes.append("\(dark ? "dark" : "light") \(x)")
             }
             face.track(CGPoint(x: 181, y: 86))
+            try require(face.tracking, "did not follow the pointer")
             advance(look, 0.36)
             let hovered = try Pixels.capture(face)
             try require(try hovered.difference(Pixels.capture(still), CGRect(x: 140, y: 0, width: 130, height: 200),
                                               threshold: 3) > 500, "no pointer light")
+            advance(look, 0.24)
+            try require(!face.tracking, "stationary hover still requests every refresh")
             face.track(nil)
+            try require(face.tracking, "missed the return transition")
             advance(look, 1)
             try require(try Pixels.capture(face).difference(Pixels.capture(still)) < 8, "hover did not settle")
-            advance(look, 2.3)
+            advance(look, 2.06)
         }
         let dark = try Pixels.capture(face)
         look.select("unity")

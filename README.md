@@ -1,4 +1,4 @@
-# omp-bot 5.0
+# catboy 5.0
 
 macOS 原生桌面客户端。当前版本包含 AppKit 窗口、菜单栏、按需启动的本机服务和独立执行进程。Windows 按[最新决策](docs/decisions.md#当前交付范围)延期。
 
@@ -10,7 +10,7 @@ macOS 原生桌面客户端。当前版本包含 AppKit 窗口、菜单栏、按
 
 ## 打开应用
 
-按[构建方法](docs/testing.md#macos-应用与真窗复验)生成 `omp-bot.app`。可以直接打开，或从终端运行 `omp-bot.app/Contents/MacOS/omp-bot --workspace "/项目绝对路径"`。没有配置的环境可取消引导并浏览。M1 没有凭据录入或供应商登录。
+按[构建方法](docs/testing.md#macos-应用与真窗复验)生成 `catboy.app`。可以直接打开，或从终端运行 `catboy.app/Contents/MacOS/catboy --workspace "/项目绝对路径"`。没有配置的环境可取消引导并浏览。M1 没有凭据录入或供应商登录。
 
 在已经配置的验收 Mac 上，从 Finder 打开时，输入框显示 `Kimi K3.2 Flash` 和「纯对话」。按 Enter 才发送，Shift+Enter 换行。模型可以接续同一会话。工具、命令执行和本地文件展开关闭。消息和本会话上下文会发到 Kimi，SDK 会附带设备信息。请勿提交敏感内容。
 

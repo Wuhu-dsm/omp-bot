@@ -17,12 +17,11 @@ final class WorkspaceMotion {
     }
 
     private var slides = [Axis: Slide]()
-    private var timer: Timer?
+    private let clock = WindowFrameClock()
 
     func stop() {
         slides.removeAll()
-        timer?.invalidate()
-        timer = nil
+        clock.stop()
     }
 
     func move(_ workspace: Workspace, seconds: TimeInterval, to targets: [(Axis, CGFloat)]) {
@@ -36,19 +35,13 @@ final class WorkspaceMotion {
             }
         }
         if slides.isEmpty { stop(); return }
-        guard timer == nil else { return }
-        let rate = min(120, max(60, workspace.window?.screen?.maximumFramesPerSecond ?? 60))
-        let interval = 1 / Double(rate)
-        let tick = Timer(timeInterval: interval, repeats: true) { [weak self, weak workspace] timer in
-            guard let self, let workspace else { timer.invalidate(); return }
-            MainActor.assumeIsolated { self.step(workspace, interval: interval) }
+        clock.start(in: workspace.window) { [weak self, weak workspace] now, interval in
+            guard let self, let workspace else { self?.stop(); return }
+            self.step(workspace, now: now, interval: interval)
         }
-        RunLoop.main.add(tick, forMode: .common)
-        timer = tick
     }
 
-    private func step(_ workspace: Workspace, interval: TimeInterval) {
-        let now = CACurrentMediaTime()
+    private func step(_ workspace: Workspace, now: CFTimeInterval, interval: TimeInterval) {
         for (axis, slide) in slides {
             let start = slide.start ?? (now - interval)
             if slide.start == nil { slides[axis]?.start = start }

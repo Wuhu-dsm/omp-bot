@@ -3,7 +3,7 @@ import OmpClient
 
 @main
 @MainActor
-struct OmpBot {
+struct Catboy {
     static func main() async {
         if CommandLine.arguments.contains("--self-test") {
             do { try await PackageSelfTest.run() }
@@ -44,7 +44,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
             installMenus(look)
             create(look, config)
         } catch {
-            alert("无法启动 omp-bot", "请检查应用包是否完整，并确认本地工作区与配置目录可以访问。")
+            alert("无法启动 catboy", "请检查应用包是否完整，并确认本地工作区与配置目录可以访问。")
             NSApp.terminate(nil)
         }
     }
@@ -75,8 +75,8 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
         add(main, "新建窗口", #selector(another), "n")
         add(main, "停止后台服务…", #selector(stop))
         main.addItem(.separator())
-        main.addItem(withTitle: "隐藏 omp-bot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        main.addItem(withTitle: "退出 omp-bot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(withTitle: "隐藏 catboy", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        main.addItem(withTitle: "退出 catboy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(.separator())
@@ -92,7 +92,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate {
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = look.trayIcon
-        item.button?.toolTip = "omp-bot"
+        item.button?.toolTip = "catboy"
         let menu = NSMenu()
         add(menu, "显示主窗口", #selector(show))
         add(menu, "新建窗口", #selector(another))

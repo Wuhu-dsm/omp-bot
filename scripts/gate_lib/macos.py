@@ -12,6 +12,7 @@ from . import BUN, VERSION, file_hash, paths
 from .deps_checks import load, require
 
 ADDON = f'pi_natives.darwin-{"x64" if platform.machine() == "x86_64" else platform.machine()}.node'
+APP_NAME = 'catboy'
 BUNDLE_ID = 'org.omp-bot.desktop.acceptance'
 ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts')
 NATIVE = 'sdk/packages/natives/native'
@@ -61,7 +62,7 @@ def inventory(app: Path):
     contents = app / 'Contents'
     resources = contents / 'Resources'
     allowed = {
-        contents / 'MacOS/omp-bot', contents / 'Helpers/bun', contents / 'Info.plist',
+        contents / 'MacOS' / APP_NAME, contents / 'Helpers/bun', contents / 'Info.plist',
         contents / '_CodeSignature/CodeResources', resources / 'AppIcon.icns',
         *(resources / 'desktop' / name for name in DESKTOP),
         resources / 'service/Zod-LICENSE', *(resources / 'service' / name for name in ENTRIES),
@@ -77,6 +78,11 @@ def inventory(app: Path):
                     f'invalid bundle item: {path.relative_to(app)}')
             allowed.remove(path)
     require(not allowed, f'missing bundle items: {sorted(str(path.relative_to(app)) for path in allowed)[:3]}')
+    info = plistlib.loads((contents / 'Info.plist').read_bytes())
+    require(app.name == f'{APP_NAME}.app' and info.get('CFBundleIdentifier') == BUNDLE_ID
+            and info.get('CFBundleIconFile') == 'AppIcon.icns'
+            and all(info.get(k) == APP_NAME for k in ('CFBundleName', 'CFBundleDisplayName', 'CFBundleExecutable')),
+            'unexpected macOS bundle identity')
     for name in ('coding-agent', 'natives'):
         manifest = load(resources / 'sdk/packages' / name / 'package.json')
         require(isinstance(manifest, dict) and manifest.get('name') == f'@oh-my-pi/pi-{name}'
@@ -156,17 +162,14 @@ def compile_swift(root: Path, binary: Path, env: dict[str, str]):
         client = work / 'OmpClient.o'
         run([*common, '-module-name', 'OmpClient', '-emit-object', '-emit-module',
              '-emit-module-path', work / 'OmpClient.swiftmodule', *sources, '-o', client], env, work, 300)
-        run([*common, '-module-name', 'OmpBot', '-I', work, *views, client, '-o', binary], env, work, 300)
+        run([*common, '-module-name', 'Catboy', '-I', work, *views, client, '-o', binary], env, work, 300)
 
 
 def validate(app: Path, env: dict[str, str]) -> dict:
     inventory(app)
     contents = app / 'Contents'
-    info = plistlib.loads((contents / 'Info.plist').read_bytes())
-    require(info.get('CFBundleIdentifier') == BUNDLE_ID and info.get('CFBundleExecutable') == 'omp-bot'
-            and info.get('CFBundleIconFile') == 'AppIcon.icns', 'unexpected macOS bundle identity')
     run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], env)
-    binary = contents / 'MacOS/omp-bot'
+    binary = contents / 'MacOS' / APP_NAME
     bun = contents / 'Helpers/bun'
     addon = contents / 'Resources' / NATIVE / ADDON
     run(['/usr/bin/codesign', '--verify', '--strict', addon], env)
@@ -182,22 +185,23 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
     require(platform.system() == 'Darwin', 'the macOS bundle requires macOS')
     root, out, sdk = root.resolve(), out.resolve(), sdk.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    destination = out / 'omp-bot.app'
+    destination = out / f'{APP_NAME}.app'
     require(not destination.exists() and not destination.is_symlink(), 'build in a fresh output directory')
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         app = Path(tmp) / destination.name
         contents = app / 'Contents'
         (contents / 'MacOS').mkdir(parents=True)
         (contents / 'Info.plist').write_bytes(plistlib.dumps({
-            'CFBundleName': 'omp-bot', 'CFBundleIdentifier': BUNDLE_ID, 'CFBundlePackageType': 'APPL',
-            'CFBundleExecutable': 'omp-bot', 'CFBundleIconFile': 'AppIcon.icns',
+            'CFBundleName': APP_NAME, 'CFBundleDisplayName': APP_NAME,
+            'CFBundleIdentifier': BUNDLE_ID, 'CFBundlePackageType': 'APPL',
+            'CFBundleExecutable': APP_NAME, 'CFBundleIconFile': 'AppIcon.icns',
             'CFBundleShortVersionString': load(root / 'runtime/v5/package.json')['version'],
-            'CFBundleVersion': '2', 'CFBundleDevelopmentRegion': 'zh-Hans',
+            'CFBundleVersion': '3', 'CFBundleDevelopmentRegion': 'zh-Hans',
             'NSHighResolutionCapable': True, 'LSMinimumSystemVersion': '13.0',
         }))
         desktop(root, contents / 'Resources', env)
         bundle_service(root, contents, sdk, env)
-        compile_swift(root, contents / 'MacOS/omp-bot', env)
+        compile_swift(root, contents / 'MacOS' / APP_NAME, env)
         run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
         validate(app, env)
         app.rename(destination)

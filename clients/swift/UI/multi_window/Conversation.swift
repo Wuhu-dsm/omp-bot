@@ -8,6 +8,14 @@ final class Conversation {
         let previous: String?
         let text: String
         var run: String?
+
+        func storedID(in items: [Message]) -> String? {
+            let end = previous.flatMap { id in items.lastIndex { $0.id == id } }
+            let fresh = items.dropFirst(end.map { $0 + 1 } ?? 0)
+            guard let row = fresh.last(where: { $0.role == "user" }),
+                  row.text == text || (row.truncated == true && text.hasPrefix(row.text)) else { return nil }
+            return row.id
+        }
     }
 
     private var outgoing = [String: Preview]()
@@ -34,9 +42,9 @@ final class Conversation {
         else { outgoing[intent.conversation] = nil }
     }
 
-    func render(_ session: DesktopSession, in transcript: TranscriptView) {
+    func render(_ session: DesktopSession, in transcript: TranscriptView, sending intent: Drafts.Pending? = nil) {
         let snapshot = session.snapshot
-        let name = session.selection
+        let name = session.selection ?? intent?.conversation
         if name != selected || snapshot.version != tail.version {
             restoring?.cancel()
             restoring = nil
@@ -59,30 +67,44 @@ final class Conversation {
         }
         guard restoring == nil else { return }
         selected = name
+        let last = lines.last
         let seen = Set(pages.map(\.id))
         lines = tail.items.prefix { !seen.contains($0.id) }.map {
             TranscriptLine(id: $0.id, role: $0.role, text: $0.text, thinking: $0.thinking)
         }
         lines.append(contentsOf: pages)
+        let state = session.active?.state
+        let finishing = session.loading && state == .completed
+        var pending = false
         if let name, let preview = outgoing[name] {
-            let added = tail.items.last?.id != preview.previous && tail.items.contains { $0.role == "user" && $0.text == preview.text }
-            if added || (preview.run != nil && !session.loading && session.active?.state.isTerminal == true) {
+            if let id = preview.storedID(in: tail.items) {
+                transcript.confirm(preview.request, as: id)
+                outgoing[name] = nil
+            } else if preview.run != nil && !session.loading && state?.isTerminal == true {
                 outgoing[name] = nil
             } else {
+                pending = preview.run == nil || finishing
                 lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil))
             }
         }
         var streamingID: String?
-        let live = session.streaming
-        if let run = session.active, !live.isEmpty,
-           run.state.inFlight || run.state == .cancelled,
+        var live = session.streaming
+        if finishing, live.isEmpty, let last, last.role == "assistant", last.id == session.active?.id {
+            live = last.text
+        }
+        let hasText = live.contains { !$0.isWhitespace }
+        let awaiting = session.connected && session.approval == nil && !hasText &&
+            (pending || state == .queued || state == .preparing || state == .running)
+        if let run = session.active, hasText,
+           run.state.inFlight || run.state == .cancelled || finishing,
            lines.last?.role != "assistant" || lines.last?.text != live {
             lines.append(TranscriptLine(id: run.id, role: "assistant", text: live, thinking: nil))
             if run.state.inFlight { streamingID = run.id }
         }
         canReadMore = loaded ? cursor != nil : expandable
         transcript.hasEarlier = canReadMore
-        transcript.render(lines, conversation: name, streamingID: streamingID)
+        transcript.render(lines, conversation: name, streamingID: streamingID,
+                          submitted: intent?.request, awaiting: awaiting)
     }
 
     func earlier(_ session: DesktopSession) async throws {

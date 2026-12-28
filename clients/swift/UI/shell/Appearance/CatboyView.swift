@@ -52,6 +52,7 @@ final class GlassRimView: ArtView {
         }
     }
     private var focus: Float = 0
+    override var tracking: Bool { super.tracking || abs(focus - (focused ? 1 : 0)) > 0.001 }
 
     override init(_ look: DesktopAppearance) {
         super.init(look)

@@ -46,9 +46,6 @@ class Action: MotionButton {
     private var gap: CGFloat { title.isEmpty || image == nil ? 0 : leading ? 9 : 6 }
     private var inset: CGFloat { title.isEmpty ? 0 : style == .subtle ? 11 : 8 }
     private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap + (chevron ? 14 : 0) }
-    var idealWidth: CGFloat {
-        decoration + ceil((title as NSString).size(withAttributes: [.font: font ?? theme.font(13)]).width)
-    }
 
     init(_ theme: DesktopAppearance, _ label: String, icon: String? = nil,
          text: String = "", style: Look = .plain, size: CGFloat = 13) {

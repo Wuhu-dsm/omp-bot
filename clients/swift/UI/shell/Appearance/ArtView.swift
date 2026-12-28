@@ -6,7 +6,7 @@ import QuartzCore
 final class ArtClock {
     static let inactive: TimeInterval = 100
     private let views = NSHashTable<ArtView>.weakObjects()
-    private var timer: Timer?
+    private let frames = WindowFrameClock()
     private var previous: TimeInterval?
     private var nextFrame: TimeInterval = 0
     private(set) var time: TimeInterval = 0
@@ -40,29 +40,24 @@ final class ArtClock {
     }
 
     func updateRunState() {
-        let running = motion && views.allObjects.contains { $0.canAnimate }
-        if running, timer == nil {
-            previous = nil
-            let tick = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
-                guard let self else { timer.invalidate(); return }
-                MainActor.assumeIsolated { self.step() }
-            }
-            RunLoop.main.add(tick, forMode: .common)
-            timer = tick
-        } else if !running {
-            timer?.invalidate()
-            timer = nil
+        guard motion, let window = views.allObjects.first(where: { $0.canAnimate })?.window else {
+            frames.stop()
+            nextFrame = 0
             advance(to: CACurrentMediaTime(), focused: false)
+            return
+        }
+        frames.start(in: window) { [weak self] now, interval in
+            self?.step(now, interval: interval)
         }
     }
 
-    private func step() {
-        let now = CACurrentMediaTime()
+    private func step(_ now: TimeInterval, interval: TimeInterval) {
         let visible = views.allObjects.filter { $0.canAnimate }
         guard !visible.isEmpty else { updateRunState(); return }
-        guard now >= nextFrame else { return }
         let active = egg < 7.4 || pulse < 2.8 || pat < 1.5 || visible.contains { $0.tracking }
-        nextFrame = now + (active ? 0.015 : 0.032)
+        // Follow every refresh during interaction. Round ambient frames to the nearest refresh.
+        if !active && now + interval * 0.5 < nextFrame { return }
+        nextFrame = active ? 0 : now + 1.0 / 30
         advance(to: now, focused: true)
     }
 
@@ -74,7 +69,7 @@ final class ArtClock {
         egg += dt
         pulse += dt
         pat += dt
-        views.allObjects.forEach { $0.advance(dt) }
+        for view in views.allObjects where view.window == nil || view.canAnimate { view.advance(dt) }
     }
 }
 
@@ -113,7 +108,10 @@ class ArtView: NSView {
 
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
-    var tracking: Bool { inside || hover > 0.001 }
+    var tracking: Bool {
+        prior != nil || abs(hover - (inside ? 1 : 0)) > 0.001
+            || abs(pointer.x - target.x) > 0.0002 || abs(pointer.y - target.y) > 0.0002
+    }
     var canAnimate: Bool {
         guard let window, !isHiddenOrHasHiddenAncestor, !bounds.isEmpty, shader != nil, program != nil
         else { return false }
