@@ -1,0 +1,204 @@
+"""Build and inspect the native macOS distribution from an already validated SDK export."""
+from __future__ import annotations
+
+from pathlib import Path
+import platform
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+from . import BUN, VERSION, file_hash, paths
+from .deps_checks import load, require
+
+ADDON = f'pi_natives.darwin-{"x64" if platform.machine() == "x86_64" else platform.machine()}.node'
+BUNDLE_ID = 'org.omp-bot.desktop'
+ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts')
+NATIVE = 'sdk/packages/natives/native'
+CODING = 'sdk/packages/coding-agent'
+SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-agent/THIRD-PARTY-NOTICES.txt',
+             'packages/natives/package.json', 'packages/natives/THIRD-PARTY-NOTICES.txt')
+ASSETS = (
+    'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg', 'catboy-home.svg',
+    'Geist.ttf', 'IoskeleyMono.ttf', 'theme-colors.json', 'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
+    'landscape.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
+)
+SCENES = ('toussaint', 'commonwealth', 'wulin', 'unity', 'neon', 'lunar', 'rooftops',
+          'farm', 'wild', 'mushroom', 'frontier')
+DESKTOP = (*ASSETS, *(f'scenery/{name}.wgsl' for name in SCENES[:4]),
+           *(f'{folder}{name}.webp' for name in SCENES for folder in ('', 'previews/')))
+
+
+def run(args, env, cwd=None, timeout=90):
+    result = subprocess.run(args, env=env, cwd=cwd, stdin=subprocess.DEVNULL, timeout=timeout,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
+    require(result.returncode == 0, f'{Path(args[0]).name} failed: {result.stdout[-1800:]}')
+    return result.stdout.strip()
+
+
+def desktop(root: Path, resources: Path, env: dict[str, str]):
+    source = root / 'assets/desktop'
+    for name in DESKTOP:
+        path = source / name
+        require(path.is_file() and path.resolve() == root.resolve() / 'assets/desktop' / name,
+                f'missing or unsafe desktop resource: {name}')
+        target = resources / 'desktop' / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as work:
+        icons = Path(work) / 'AppIcon.iconset'
+        icons.mkdir()
+        for size in (16, 32, 64, 128, 256):
+            png = icons / f'icon_{size}x{size}.png'
+            run(['/usr/bin/sips', '-z', str(size), str(size), resources / 'desktop/catboy-app.png',
+                 '--out', png], env)
+            if size in (32, 64, 256):
+                shutil.copyfile(png, icons / f'icon_{size // 2}x{size // 2}@2x.png')
+        run(['/usr/bin/iconutil', '-c', 'icns', icons, '-o', resources / 'AppIcon.icns'], env)
+
+
+def inventory(app: Path):
+    contents = app / 'Contents'
+    resources = contents / 'Resources'
+    allowed = {
+        contents / 'MacOS/omp-bot', contents / 'Helpers/bun', contents / 'Info.plist',
+        contents / '_CodeSignature/CodeResources', resources / 'AppIcon.icns',
+        *(resources / 'desktop' / name for name in DESKTOP),
+        resources / 'service/Zod-LICENSE', *(resources / 'service' / name for name in ENTRIES),
+        resources / 'sdk/bunfig.toml', *(resources / 'sdk' / name for name in SDK_FILES),
+        resources / NATIVE / ADDON, resources / NATIVE / 'sdk.js', resources / NATIVE / 'CHANGELOG.md',
+        resources / CODING / 'src/index.ts', resources / CODING / 'src/modes/runtime-init.ts',
+    }
+    require(app.is_dir() and not app.is_symlink(), 'expected a local macOS app')
+    for path in app.rglob('*'):
+        require(not path.is_symlink(), f'link in bundle: {path.relative_to(app)}')
+        if not path.is_dir():
+            require(path in allowed and path.is_file() and path.stat().st_size > 0,
+                    f'invalid bundle item: {path.relative_to(app)}')
+            allowed.remove(path)
+    require(not allowed, f'missing bundle items: {sorted(str(path.relative_to(app)) for path in allowed)[:3]}')
+    for name in ('coding-agent', 'natives'):
+        manifest = load(resources / 'sdk/packages' / name / 'package.json')
+        require(isinstance(manifest, dict) and manifest.get('name') == f'@oh-my-pi/pi-{name}'
+                and manifest.get('version') == VERSION, f'wrong bundled SDK: {name}')
+
+
+# Bundling both public namespaces into one module preserves the SDK's registries.
+# The native loader looks next to that module, relative to import.meta.dir.
+SDK_BUILD = r"""
+import {createLegacyPiVirtualModulePlugin} from "./scripts/legacy-pi-virtual-module.ts";
+const source = process.cwd() + "/src/";
+const entry = source + "desktop-bundle.ts";
+const api = "AuthStorage, ModelRegistry, SessionManager, AgentRegistry, Settings, createAgentSession";
+await Bun.build({
+    entrypoints: [entry],
+    files: { [entry]: "export {" + api + "} from " + JSON.stringify(source + "index.ts") +
+        "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") + ";" },
+    target: "bun",
+    outdir: process.argv[1],
+    naming: {entry: "sdk.js", asset: "[name].[ext]"},
+    define: {"process.env.PI_BUNDLED": '"true"'},
+    plugins: [await createLegacyPiVirtualModulePlugin()],
+    external: ["@huggingface/transformers", "fastembed", "onnxruntime-node"],
+    minify: {whitespace: true, syntax: true, identifiers: true, keepNames: true},
+    legalComments: "eof",
+});
+"""
+
+
+def bundle_service(root: Path, contents: Path, sdk: Path, env: dict[str, str]):
+    resources = contents / 'Resources'
+    native = resources / NATIVE
+    coding = resources / CODING
+    native.mkdir(parents=True)
+    (coding / 'src/modes').mkdir(parents=True)
+    binary = shutil.which('bun', path=env['PATH'])
+    require(binary and run([binary, '--no-env-file', '--version'], env) == BUN, f'expected Bun {BUN}')
+    bun = contents / 'Helpers/bun'
+    bun.parent.mkdir()
+    shutil.copyfile(Path(binary).resolve(), bun)
+    bun.chmod(0o755)
+    run([bun, '--no-env-file', 'build', '--target=bun', '--entry-naming=[dir]/[name].ts',
+         '--minify', '--keep-names', '--legal-comments=eof', '--outdir', resources / 'service',
+         *ENTRIES], env, root / 'runtime/v5')
+    package = sdk / 'packages/coding-agent'
+    run([bun, '--no-env-file', '-e', SDK_BUILD, native], env, package)
+    (coding / 'src/index.ts').write_text('export * from "../../natives/native/sdk.js";\n', encoding='utf-8')
+    (coding / 'src/modes/runtime-init.ts').write_text(
+        'export { initializeExtensions } from "../index.ts";\n', encoding='utf-8')
+    (resources / 'sdk/bunfig.toml').write_text('telemetry = false\n', encoding='utf-8')
+    for path in SDK_FILES:
+        shutil.copyfile(sdk / path, resources / 'sdk' / path)
+    shutil.copyfile(root / 'runtime/v5/node_modules/zod/LICENSE', resources / 'service/Zod-LICENSE')
+    addon = native / ADDON
+    shutil.copyfile(sdk / 'packages/natives/native' / ADDON, addon)
+    run(['/usr/bin/strip', '-Sx', addon], env)
+    run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', addon], env)
+
+
+def swift_sources(root: Path, files: set[str]):
+    swift = root / 'clients/swift'
+    sources = sorted((swift / 'Sources/OmpClient').glob('*.swift'))
+    views = sorted((swift / 'UI').rglob('*.swift'))
+    require(sources and views, 'missing Swift client or UI')
+    missing = {path.relative_to(root).as_posix() for path in sources + views} - files
+    require(not missing, f'Swift sources outside candidate: {sorted(missing)}')
+    return sources, views
+
+
+def compile_swift(root: Path, binary: Path, env: dict[str, str]):
+    sources, views = swift_sources(root, paths(root))
+    with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as tmp:
+        work = Path(tmp)
+        common = ['swiftc', '-swift-version', '6', '-parse-as-library', '-whole-module-optimization', '-O',
+                  '-target', f'{platform.machine()}-apple-macosx13.0', '-file-prefix-map', f'{root}=.',
+                  '-module-cache-path', env.get('SWIFT_MODULECACHE_PATH', work / 'modules')]
+        client = work / 'OmpClient.o'
+        run([*common, '-module-name', 'OmpClient', '-emit-object', '-emit-module',
+             '-emit-module-path', work / 'OmpClient.swiftmodule', *sources, '-o', client], env, work, 300)
+        run([*common, '-module-name', 'OmpBot', '-I', work, *views, client, '-o', binary], env, work, 300)
+
+
+def validate(app: Path, env: dict[str, str]) -> dict:
+    inventory(app)
+    contents = app / 'Contents'
+    info = plistlib.loads((contents / 'Info.plist').read_bytes())
+    require(info.get('CFBundleIdentifier') == BUNDLE_ID and info.get('CFBundleExecutable') == 'omp-bot'
+            and info.get('CFBundleIconFile') == 'AppIcon.icns', 'unexpected macOS bundle identity')
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], env)
+    binary = contents / 'MacOS/omp-bot'
+    bun = contents / 'Helpers/bun'
+    addon = contents / 'Resources' / NATIVE / ADDON
+    run(['/usr/bin/codesign', '--verify', '--strict', addon], env)
+    require(run([bun, '--no-env-file', '--version'], env) == BUN, 'wrong bundled Bun')
+    for item in (binary, bun, addon):
+        libraries = run(['/usr/bin/otool', '-L', item], env).splitlines()[1:]
+        require(libraries and all(lib.strip().startswith(('/usr/lib/', '/System/Library/', '@rpath/'))
+                                  for lib in libraries), f'non-system dependency in {item.name}')
+    return {'app': str(app), 'executable': file_hash(binary), 'bun': file_hash(bun), 'addon': file_hash(addon)}
+
+
+def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
+    require(platform.system() == 'Darwin', 'the macOS bundle requires macOS')
+    root, out, sdk = root.resolve(), out.resolve(), sdk.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    destination = out / 'omp-bot.app'
+    require(not destination.exists() and not destination.is_symlink(), 'build in a fresh output directory')
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        app = Path(tmp) / destination.name
+        contents = app / 'Contents'
+        (contents / 'MacOS').mkdir(parents=True)
+        (contents / 'Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleName': 'omp-bot', 'CFBundleIdentifier': BUNDLE_ID, 'CFBundlePackageType': 'APPL',
+            'CFBundleExecutable': 'omp-bot', 'CFBundleIconFile': 'AppIcon.icns',
+            'CFBundleShortVersionString': load(root / 'runtime/v5/package.json')['version'],
+            'CFBundleVersion': '1', 'CFBundleDevelopmentRegion': 'zh-Hans',
+            'NSHighResolutionCapable': True, 'LSMinimumSystemVersion': '13.0',
+        }))
+        desktop(root, contents / 'Resources', env)
+        bundle_service(root, contents, sdk, env)
+        compile_swift(root, contents / 'MacOS/omp-bot', env)
+        run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
+        validate(app, env)
+        app.rename(destination)
+    return destination

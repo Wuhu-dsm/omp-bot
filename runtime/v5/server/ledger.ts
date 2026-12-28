@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding, Page } from "@omp-bot/omp-adapter/history";
-import { active, blocker, openStore, retentionMs } from "./migration.ts";
+import { active, blocker, expireInputs, openStore, retentionMs } from "./migration.ts";
 
 import type { State, Submit, Decision, Resolution } from "../protocol.ts";
 import type { Key, Result, Prepare } from "../execution.ts";
@@ -56,24 +56,19 @@ export class Ledger {
   }
 
   private expire() {
+    this.expiry = undefined;
     const now = Date.now();
-    let next: number | null;
     try {
-      this.db.run(
-        "UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE state='failed' AND inputExpiresAt<=?",
-        [now],
-      );
-      next = this.db
-        .query<{ next: number | null }, []>(
-          "SELECT min(inputExpiresAt) AS next FROM runs WHERE inputExpiresAt IS NOT NULL AND state='failed'",
-        )
-        .get()!.next;
+      const next = expireInputs(this.db, now);
+      if (next !== null) this.scheduleExpiry(Math.min(next - now, retentionMs));
     } catch {
       console.error("failed input cleanup deferred");
-      next = now + 60000;
+      this.scheduleExpiry(60000);
     }
-    this.expiry =
-      next === null ? undefined : setTimeout(() => this.expire(), Math.min(next - now, retentionMs)).unref();
+  }
+
+  private scheduleExpiry(delay = retentionMs) {
+    this.expiry ??= setTimeout(() => this.expire(), delay).unref();
   }
 
   forget(id: string) {
@@ -367,7 +362,7 @@ export class Ledger {
         return changed;
       })
       .immediate();
-    if (ids.length && !this.expiry) this.expiry = setTimeout(() => this.expire(), retentionMs).unref();
+    if (ids.length) this.scheduleExpiry();
     return ids;
   }
 
@@ -477,8 +472,7 @@ export class Ledger {
         attempt,
       ],
     );
-    if (saved.changes && failed && !this.expiry)
-      this.expiry = setTimeout(() => this.expire(), retentionMs).unref();
+    if (saved.changes && failed) this.scheduleExpiry();
     return saved.changes === 1;
   }
 

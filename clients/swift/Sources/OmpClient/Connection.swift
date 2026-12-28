@@ -18,6 +18,8 @@ public final class Connection {
     public var onEvent: ((ClientEvent) -> Void)?
     private let link: LocalSocket
     private let desktop: Bool
+    private var capabilities = Set<String>()
+    private(set) var stopping: ServiceInfo?
     private var serial = 0
     private var pending: [Int: (Result<Data, ClientError>) -> Void] = [:]
 
@@ -38,11 +40,13 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop"] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }
         client.epoch = hello.epoch
+        if desktop { client.capabilities = Set(hello.capabilities ?? []) }
+        if client.stopping != nil && !client.capabilities.contains("serviceStop") { throw ClientError.invalidFrame }
         return client
     }
 
@@ -69,6 +73,10 @@ public final class Connection {
                 guard let complete = pending.removeValue(forKey: id) else { throw ClientError.invalidFrame }
                 complete(error.map(Result.failure) ?? .success(line))
             case .event(let event):
+                if case .stopping(let info) = event {
+                    guard epoch == 0 || capabilities.contains("serviceStop") else { throw ClientError.invalidFrame }
+                    stopping = info
+                }
                 onEvent?(event)
             }
         } catch {
@@ -126,7 +134,9 @@ public final class Connection {
     }
 
     public func serviceInfo() async throws -> ServiceInfo {
-        try await call("service.info", [String: String]())
+        let info: ServiceInfo = try await call("service.info", [String: String]())
+        if let stopping, !info.stopping { return stopping }
+        return info
     }
 
     public func sessions() async throws -> [Run] {

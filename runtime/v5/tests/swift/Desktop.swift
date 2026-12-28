@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import OmpClient
 
-enum Failure: Error { case timeout(Int), unexpected, missing }
+enum Failure: Error { case timeout(Int), unexpected, missing, mismatch(String) }
 
 @main @MainActor
 struct Desktop {
@@ -35,7 +35,7 @@ struct Desktop {
             case .closed(_, let token): events.append("closed:" + token)
             case .rejected(let token): events.append("rejected:" + token)
             case .disconnected: events.append("offline")
-            case .access: break
+            case .access, .stopping: break
             }
         }
         async let pending = client.submit("hello", conversation: "a", request: "request-a")
@@ -71,10 +71,35 @@ struct Desktop {
         try await until { session.snapshot.items.last?.id == "recovered" }
         let latest = session.snapshot.items.last?.text
         try await session.refreshService()
+        try await until { session.active?.state == .completed && !session.loading }
+        guard session.snapshot.version == "finished", session.canSend else { throw Failure.unexpected }
+        do { try await session.refresh(); throw Failure.unexpected }
+        catch ClientError.service("stale_version") {}
+        guard session.snapshot.version == "finished", !session.canSend else { throw Failure.unexpected }
+        try await session.select("review")
+        try await session.inspect("lost")
+        guard session.review != nil else { throw Failure.unexpected }
+        try await until { session.review == nil }
+        guard !session.canSend else { throw Failure.unexpected }
+        do { try await session.resolve(.abandon); throw Failure.unexpected }
+        catch ClientError.expired {}
+        try await session.inspect("lost")
+        guard session.review?.id == "lost" else { throw Failure.unexpected }
+        try await session.select("lock")
+        guard session.review == nil else { throw Failure.unexpected }
+        var locks = [session.canSend]
+        try await session.refreshService()
+        try await until { session.access == .locked }
+        locks.append(session.canSend)
+        do { try await session.submit("forbidden"); throw Failure.unexpected }
+        catch ClientError.readOnly {}
+        try await session.select("lock")
+        locks.append(session.canSend)
+        try await session.refreshService()
         try await until { !session.connected }
         do { try await session.submit("disabled"); throw Failure.unexpected }
         catch ClientError.disconnected {
-            try emit(["latest": latest as Any, "selection": session.selection as Any,
+            try emit(["latest": latest as Any, "locks": locks, "selection": session.selection as Any,
                       "snapshots": snapshots.sorted(), "fragments": Array(snippets), "send": session.canSend])
         }
     }
@@ -130,8 +155,28 @@ struct Desktop {
         session.disconnect()
         try await session.connect(root: root)
         guard session.active?.id == first.id, session.snapshot.items.map(\.id) == original else { throw Failure.unexpected }
+        try await session.refreshService()
+        guard session.service?.running == true else { throw Failure.missing }
+        let beforeIdle = session.connectedEpoch
+        let priorVersion = session.snapshot.version
+        while session.service?.running == true {
+            try await Task.sleep(for: .milliseconds(80))
+            try await session.refreshService()
+        }
+        guard session.service?.running == false, session.connectedEpoch == beforeIdle else { throw Failure.unexpected }
+        try await until { !session.loading }
+        let cold = try await session.history()
+        guard let priorVersion, cold.version == priorVersion, session.snapshot.version == priorVersion
+        else { throw Failure.mismatch("idle release changed the confirmed version") }
+        guard cold.items.map(\.id) == original, session.canSend, let client = session.connection
+        else { throw Failure.unexpected }
         let additional = try await session.submit("V5_MORE")
         try await until { session.active?.state == .completed && session.snapshot.items.count == 4 }
+        guard session.snapshot.version != priorVersion else { throw Failure.unexpected }
+        do {
+            _ = try await client.submit("STALE", conversation: first.conversation, request: "old", version: priorVersion)
+            throw Failure.unexpected
+        } catch ClientError.service("stale_version") {}
         try emit(["first": first.id, "follow": additional.id, "conversation": first.conversation,
                   "messages": session.snapshot.items.map(\.text), "ids": session.snapshot.items.map(\.id)])
         session.disconnect()
@@ -146,6 +191,10 @@ struct Desktop {
         let old = session.approval!.token
         session.approvalVisible(old)
         try await until { session.canApprove }
+        try await session.select("tools")
+        guard session.approval?.token == old, session.canApprove else {
+            throw Failure.mismatch("reselection dropped a visible approval")
+        }
         try await session.select("other")
         try await session.select("tools")
         try await until { session.approval != nil }
@@ -314,6 +363,10 @@ struct Desktop {
         try await session.connect(root: root)
         let first = try await session.submit("V5_HOLD78")
         try await until { session.streaming == "REPLY_V5_HOLD78" }
+        try await session.select(first.conversation)
+        guard session.streaming == "REPLY_V5_HOLD78" else {
+            throw Failure.mismatch("reselection discarded the current stream")
+        }
         let stop = ContinuousClock.now.advanced(by: .seconds(1))
         try await session.cancel(first.id)
         try await until { session.active?.state == .cancelled && session.canSend }

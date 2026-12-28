@@ -18,12 +18,13 @@ import uuid
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from gate_lib import BUN, candidate, cases, deps_checks, docs_checks, git, isolated_environment, paths
+from gate_lib import BUN, candidate, cases, deps_checks, docs_checks, git, isolated_environment, macos, milestone, paths
 from gate_lib.deps_checks import require
 
 
 def fast(root: Path, args: argparse.Namespace, data: dict):
     files = paths(root)
+    macos.swift_sources(root, files)
     data['upstream'] = deps_checks.upstream(root)
     deps_checks.workspaces(root)
     warnings = []
@@ -34,6 +35,7 @@ def fast(root: Path, args: argparse.Namespace, data: dict):
     data['inventory'] = docs_checks.check(root, files)
     plan = cases.plan(root, files)
     data['bindings'] = dict(Counter(c.layer for c in plan.values()))
+    data['review_plan'] = milestone.mapping((root / 'docs/manual-acceptance/m1.md').read_text(encoding='utf-8'), plan)
     data['case_scope'] = cases.scope(root, args.base, plan, args.cases, args.no_behavior, args.case_reason)
     before = data['case_scope']['base']
     require(not git(root, 'diff', '--name-only', before, '--', 'ui-reference/') and
@@ -134,14 +136,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode, hint in (('fast', 'static checks only'), ('pr', 'static, Python, TypeScript, Swift and Bun'),
-                       ('milestone', 'run PR, then report pending product evidence (exit 2)')):
+                       ('milestone', 'macOS M1: PR, signed app and L3; exit 2 until reviewed')):
         modes.add_argument('--' + mode, action='store_const', const=mode, dest='mode', help=hint)
     parser.add_argument('--base', default='HEAD', help='commit recorded at task start')
     parser.add_argument('--cases', default='', help='comma-separated IDs of reused executable cases')
     parser.add_argument('--no-behavior', default='', metavar='REASON', help='explain a non-behavior change')
     parser.add_argument('--case-reason', default='', metavar='REASON', help='explain retired tests or layers')
     parser.add_argument('--skip-bench', action='store_true', help='record an explicitly partial milestone')
+    parser.add_argument('--review', type=Path, help='independent review.json for a previous M1 package')
     args = parser.parse_args()
+    if args.review and (args.mode != 'milestone' or args.skip_bench):
+        parser.error('--review requires --milestone without --skip-bench')
     if args.skip_bench and args.mode != 'milestone':
         parser.error('--skip-bench applies only to --milestone')
     run = Run(ROOT, args.mode)
@@ -159,14 +164,20 @@ def main() -> int:
                 for warning in run.data['warnings']:
                     print('[WARN]', warning)
             if args.mode != 'fast':
-                run_pr(run, env, sdk, plan)
+                run_pr(run, env, sdk, milestone.functional(plan))
+            if args.mode == 'milestone':
+                milestone.product(run, env, sdk, plan, args.review)
+                run.data['deferred'] = ['Windows', 'T30', *run.data['review_plan']['L4-ONLY']]
+                require(run.data['upstream'] == validate_dependencies(ROOT, sdk), 'SDK changed during build')
             with run.stage('same candidate'):
                 scope = result_scope(args.mode, before, candidate(ROOT), verified=bool(run.data.get('cases')))
+                if args.review and run.data.get('review'):
+                    scope = 'macos-m1-engineering-passed'
         run.data['result'] = scope
         if scope == 'incomplete':
-            run.data['pending'] = ['product L3', 'two-platform release and real-window QA', 'T30']
+            run.data['pending'] = ['macOS L3.5a', 'macOS L3.5b']
             run.data['skip_bench'] = args.skip_bench
-            print('Milestone incomplete. Product and T30 evidence pending. No benchmark started.')
+            print('M1 application ready for independent review. No benchmark started.')
             return 2
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, SyntaxError, subprocess.SubprocessError) as exc:

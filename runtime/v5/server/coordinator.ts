@@ -119,7 +119,7 @@ export class Coordinator {
         const child = spawn(
           process.execPath,
           [
-            "--no-env-file",
+            "--no-env-file", "--no-install",
             "--config=" + join(this.options.sdkRoot, "bunfig.toml"),
             join(import.meta.dir, "../runner/main.ts"),
           ],

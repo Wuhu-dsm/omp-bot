@@ -52,7 +52,7 @@ exit 75`;
 function launch(options: Options) {
   const service = join(import.meta.dir, "../server/main.ts");
   const child = spawn("/bin/sh", [
-    "-c", supervise, "omp-service", process.execPath, "--no-env-file",
+    "-c", supervise, "omp-service", process.execPath, "--no-env-file", "--no-install",
     service, ...(options.port ? ["--loopback"] : []),
   ], {
     detached: true, cwd: options.p.home, env: childEnv(options), stdio: "ignore",

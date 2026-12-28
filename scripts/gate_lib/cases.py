@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 from . import git
 from .deps_checks import is_production_code, require
 
+SELF_TEST = 'macos::package-self-test'
 SPECS = re.compile(r'docs/manual-acceptance/m(\d+)\.md')
 RETAINED = {'1', '2', '3', '4'}
 ROW = re.compile(r'^\| (M(\d+)\.(\d+)-\d+[a-z]?) \| (.+?) \| ([^|]+) \| (.+?) \|$')
@@ -36,7 +37,7 @@ def parse(path: str, source: str) -> dict[str, Case]:
                 f'{path}: invalid case or section: {line[:24]}')
         key, _, _, behavior, layer, ref = row.groups()
         require(key not in cases and behavior.strip(), f'{key}: empty or duplicate')
-        require(layer in ('L1', 'L2', 'L2.5'), f'{key}: missing runner for {layer}')
+        require(layer in ('L1', 'L2', 'L2.5', 'L3'), f'{key}: missing runner for {layer}')
         require(re.fullmatch(r'`[^`]+::[^`]+`', ref), f'{key}: one exact test required')
         cases[key] = Case(behavior, layer, ref.strip('`'))
     require(cases, f'{path}: empty specification')
@@ -63,6 +64,8 @@ def catalog(root: Path, files: set[str]) -> dict[str, str]:
                 require(name and re.search(r'\bexpect\s*\(', block), f'{path}: skipped or empty test')
                 layer = 'L2.5' if path.endswith('.journey.test.ts') else 'L2' if path.endswith('.ui.test.ts') else 'L1'
                 record(f'{Path(path).name}::{name[1]}', layer)
+        elif path == 'scripts/gate_lib/milestone.py':
+            record(SELF_TEST, 'L3')
         elif path == 'scripts/test_gate.py':
             tree = ast.parse((root / path).read_text(encoding='utf-8'))
             for fn in ast.walk(tree):

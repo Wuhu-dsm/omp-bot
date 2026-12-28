@@ -49,7 +49,8 @@ public struct Message: Decodable, Equatable, Sendable {
 public struct Snapshot: Decodable, Equatable, Sendable {
     public let items: [Message]
     public let version: String?
-    public static let empty = Snapshot(items: [], version: nil)
+    public let hasEarlier: Bool?
+    public static let empty = Snapshot(items: [], version: nil, hasEarlier: nil)
 }
 
 public struct ServiceInfo: Decodable, Sendable {
@@ -103,6 +104,7 @@ public enum ClientEvent: Sendable {
     case changed(Run)
     case delta(id: String, sequence: Int, text: String)
     case access(conversation: String, access: Access)
+    case stopping(ServiceInfo)
     case approval(Approval)
     case closed(id: String, token: String)
     case rejected(token: String)
@@ -145,6 +147,10 @@ enum Incoming: Decodable {
             struct Delta: Decodable { let id: String; let seq: Int; let text: String }
             let p = try row.decode(Delta.self, forKey: .params)
             self = .event(.delta(id: p.id, sequence: p.seq, text: p.text))
+        case "service.stopping":
+            let info = try row.decode(ServiceInfo.self, forKey: .params)
+            guard info.stopping, info.active >= 0 else { throw ClientError.invalidFrame }
+            self = .event(.stopping(info))
         case "sessions.access":
             let p = try row.decode(EditResult.self, forKey: .params)
             guard let name = p.conversation else { throw ClientError.invalidFrame }

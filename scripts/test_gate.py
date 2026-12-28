@@ -37,6 +37,195 @@ class GateChecksTest(unittest.TestCase):
         git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Synthetic test baseline')
 
+    def test_mac_assets(self):
+        from gate_lib import macos
+        source = self.root / 'assets/desktop'
+        base = gate.ROOT / 'assets/desktop'
+        shutil.copytree(base, source, symlinks=True, ignore=shutil.ignore_patterns('.env*'))
+        self.write('assets/desktop/.env.local', 'private')
+        self.write('assets/desktop/copied.test.ts', 'unused')
+        destination = self.root / 'resources'
+        macos.desktop(self.root, destination, isolated_environment(self.root))
+        self.assertEqual((destination / 'AppIcon.icns').read_bytes()[:4], b'icns')
+        actual = {p.relative_to(destination / 'desktop') for p in (destination / 'desktop').rglob('*') if p.is_file()}
+        self.assertEqual(actual, {p.relative_to(base) for p in base.rglob('*') if p.is_file() and not p.name.startswith('.')})
+        for name in ('Geist.ttf', 'catboy-app.png'):
+            path = source / name
+            path.unlink()
+            if name.endswith('ttf'):
+                path.symlink_to(self.write('outside', 'private'))
+            with self.assertRaises(ValueError):
+                macos.desktop(self.root, self.root / name, isolated_environment(self.root))
+            path.unlink(missing_ok=True)
+            shutil.copyfile(base / name, path)
+
+    def test_mac_bundle(self):
+        from gate_lib import macos
+        self.write('.gitignore', 'out/\n')
+        self.write('clients/swift/Sources/OmpClient/session.swift', 'struct Session {}')
+        self.write('clients/swift/UI/Chat.swift', 'struct Chat {}')
+        self.repo()
+        before = candidate(self.root)
+        self.write('clients/swift/UI/out/old.swift', 'struct Stale {}')
+        self.assertEqual(candidate(self.root), before)
+        with patch.object(macos, 'run') as run, self.assertRaisesRegex(ValueError, 'out/old.swift'):
+            macos.compile_swift(self.root, self.root / 'client', isolated_environment(self.root))
+        run.assert_not_called()
+        app = self.root / 'omp-bot.app'
+        prefix = 'omp-bot.app/Contents/'
+        for path in ('MacOS/omp-bot', 'Helpers/bun', 'Info.plist', '_CodeSignature/CodeResources',
+                     'Resources/AppIcon.icns', 'Resources/service/Zod-LICENSE', 'Resources/sdk/LICENSE',
+                     'Resources/service/host/main.ts', 'Resources/service/host/selftest.ts',
+                     'Resources/service/server/main.ts', 'Resources/service/runner/main.ts', 'Resources/sdk/bunfig.toml',
+                     'Resources/sdk/packages/natives/native/sdk.js', 'Resources/sdk/packages/natives/native/CHANGELOG.md',
+                     'Resources/sdk/packages/natives/THIRD-PARTY-NOTICES.txt',
+                     'Resources/sdk/packages/coding-agent/THIRD-PARTY-NOTICES.txt',
+                     'Resources/sdk/packages/coding-agent/src/index.ts',
+                     'Resources/sdk/packages/coding-agent/src/modes/runtime-init.ts'):
+            self.write(prefix + path, 'data').chmod(0o755)
+        for asset in macos.DESKTOP:
+            self.write(prefix + 'Resources/desktop/' + asset, 'asset')
+        addon = self.write(prefix + 'Resources/sdk/packages/natives/native/' + macos.ADDON, 'addon')
+        manifests = [
+            self.write(prefix + f'Resources/sdk/packages/{name}/package.json',
+                       json.dumps({'name': f'@oh-my-pi/pi-{name}', 'version': VERSION}))
+            for name in ('coding-agent', 'natives')
+        ]
+        macos.inventory(app)
+        for path in (addon, app / 'Contents/Resources/sdk/bunfig.toml',
+                     app / 'Contents/Resources/service/host/selftest.ts', *manifests):
+            original = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(ValueError):
+                macos.inventory(app)
+            path.write_bytes(original)
+        for path in manifests:
+            original = path.read_bytes()
+            path.write_text(json.dumps(dict(json.loads(original), version='1')), encoding='utf-8')
+            with self.assertRaises(ValueError, msg=path.parent.name):
+                macos.inventory(app)
+            path.write_bytes(original)
+        macos.inventory(app)
+        for path in ('Resources/tests/test.ts', 'Resources/auth.db', 'Resources/.env.local',
+                     'Resources/unused.txt', 'Helpers/other'):
+            file = app / 'Contents' / path
+            file.parent.mkdir(exist_ok=True, parents=True)
+            if file.name == 'other':
+                file.symlink_to(self.write('outside', 'not bundled'))
+            else:
+                file.write_text('unexpected')
+            with self.assertRaises(ValueError):
+                macos.inventory(app)
+            file.unlink()
+            if file.parent.name == 'tests':
+                file.parent.rmdir()
+            macos.inventory(app)
+
+    def test_m1_mapping(self):
+        from gate_lib import milestone
+        root = Path(__file__).resolve().parents[1]
+        source = (root / 'docs/manual-acceptance/m1.md').read_text(encoding='utf-8')
+        plan = cases.plan(root, gate.paths(root))
+        checks = milestone.mapping(source, plan)
+        self.assertEqual([len(checks[k]) for k in ('L3.5a', 'L3.5b', 'L4-ONLY')], [19, 5, 4])
+        self.assertIn('M1.3-01', checks['L3.5a'])
+        self.assertIn('F11', checks['L3.5b'])
+        self.assertEqual(len(milestone.smokes(plan)), 1)
+        self.assertNotIn('M59.1-01', milestone.functional(plan))
+        for broken in (
+            source.replace('`M1.3-01`', '`M1.3-02`'),
+            source.replace('`M56.1-01`', '`M99.1-01`'),
+            source.replace('L3.5a L3.5b |', 'L3.5a |'),
+            source.replace('| - | L4-ONLY |', '| `M56.1-01` | L4-ONLY |'),
+            source.replace('| `M1.1-04` | `M56.1-03` |', '| `M1.1-04` | `M58.1-01` |'),
+            source.replace('`M55.2-02`', '`M57.3-02`'),
+            source.replace('`M52.3-01`', '`M52.3-02`'),
+            source.replace('`M52.3-02`', '`M57.3-02`'),
+            source.replace('`M53.2-03`', '`M53.2-06`'),
+            source.replace('`M59.1-01`', '`M57.3-02`', 1),
+        ):
+            with self.assertRaises(ValueError):
+                milestone.mapping(broken, plan)
+        with self.assertRaises(ValueError):
+            milestone.smokes({'m': cases.Case('fake', 'L3', 'unregistered::test')})
+
+    def test_application_receipt(self):
+        from gate_lib import milestone
+        key = '5ad876bd-de4f-4fca-b49c-cf4614a70468'
+        receipt = dict(workspace=str(self.root), requests=2, serverPids=[88, 88], runnerPids=[89, 89],
+                       epochs=[3, 3], run='02371612-8651-4d6d-b1b0-f90163e58fb1', state='completed',
+                       challenge=key, answer='READ_' + key, stopped=True)
+        with patch('os.kill', side_effect=ProcessLookupError):
+            self.assertEqual(milestone.receipt(receipt, self.root), receipt)
+            for key, value in [('workspace', '/'), ('requests', 3), ('answer', 'READ'),
+                               ('serverPids', [10, 11]), ('epochs', [3, 4]), ('stopped', False),
+                               ('runnerPids', [88, 88]), ('state', 'failed'), ('challenge', 'x'),
+                               ('run', None), ('runnerPids', [0, 0])]:
+                with self.assertRaises(ValueError, msg=key):
+                    milestone.receipt({**receipt, key: value}, self.root)
+            self.write('left-behind', 'temporary')
+            with self.assertRaises(ValueError):
+                milestone.receipt(receipt, self.root)
+            (self.root / 'left-behind').unlink()
+        with patch('os.kill', return_value=None), self.assertRaises(ValueError):
+            milestone.receipt(receipt, self.root)
+
+    def test_window_evidence(self):
+        from gate_lib import file_hash, milestone
+        with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root)):
+            run = gate.Run(self.root, 'milestone')
+        run.data.update(candidate={}, upstream={})
+        review = self.write('first/review.json', '{}')
+        self.write('first/result.json', json.dumps(dict(
+            mode='milestone', result='incomplete', candidate={}, upstream={}, run_id='first',
+            skip_bench=True, bundle_sha256=milestone.fingerprint(review.parent / 'omp-bot.app'))))
+        with self.subTest('partial build'), self.assertRaisesRegex(ValueError, 'skip-bench'):
+            milestone.product(run, {}, '', {}, review)
+        identity = {'run_id': 'first', 'bundle_sha256': 'a' * 64, 'challenge': '5ad876bd-de4f-4fca-b49c-cf4614a70468'}
+        attestation = self.write('evidence/attestation.json', json.dumps(identity))
+        artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
+        image = self.root / 'evidence/window.webp'
+        shutil.copyfile(gate.ROOT / 'assets/desktop/previews/unity.webp', image)
+        files = {f.name: file_hash(f) for f in (attestation, artifact, image)}
+        expected = {'L3.5a': ['A'], 'L3.5b': ['B'], 'L4-ONLY': ['C']}
+        a = dict(status='passed', observation='第二问包含原消息和已完成的回答',
+                 evidence=['window.webp', 'attestation.json'])
+        b = dict(status='passed', observation='关窗后任务继续，重开仍为原编号', evidence=['events.log'])
+        good = {
+            **identity, 'reviewer': 'reviewer', 'L3.5a': {'A': a}, 'L3.5b': {'B': b},
+            'cleanup': True, 'defects': [], 'evidence': files
+        }
+        def accept(payload):
+            milestone.review(self.root, payload, 'first', 'a' * 64, expected)
+        with self.subTest('repeated label'), self.assertRaises(ValueError):
+            accept({**good, 'L3.5a': {'A': '尚未启动真窗'}, 'L3.5b': {'B': '尚未启动真窗'}})
+        accept(good)
+        for key, value in [('cleanup', False), ('bundle_sha256', 'b' * 64), ('defects', ['pending']),
+                           ('run_id', 'other'), ('reviewer', 1), ('L3.5a', {}), ('L3.5b', {'B': '尚未启动真窗'}),
+                           ('evidence', {}), ('evidence', {**files, '../evidence/events.log': file_hash(artifact)})]:
+            with self.assertRaises(ValueError, msg=key):
+                accept({**good, key: value})
+        for change in [dict(status='failed'), dict(observation='全部检查通过'), dict(observation=' ' + b['observation']),
+                       dict(evidence=[]), dict(evidence=['missing']), dict(evidence=['attestation.json']),
+                       dict(evidence=['window.webp'] * 2), dict(evidence=['events.log'])]:
+            with self.assertRaises(ValueError, msg=change):
+                accept({**good, 'L3.5a': {'A': {**a, **change}}})
+        for item, wrong in [(attestation, json.dumps({**identity, 'challenge': 'other'})), (image, 'not WebP')]:
+            original = item.read_bytes()
+            item.write_text(wrong, encoding='utf-8')
+            with self.assertRaises(ValueError, msg=item):
+                accept({**good, 'evidence': {**files, item.name: file_hash(item)}})
+            item.write_bytes(original)
+        original = image.read_bytes()
+        image.write_bytes(b'RIFF\x18\0\0\0WEBPVP8 \x0c\0\0\0bad-image-12')
+        with self.subTest('corrupt WebP payload'), self.assertRaises(ValueError):
+            accept({**good, 'evidence': {**files, image.name: file_hash(image)}})
+        image.write_bytes(original)
+        accept(good)
+        artifact.write_text('changed', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            accept(good)
+
     def test_isolated_environment(self):
         with patch.dict(os.environ, {'HOME': '/outside', 'USERPROFILE': '/outside',
                                      'BUN_OPTIONS': 'preload', 'SAMPLE_API_KEY': 'fake',

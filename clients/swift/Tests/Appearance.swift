@@ -1,0 +1,359 @@
+import AppKit
+import Metal
+
+extension UserDefaults: AppearancePreferences {}
+
+private struct Failure: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+private func require(_ value: Bool, _ detail: String) throws {
+    if !value { throw Failure(detail) }
+}
+
+private func hex(_ color: NSColor) -> String {
+    let rgb = color.rgba * 255
+    return String(format: "#%02x%02x%02x", Int(rgb.x.rounded()), Int(rgb.y.rounded()), Int(rgb.z.rounded()))
+}
+
+@MainActor
+private struct Pixels {
+    let width: Int
+    let height: Int
+    let bytes: [UInt8]
+
+    init(_ texture: MTLTexture) {
+        width = texture.width
+        height = texture.height
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        texture.getBytes(&bgra, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        bytes = bgra
+    }
+
+    func count(_ rect: CGRect, _ matches: (Int) -> Bool) -> Int {
+        var result = 0
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) where matches(4 * (y * width + x)) { result += 1 }
+        }
+        return result
+    }
+
+    func difference(_ other: Pixels, _ rect: CGRect? = nil, threshold: Int = 8) -> Int {
+        count(rect ?? CGRect(x: 0, y: 0, width: width, height: height)) { i in
+            for n in i..<(i + 4) where abs(Int(bytes[n]) - Int(other.bytes[n])) >= threshold { return true }
+            return false
+        }
+    }
+
+    func ink(x: Int, dark: Bool) -> Int {
+        count(CGRect(x: x - 18, y: 106, width: 36, height: 36)) { i in
+            Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2]) < (dark ? 170 : 285) && bytes[i + 3] > 225
+        }
+    }
+
+    static func capture(_ view: ArtView, frame: ArtFrame? = nil) throws -> Pixels {
+        guard let device = view.look.renderer?.device else { throw Failure("Metal unavailable") }
+        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+            width: Int(view.bounds.width), height: Int(view.bounds.height), mipmapped: false)
+        format.storageMode = .shared
+        format.usage = .renderTarget
+        guard let target = device.makeTexture(descriptor: format) else { throw Failure("render target") }
+        let buffer = try view.render(frame ?? view.frameData(), to: target)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        if let error = buffer.error { throw error }
+        try require(buffer.status == .completed, "incomplete Metal command")
+        return Pixels(target)
+    }
+}
+
+@main @MainActor
+private struct AppearanceTests {
+    static func main() async {
+        _ = NSApplication.shared
+        let domain = "appearance.\(UUID())"
+        let prefs = UserDefaults(suiteName: domain)!
+        do {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+            let look = try DesktopAppearance(directory: directory, defaults: prefs)
+            let result: [String]
+            switch CommandLine.arguments[2] {
+            case "assets": result = try assets(look, prefs)
+            case "gallery": result = try gallery(look, domain)
+            case "cat": result = try await cat(look)
+            case "landmarks": result = try await landmarks(look)
+            case "commands": result = try await commands(look)
+            default: throw Failure("unexpected case")
+            }
+            prefs.removePersistentDomain(forName: domain)
+            print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))
+        } catch {
+            prefs.removePersistentDomain(forName: domain)
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func advance(_ look: DesktopAppearance, _ seconds: Double) {
+        let start = look.clock.time
+        look.clock.advance(to: start, focused: true)
+        let frames = Int(ceil(seconds * 30))
+        for frame in 1...frames {
+            look.clock.advance(to: start + seconds * Double(frame) / Double(frames), focused: true)
+        }
+    }
+
+    static func key(_ code: UInt16, _ text: String = "", flags: NSEvent.ModifierFlags = [], held: Bool = false) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                         context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: held, keyCode: code)!
+    }
+
+    static func assets(_ look: DesktopAppearance, _ prefs: UserDefaults) throws -> [String] {
+        guard let renderer = look.renderer else { throw Failure("no Metal device") }
+        for (image, width) in [(look.homeIcon, 18), (look.trayIcon, 18), (look.appIcon, 256)] {
+            let data = Pixels(try renderer.texture(image))
+            let opaque = data.count(CGRect(x: 0, y: 0, width: width, height: width)) { data.bytes[$0 + 3] > 100 }
+            try require(data.width == width && data.height == width && image.isTemplate == (width == 18), "icon dimensions")
+            try require(data.bytes[3] == 0 && opaque > width * width / 10, "missing or opaque icon \(width)")
+        }
+        let fallback = CTFontCreateForString(look.font(13), "景" as CFString, CFRange(location: 0, length: 1))
+        var character: UniChar = 0x666f, glyph: CGGlyph = 0
+        try require(CTFontGetGlyphsForCharacters(fallback, &character, &glyph, 1) && glyph != 0, "CJK font")
+        let fonts = [look.font(13).fontName, look.font(13, weight: .semibold).fontName, look.font(12, mono: true).fontName]
+        let light = look.palette
+        look.toggleTheme()
+        let dark = look.palette
+        try require(!look.hasScenery && light.statusBar.alphaComponent == 1 && dark.statusBar.alphaComponent == 1, "plain")
+        do {
+            _ = try DesktopAppearance(directory: look.directory.appendingPathComponent("previews"), defaults: prefs)
+            throw Failure("accepted incomplete assets")
+        } catch is DesktopAssetError {}
+        return fonts + [hex(light.stock), hex(light.statusBar), hex(dark.stock), hex(dark.statusBar)]
+    }
+
+    static func tileBitmap(_ tile: SceneTile, _ renderer: ArtRenderer) throws -> Pixels {
+        let image = NSImage(size: tile.bounds.size)
+        image.lockFocusFlipped(true)
+        tile.draw(tile.bounds)
+        image.unlockFocus()
+        return try Pixels(renderer.texture(image))
+    }
+
+    static func gallery(_ look: DesktopAppearance, _ domain: String) throws -> [String] {
+        var choices: [String] = []
+        let tiles = ScenePicker(look).items
+        try require(tiles.count == 12 && tiles.last?.selected == true, "plain selection")
+        guard let renderer = look.renderer else { throw Failure("no renderer") }
+        let picked = SceneTile(look: look, scene: look.scenes[0], selected: true)
+        picked.frame = tiles[0].frame
+        let normal = try tileBitmap(tiles[0], renderer)
+        let ring = try tileBitmap(picked, renderer)
+        try require(ring.difference(normal, CGRect(x: 16, y: 0, width: 104, height: 12)) > 120, "selection ring clipped")
+        var thumbnails = Set<Data>()
+        for index in tiles.indices {
+            let gallery = ScenePicker(look)
+            let tile = gallery.items[index]
+            try require(tile.sendAction(tile.action, to: tile.target), "button target \(index)")
+            let after = ScenePicker(look)
+            try require(after.items.filter(\.selected).count == 1 && after.items[index].selected, "selection \(index)")
+            if let scene = look.currentScene {
+                guard let image = look.preview(scene.id), let data = image.tiffRepresentation else {
+                    throw Failure("missing preview \(scene.id)")
+                }
+                thumbnails.insert(data)
+                try require(image.size.width > 130 && look.isDark == scene.isDark, "mode \(scene.id)")
+                try require(look.palette.statusBar.alphaComponent == 1 && look.palette.statusBar == look.palette.chrome,
+                            "chrome \(scene.id)")
+                choices.append("\(tile.title) \(hex(look.palette.accent))")
+            } else {
+                choices.append(tile.title)
+            }
+        }
+        try require(thumbnails.count == 11 && !look.hasScenery, "thumbnail reuse or no-background failed")
+        let keyboard = ScenePicker(look)
+        keyboard.keyDown(with: key(124))
+        keyboard.keyDown(with: key(36))
+        try require(look.sceneID == "toussaint", "picker keyboard wrap")
+        look.select("farm")
+        look.select("wulin")
+        look.select("../unknown")
+        look.toggleMotion()
+        look.toggleTransparency()
+        let restored = try DesktopAppearance(directory: look.directory, defaults: UserDefaults(suiteName: domain)!)
+        try require(restored.sceneID == "wulin" && restored.isDark && !restored.motion && restored.reduceTransparency,
+                    "preference reload")
+        restored.toggleTheme()
+        try require(restored.sceneID == "farm" && !restored.isDark, "light scene memory")
+        restored.select(nil)
+        restored.toggleTheme()
+        try require(!restored.hasScenery && restored.isDark, "plain mode should stay plain")
+        restored.restoreScene()
+        try require(restored.sceneID == "wulin", "dark scene memory")
+        return choices
+    }
+
+    static func cat(_ look: DesktopAppearance) async throws -> [String] {
+        let face = CatboyView(look), still = CatboyView(look)
+        for view in [face, still] { view.setFrameSize(NSSize(width: 540, height: 320)) }
+        var eyes: [String] = []
+        for dark in [false, true] {
+            if dark { look.toggleTheme() }
+            try await face.ready()
+            try await still.ready()
+            let awake = try Pixels.capture(face)
+            advance(look, 0.7)
+            let ear = CGRect(x: 155, y: 4, width: 47, height: 55)
+            try require(try Pixels.capture(face).difference(awake, ear) > 15, "no breathing")
+            advance(look, 0.44)
+            let blink = try Pixels.capture(face)
+            for x in [220, 318] {
+                try require(awake.ink(x: x, dark: dark) > 800 && blink.ink(x: x, dark: dark) < 270, "eye \(dark) \(x)")
+                eyes.append("\(dark ? "dark" : "light") \(x)")
+            }
+            face.track(CGPoint(x: 181, y: 86))
+            advance(look, 0.36)
+            let hovered = try Pixels.capture(face)
+            try require(try hovered.difference(Pixels.capture(still), CGRect(x: 140, y: 0, width: 130, height: 200),
+                                              threshold: 3) > 500, "no pointer light")
+            face.track(nil)
+            advance(look, 1)
+            try require(try Pixels.capture(face).difference(Pixels.capture(still)) < 8, "hover did not settle")
+            advance(look, 2.3)
+        }
+        let dark = try Pixels.capture(face)
+        look.select("unity")
+        try require(try Pixels.capture(face).difference(dark, CGRect(x: 352, y: 36, width: 46, height: 68),
+                                                       threshold: 45) > 500, "missing Paris ear ribbon")
+        var triples = 0
+        face.onTripleClick = { triples += 1 }
+        [1.0, 1.27, 2.31, 2.49].forEach { face.tap(at: $0) }
+        try require(triples == 0, "long gap counted as triple click")
+        face.tap(at: 2.65)
+        try require(triples == 1, "missing triple click")
+        let paused = try Pixels.capture(face)
+        look.clock.advance(to: 90, focused: false)
+        look.clock.advance(to: 180, focused: true)
+        try require(try Pixels.capture(face).bytes == paused.bytes, "lost focus advanced the animation")
+        look.toggleMotion()
+        advance(look, 1)
+        try require(try Pixels.capture(face).bytes == paused.bytes, "paused animation moved")
+        return eyes
+    }
+
+    static func landmarks(_ look: DesktopAppearance) async throws -> [String] {
+        let scenery = SceneryView(look)
+        var events: [Bool] = []
+        scenery.onImmersiveChange = { events.append($0) }
+        var results: [String] = []
+        let points: [(Double, Double)] = [(506, 126), (503, 128), (527, 146), (513, 108),
+            (522, 165), (446, 119), (570, 190), (541, 237), (538, 167), (573, 205), (576, 208)]
+        for (scene, pixel) in zip(look.scenes, points) {
+            look.select(scene.id)
+            try await scenery.ready()
+            try require(look.clock.egg >= ArtClock.inactive && look.clock.pulse >= ArtClock.inactive, "stale impact \(scene.id)")
+            scenery.setFrameSize(NSSize(width: 640, height: 480))
+            advance(look, 0.5)
+            let empty = CGPoint(x: 72, y: 71)
+            scenery.click(at: empty)
+            advance(look, 0.1)
+            let ripple = try Pixels.capture(scenery)
+            try require(look.clock.egg >= ArtClock.inactive && look.clock.pulse < 0.15, "empty click triggered egg \(scene.id)")
+            look.clock.reset()
+            try require(try ripple.difference(Pixels.capture(scenery), threshold: 2) > 5, "no ripple \(scene.id)")
+            guard let crop = scenery.crop else { throw Failure("missing crop") }
+            let reference = CGPoint(x: pixel.0 / 640, y: pixel.1 / 360)
+            let narrow = crop.viewPoint(reference)
+            try require(scenery.bounds.contains(narrow), "landmark cropped at minimum size \(scene.id)")
+            scenery.click(at: narrow)
+            try require(look.clock.egg == 0, "landmark did not trigger \(scene.id)")
+            try require(hypot(look.clock.impact.x - reference.x, look.clock.impact.y - reference.y) < 0.003,
+                        "landmark position \(scene.id)")
+            if scene.id == "unity" {
+                try require(scenery.handleKey(key(53)) && events == [true, false], "escape narrow frame")
+                events.removeAll()
+            }
+            advance(look, 0.35)
+            scenery.setFrameSize(NSSize(width: 640, height: 360))
+            let hit = CGPoint(x: pixel.0, y: pixel.1)
+            scenery.click(at: hit)
+            if scene.id == "unity" {
+                try require(events == [true], "Paris must hide chrome once")
+                advance(look, 0.68)
+                let launch = try Pixels.capture(scenery)
+                advance(look, 1.4)
+                let flight = try Pixels.capture(scenery)
+                let wingspan = flight.count(CGRect(x: 352, y: 118, width: 80, height: 66)) { index in
+                    Int(flight.bytes[index]) + Int(flight.bytes[index + 1]) + Int(flight.bytes[index + 2]) < 113
+                }
+                try require(wingspan > 90 && wingspan < 890, "missing jumper \(wingspan)")
+                advance(look, 1.65)
+                let landing = try Pixels.capture(scenery)
+                try require(launch.difference(flight) > 60_000 && flight.difference(landing) > 60_000, "Paris sequence")
+                try require(events == [true], "chrome returned before landing")
+                advance(look, 1.6)
+                try require(events == [true, false], "Paris failed to restore chrome")
+                scenery.triggerEgg()
+                try require(scenery.handleKey(key(53)) && events.suffix(2) == [true, false], "escape during leap")
+                scenery.triggerEgg()
+            } else {
+                try require(look.clock.egg == 0, "wide hit after resize \(scene.id)")
+                advance(look, scene.id == "wulin" ? 0.85 : 2.2)
+                let effect = try Pixels.capture(scenery)
+                let withoutEgg = scenery.frameData(revealingEgg: false)
+                let difference = try effect.difference(Pixels.capture(scenery, frame: withoutEgg), threshold: 4)
+                try require(difference > 50, "missing effect \(scene.id) \(difference)")
+                scenery.triggerEgg()
+            }
+            let shader = scenery.shader?.rawValue ?? ""
+            results.append("\(scene.id) \(shader) \(Int(scenery.frameData().params[0].x)) \(scene.spell)")
+        }
+        try require(events == [true, false, true, false, true, false], "selection must end cinema")
+        return results
+    }
+
+    static func commands(_ look: DesktopAppearance) async throws -> [String] {
+        let scenery = SceneryView(look), rim = GlassRimView(look)
+        scenery.setFrameSize(NSSize(width: 640, height: 360))
+        rim.setFrameSize(NSSize(width: 400, height: 90))
+        var selected: [String] = []
+        for n in 1...4 {
+            try require(scenery.handleKey(key(18, "\(n)")), "direct key")
+            selected.append(look.sceneID ?? "missing")
+        }
+        var cinema: [Bool] = []
+        scenery.onImmersiveChange = { cinema.append($0) }
+        scenery.triggerEgg()
+        try require(cinema.isEmpty, "hidden before artwork ready")
+        try require(scenery.handleKey(key(124)) && look.sceneID == "neon", "next")
+        try await scenery.ready()
+        try require(cinema.isEmpty && look.clock.egg > 10, "late effect crossed scene")
+        try require(scenery.handleKey(key(123)) && look.sceneID == "unity", "previous")
+        for flag: NSEvent.ModifierFlags in [.option, .command, .control] {
+            try require(!scenery.handleKey(key(14, "e", flags: flag)), "modified key fired")
+        }
+        try require(!scenery.handleKey(key(14, "e", held: true)) && look.clock.egg > 0, "repeat fired")
+        try require(scenery.handleKey(key(3, "f")) && scenery.immersive, "F")
+        try require(scenery.handleKey(key(53)) && !scenery.immersive, "Esc")
+        try require(scenery.handleKey(key(49, " ")) && !look.motion, "Space")
+        look.select("farm")
+        try await rim.ready()
+        try await scenery.ready()
+        try require(scenery.prior == nil, "paused scene blended")
+        let plain = try Pixels.capture(scenery)
+        scenery.readingRect = NSRect(x: 142, y: 8, width: 360, height: 105)
+        let scrim = try Pixels.capture(scenery)
+        let near = scrim.difference(plain, CGRect(x: 180, y: 55, width: 280, height: 55), threshold: 20)
+        let tail = scrim.difference(plain, CGRect(x: 180, y: 300, width: 280, height: 55), threshold: 20)
+        try require(near > 1000 && near > tail * 2, "reading gradient \(near) \(tail)")
+        let unfocused = try Pixels.capture(rim)
+        rim.focused = true
+        let focused = try Pixels.capture(rim)
+        try require(focused.difference(unfocused, threshold: 1) > 100, "focus reflection")
+        try require(focused.bytes[(45 * 400 + 200) * 4 + 3] == 0 && rim.hitTest(.zero) == nil, "editor occluded")
+        look.toggleTransparency()
+        try require(rim.isHidden && rim.shader == nil, "reduced transparency still drawing")
+        try require(scenery.handleKey(key(14, "e")) && look.motion && look.clock.egg == 0, "E")
+        return selected
+    }
+}

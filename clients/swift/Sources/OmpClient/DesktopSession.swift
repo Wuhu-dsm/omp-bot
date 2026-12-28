@@ -42,6 +42,7 @@ public final class DesktopSession {
     private var expiryTimer: Task<Void, Never>?
     private var answered: String?
     private var reviewExpiry: ContinuousClock.Instant?
+    private var reviewTimer: Task<Void, Never>?
     private var unconfirmed = [String: Resolution]()
 
     public init() {}
@@ -56,6 +57,7 @@ public final class DesktopSession {
             guard let self, let client, self.connection === client else { return }
             self.receive(event)
         }
+        if let info = client.stopping { receive(.stopping(info)) }
         do {
             try await refreshList(client)
             for (name, request) in pending {
@@ -120,6 +122,8 @@ public final class DesktopSession {
 
     public func select(_ conversation: String?) async throws {
         guard let connection else { throw ClientError.disconnected }
+        if selection == conversation, access == .edit,
+           approval != nil || (content != .stale && active?.state.inFlight == true) { return }
         visit += 1
         let here = visit
         clearAuthority()
@@ -205,11 +209,11 @@ public final class DesktopSession {
     }
 
     private func reloadAfterEvent() {
-        let here = visit
         read += 1
+        let here = visit, scheduled = read
         content = .loading
         Task { [weak self] in
-            guard let self, self.visit == here else { return }
+            guard let self, self.visit == here, self.read == scheduled else { return }
             do { try await self.reload() }
             catch { if self.visit == here { self.onError?(error) } }
         }
@@ -299,6 +303,8 @@ public final class DesktopSession {
             }
             streaming += text
             self.sequence = number
+        case .stopping(let info):
+            service = info
         case .access(let name, let rights):
             guard name == selection else { return }
             rightsChanges += 1
@@ -326,6 +332,12 @@ public final class DesktopSession {
     private func clearAuthority() {
         setApproval(nil)
         answered = nil
+        clearReview()
+    }
+
+    private func clearReview() {
+        reviewTimer?.cancel()
+        reviewTimer = nil
         review = nil
         reviewExpiry = nil
     }
@@ -375,12 +387,21 @@ public final class DesktopSession {
         else { throw ClientError.staleSelection }
         let here = visit
         let start = ContinuousClock.now
-        review = nil
+        clearReview()
         let ticket: Review = try await connection.call("runs.review", ["id": id])
         guard visit == here, focused, access == .edit, ticket.conversation == selection,
               ticket.id == id, active?.state == .uncertain else { throw ClientError.staleSelection }
+        let expiry = start.advanced(by: .milliseconds(ticket.validForMs))
+        guard expiry > .now else { throw ClientError.expired }
+        reviewTimer?.cancel()
         review = ticket
-        reviewExpiry = start.advanced(by: .milliseconds(ticket.validForMs))
+        reviewExpiry = expiry
+        reviewTimer = Task { [weak self, token = ticket.token] in
+            try? await Task.sleep(until: expiry, clock: .continuous)
+            guard !Task.isCancelled, let self, review?.token == token else { return }
+            clearReview()
+            onChange?()
+        }
         onChange?()
     }
 
@@ -400,7 +421,8 @@ public final class DesktopSession {
         }
         unconfirmed[review.conversation] = Resolution(id: review.id, token: review.token,
             request: UUID().uuidString, action: action, acceptReplayRisk: action == .retry && acceptReplayRisk)
-        self.review = nil
+        clearReview()
+        onChange?()
         try await repeatResolution()
     }
 
@@ -419,6 +441,10 @@ public final class DesktopSession {
 
 extension Approval {
     public func canApprove(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
-        !expired && visibleSince.duration(to: now) >= .milliseconds(500)
+        !expired && Self.guardElapsed(visibleSince: visibleSince, now: now)
+    }
+
+    public static func guardElapsed(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        visibleSince.duration(to: now) >= .milliseconds(500)
     }
 }

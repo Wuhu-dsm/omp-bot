@@ -1,0 +1,210 @@
+import AppKit
+
+private struct ReadingFailure: Error {
+    let reason: String
+    init(_ reason: String) { self.reason = reason }
+}
+
+@MainActor
+private final class Reader {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 808, height: 440),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    let view: TranscriptView
+    let pane: NSScrollView
+    let document: NSTextView
+    let copyboard = NSPasteboard.withUniqueName()
+
+    init(_ theme: DesktopAppearance) throws {
+        view = TranscriptView(theme, pasteboard: copyboard)
+        window.contentView = view
+        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let text = scroll.documentView as? NSTextView else { throw ReadingFailure("missing text system") }
+        pane = scroll
+        document = text
+    }
+
+    func show(_ lines: [TranscriptLine], in id: String = "a") {
+        view.render(lines, conversation: id)
+        view.layoutSubtreeIfNeeded()
+    }
+
+    func copy() throws -> String {
+        copyboard.clearContents()
+        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: "\u{3}", charactersIgnoringModifiers: "c",
+                                         isARepeat: false, keyCode: 8),
+              window.makeFirstResponder(document) else { throw ReadingFailure("selection not focusable") }
+        window.sendEvent(key)
+        guard let result = copyboard.string(forType: .string) else { throw ReadingFailure("empty selection on Ctrl+C") }
+        return result
+    }
+
+    func point(_ text: String, atEnd: Bool) throws -> NSPoint {
+        let range = (document.string as NSString).range(of: text)
+        guard range.location != NSNotFound, let layout = document.layoutManager,
+              let container = document.textContainer else { throw ReadingFailure("missing \(text)") }
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let origin = document.textContainerOrigin
+        let point = NSPoint(x: origin.x + (atEnd ? rect.maxX - 0.5 : rect.minX + 0.5), y: origin.y + rect.midY)
+        return document.convert(point, to: nil)
+    }
+
+    func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                           timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                           clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+    }
+
+    func inspectBubble() throws {
+        let center = document.convert(try point("问", atEnd: true), from: nil)
+        let margin = document.textContainerOrigin.x
+        let right = document.frame.width - margin
+        guard center.x > right - 24, center.x < right - 10,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw ReadingFailure("user alignment") }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        func alpha(_ dy: CGFloat) -> CGFloat {
+            let x = Int((right - 4) * CGFloat(rep.pixelsWide) / view.bounds.width)
+            let y = Int((center.y + dy) * CGFloat(rep.pixelsHigh) / view.bounds.height)
+            return rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
+        }
+        guard alpha(0) > 0.5, alpha(-19) < 0.3, alpha(19) < 0.3
+        else { throw ReadingFailure("missing or square user bubble") }
+    }
+
+    func drag(_ start: NSPoint, _ end: NSPoint) throws -> String {
+        document.setSelectedRange(NSRange(location: 0, length: 0))
+        NSApp.postEvent(event(.leftMouseUp, end), atStart: true)
+        NSApp.postEvent(event(.leftMouseDragged, end), atStart: true)
+        document.mouseDown(with: event(.leftMouseDown, start))
+        return try copy()
+    }
+}
+
+@MainActor
+func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
+    let reader = try Reader(theme)
+    defer { reader.copyboard.releaseGlobally() }
+    let doc = reader.document
+    var lines: [TranscriptLine] = [
+        .init(id: "a", role: "user", text: "用户提问", thinking: nil),
+        .init(id: "b", role: "assistant", text: "第一段\n第二段", thinking: "摘要甲 🐾"),
+        .init(id: "c", role: "assistant", text: "最终回答", thinking: "摘要乙")
+    ]
+    reader.show(lines)
+    try reader.inspectBubble()
+    func all() throws -> String {
+        reader.view.layoutSubtreeIfNeeded()
+        doc.selectAll(nil)
+        return try reader.copy()
+    }
+    let hidden = "用户提问\n\n第一段\n第二段\n\n最终回答"
+    let collapsed = try all()
+    let controls = doc.subviews.compactMap { $0 as? NSButton }.filter { $0.title == "思考过程" }
+    guard collapsed == hidden, controls.count == 2 else { throw ReadingFailure("default disclosure") }
+    let top = controls.sorted { $0.frame.minY < $1.frame.minY }[0]
+    reader.show(lines)
+    guard top.superview === doc, !top.isBordered, top.image != nil,
+          top.frame.maxY < doc.convert(try reader.point("第一段", atEnd: false), from: nil).y
+    else { throw ReadingFailure("duplicate rebuilt or covered the body") }
+    top.performClick(nil)
+    reader.view.layoutSubtreeIfNeeded()
+    let start = try reader.point("用", atEnd: false)
+    let end = try reader.point("答", atEnd: true)
+    let forward = try reader.drag(start, end)
+    let backward = try reader.drag(end, start)
+    let partial = "用户提问\n\n摘要甲 🐾\n\n第一段\n第二段\n\n最终回答"
+    guard forward == partial, backward == partial else { throw ReadingFailure("drag \(forward) / \(backward)") }
+    reader.view.toggleThinking()
+    let expanded = try all()
+    guard expanded == "用户提问\n\n摘要甲 🐾\n\n第一段\n第二段\n\n摘要乙\n\n最终回答"
+    else { throw ReadingFailure("global expand") }
+    reader.view.toggleThinking()
+    guard try all() == hidden else { throw ReadingFailure("global collapse") }
+    let body = (doc.string as NSString).range(of: "第一段")
+    doc.setSelectedRange(body)
+    lines[2] = .init(id: "c", role: "assistant", text: "最终回答，继续生成", thinking: "摘要乙")
+    reader.show(lines)
+    guard try reader.copy() == "第一段", doc.string.contains("继续生成") else { throw ReadingFailure("stream cleared selection") }
+    let blank = NSPoint(x: doc.frame.midX, y: try reader.point("第一段", atEnd: false).y)
+    var received: NSPoint?
+    reader.view.onBackdrop = { received = $0 }
+    NSApp.postEvent(reader.event(.leftMouseUp, blank), atStart: true)
+    doc.mouseDown(with: reader.event(.leftMouseDown, blank))
+    _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+    guard received == reader.view.convert(blank, from: nil) else { throw ReadingFailure("backdrop click swallowed") }
+    return ["forward": forward, "backward": backward, "expanded": expanded, "collapsed": collapsed]
+}
+
+@MainActor
+func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
+    let reader = try Reader(theme)
+    defer { reader.copyboard.releaseGlobally() }
+    var earlier = 0
+    reader.view.onEarlier = { earlier += 1 }
+    reader.view.hasEarlier = true
+    let doc = reader.document
+    let pane = reader.pane
+    let line = TranscriptLine(id: "user", role: "user", text: "显示记录", thinking: nil)
+    var lines = [line] + (1...52).map {
+        TranscriptLine(id: "reply-\($0)", role: "assistant", text: "消息 \($0)", thinking: nil)
+    }
+    reader.show(lines)
+    guard let jump = reader.view.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "回到底部" })
+    else { throw ReadingFailure("missing reader actions") }
+    func atTail() -> Bool { abs(pane.documentVisibleRect.maxY - doc.bounds.maxY) <= 1 }
+    let initial = pane.documentVisibleRect.minY
+    guard initial > 0, atTail(), jump.isHidden
+    else { throw ReadingFailure("initial tail \(pane.documentVisibleRect) in \(doc.bounds)") }
+    lines.append(.init(id: "stream", role: "assistant", text: "中断前", thinking: nil))
+    reader.show(lines)
+    lines[lines.count - 1] = .init(id: "stream", role: "assistant", text: "中断前片段", thinking: nil)
+    reader.show(lines)
+    let follow = pane.documentVisibleRect.minY > initial && atTail() && jump.isHidden
+    guard follow else { throw ReadingFailure("missed streamed tail") }
+    guard let rail = reader.view.subviews.first(where: { $0.accessibilityRole() == .scrollBar }),
+          let thumb = rail.subviews.first, !rail.isHidden, thumb.frame.width > 0, thumb.frame.width <= 8,
+          abs(thumb.frame.maxY - rail.bounds.maxY) <= 1 else { throw ReadingFailure("missing thin scrollbar") }
+    let grab = NSPoint(x: thumb.frame.midX, y: thumb.frame.midY)
+    let up = NSPoint(x: grab.x, y: thumb.frame.height / 2 + 32)
+    rail.mouseDown(with: reader.event(.leftMouseDown, rail.convert(grab, to: nil)))
+    rail.mouseDragged(with: reader.event(.leftMouseDragged, rail.convert(up, to: nil)))
+    let anchor = try reader.point("消息 5", atEnd: false).y
+    guard !atTail(), anchor > 0, anchor < reader.view.frame.height, !rail.isHidden
+    else { throw ReadingFailure("scrollbar failed to reveal the anchor") }
+    lines.append(.init(id: "later", role: "assistant", text: "下一轮回答", thinking: nil))
+    reader.show(lines)
+    let anchored = try reader.point("消息 5", atEnd: false).y == anchor && !jump.isHidden
+    guard anchored else { throw ReadingFailure("stream moved reader") }
+    pane.contentView.scroll(to: .zero)
+    pane.reflectScrolledClipView(pane.contentView)
+    let pageAnchor = try reader.point("消息 5", atEnd: false).y
+    guard let load = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "加载更早消息" }),
+          pane.documentVisibleRect.contains(load.frame) else { throw ReadingFailure("earlier unavailable") }
+    load.performClick(nil)
+    lines.insert(.init(id: "earlier", role: "assistant", text: "更早一页\n第二行\n第三行", thinking: nil), at: 0)
+    reader.view.hasEarlier = false
+    reader.show(lines)
+    theme.toggleTheme()
+    reader.view.apply()
+    reader.view.layoutSubtreeIfNeeded()
+    theme.toggleTheme()
+    reader.view.apply()
+    reader.view.layoutSubtreeIfNeeded()
+    reader.show([line], in: "b")
+    guard rail.isHidden, jump.isHidden else { throw ReadingFailure("scroll controls on a short conversation") }
+    reader.show([], in: "a")
+    reader.show(lines)
+    guard earlier == 1, abs(try reader.point("消息 5", atEnd: false).y - pageAnchor) <= 1, !jump.isHidden
+    else { throw ReadingFailure("lost scroll anchor on prepend, theme or session switch") }
+    jump.performClick(nil)
+    guard atTail(), jump.isHidden else { throw ReadingFailure("jump to bottom") }
+    let start = (doc.string as NSString).range(of: "中断前片段").location
+    guard start != NSNotFound else { throw ReadingFailure("cancel discarded text") }
+    let retained = (doc.string as NSString).substring(from: start)
+    guard retained.contains("下一轮回答") else { throw ReadingFailure("cancel discarded text") }
+    return ["follow": follow, "anchored": anchored, "jumpHidden": jump.isHidden,
+            "retained": retained.trimmingCharacters(in: .newlines), "earlier": earlier]
+}

@@ -1,0 +1,134 @@
+import Foundation
+import OmpClient
+
+@MainActor
+final class Conversation {
+    private struct Preview {
+        let request: String
+        let previous: String?
+        let text: String
+        var run: String?
+    }
+
+    private var outgoing = [String: Preview]()
+    private var selected: String?
+    private var tail = Snapshot.empty
+    private var expandable: Bool {
+        tail.hasEarlier == true || tail.items.contains { $0.truncated == true }
+    }
+    private var pages = [TranscriptLine]()
+    private var cursor: String?
+    private var loaded = false
+    private var reading = false
+    private var restoring: Task<Void, Never>?
+    private(set) var lines = [TranscriptLine]()
+    private(set) var canReadMore = false
+
+    func show(_ intent: Drafts.Pending, after previous: String?) {
+        outgoing[intent.conversation] = Preview(request: intent.request, previous: previous, text: intent.text)
+    }
+
+    func received(_ intent: Drafts.Pending, run: Run?) {
+        guard outgoing[intent.conversation]?.request == intent.request else { return }
+        if let run { outgoing[intent.conversation]?.run = run.id }
+        else { outgoing[intent.conversation] = nil }
+    }
+
+    func render(_ session: DesktopSession, in transcript: TranscriptView) {
+        let snapshot = session.snapshot
+        let name = session.selection
+        if name != selected || snapshot.version != tail.version {
+            restoring?.cancel()
+            restoring = nil
+            pages = []
+            cursor = nil
+            loaded = false
+            let replacing = name == selected && tail.version != nil
+            tail = snapshot
+            if replacing, expandable, let anchor = transcript.readingID,
+               !snapshot.items.contains(where: { $0.id == anchor && $0.truncated != true }) {
+                restoring = Task { [weak self, weak session, weak transcript] in
+                    guard let self, let session, let transcript else { return }
+                    do { try await load(session, through: anchor) }
+                    catch { if !Task.isCancelled { session.onError?(error) } }
+                    guard !Task.isCancelled else { return }
+                    restoring = nil
+                    render(session, in: transcript)
+                }
+            }
+        }
+        guard restoring == nil else { return }
+        selected = name
+        let seen = Set(pages.map(\.id))
+        lines = tail.items.prefix { !seen.contains($0.id) }.map {
+            TranscriptLine(id: $0.id, role: $0.role, text: $0.text, thinking: $0.thinking)
+        }
+        lines.append(contentsOf: pages)
+        if let name, let preview = outgoing[name] {
+            let added = tail.items.last?.id != preview.previous && tail.items.contains { $0.role == "user" && $0.text == preview.text }
+            if added || (preview.run != nil && !session.loading && session.active?.state.isTerminal == true) {
+                outgoing[name] = nil
+            } else {
+                lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil))
+            }
+        }
+        let live = session.streaming
+        if let run = session.active, !live.isEmpty,
+           run.state.inFlight || run.state == .cancelled,
+           lines.last?.role != "assistant" || lines.last?.text != live {
+            lines.append(TranscriptLine(id: run.id, role: "assistant", text: live, thinking: nil))
+        }
+        canReadMore = loaded ? cursor != nil : expandable
+        transcript.hasEarlier = canReadMore
+        transcript.render(lines, conversation: name)
+    }
+
+    func earlier(_ session: DesktopSession) async throws {
+        guard !reading, canReadMore, !session.loading else { return }
+        reading = true
+        defer { reading = false }
+        let name = selected, version = tail.version
+        await restoring?.value
+        guard name == selected, version == tail.version, canReadMore else { return }
+        try await load(session)
+    }
+
+    private func load(_ session: DesktopSession, through anchor: String? = nil) async throws {
+        guard let id = selected else { return }
+        let version = tail.version
+        var remaining = lines.count + tail.items.count
+        let old = Set(lines.map(\.id))
+        repeat {
+            try Task.checkCancellation()
+            let result = try await session.history(cursor: cursor, limit: anchor == nil ? nil : 100)
+            try Task.checkCancellation()
+            var extra = [TranscriptLine]()
+            var expanded = false
+            for row in result.items {
+                var body = row.text, summary = row.thinking
+                if row.truncated == true {
+                    struct Content: Decodable { let text: String; let thinking: String? }
+                    let resource = try await session.resource(row)
+                    let content = try JSONDecoder().decode(Content.self, from: resource.data)
+                    body = content.text
+                    summary = content.thinking
+                }
+                guard !body.isEmpty || summary != nil else { continue }
+                let prefix = ["user", "assistant"].contains(row.role) ? "" : "历史记录 · "
+                let line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
+                extra.append(line)
+                if !old.contains(row.id) || tail.items.contains(where: { $0.id == row.id && $0.truncated == true }) {
+                    expanded = true
+                }
+            }
+            guard id == selected, version == tail.version else { throw ClientError.staleSelection }
+            pages.insert(contentsOf: extra, at: 0)
+            loaded = true
+            cursor = result.next
+            if let anchor {
+                remaining -= result.items.count
+                if remaining <= 0 || extra.contains(where: { $0.id == anchor }) { break }
+            } else if expanded { break }
+        } while cursor != nil
+    }
+}

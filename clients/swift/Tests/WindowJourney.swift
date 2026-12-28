@@ -1,0 +1,249 @@
+import AppKit
+import OmpClient
+
+@MainActor
+private func wait(_ line: Int = #line, until ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while !ready() {
+        if ContinuousClock.now > deadline { throw InspectionFailure("timeout", line: line) }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+@MainActor
+private func enter(_ client: ChatWindow, _ text: String) throws {
+    let editor = client.body.editor
+    try check(editor.input.isEditable && editor.input.string.isEmpty, "editor not ready")
+    editor.input.insertText(text, replacementRange: editor.input.selectedRange())
+    try check(editor.send.isEnabled && !editor.interruptible, "not ready to send")
+    editor.input.keyDown(with: key(36, "\r"))
+}
+
+@MainActor
+func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
+    if action == "request-stop" {
+        let requester = DesktopSession()
+        try await requester.connect(root: root)
+        defer { requester.disconnect() }
+        let count = try await requester.stopService()
+        try check(requester.connected && requester.service?.stopping == true, "requester missed stopping state")
+        return ["active": count]
+    }
+    func window(prepare: @escaping () async throws -> Void = {}) async throws -> ChatWindow {
+        let preferences = DesktopDefaults(root: root)
+        let look = try DesktopAppearance(directory: assets, defaults: preferences)
+        let client = ChatWindow(look: look, root: root, defaults: preferences,
+                                workspace: root.appendingPathComponent("workspace"), branch: "测试", prepare: prepare)
+        try await client.open()
+        return client
+    }
+    if action == "drain" {
+        var starts = 0, manual = false
+        let first = try await window {
+            starts += 1
+            guard manual else { return }
+            let launch = root.appendingPathComponent("manual-launch")
+            try Data().write(to: launch)
+            try await wait { !FileManager.default.fileExists(atPath: launch.path) }
+        }
+        defer { first.window.close() }
+        let session = first.session
+        session.connection?.close()
+        try await wait { starts == 2 && session.canSend }
+        try await session.select(nil)
+        var draining = false
+        let changed = session.onChange
+        session.onChange = { [weak first] in
+            changed?()
+            if let view = first?.body, view.state.connected, view.state.service?.active == 1,
+               !view.state.canSend, view.status.memory.value.contains("宿主 正在停止"),
+               view.state.placeholder == "服务正在停止…" { draining = true }
+        }
+        try enter(first, "V5_HOLD17")
+        try await wait { !session.connected }
+        try await Task.sleep(for: .milliseconds(650))
+        try check(starts == 2 && !session.connected, "automatic restart after explicit stop, prepares \(starts)")
+        try check(draining, "stop accepted before work drained without a stopping state")
+        try check(first.body.error.text.stringValue.contains("重新连接"), "missing manual restart guidance")
+        manual = true
+        first.body.onRetry?()
+        try await wait { session.canSend && session.active?.state == .completed }
+        try check(starts == 3, "manual restart count")
+        return ["restored": session.snapshot.items.map(\.text)]
+    }
+    let first = try await window()
+    defer { first.window.close() }
+    if action == "archive" || action == "archive-append" {
+        return try await archive(first, append: action == "archive-append")
+    }
+    if action == "stream" {
+        let session = first.session
+        var fragments = [String](), queued = [[String]]()
+        let changed = session.onChange
+        session.onChange = { [weak first] in
+            changed?()
+            guard let first else { return }
+            let lines = first.transcript.lines
+            if first.session.active?.state == .queued { queued.append(lines.map(\.text)) }
+            if let end = lines.last, end.role == "assistant", end.text != fragments.last { fragments.append(end.text) }
+        }
+        try await session.select("a")
+        try await wait { session.snapshot.version == "recovered" && !session.loading }
+        try check(session.active?.state == .running, "gap recovered after terminal state")
+        let recovered = first.transcript.lines.map(\.text)
+        try await session.refreshService()
+        try await wait { fragments.last == "重试乙" }
+        session.disconnect()
+        return ["fragments": fragments, "recovered": recovered, "queued": queued,
+                "disconnected": first.transcript.lines.map(\.text)] as [String: Any]
+    }
+    try check(action == "dialogue", "unexpected action")
+    let session = first.session
+    let view = first.body
+    var echo: String?
+    let changed = session.onChange
+    session.onChange = { [weak first] in
+        changed?()
+        if first?.session.active == nil, let question = first?.transcript.lines.first { echo = question.text }
+    }
+    try enter(first, "请开始生成 V5_HOLD16")
+    try await wait { first.transcript.lines.last?.text == "REPLY_V5_HOLD16" && view.editor.interruptible }
+    try check(echo == "请开始生成 V5_HOLD16", "waiting for server receipt before displaying question")
+    let start = ContinuousClock.now
+    try check(view.handle(key(53, "\u{1b}")), "Esc not consumed")
+    try await wait { session.active?.state == .cancelled && session.canSend }
+    try check(start.duration(to: .now) < .seconds(1), "late cancellation")
+    let partial = first.transcript.lines.map(\.text)
+    let code = "A" + String(Int.random(in: 100000...999999))
+    try enter(first, "记住编号 " + code + " V5_MEM")
+    try await wait { session.canSend && session.active?.state == .completed }
+    guard let a = session.selection else { throw InspectionFailure("missing first session") }
+    try enter(first, "上次告诉你的编号是什么？ V5_RECALL")
+    try await wait { session.canSend && session.snapshot.items.count == 6 }
+    let response = first.transcript.lines.last?.text
+    let ids = first.transcript.lines.map(\.id)
+    let input = view.editor.input
+    input.insertText("窗口 A 的草稿", replacementRange: input.selectedRange())
+    view.look.toggleTheme()
+    view.look.restoreScene()
+    try check(input.string == "窗口 A 的草稿", "appearance changed draft")
+    let second = try await window()
+    defer { second.window.close() }
+    try check(second.session.selection == a && second.session.access == .observe &&
+              !second.body.editor.input.isEditable, "second window acquired first window's lease")
+    second.body.sidebar.create.performClick(nil)
+    try await wait { second.session.selection == nil && second.session.canSend }
+    try enter(second, "新窗口 V5_BETA")
+    try await wait { second.session.canSend && second.session.active?.state == .completed }
+    guard let b = second.session.selection else { throw InspectionFailure("missing new conversation") }
+    let other = second.body.editor.input
+    other.insertText("窗口 B 的草稿", replacementRange: other.selectedRange())
+    view.sidebar.onSelect?(b)
+    try await wait { session.selection == b && !session.loading }
+    try check(!input.isEditable && input.string.isEmpty, "draft leaked between windows")
+    view.sidebar.onSelect?(a)
+    try await wait { session.selection == a && session.canSend }
+    try check(first.transcript.lines.map(\.id) == ids, "history changed on switch")
+    let drafts = [input.string, other.string]
+    first.window.close()
+    second.window.close()
+    try check(!session.connected && !second.session.connected, "window still connected")
+    let restored = try await window()
+    defer { restored.window.close() }
+    try check(restored.session.selection == a && restored.transcript.lines.map(\.id) == ids,
+              "selection or records changed on reopen")
+    try check(restored.body.editor.input.string.isEmpty && restored.body.look.hasScenery, "state not isolated")
+    let result: [String: Any] = ["partial": partial, "code": code, "answer": response as Any, "drafts": drafts,
+                                 "ids": ids, "a": a, "b": b, "again": restored.session.selection as Any]
+    return result
+}
+
+@MainActor
+private func archive(_ client: ChatWindow, append: Bool) async throws -> Any {
+    let view = client.body
+    let transcript = client.transcript
+    if append {
+        try check(client.session.selection == "archive100", "did not restore archive")
+    } else {
+        view.sidebar.onSelect?("archive100")
+    }
+    try await wait { client.session.selection == "archive100" && !client.session.loading }
+    let items = transcript.lines
+    try check(items.count == 50 && transcript.canReadMore &&
+              items.first?.text.hasPrefix("line-100-50 ") == true, "missing bounded tail")
+    guard let scroll = view.transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
+          let document = scroll.documentView as? NSTextView else { throw InspectionFailure("missing document") }
+    view.layoutSubtreeIfNeeded()
+    let hidden = document.string
+    try check(view.handle(key(17, "t", .control)), "Ctrl+T not routed")
+    view.layoutSubtreeIfNeeded()
+    try check(!hidden.contains("可见摘要") && document.string.contains("可见摘要") &&
+              !document.string.contains("PRIVATE_STEP"), "summary scope")
+    guard let short = items.first(where: { $0.text.hasPrefix("line-100-52 ") }) else {
+        throw InspectionFailure("no preview")
+    }
+    try check(!short.text.contains("完整尾部"), "missing truncation")
+    for _ in 0..<5 where transcript.canReadMore {
+        let previous = transcript.lines
+        view.transcript.onEarlier?()
+        try await wait { transcript.lines != previous || !transcript.canReadMore }
+    }
+    let result = transcript.lines
+    let full = result.first { $0.id == short.id }
+    try check(!transcript.canReadMore && full?.text.hasSuffix("完整尾部") == true, "missing original text")
+    try check(Set(result.map(\.id)).count == result.count, "duplicate entries")
+    if append {
+        guard let text = document as? TranscriptDocument, result.count == 100 else {
+            throw InspectionFailure("missing transcript")
+        }
+        view.layoutSubtreeIfNeeded()
+        let id = result[12].id
+        func position() throws -> CGFloat {
+            view.layoutSubtreeIfNeeded()
+            guard let block = text.blocks.first(where: { $0.id == id }) else {
+                throw InspectionFailure("earlier paragraph disappeared")
+            }
+            return block.frame.minY - scroll.documentVisibleRect.minY
+        }
+        guard let paragraph = text.blocks.first(where: { $0.id == id }) else {
+            throw InspectionFailure("missing earlier paragraph")
+        }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: paragraph.frame.minY + 5))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        let initial = try position()
+        try check(abs(initial + 5) < 1, "failed to scroll to earlier page")
+        let session = client.session
+        let before = session.snapshot.version
+        try enter(client, "继续 V5_ANCHOR")
+        try await wait { session.canSend && session.active?.state == .completed && session.snapshot.version != before }
+        let finished = session.snapshot.version
+        try await wait { transcript.lines.last?.id == session.snapshot.items.last?.id }
+        let completed = try position()
+        try check(abs(completed - initial) <= 1, "terminal update moved earlier paragraph")
+        try await session.refreshService()
+        while session.service?.running == true {
+            try await Task.sleep(for: .milliseconds(80))
+            try await session.refreshService()
+        }
+        try check(session.service?.running == false && session.canSend && session.snapshot.version == finished,
+                  "writer release changed the version")
+        if transcript.canReadMore {
+            view.transcript.onEarlier?()
+            try await wait { !transcript.canReadMore }
+        }
+        let released = try position()
+        try check(abs(released - initial) <= 1, "writer release moved earlier paragraph")
+        let ids = transcript.lines.map(\.id)
+        try check(Set(ids).count == 102 && ids.count == 102 && transcript.lines.starts(with: result),
+                  "lost, changed or duplicate entries after update")
+        return transcript.lines.suffix(2).map(\.text)
+    }
+    view.sidebar.onSelect?("archive1000")
+    try await wait { client.session.selection == "archive1000" && !client.session.loading }
+    try check(transcript.lines.first?.text.hasPrefix("line-1000-950 ") == true, "stale page in new session")
+    view.sidebar.onSelect?("archive100")
+    try await wait { client.session.selection == "archive100" && !client.session.loading }
+    try check(transcript.lines == items, "reopen changed tail")
+    return ["summary": items.last?.thinking as Any, "count": items.count,
+            "order": result.map { String($0.text.prefix(while: { $0 != " " })) }] as [String: Any]
+}

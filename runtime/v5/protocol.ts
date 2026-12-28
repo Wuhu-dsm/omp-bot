@@ -239,11 +239,12 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
+export const desktopCapabilities = ["desktop", "serviceStop"] as const;
 const results = {
   hello: z.strictObject({
     version: z.literal(1),
     epoch: positive,
-    capabilities: z.array(z.literal("desktop")).optional(),
+    capabilities: z.array(z.enum(desktopCapabilities)).optional(),
   }),
   "runs.submit": admitted,
   "runs.review": review,
@@ -258,7 +259,7 @@ const results = {
   "sessions.checkout": admitted,
   "sessions.list": sessions,
   "sessions.page": z.strictObject({ items: sessions, next: z.string().nullable(), revision: count }),
-  "sessions.snapshot": z.strictObject({ items: z.array(message), version: version.nullable() }),
+  "sessions.snapshot": z.strictObject({ items: z.array(message), version: version.nullable(), hasEarlier: z.literal(true).optional() }),
   "sessions.history": history,
   "sessions.search": history,
   "sessions.branches": history,
@@ -298,6 +299,7 @@ function push<T extends string, U extends z.ZodRawShape>(method: T, params: U) {
   });
 }
 export const event = z.discriminatedUnion("method", [
+  push("service.stopping", { ...results["service.info"].shape, stopping: z.literal(true) }),
   push("sessions.access", access.shape),
   push("run.changed", task.shape),
   push("message.delta", { id: name, seq: positive, text: z.string() }),

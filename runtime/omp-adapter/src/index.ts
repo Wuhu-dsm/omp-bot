@@ -9,7 +9,6 @@ import {
   project,
   sessionPath,
   current,
-  indexThreshold,
   type Binding,
   type Marker,
 } from "./history.ts";
@@ -29,6 +28,7 @@ type Store = {
   getEntry(id: string): Entry | undefined;
   getLeafId(): string | null;
   flush(): Promise<void>;
+  seal(): void;
   close(): Promise<void>;
   appendCustomEntry(name: string, data?: Marker): string;
   onPersistenceNotice(cb: () => void): () => void;
@@ -222,18 +222,10 @@ export class OmpAdapter {
     return this.sessions.size;
   }
 
-  private async close(entry: Opened) {
-    await entry.session.dispose();
-    // The SDK can append a shutdown record. Refresh only after the writer has closed.
-    try {
-      const path = sessionPath(this.config.sessions, entry.binding);
-      if (entry.invalid || fs.lstatSync(path).size < indexThreshold || current(path) === entry.version)
-        return;
-      const page = await project(this.config.sessions, entry.binding);
-      if (page.hint) this.config.offsets(entry.binding.sdk, page.hint);
-    } catch {
-      /* An absent projection never blocks release. */
-    }
+  private close(store: Store, session?: Agent) {
+    // SDK dispose appends session_exit, even after another writer takes the file lock.
+    store.seal();
+    return session ? session.dispose() : store.close();
   }
 
   /** Evict only idle handles. A new prepare for the same file must wait for its old writer to close. */
@@ -246,7 +238,7 @@ export class OmpAdapter {
   }
   private retire(id: string, entry: Opened) {
     this.sessions.delete(id);
-    const closed = this.close(entry).then(() => {
+    const closed = this.close(entry.store, entry.session).then(() => {
       this.retiring.delete(id);
     });
     // A failed disposal fences future opens of this same conversation.
@@ -365,8 +357,7 @@ export class OmpAdapter {
       this.sessions.set(conversation, item);
       return binding;
     } catch (e) {
-      if (session) await session.dispose();
-      else await store.close();
+      await this.close(store, session);
       throw e;
     }
   }
@@ -487,7 +478,7 @@ export class OmpAdapter {
     await this.sessions.get(conversation)?.session.abort();
   }
   async dispose() {
-    for (const entry of this.sessions.values()) await this.close(entry);
+    for (const { store, session } of this.sessions.values()) await this.close(store, session);
     this.sessions.clear();
     await Promise.allSettled(this.retiring.values());
   }

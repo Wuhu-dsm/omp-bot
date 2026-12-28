@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { sentinel } from "./loopback.ts";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, symlinkSync } from "node:fs";
 import { childEnv } from "../profile.ts";
 import { Peer, run, until } from "./fixture.ts";
 
@@ -154,14 +154,19 @@ with open(sys.argv[1], "r+b") as f:
         expect(await client.rpc("sessions.edit", open)).toEqual(edit);
         lab.model.release("V5_HOLD1");
         await client.wait(first.id);
-        await control.rpc("runner.release");
-        await until(async () => (await control.status()).runnerPid === null);
-        const before = await control.status();
+        const release = async (resident: number) => {
+          expect((await control.status()).resident).toBe(resident);
+          await control.rpc("runner.release");
+          await until(async () => (await control.status()).runnerPid === null);
+        };
         const bytes = readFileSync(file);
         const writer = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe" });
         try {
           const result = await writer.stdout.getReader().read();
           expect(new TextDecoder().decode(result.value).trim()).toBe("locked");
+          await release(1);
+          expect(readFileSync(file).equals(bytes)).toBe(true);
+          const before = await control.status();
           await expect(client.submit("conflict")).rejects.toThrow("read_only");
           expect((await client.event("sessions.access")).params).toEqual({ ...open, access: "locked" });
           expect(await client.rpc("sessions.edit", { ...open, takeover: true })).toEqual({
@@ -188,6 +193,29 @@ with open(sys.argv[1], "r+b") as f:
           "user",
           "assistant",
         ]);
+        const previous = await client.rpc<{ version: string }>("sessions.snapshot", open);
+        const tags = ["V5_HOLD21", "V5_HOLD22", "V5_HOLD23", "V5_HOLD24"];
+        const others = await Promise.all(tags.map((tag) => control.submit(tag, tag)));
+        await until(() => lab.model.posts.length === 6, 16000, "four other sessions");
+        expect((await control.status()).resident).toBe(4);
+        expect(await client.rpc("sessions.edit", open)).toEqual(edit);
+        const follow = await client.rpc<{ id: string }>("runs.submit", {
+          ...open,
+          text: "V5_RESUME",
+          request: "after-eviction",
+          version: previous.version,
+        });
+        for (const tag of tags) lab.model.release(tag);
+        await Promise.all([...others, follow].map(({ id }) => control.wait(id)));
+        expect(lab.model.posts).toHaveLength(7);
+        expect(JSON.stringify(lab.model.posts.at(-1)?.messages)).toContain("FINISH_V5_AGAIN");
+
+        const tail = JSON.parse(readFileSync(file, "utf8").trimEnd().split("\n").at(-1)!);
+        const other = { type: "custom", id: "external", parentId: tail.id, customType: "external" };
+        appendFileSync(file, JSON.stringify(other) + "\n");
+        const changed = readFileSync(file);
+        await release(4);
+        expect(readFileSync(file).equals(changed)).toBe(true);
       } finally {
         client.close();
       }
@@ -288,8 +316,11 @@ test(
         expect(items.some((row) => row.parts?.some((part) => part.arguments?.command === sentinel))).toBe(
           true,
         );
+        const snapshot = await b.rpc("sessions.snapshot", open);
         await control.rpc("runner.release");
+        expect(await b.rpc("sessions.edit", open)).toEqual({ ...open, access: "edit" });
         await until(async () => (await control.status()).runnerPid === null);
+        expect(await b.rpc("sessions.snapshot", open)).toEqual(snapshot);
         expect(readFileSync(file, "utf8")).toBe("OMP_APPROVED\n");
       } finally {
         a.close();

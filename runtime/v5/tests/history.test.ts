@@ -119,6 +119,7 @@ test("keep offsets separate from history and recovery proof", async () => {
     const fast = await indexed(dir, b, hint);
     expect(fast.items.map((i) => i.text)).toEqual(["PRIVATE_INPUT", "VISIBLE_ANSWER"]);
     expect(fast.items).toEqual(complete.items);
+    expect(fast).not.toHaveProperty("hasEarlier");
     expect(fast.proof).toBeUndefined();
     await expect(indexed(dir, { ...b, sdk: "different" }, hint)).rejects.toThrow("stale_hint");
     const invalid = hint.slice(0, -3) + "bad";
@@ -133,6 +134,20 @@ test("keep offsets separate from history and recovery proof", async () => {
     await expect(indexed(dir, b, hint)).rejects.toThrow("stale_hint");
     expect((await cache.read(b)).items.at(-1)?.text).toBe("REVISED_ANSWER");
     expect(cache.hits).toBe(1);
+    const crowded = Array.from({ length: 15 }, (_, i) => ({
+      type: "message",
+      id: String(i),
+      parentId: i === 0 ? "fill" : String(i - 1),
+      message: { role: "user", content: "翻".repeat(12000) },
+    }));
+    writeFileSync(path, [...lines.slice(0, 2), ...crowded].map((line) => JSON.stringify(line)).join("\n") + "\n");
+    const truncated = await project(dir, b);
+    expect(truncated.items.length).toBeLessThan(crowded.length);
+    expect(truncated).toHaveProperty("hasEarlier", true);
+    expect(await new Pages(dir, () => truncated.hint).read(b)).toMatchObject({
+      items: truncated.items,
+      hasEarlier: true,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

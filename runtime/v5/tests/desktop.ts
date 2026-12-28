@@ -1,11 +1,14 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { childEnv, profile } from "../profile.ts";
+import { createServer, type Socket } from "node:net";
+import { channel } from "../channel.ts";
+import { childEnv, credential, profile } from "../profile.ts";
+import frames from "./desktop.json";
 
-const folder = mkdtempSync(join(tmpdir(), "omp-swift-"));
-const client = join(folder, "desktop");
-export const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(folder, "modules");
+export const swiftWork = mkdtempSync(join(tmpdir(), "omp-swift-"));
+const client = join(swiftWork, "desktop");
+export const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
 
 export function desktopEnvironment(root: string) {
   const env = childEnv({ p: profile(root), port: 0, sdkRoot: root, idleMs: 0, approvalMs: 0 });
@@ -32,7 +35,7 @@ export function swiftCompile(args: string[]) {
     const proc = Bun.spawn(
       ["swiftc", "-swift-version", "6", "-module-cache-path", swiftModuleCache, ...args],
       {
-        cwd: folder,
+        cwd: swiftWork,
         env,
         stdin: "ignore",
         stdout: "ignore",
@@ -49,10 +52,14 @@ export function compileDesktop() {
   return (building ??= build());
 }
 
-async function build() {
+let moduleBuild: Promise<string[]> | undefined;
+export function compileClient() {
+  return (moduleBuild ??= library());
+}
+
+async function library() {
   const lib = join(import.meta.dir, "../../../clients/swift/Sources/OmpClient");
-  const source = join(import.meta.dir, "swift/Desktop.swift");
-  const object = join(folder, "OmpClient.o");
+  const object = join(swiftWork, "OmpClient.o");
   await swiftCompile([
     "-parse-as-library",
     "-whole-module-optimization",
@@ -61,7 +68,7 @@ async function build() {
     "-emit-object",
     "-emit-module",
     "-emit-module-path",
-    join(folder, "OmpClient.swiftmodule"),
+    join(swiftWork, "OmpClient.swiftmodule"),
     ...readdirSync(lib)
       .filter((name) => name.endsWith(".swift"))
       .sort()
@@ -69,14 +76,18 @@ async function build() {
     "-o",
     object,
   ]);
-  await swiftCompile(["-parse-as-library", "-I", folder, source, object, "-o", client]);
+  return ["-parse-as-library", "-I", swiftWork, object];
 }
 
-export function desktop<T>(root: string, action: string): Promise<T> {
+async function build() {
+  await swiftCompile([...(await compileClient()), join(import.meta.dir, "swift/Desktop.swift"), "-o", client]);
+}
+
+export function desktop<T>(root: string, action: string, binary = client, ...args: string[]): Promise<T> {
   return withClientHome(async (env) => {
-    const proc = Bun.spawn([client, root, action], {
+    const proc = Bun.spawn([binary, root, action, ...args], {
       env,
-      cwd: folder,
+      cwd: swiftWork,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "inherit",
@@ -87,4 +98,36 @@ export function desktop<T>(root: string, action: string): Promise<T> {
       throw Error("Swift " + action + " failed with " + (proc.signalCode ?? proc.exitCode));
     return JSON.parse(output);
   });
+}
+
+export type Query = { id: number; method: string; params: Record<string, string | number> };
+type Reply = (frame: object) => boolean;
+export async function peer<T>(
+  mode: string,
+  receive: (q: Query, send: Reply, socket: Socket) => void,
+  launch: (root: string, mode: string) => Promise<T> = desktop,
+): Promise<T> {
+  const p = profile(mkdtempSync("/private/tmp/omp-wire-"));
+  const token = credential(p, "server");
+  const server = createServer((socket) => {
+    const send = channel(
+      socket,
+      (frame) => {
+        const query = frame as Query;
+        if (query.method === "hello") {
+          if (query.params.token !== token || query.params.version !== 1) socket.destroy();
+          else send(frames.hello);
+        } else receive(query, send, socket);
+      },
+      () => {},
+    );
+  });
+  try {
+    await new Promise<void>((ready) => server.listen(p.api, ready));
+    chmodSync(p.api, 0o600);
+    return await launch(p.root, mode);
+  } finally {
+    server.close();
+    rmSync(p.root, { recursive: true, force: true });
+  }
 }

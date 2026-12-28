@@ -29,6 +29,7 @@ test(
       for (const { count } of rows) {
         const name = "archive" + count;
         const replies = await Promise.all(Array.from({ length: 3 }, () => peer.page(name)));
+        expect(replies[0]).toHaveProperty("hasEarlier", true);
         expect(replies[0]!.items.map((i) => i.text)).toEqual(
           Array.from(
             { length: 50 },
@@ -66,6 +67,7 @@ test(
       const fresh = await lab.connect(),
         before = await fresh.status();
       const fast = await fresh.page("archive100");
+      expect(fast).toHaveProperty("hasEarlier", true);
       expect(fast.items.at(-1)?.text).toContain("FINISH_V5_INDEX");
       expect(await fresh.status()).toMatchObject({
         changes: before.changes,

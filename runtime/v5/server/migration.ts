@@ -136,6 +136,13 @@ function upgrade(db: Database) {
   if (db.query("PRAGMA foreign_key_check").get()) throw Error("broken_ledger");
 }
 
+export function expireInputs(db: Database, now: number) {
+  db.run("UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE state='failed' AND inputExpiresAt<=?", [now]);
+  return db.query<{ next: number | null }, []>(
+    "SELECT min(inputExpiresAt) AS next FROM runs WHERE inputExpiresAt IS NOT NULL AND state='failed'",
+  ).get()!.next;
+}
+
 export function openStore(file: string) {
   const db = new Database(file, { create: true, strict: true });
   try {

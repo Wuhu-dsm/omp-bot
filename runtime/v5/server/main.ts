@@ -7,13 +7,14 @@ import { channel } from "../channel.ts";
 import { credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { Lifetime } from "./lifetime.ts";
-import { api, errors, event, failure, success, type Request } from "../protocol.ts";
+import { api, desktopCapabilities, errors, event, failure, success, type Request } from "../protocol.ts";
 import type { Pending, Key } from "../execution.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
 
 type Client = Parameters<Reviews["open"]>[0] & {
   desktop: boolean;
+  capabilities: string[];
   editing?: string;
   blocked?: string;
   send: (data: unknown) => boolean;
@@ -115,6 +116,17 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
   );
 
   const lifetime = new Lifetime(options, db, coordinator, clients);
+
+  function serviceInfo() {
+    return {
+      configured: !!options.port,
+      running: coordinator.pid !== null,
+      stopping: lifetime.stopping,
+      active: db.live().length,
+      model: options.port ? "loopback" : undefined,
+      memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
+    };
+  }
 
   function ownerOf(conversation: string) {
     return [...clients].find((c) => c.editing === conversation);
@@ -302,19 +314,19 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
           throw Error("history_unavailable");
         }
       }
-      case "service.stop":
+      case "service.stop": {
         if (!client.desktop) throw Error("capability_required");
-        return lifetime.stop();
+        const alreadyStopping = lifetime.stopping;
+        const receipt = lifetime.stop();
+        if (!alreadyStopping) {
+          const notice = notify("service.stopping", serviceInfo());
+          for (const peer of clients) if (peer.capabilities.includes("serviceStop")) peer.send(notice);
+        }
+        return receipt;
+      }
       case "service.info":
         if (!client.desktop) throw Error("capability_required");
-        return {
-          configured: !!options.port,
-          running: coordinator.pid !== null,
-          stopping: lifetime.stopping,
-          active: db.live().length,
-          model: options.port ? "loopback" : undefined,
-          memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
-        };
+        return serviceInfo();
       case "service.status":
         return {
           epoch: db.epoch,
@@ -337,6 +349,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
       let outstanding = 0;
       const client: Client = {
         desktop: false,
+        capabilities: [],
         send: channel(
           socket,
           (raw) => {
@@ -352,16 +365,22 @@ export function serve(hooks: Hooks = {}, options = loadOptions(!!hooks.diagnosti
                 return;
               }
               clearTimeout(timer);
-              client.desktop = q.params.capabilities?.includes("desktop") === true;
-              if (client.desktop) client.focus = null;
+              const requested = q.params.capabilities;
+              client.desktop = requested?.includes("desktop") === true;
+              if (client.desktop) {
+                client.focus = null;
+                client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c));
+              }
               clients.add(client);
               lifetime.activity();
               const result = {
                 version: 1,
                 epoch: db.epoch,
-                ...(q.params.capabilities && { capabilities: client.desktop ? ["desktop"] : [] }),
+                ...(requested && { capabilities: client.capabilities }),
               };
               client.send(success("hello", { jsonrpc: "2.0", id: q.id, result }));
+              if (lifetime.stopping && client.capabilities.includes("serviceStop"))
+                client.send(notify("service.stopping", serviceInfo()));
               for (const r of approvals.values()) route(r);
               return;
             }

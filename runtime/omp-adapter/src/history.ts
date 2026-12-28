@@ -33,6 +33,7 @@ export const completeType = "omp-bot.v5.completed";
 export type Page = {
   version: string;
   items: Message[];
+  hasEarlier?: true;
   proof?: Marker & { receipt: string; checkout: boolean };
   checkpointFound?: boolean;
   hint?: string;
@@ -73,9 +74,9 @@ function visible(row: Entry): Message | undefined {
   return message;
 }
 
-function encodeHint(b: Binding, version: string, ranges: Range[]) {
+function encodeHint(b: Binding, version: string, ranges: Range[], earlier: boolean) {
   if (!ranges.length || ranges.at(-1)![2] - ranges[0]![1] > maxSpan) return;
-  const data = JSON.stringify([1, b.sdk, b.file, version, ranges]);
+  const data = JSON.stringify([2, b.sdk, b.file, version, ranges, earlier]);
   if (Buffer.byteLength(data) + 64 > maxHint) return;
   return checksum(data) + data;
 }
@@ -95,7 +96,7 @@ export async function project(
   let size = 0,
     marker: Page["proof"],
     proof: Page["proof"];
-  let allowReceipt = true;
+  let allowReceipt = true, earlier = false;
   while (leaf !== null) {
     const item = graph.get(leaf)!;
     const row: Entry = JSON.parse(decode.decode(bytes.subarray(item.offset, item.end)));
@@ -121,16 +122,22 @@ export async function project(
     const message = visible(row);
     if (message) {
       const length = Buffer.byteLength(JSON.stringify(message));
-      if (size + length > 192 * 1024 || items.length === 50) break;
+      if (size + length > 192 * 1024 || items.length === 50) {
+        earlier = true;
+        break;
+      }
       items.push(message);
       ranges.push([message.id, item.offset, item.end]);
       size += length;
     }
-    if (row.type === "reset_boundary") break;
+    if (row.type === "reset_boundary") {
+      earlier = item.parent !== null;
+      break;
+    }
     leaf = item.parent;
   }
   if (current(path) !== version) throw Error("history_changed");
-  const hint = bytes.length >= indexThreshold ? encodeHint(binding, version, ranges.reverse()) : undefined;
+  const hint = bytes.length >= indexThreshold ? encodeHint(binding, version, ranges.reverse(), earlier) : undefined;
   let checkpointFound: boolean | undefined;
   if (checkpoint) {
     let cursor = active;
@@ -144,22 +151,24 @@ export async function project(
     // authorization cannot complete the current turn.
     if (proof && !proof.checkout && (!checkpointFound || !passedAnswer)) proof = undefined;
   }
-  return { version, items: items.reverse(), proof, hint, checkpointFound };
+  return { version, items: items.reverse(), proof, hint, checkpointFound, ...(earlier && { hasEarlier: true }) };
 }
 
 /** Optional, disposable display offsets. Never return a completion marker from this path. */
 export async function indexed(directory: string, b: Binding, hint: string): Promise<Page> {
   if (hint.length > maxHint || hint.slice(0, 64) !== checksum(hint.slice(64))) throw Error("invalid_hint");
-  const [format, sdk, name, version, ranges] = JSON.parse(hint.slice(64)) as [
+  const [format, sdk, name, version, ranges, earlier] = JSON.parse(hint.slice(64)) as [
     number,
     string,
     string,
     string,
     Range[],
+    boolean,
   ];
   const path = sessionPath(directory, b);
   if (
-    format !== 1 ||
+    format !== 2 ||
+    typeof earlier !== "boolean" ||
     sdk !== b.sdk ||
     name !== b.file ||
     version !== current(path) ||
@@ -190,7 +199,7 @@ export async function indexed(directory: string, b: Binding, hint: string): Prom
       return message;
     });
     if (current(path) !== version) throw Error("history_changed");
-    return { version, items };
+    return { version, items, ...(earlier && { hasEarlier: true }) };
   } finally {
     await f.close();
   }
@@ -232,7 +241,7 @@ export class Pages {
       }
       page = await pending;
     }
-    const visible = { version: page.version, items: page.items };
+    const visible = { version: page.version, items: page.items, ...(page.hasEarlier && { hasEarlier: true as const }) };
     this.cache.delete(key);
     this.cache.set(key, visible);
     if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);

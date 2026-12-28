@@ -22,7 +22,7 @@ Windows 用 `$base = git rev-parse HEAD` 和 `py -3 -B -X utf8 scripts/gate.py -
 | --- | --- | --- |
 | `--fast` | 上游锁、工作区和版本、模块边界、原型、断链、功能清单、任务依赖、协议对照、规格和静态断言绑定、差异检查 | `static-only`。不代表行为已执行 |
 | `--pr` | 上述检查、Python 门禁自测、TypeScript、Swift 6 编译、真实进程和 Bun 功能用例。按文件分至三个隔离进程，逐一核对 JUnit 与本次 Python 成功项 | `pr-passed` 只属于当前 macOS 候选，离屏通过不替代真窗 |
-| `--milestone` | 运行 PR，列出仍缺的产品 L3、两端正式分发、真窗和 T30 证据 | 当前保留 `incomplete`，退出码 2。`--skip-bench` 也不会给出里程碑通过。性能另期安排 |
+| `--milestone` | 运行 PR，构建并核查 macOS 包，在外部目录执行一次 L3 | 首轮待独立复验，`incomplete` 退出 2。带 `--review` 复用受检包并重跑 PR 和 L3。证据一致才给出 `macos-m1-engineering-passed` |
 
 失败退出码 1。每轮独立输出 `out/gate/<运行号>/result.json`，PR 另有 `run.log` 和 `bun.xml`。可用 `OMP_GATE_OUTPUT` 指向本轮独立目录。记录首个失败阶段、平台、版本、源码与规格指纹、对应执行断言。运行前后核对候选。合入前核对未跟踪、暂存与未暂存差异。自动结果不改写验收总表。
 
@@ -50,11 +50,30 @@ bun --no-env-file install --frozen-lockfile --ignore-scripts
 4. 运行前限制测试网络到本机回环，禁止访问真实用户目录。门禁检查本机上游提交、导出目录的两个锁文件、SDK 清单、两个源码入口与原生模块指纹。检查范围不等于对导出目录每个文件做了完整性证明。门禁进程对子进程使用[环境白名单](../scripts/gate_lib/__init__.py)。真实 SDK 仅在测试域内运行，模型由[回环服务](../runtime/v5/tests/loopback.ts)提供。
 5. 独立运行 `python3 -B -X utf8 scripts/test_gate.py` 可复核门禁本身。定向复现使用 `bun --no-env-file run check:types` 或 `bun --no-env-file run test ./tests/ledger.test.ts`。这些命令也要在隔离域中执行。结束后核对本轮进程和私有目录，保存脱敏证据，清理本次导出和缓存。
 
-普通启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。默认只浏览。显式传 `--loopback` 才使用隔离域的本机模型端口。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，只共享本轮系统模块缓存。
+后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。默认只浏览。显式传 `--loopback` 才使用隔离域的本机模型端口。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，只共享本轮系统模块缓存。
+
+## macOS 应用与真窗复验
+
+在上述隔离环境中运行。要求本机有 Swift 6、Metal、`codesign` 和打包所需的系统工具。分发包支持 macOS 13 起的本机架构，使用本机 ad hoc 签名，不包含开发者公证、安装器或个人授权。
+
+```sh
+python3 -B -X utf8 scripts/gate.py --milestone --base "$base"
+```
+
+1. 检查 `out/gate/<运行号>/result.json`。先确认 PR 全部用例和 [M59](manual-acceptance/m59.md) 成功，再核对待验项。L3 从隔离的外部工作目录执行 `omp-bot.app/Contents/MacOS/omp-bot --self-test`，校验随机读取结果、两次请求、断开重连、进程身份和清理。此时退出 2 表示仍缺真窗复验。`--skip-bench` 只生成部分记录，不可用于签收。
+2. [独立 QA](../.agents/agents/omp-bot-ui-qa.md) 串行检查同一候选的原生窗口和本轮 `omp-bot.app`。按[原需求](manual-acceptance/m1.md#macos-证据对照)与 `review_plan` 核对 19 项 L3.5a、5 项 L3.5b。一次操作可覆盖多个观察，逐项写实际结果。审批必须有真实窗口焦点与可见性。合成问答核对回环收到的原文、实际工具效果和数据库终态。结束后先核对进程与私有目录，避免对已退出应用再发可能重启它的界面查询。
+3. 在原运行目录写 `review.json`。从本次记录引用 `run_id`、`bundle_sha256` 和 `self_test.challenge`（填入 `challenge`），另填 `reviewer`、`cleanup`、`defects`。`L3.5a`、`L3.5b` 按各自原编号索引。每项含 `status`、具体且独立的 `observation`（至少 12 个非空白字符） 及非空附件名数组 `evidence`。有失败、待验、未清理或遗留缺陷，保留原状，不能填 `passed`。
+4. 顶层 `evidence` 将引用的文件名映射到 SHA-256。附件放在原运行目录的 `evidence/`，只留脱敏记录及必要的 WebP 真窗截图。至少一条观察须引用实际截图。登记 `attestation.json`，含与报告一致的 `run_id`、`bundle_sha256` 和 `challenge`。每行须有实测记录或截图。门禁核对完整性，现场判读由独立 QA 负责。
+5. 在同一候选与同一输出根目录运行以下命令。替换原运行号，沿用相同基线和用例参数。核对新一轮随机值、包指纹及报告摘要。改源码、规格、提交或包之后，从第一步重做。
+
+```sh
+python3 -B -X utf8 scripts/gate.py --milestone --base "$base" \
+  --review "out/gate/<原运行号>/review.json"
+```
 
 ## 验证层与失败处理
 
 - L1 对照事务、协议、日志、静态规则和反例。L2 使用 `*.ui.test.ts` 编译并驱动 Swift 状态、输入和离屏组件。L2.5 运行进程级旅程，涉及执行时经过真实 Server、Runner、锁定 SDK 与隔离回环。只有外部推理被替代。检查任务号、数据库、SDK 父链、实际模型端请求和工具作用，不能只看命令退出。
-- L3 产品冒烟最多三条，待正式服务与应用入口。L3.5a 与 L3.5b 分别由[独立 QA](../.agents/agents/omp-bot-ui-qa.md)检查两端真窗和正式包。L4 仅限[四类人工体验](manual-acceptance/README.md)。旧平台截图与测试无法替代新候选。
-- 失败优先复现最短用例。相同根因无新假设不重跑。两次同错暂停该路径查因，独立事项继续。可见 UI 返工不超过两轮。真实模型只允许[用户本人通过现有 OMP 自验](proposals/5.0/validation.md#真实模型只由用户手动验证)。
+- L3 产品冒烟最多三条，M1 合并为一条。L3.5a 和 L3.5b 分别检验 macOS 真窗和实际分发包。L4 仅限[四类人工体验](manual-acceptance/README.md)。旧平台截图与测试无法替代新候选。
+- 失败优先复现最短用例。相同根因无新假设不重跑。两次同错暂停该路径查因，独立事项继续。可见 UI 返工不超过两轮。按[本轮决策](decisions.md#当前交付范围)单独进行的真实模型调试不计入门禁，自动用例与 QA 禁用个人密钥。
 - T30 才复测性能。分别报告 macOS 与 Windows 的首屏、切换、保活、接管和稳态内存。单列 P95、最慢样本与超过 16 ms 的次数。Windows 分列 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet`，严禁估算、外推、用 GC 低点代替稳态。

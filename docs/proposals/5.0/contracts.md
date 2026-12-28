@@ -37,6 +37,10 @@
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
+桌面连接可协商 `serviceStop`。受理显式停止时，Server 向已协商的窗口推送 `service.stopping`，字段同 `service.info`，其中 `stopping` 为真。受理只表示不再接收新任务。窗口保留连接直至在途任务和审批收尾，断线后等待手动重连。普通断线仍自动恢复。
+
+已确认的会话版本不因空闲回收而改变。窗口可继续按原版本读取历史并追问。外部改写和新一轮提交仍会使旧版本失效。客户端保留最后确认的内容，读取失败时禁发，不能自动重发。
+
 Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。普通客户端没有诊断或执行进程控制权限。
 
 历史记录按内容分为 `MarkdownText`、`Thinking`、`FileRead`、`FileEdit`、`ShellExec`、`WebAndSearch`、`AgentAndPlan`、`MemoryAndMeta`。任务消息里只有供应商明确标记 `summary: true` 的公开思考摘要可进入 `thinking`。原始推理、加密块和签名不进入展示协议。
@@ -106,7 +110,7 @@ Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.cl
 | 方法 | 请求中用于定位的字段 | 行为 |
 | --- | --- | --- |
 | `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
-| `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。大消息只作预览。返回的 `version` 是不透明的文件版本。 |
+| `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。触及条数或字节上限且尚有前文，或清空分隔前有记录时，返回 `hasEarlier: true`。大消息只作预览。返回的 `version` 是不透明的文件版本。 |
 | `sessions.history` | `conversation`，可选 `leaf`、`limit`、`cursor` | 首次返回当前路径的最后一页，页内从旧到新。后续用 `next` 作 `cursor`，把每页加到已有列表前面，直到 `next` 为 null。完整历史包括压缩前记录、摘要和清空分隔。锁定版本的 `shake-delta-v1` 只显示为 `contextReduction` 位置，不公开其内部编辑载荷。 |
 | `sessions.search` | `query`，可选 `conversation`、`leaf`、`limit`、`cursor` | 未指定会话时遍历本工作区所有有 SDK 绑定的会话，按产品会话 ID、各路径从新到旧返回，同一条记录仅返回一次。仅指定单会话时可预览指定分支。每一轮请求都带原查询。 |
 | `sessions.branches` | `conversation`，可选 `limit`、`cursor` | 返回可见分支末端，`active` 表示当前路径，`canSelect` 表示可用于显式切换。仅含后台元数据的尾条不另算一条分支。 |

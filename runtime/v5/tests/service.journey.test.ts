@@ -324,6 +324,8 @@ test(
       }
       expect(await b.status()).toMatchObject({ runnerPid: null, changes: st.changes });
       expect(raw()).toEqual(before);
+      const original = await b.page("a");
+      const untouched = await b.page("b");
       await b.wait((await b.submit("V5_RESUME")).id);
       expect(lab.sql("select id,sdk,file from conversations order by id")).toEqual(binding);
       expect(lab.model.posts).toHaveLength(3);
@@ -332,6 +334,24 @@ test(
       expect(sent).toContain("V5_RESUME");
       expect(sent).not.toContain("V5_BETA");
       expect(sent).not.toContain("omp-bot.v5.completed");
+      const continued = await b.page("a");
+      expect(continued.items.slice(0, 2)).toEqual(original.items);
+      expect(continued.items.slice(2).map((row) => row.role)).toEqual(["user", "assistant"]);
+      expect(new Set(continued.items.map((row) => row.id)).size).toBe(4);
+      expect(continued.items[2]!.text).toContain("V5_RESUME");
+      expect(continued.items[3]!.text).toContain("FINISH_V5_RESUME");
+      const resumed = await lab.runnerPid(b);
+      await b.rpc("runner.release");
+      await until(() => !alive(resumed));
+      const afterClose = await b.page("a");
+      expect(afterClose.items).toEqual(continued.items);
+      await lab.stopServer();
+      await lab.start();
+      const cold = await lab.connect();
+      expect(await cold.page("a")).toEqual(afterClose);
+      expect(await cold.page("b")).toEqual(untouched);
+      expect((await cold.status()).runnerPid).toBeNull();
+      expect(lab.model.posts).toHaveLength(3);
     }),
   30000,
 );

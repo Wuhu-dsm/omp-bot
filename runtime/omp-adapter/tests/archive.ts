@@ -17,6 +17,7 @@ const entry = join(env.V5_SDK_ROOT!, "packages/coding-agent/src/index.ts");
 const { SessionManager } = await import(pathToFileURL(entry).href);
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 const bound = [];
+const windowCase = process.argv.includes("window");
 for (const n of [100, 1000, 10000]) {
   const manager = SessionManager.create(process.cwd(), directory);
   if (n === 100 && process.argv.includes("padded")) {
@@ -24,14 +25,18 @@ for (const n of [100, 1000, 10000]) {
     for (let i = 0; i < 3; i++) manager.appendCustomEntry("fixture", { padding: "x".repeat(384 * 1024) });
   }
   for (let i = 0; i < n; i++) {
-    const text = "line-" + n + "-" + i + " " + "本机历史记录 ".repeat(15);
+    let text = "line-" + n + "-" + i + " " + "本机历史记录 ".repeat(15);
+    if (windowCase && n === 100 && i === 52) text += "长文".repeat(9000) + "完整尾部";
+    const summary = windowCase && n === 100 && i === 99
+      ? [{ type: "thinking", thinking: "可见摘要", summary: true }, { type: "thinking", thinking: "PRIVATE_STEP" }]
+      : [];
     const timestamp = 1700000000000 + i;
     manager.appendMessage(
       i % 2 === 0
         ? { role: "user", content: text, timestamp }
         : {
             role: "assistant",
-            content: [{ type: "text", text }],
+            content: [...summary, { type: "text", text }],
             api: "openai-completions",
             provider: "validation",
             model: "loopback",

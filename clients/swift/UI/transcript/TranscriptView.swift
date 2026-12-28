@@ -1,0 +1,224 @@
+import AppKit
+
+private final class ReadingPane: NSScrollView {
+    var onScroll: (() -> Void)?
+    var onReachTop: (() -> Void)?
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        onScroll?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let previous = contentView.bounds.minY
+        super.scrollWheel(with: event)
+        if previous > 0, contentView.bounds.minY <= 0 { onReachTop?() }
+    }
+}
+
+private final class ScrollRail: Plane {
+    let thumb = Plane()
+    var onPosition: ((CGFloat) -> Void)?
+    var onWheel: ((NSEvent) -> Void)?
+    private var grab: CGFloat = 0
+    private var travel: CGFloat { max(1, bounds.height - thumb.frame.height) }
+    private var fraction: CGFloat { thumb.frame.minY / travel }
+
+    init() {
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.scrollBar)
+        setAccessibilityLabel("会话滚动条")
+        setAccessibilityOrientation(.vertical)
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(1)
+        thumb.passesClicks = true
+        thumb.wantsLayer = true
+        thumb.layer?.cornerRadius = 2.5
+        addSubview(thumb)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func accessibilityValue() -> Any? { NSNumber(value: Double(fraction)) }
+
+    override func accessibilityPerformIncrement() -> Bool {
+        onPosition?(min(1, fraction + 0.1))
+        return true
+    }
+
+    override func accessibilityPerformDecrement() -> Bool {
+        onPosition?(max(0, fraction - 0.1))
+        return true
+    }
+
+    override func scrollWheel(with event: NSEvent) { onWheel?(event) }
+
+    override func mouseDown(with event: NSEvent) {
+        let y = convert(event.locationInWindow, from: nil).y
+        grab = y >= thumb.frame.minY && y <= thumb.frame.maxY ? y - thumb.frame.minY : thumb.frame.height / 2
+        mouseDragged(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let y = convert(event.locationInWindow, from: nil).y - grab
+        onPosition?(min(1, max(0, y / travel)))
+    }
+}
+
+final class TranscriptView: Plane {
+    private struct Anchor {
+        let id: String
+        let kind: TranscriptDocument.Block.Kind
+        let offset: CGFloat
+    }
+
+    private let theme: DesktopAppearance
+    private let pane = ReadingPane()
+    private let document: TranscriptDocument
+    private let rail = ScrollRail()
+    private let jump: Action
+    private var lines: [TranscriptLine] = []
+    private var rendered: [TranscriptLine] = []
+    private var conversation: String?
+    private var open: [String: Set<String>] = [:]
+    private var reading: [String: Anchor] = [:]
+    private var rebuilding = false
+    private var dirty = true
+    var onEarlier: (() -> Void)?
+    var onBackdrop: ((NSPoint) -> Void)?
+    var hasEarlier = false {
+        didSet {
+            if hasEarlier != oldValue { invalidate() }
+        }
+    }
+
+    var readingID: String? { conversation.flatMap { reading[$0]?.id } }
+
+    var readingRect: NSRect {
+        let width = document.columnWidth
+        let height = max(0, min(bounds.height, (document.blocks.last?.frame.maxY ?? 0) - pane.contentView.bounds.minY))
+        return NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: height)
+    }
+
+    init(_ theme: DesktopAppearance, pasteboard: NSPasteboard = .general) {
+        self.theme = theme
+        document = TranscriptDocument(theme, pasteboard: pasteboard)
+        jump = Action(theme, "回到底部", icon: "arrow.down", style: .subtle)
+        super.init(frame: .zero)
+        pane.drawsBackground = false
+        pane.hasVerticalScroller = false
+        pane.hasHorizontalScroller = false
+        pane.verticalScrollElasticity = .none
+        pane.automaticallyAdjustsContentInsets = false
+        pane.documentView = document
+        pane.onScroll = { [weak self] in self?.positionChanged() }
+        pane.onReachTop = { [weak self] in
+            if self?.hasEarlier == true { self?.onEarlier?() }
+        }
+        document.onEarlier = { [weak self] in self?.onEarlier?() }
+        document.onEmptyClick = { [weak self] point in
+            guard let self else { return }
+            onBackdrop?(convert(point, from: document))
+        }
+        document.onToggle = { [weak self] id in self?.change(id) }
+        jump.radius = 14
+        jump.perform = { [weak self] in self?.move(to: 1) }
+        rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
+        rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
+        install(pane, rail, jump)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func apply() {
+        rail.thumb.layer?.backgroundColor = theme.palette.secondary.withAlphaComponent(0.43).cgColor
+        jump.needsDisplay = true
+        invalidate()
+    }
+
+    func render(_ items: [TranscriptLine], conversation: String?) {
+        guard self.conversation != conversation || lines != items else { return }
+        if self.conversation != conversation {
+            document.setSelectedRange(NSRange(location: 0, length: 0))
+            rendered = []
+        }
+        self.conversation = conversation
+        lines = items
+        dirty = true
+        needsLayout = true
+    }
+
+    func toggleThinking() {
+        let all = Set(lines.compactMap { $0.thinking?.isEmpty == false ? $0.id : nil })
+        guard !all.isEmpty, let conversation else { return }
+        open[conversation] = all.isSubset(of: open[conversation, default: []]) ? [] : all
+        invalidate()
+    }
+
+    private func change(_ id: String) {
+        guard let conversation else { return }
+        open[conversation, default: []].formSymmetricDifference([id])
+        invalidate()
+    }
+
+    private var limit: CGFloat { max(0, document.frame.height - pane.contentSize.height) }
+
+    private func invalidate() {
+        rendered = []
+        dirty = true
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard !bounds.isEmpty, !rebuilding, dirty || pane.frame != bounds else { return }
+        rebuilding = true
+        let anchor = conversation.flatMap { reading[$0] }
+        let prefix = pane.frame == bounds ? zip(rendered, lines).prefix { $0 == $1 }.count : 0
+        pane.frame = bounds
+        pane.layoutSubtreeIfNeeded()
+        rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
+        jump.place(bounds.width - 48, bounds.height - 32, 28, 28)
+        document.load(lines, open: open[conversation ?? ""] ?? [], earlier: hasEarlier,
+                      size: pane.contentSize, keeping: prefix)
+        rendered = lines
+        var target = limit
+        if let anchor {
+            if let block = document.blocks.first(where: { $0.id == anchor.id && $0.kind == anchor.kind }) {
+                target = block.frame.minY + anchor.offset
+            } else if let message = document.blocks.first(where: { $0.id == anchor.id }) {
+                target = message.frame.minY
+            }
+        }
+        pane.contentView.scroll(to: NSPoint(x: 0, y: min(limit, max(0, target))))
+        pane.reflectScrolledClipView(pane.contentView)
+        dirty = false
+        rebuilding = false
+        positionChanged()
+    }
+
+    private func move(to fraction: CGFloat) {
+        pane.contentView.scroll(to: NSPoint(x: 0, y: limit * fraction))
+        pane.reflectScrolledClipView(pane.contentView)
+    }
+
+    private func positionChanged() {
+        guard !rebuilding && !dirty else { return }
+        let y = pane.contentView.bounds.minY
+        let bottom = limit - y <= 5
+        jump.isHidden = bottom
+        rail.isHidden = limit <= 1 || rail.bounds.height < 12
+        if !rail.isHidden {
+            let height = min(rail.bounds.height, max(24, rail.bounds.height * pane.contentSize.height / document.frame.height))
+            rail.thumb.place(4, y / limit * (rail.bounds.height - height), 5, height)
+        }
+        guard let conversation, !lines.isEmpty else { return }
+        if !bottom, let block = document.blocks.first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
+            reading[conversation] = Anchor(id: block.id, kind: block.kind, offset: y - block.frame.minY)
+        } else {
+            reading[conversation] = nil
+        }
+    }
+}

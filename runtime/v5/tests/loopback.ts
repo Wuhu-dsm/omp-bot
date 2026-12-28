@@ -22,6 +22,11 @@ export class Loopback {
       this.posts.push(body);
       const last = JSON.stringify(body.messages.findLast((m) => m.role === "user")?.content);
       const tag = last?.match(/V5_[A-Z0-9]+/)?.[0] ?? "OTHER";
+      const previous = body.messages.slice(0, -1).findLast((m) =>
+        m.role === "user" && JSON.stringify(m.content).includes("记住编号"),
+      );
+      const memory = JSON.stringify(previous?.content ?? "").match(/记住编号 (A[0-9]{6})/)?.[1];
+      const reply = tag === "V5_RECALL" ? "上次的编号是 " + (memory ?? "未提供") : "REPLY_" + tag;
       const shell = /^V5_WRITE[0-9]+$/.test(tag);
       const useTool = (shell || /^V5_READ[0-9]+$/.test(tag)) && body.messages.at(-1)?.role !== "tool";
       const incomplete = tag === "V5_CUTOFF" && this.posts.length === 1;
@@ -71,7 +76,7 @@ export class Loopback {
                   },
                 ],
               });
-            else emit({ role: "assistant", content: "REPLY_" + tag });
+            else emit({ role: "assistant", content: reply });
             if (hold) this.held.set(tag, finish);
             else finish();
           },

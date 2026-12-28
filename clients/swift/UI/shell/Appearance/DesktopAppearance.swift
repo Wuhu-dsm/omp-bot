@@ -1,0 +1,259 @@
+import AppKit
+import CoreText
+
+struct DesktopAssetError: LocalizedError {
+    let resource: String
+    init(_ resource: String) { self.resource = resource }
+    var errorDescription: String? { "无法读取外观资源「\(resource)」" }
+}
+
+private extension NSColor {
+    convenience init(hex: String, alpha: CGFloat = 1) throws {
+        guard hex.count == 7, hex.first == "#", let n = UInt32(hex.dropFirst(), radix: 16),
+              (0...1).contains(alpha) else { throw DesktopAssetError("theme-colors.json") }
+        self.init(srgbRed: CGFloat(n >> 16) / 255, green: CGFloat(n >> 8 & 255) / 255,
+                  blue: CGFloat(n & 255) / 255, alpha: alpha)
+    }
+}
+
+private struct ThemeFile: Decodable {
+    struct Swatch: Decodable {
+        let srgb: String
+        let alpha: CGFloat
+    }
+    struct Colors: Decodable {
+        let id, label, mode, stock, chrome, ink, accent, primaryButton, sendFg: String
+        let game: String?
+        let welcomePrism: [String]
+    }
+    let baseWithoutBackground: [String: [String: Swatch]]
+    let landscapes: [Colors]
+}
+
+struct Palette {
+    let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
+    let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
+    let error, warning, success: NSColor
+    let prism: [NSColor]
+
+    fileprivate init(_ file: ThemeFile, dark: Bool, colors: ThemeFile.Colors? = nil) throws {
+        let base = file.baseWithoutBackground[dark ? "dark" : "light"]
+        func swatch(_ name: String) throws -> NSColor {
+            guard let color = base?[name] else { throw DesktopAssetError("theme-colors.json · \(name)") }
+            return try NSColor(hex: color.srgb, alpha: color.alpha)
+        }
+        error = try NSColor(hex: dark ? "#ffaaa0" : "#aa352d")
+        warning = try NSColor(hex: dark ? "#f5c779" : "#885309")
+        success = try NSColor(hex: dark ? "#83e1b1" : "#226746")
+        if let colors {
+            ink = try NSColor(hex: colors.ink)
+            stock = try NSColor(hex: colors.stock)
+            chrome = try NSColor(hex: colors.chrome)
+            accent = try NSColor(hex: colors.accent)
+            secondary = ink.blended(withFraction: 0.17, of: chrome) ?? ink
+            muted = ink.blended(withFraction: 0.17, of: stock) ?? ink
+            faint = ink.blended(withFraction: 0.35, of: stock) ?? ink
+            hover = accent.withAlphaComponent(0.09)
+            picked = accent.withAlphaComponent(0.15)
+            line = ink.withAlphaComponent(0.13)
+            border = ink.withAlphaComponent(0.21)
+            glassFocus = accent
+            control = chrome
+            popover = stock
+            statusBar = chrome
+            primary = try NSColor(hex: colors.primaryButton)
+            sendForeground = try NSColor(hex: colors.sendFg)
+            guard colors.welcomePrism.count == 3 else { throw DesktopAssetError(colors.id) }
+            prism = try colors.welcomePrism.map { try NSColor(hex: $0) }
+        } else {
+            ink = try swatch("ink")
+            secondary = try swatch("secondary")
+            muted = try swatch("muted")
+            faint = try swatch("faint")
+            stock = try swatch("stock")
+            chrome = try swatch("chrome")
+            hover = try swatch("hover")
+            picked = try swatch("picked")
+            control = try swatch("control")
+            popover = try swatch("popover")
+            line = try swatch("line")
+            border = try swatch("border")
+            accent = try swatch("active")
+            glassFocus = try swatch("glass_focus")
+            primary = try swatch("primary")
+            sendForeground = try swatch("send_fg")
+            statusBar = try NSColor(hex: dark ? "#17191e" : "#eee5d8")
+            prism = try [swatch("pink"), swatch("violet"), swatch("cyan")]
+        }
+    }
+}
+
+struct Landscape {
+    let id, label: String
+    let game: String?
+    let isDark: Bool
+    let palette: Palette
+    let preview: NSImage
+    let landmark: Landmark
+    var spell: String { landmark.spell }
+}
+
+struct Landmark {
+    let id, spell: String
+    let shader: Int
+    let point: CGPoint
+    let radius: CGFloat
+    let duration: TimeInterval
+
+    private init(_ id: String, _ spell: String, _ shader: Int, _ x: CGFloat, _ y: CGFloat,
+                 _ radius: CGFloat, _ duration: TimeInterval = 4.8) {
+        self.id = id
+        self.spell = spell
+        self.shader = shader
+        self.point = CGPoint(x: x, y: y)
+        self.radius = radius
+        self.duration = duration
+    }
+
+    static let gallery = [
+        Landmark("toussaint", "暮色蝠群", 7, 0.79, 0.35, 0.16, 6.5),
+        Landmark("commonwealth", "辐射风暴", 8, 0.786, 0.355, 0.195, 5.3),
+        Landmark("wulin", "七星连斩", 9, 0.824, 0.405, 0.092, 2.32),
+        Landmark("unity", "信仰之跃", 10, 0.802, 0.301, 0.093, 5.3),
+        Landmark("neon", "港湾末班车", 0, 0.816, 0.459, 0.162),
+        Landmark("lunar", "卫星过境", 1, 0.697, 0.330, 0.128),
+        Landmark("rooftops", "山城灯火", 2, 0.890, 0.529, 0.136),
+        Landmark("farm", "雨后彩虹", 3, 0.846, 0.657, 0.117),
+        Landmark("wild", "旷野长风", 4, 0.840, 0.464, 0.166),
+        Landmark("mushroom", "浮光气泡", 5, 0.896, 0.570, 0.142),
+        Landmark("frontier", "台地落日", 6, 0.900, 0.579, 0.105)
+    ]
+}
+
+@MainActor
+protocol AppearancePreferences: AnyObject {
+    func data(forKey key: String) -> Data?
+    func set(_ value: Any?, forKey key: String)
+}
+
+@MainActor
+final class DesktopAppearance {
+    private struct Settings: Codable {
+        var dark = false
+        var scenery = false
+        var motion = true
+        var reduceTransparency = false
+        var lightScene = "toussaint"
+        var darkScene = "unity"
+        var lastID: String { dark ? darkScene : lightScene }
+    }
+
+    private static let key = "desktop.appearance"
+    private let defaults: any AppearancePreferences
+    private let lightPalette, darkPalette: Palette
+    private let lightCat, darkCat: NSImage
+    private let fonts: [String: CTFontDescriptor]
+    private var settings: Settings
+    let homeIcon, trayIcon, appIcon: NSImage
+    let scenes: [Landscape]
+    let directory: URL
+    let clock = ArtClock()
+    lazy var renderer = ArtRenderer(directory: directory)
+    var onChange: (() -> Void)?
+
+    var isDark: Bool { settings.dark }
+    var motion: Bool { settings.motion }
+    var reduceTransparency: Bool { settings.reduceTransparency }
+    var hasScenery: Bool { settings.scenery }
+    var sceneID: String? { hasScenery ? settings.lastID : nil }
+    var currentScene: Landscape? { scenes.first { $0.id == sceneID } }
+    var palette: Palette { currentScene?.palette ?? (isDark ? darkPalette : lightPalette) }
+    var cat: NSImage { isDark ? darkCat : lightCat }
+
+    init(directory: URL, defaults: any AppearancePreferences) throws {
+        self.directory = directory
+        self.defaults = defaults
+        func image(_ name: String, template: Bool = false) throws -> NSImage {
+            guard let icon = NSImage(contentsOf: directory.appendingPathComponent(name)),
+                  icon.isValid else { throw DesktopAssetError(name) }
+            if template {
+                icon.isTemplate = true
+                icon.size = NSSize(width: 18, height: 18)
+            }
+            return icon
+        }
+        homeIcon = try image("catboy-home.svg", template: true)
+        trayIcon = try image("catboy-tray-48.png", template: true)
+        appIcon = try image("catboy-app.png")
+        lightCat = try image("catboy-light.svg")
+        darkCat = try image("catboy-dark.svg")
+
+        var descriptors: [String: CTFontDescriptor] = [:]
+        for name in ["Geist.ttf", "IoskeleyMono.ttf"] {
+            let url = directory.appendingPathComponent(name)
+            guard let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
+            else { throw DesktopAssetError(name) }
+            for face in faces {
+                let font = CTFontCreateWithFontDescriptor(face, 13, nil)
+                descriptors[CTFontCopyPostScriptName(font) as String] = face
+            }
+        }
+        for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Bold", "Ioskeley-Mono"]
+            where descriptors[name] == nil { throw DesktopAssetError(name) }
+        fonts = descriptors
+
+        let data = try Data(contentsOf: directory.appendingPathComponent("theme-colors.json"))
+        let file = try JSONDecoder().decode(ThemeFile.self, from: data)
+        lightPalette = try Palette(file, dark: false)
+        darkPalette = try Palette(file, dark: true)
+        scenes = try Landmark.gallery.map { landmark in
+            let id = landmark.id
+            guard let colors = file.landscapes.first(where: { $0.id == id }),
+                  ["light", "dark"].contains(colors.mode),
+                  FileManager.default.isReadableFile(atPath: directory.appendingPathComponent("\(id).webp").path)
+            else { throw DesktopAssetError(id) }
+            let dark = colors.mode == "dark"
+            return Landscape(id: id, label: colors.label, game: colors.game, isDark: dark,
+                             palette: try Palette(file, dark: dark, colors: colors),
+                             preview: try image("previews/\(id).webp"), landmark: landmark)
+        }
+        var restored = defaults.data(forKey: Self.key).flatMap {
+            try? JSONDecoder().decode(Settings.self, from: $0)
+        } ?? Settings()
+        if !scenes.contains(where: { !$0.isDark && $0.id == restored.lightScene }) { restored.lightScene = "toussaint" }
+        if !scenes.contains(where: { $0.isDark && $0.id == restored.darkScene }) { restored.darkScene = "unity" }
+        settings = restored
+        clock.motion = motion
+    }
+
+    func font(_ size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool = false) -> NSFont {
+        let style = weight >= .bold ? "Bold" : weight >= .semibold ? "SemiBold" : weight >= .medium ? "Medium" : "Regular"
+        let name = mono ? "Ioskeley-Mono" : "Geist-\(style)"
+        guard let face = fonts[name] else { return NSFont.systemFont(ofSize: size, weight: weight) }
+        return CTFontCreateWithFontDescriptor(face, size, nil) as NSFont
+    }
+
+    func preview(_ id: String) -> NSImage? { scenes.first { $0.id == id }?.preview }
+
+    func select(_ id: String?) {
+        if let id {
+            guard let scene = scenes.first(where: { $0.id == id }) else { return }
+            settings.dark = scene.isDark
+            if scene.isDark { settings.darkScene = id } else { settings.lightScene = id }
+        }
+        settings.scenery = id != nil
+        changed()
+    }
+
+    func restoreScene() { select(settings.lastID) }
+    func toggleTheme() { settings.dark.toggle(); changed() }
+    func toggleMotion() { settings.motion.toggle(); changed() }
+    func toggleTransparency() { settings.reduceTransparency.toggle(); changed() }
+
+    private func changed() {
+        defaults.set(try? JSONEncoder().encode(settings), forKey: Self.key)
+        clock.motion = motion
+        clock.appearanceChanged()
+        onChange?()
+    }
+}

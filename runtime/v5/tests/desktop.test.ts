@@ -1,41 +1,13 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { createServer } from "node:net";
 import { join } from "node:path";
-import { channel } from "../channel.ts";
 import { credential, profile } from "../profile.ts";
-import { compileDesktop, desktop } from "./desktop.ts";
+import { compileDesktop, desktop, peer, type Query } from "./desktop.ts";
 import frames from "./desktop.json";
 
 beforeAll(compileDesktop, 240000);
-type Query = { id: number; method: string; params: Record<string, string | number> };
-type Reply = (frame: object) => boolean;
-async function peer<T>(mode: string, receive: (q: Query, send: Reply, socket: Socket) => void): Promise<T> {
-  const p = profile(mkdtempSync("/private/tmp/omp-wire-"));
-  const token = credential(p, "server");
-  const server = createServer((socket) => {
-    const send = channel(
-      socket,
-      (frame) => {
-        const query = frame as Query;
-        if (query.method === "hello") {
-          if (query.params.token !== token || query.params.version !== 1) socket.destroy();
-          else send(frames.hello);
-        } else receive(query, send, socket);
-      },
-      () => {},
-    );
-  });
-  try {
-    await new Promise<void>((ready) => server.listen(p.api, ready));
-    chmodSync(p.api, 0o600);
-    return await desktop<T>(p.root, mode);
-  } finally {
-    server.close();
-    rmSync(p.root, { recursive: true, force: true });
-  }
-}
 
 test("route interleaved Swift requests and fail pending calls on disconnect", async () => {
   const calls: Query[] = [];
@@ -110,7 +82,9 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
   let delayed = 0,
     reads = 0;
   const task = { id: "task-1", conversation: "a", state: "running", seq: 1 };
-  const value = await peer("stale", (q, send, socket) => {
+  let locks = 0,
+    tickets = 0;
+  const value = await peer("stale", (q, send) => {
     const reply = (result: unknown, id = q.id) => send({ jsonrpc: "2.0", id, result });
     const snapshot = (id: string) => ({ items: [{ id, role: "assistant", text: id }], version: id });
     const conversation = q.params.conversation;
@@ -119,14 +93,41 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         return reply({ items: [], revision: 0, next: null });
       case "service.info":
         reply({ configured: true, active: 1, running: true, stopping: false });
-        if (reads === 3) socket.end();
+        if (reads === 3) {
+          task.state = "completed";
+          return send({ ...frames.changed, params: task });
+        }
+        if (reads === 5) {
+          const access = locks++ === 0 ? "locked" : "unexpected";
+          send({ jsonrpc: "2.0", method: "sessions.access", params: { conversation: "lock", access } });
+        }
         return;
       case "sessions.edit":
         return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus":
         return reply({ conversation });
       case "runs.list":
+        if (conversation === "review")
+          return reply([{ ...task, conversation, id: "lost", state: "uncertain" }]);
         return reply(conversation === "a" ? [task] : []);
+      case "runs.review":
+        tickets++;
+        return reply({
+          id: "lost",
+          conversation: "review",
+          kind: "prompt",
+          recentIds: [],
+          priorDecisionCount: 0,
+          priorDecisions: [],
+          retryCount: 0,
+          hasCompletionEvidence: false,
+          canRetry: true,
+          replayMayRepeatEffects: true,
+          token: "temporary" + tickets,
+          validForMs: tickets === 1 ? 100 : 5000,
+        });
+      case "runs.resolve":
+        throw Error("expired review was sent");
       case "sessions.snapshot":
         if (conversation !== "a") return reply({ items: [], version: null });
         reads++;
@@ -140,15 +141,19 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
           send(frames.delta);
           return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
         }
-        reply(snapshot("recovered"));
+        if (reads === 3) return reply(snapshot("recovered"));
+        if (reads === 4) return reply(snapshot("finished"));
+        return send({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message: "stale_version" } });
     }
   });
-  expect(reads).toBe(3);
+  expect(reads).toBe(5);
+  expect(tickets).toBe(2);
   expect(value).toEqual({
     latest: "recovered",
-    selection: "a",
+    selection: "lock",
+    locks: [true, false, true],
     fragments: ["示例"],
-    snapshots: ["new", "recovered"],
+    snapshots: ["finished", "new", "recovered"],
     send: false,
   });
 });
