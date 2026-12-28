@@ -308,6 +308,7 @@ final class Workspace: Plane {
         text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(13), .foregroundColor: p.faint]))
         text.append(NSAttributedString(string: page, attributes: [.font: look.font(13, weight: .medium), .foregroundColor: p.ink]))
         breadcrumb.attributedStringValue = text
+        breadcrumb.lineBreakMode = .byTruncatingMiddle
         breadcrumb.toolTip = text.string
     }
 
@@ -390,7 +391,7 @@ final class Workspace: Plane {
         let panel = min(panelWidth, max(0, w - left - 416))
         let right = (panel * drawer).rounded()
         let area = w - left - right
-        let floor = h - 30, top: CGFloat = 44
+        let floor = h - 30
         backdrop.frame = bounds
         scenery.frame = bounds
         sky.place(0, 0, w, 110)
@@ -404,7 +405,6 @@ final class Workspace: Plane {
         sidebar.floating = narrow
         sidebar.isHidden = visibleSide == 0
         sidebar.place(visibleSide - rail, 0, rail, floor)
-        strip.place(0, 0, w - right, top)
         status.place(0, floor, w, 30)
         inspector.isHidden = right == 0
         inspector.place(w - right, 0, panel, floor)
@@ -415,9 +415,8 @@ final class Workspace: Plane {
         let leading = normal + (8 - normal) * titleTravel
         let compact = WindowHeading.compactWidth
         let width = compact + (rail - 12 - leading - compact) * side
-        let titleLeft = leading + width + 16 + 12 * side
-        railStrip.place(0, 0, titleLeft - 14, 46)
         heading.place(leading, 0, width, 36)
+        railStrip.place(0, 0, heading.frame.maxX + 2, 36)
         var x = w - right - 15
         for button in [theme, art, info] {
             if button === info {
@@ -427,14 +426,23 @@ final class Workspace: Plane {
             x -= 33
             button.place(x, 3, 30, 30)
         }
-        breadcrumb.isHidden = x - titleLeft < 118 || shielded
-        breadcrumb.place(titleLeft, 9, x - titleLeft - 14, 21)
         let padding: CGFloat = narrow ? 12 : 18
         let available = max(0, area - 2 * padding)
         let homeWidth = look.hasScenery ? min(746, max(600, available * 0.76)) : 746
         let chatWidth: CGFloat = look.hasScenery ? 800 : 736
         let col = min(available, chatWidth + (homeWidth - chatWidth) * welcome).rounded()
         let origin = left + (area - col) / 2
+        // Follow the text column. Only the row changes when the window tools need space.
+        let reading = TranscriptDocument.columnWidth(in: area, scenic: look.hasScenery)
+        let textLeft = left + ((area - reading) / 2).rounded(.down)
+        let homeLeft = left + (area - min(available, homeWidth).rounded()) / 2
+        let titleLeft = (textLeft + (homeLeft - textLeft) * welcome).rounded()
+        let lower = min(1, max(0, (heading.frame.maxX + 20 - titleLeft) / 16))
+        let extraRow = (22 * lower).rounded()
+        let top = 44 + extraRow
+        strip.place(0, 0, w - right, top)
+        breadcrumb.isHidden = shielded
+        breadcrumb.place(titleLeft, 9 + 30 * lower, x - titleLeft - 14, 21)
         let head = top + (error.isHidden ? 0 : 48)
         error.place(left + 16, top, area - 32, 38)
         let notice = card.height > 0 ? card.height + 8 : 0
@@ -447,7 +455,7 @@ final class Workspace: Plane {
         let logoWidth = (logoHeight * 270 / 160).rounded(.down)
         let lift = look.hasScenery ? min(0.13 * h, max(0, 0.32 * h - 152)) : min(136, 0.15 * h) + 6
         let block = tray + gap + logoHeight + notice
-        let logoTop = head + max(2, (floor - head - block - lift) / 2)
+        let logoTop = max(head + 2, (floor + head - extraRow - block - lift) / 2)
         cat.isHidden = welcome == 0
         cat.alphaValue = welcome
         cat.place(origin + (col - logoWidth) / 2, logoTop, logoWidth, logoHeight)

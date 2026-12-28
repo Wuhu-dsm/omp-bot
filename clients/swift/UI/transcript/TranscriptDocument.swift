@@ -107,6 +107,10 @@ final class TranscriptDocument: NSTextView {
 
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
+    static func columnWidth(in area: CGFloat, scenic: Bool) -> CGFloat {
+        min(scenic ? 788 : 820, max(1, area - (area < 660 ? 24 : 48)))
+    }
+
     func beginEntrance(_ request: String?) {
         entrance = request.map { Entrance(id: $0) }
     }
@@ -121,7 +125,7 @@ final class TranscriptDocument: NSTextView {
         let narrow = size.width < 660
         let scenic = theme.hasScenery
         let animate = theme.animatesControls
-        let width = min(scenic ? 788 : 820, max(1, size.width - (narrow ? 24 : 48)))
+        let width = Self.columnWidth(in: size.width, scenic: scenic)
         let pad: CGFloat = narrow ? 14 : 17
         let vertical: CGFloat = scenic ? 10 : (narrow ? 11 : 12)
         let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? vertical : 0)

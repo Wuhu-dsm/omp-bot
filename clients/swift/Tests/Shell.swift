@@ -142,6 +142,28 @@ struct ShellChecks {
         }
     }
 
+    static func checkPath(_ view: Workspace) throws {
+        guard let strip = view.scenery.pickerAnchor?.superview,
+              let path = strip.subviews.compactMap({ $0 as? NSTextField }).first,
+              !path.isHiddenOrHasHiddenAncestor, path.stringValue.contains("   /   ") else {
+            throw InspectionFailure("missing workspace and conversation title")
+        }
+        if let selected = view.state.selected {
+            try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip == path.stringValue &&
+                      path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
+        }
+        let box = path.convert(path.bounds, to: view)
+        let expected = view.transcript.isHidden ? view.editor.frame.minX :
+            view.transcript.convert(view.transcript.readingRect, to: view).minX
+        try check(abs(box.minX - expected) <= 1, "title x \(box.minX) vs content \(expected) at \(view.bounds.width)")
+        let controls = [view.heading as NSView] + strip.subviews.filter { $0 is NSButton }
+        try check(controls.allSatisfy { !box.intersects($0.convert($0.bounds, to: view)) }
+                  && strip.bounds.contains(path.frame) && box.height >= path.intrinsicContentSize.height,
+                  "overlapping or clipped title \(box)")
+        let below = view.transcript.isHidden ? view.cat : view.transcript as NSView
+        try check(box.maxY < below.frame.minY, "title covered content")
+    }
+
     static func size(_ view: Workspace) async throws -> [Int] {
         var homes = 0, windows = 0
         view.onNewWindow = { windows += 1 }
@@ -151,6 +173,7 @@ struct ShellChecks {
         for (w, h) in [(1280, 820), (900, 640), (640, 480)] {
             resize(view, w, h)
             for _ in 0..<2 {
+                try checkPath(view)
                 let floor = view.status
                 try check(floor.frame == NSRect(x: 0, y: h - 30, width: w, height: 30), "status strip")
                 try check(floor.layer?.backgroundColor?.alpha == 1 && floor.subviews.count == 2, "strip opacity or controls")
@@ -166,6 +189,7 @@ struct ShellChecks {
             try check(view.handle(key(11, "b", .control)), "Ctrl+B")
             view.layoutSubtreeIfNeeded()
             try check(view.sidebar.frame.maxX == (w < 840 ? 252 : 0), "sidebar toggle")
+            if w >= 840 { try checkPath(view) }
             try checkHeading(view, expanded: w < 840)
             view.heading.rootView.toggleSidebar()
             view.layoutSubtreeIfNeeded()
@@ -182,7 +206,31 @@ struct ShellChecks {
         chat.rights = .edit
         chat.canSend = false
         view.update(chat)
-        view.look.select("unity")
+        view.list([], titles: ["A": "夜雨 A"])
+        for scene: String? in [nil, "unity"] {
+            view.look.select(scene)
+            for width in [1440, 1160, 640] {
+                resize(view, width, 800)
+                for _ in 0..<2 {
+                    try checkPath(view)
+                    view.toggleInspector()
+                    view.layoutSubtreeIfNeeded()
+                }
+                if width >= 840 {
+                    view.toggleSidebar()
+                    view.layoutSubtreeIfNeeded()
+                    for full in [false, true, false] {
+                        view.setFullScreen(full)
+                        view.layoutSubtreeIfNeeded()
+                        try checkPath(view)
+                    }
+                    view.toggleSidebar()
+                    view.layoutSubtreeIfNeeded()
+                }
+            }
+        }
+        resize(view, 640, 480)
+        try checkPath(view)
         try await view.scenery.ready()
         view.scenery.triggerEgg()
         try check(view.handle(key(49, " ")) && !view.look.motion && view.editor.isHiddenOrHasHiddenAncestor,
@@ -532,6 +580,7 @@ struct ShellChecks {
         try await frame(view, "left panel skipped intermediate frames") {
             left.frame.maxX > 0 && left.frame.maxX < 252 && !left.isHidden
         }
+        try checkPath(view)
         let pivot = left.frame.maxX
         try check(abs(view.editor.frame.midX - (1280 + pivot) / 2) <= 1, "composer left the moving center")
         view.toggleSidebar()
@@ -555,6 +604,7 @@ struct ShellChecks {
         view.setFullScreen(true)
         view.layoutSubtreeIfNeeded()
         try check(view.heading.frame.minX == 8, "paused title did not settle")
+        try checkPath(view)
         try checkHeading(view, expanded: false)
         view.setFullScreen(false)
         view.layoutSubtreeIfNeeded()
