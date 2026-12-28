@@ -46,6 +46,7 @@ final class ReadingTools {
 
     func open(_ url: URL) {
         guard PreviewPolicy.accept(url) else { return }
+        body.aside.close()
         saveFocus()
         drawer.show(url) { [weak self] url in self?.localText?(url) }
         body.needsLayout = true
@@ -53,6 +54,7 @@ final class ReadingTools {
 
     func start(_ query: String, links: Bool = false) {
         guard body.card.state?.token == nil, body.state.approval == nil, body.state.review == nil else { return }
+        body.aside.close()
         if !drawer.isHidden { close() }
         if let search { search.query(query); return }
         saveFocus()

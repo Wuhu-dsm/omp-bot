@@ -236,6 +236,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    var onSteer: (() -> Void)?
     var onEdit: ((String) -> Void)?
     var onHeight: (() -> Void)?
 
@@ -320,6 +321,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private func controls() -> ComposerBar {
         ComposerBar(usage: usage, examples: examples, send: send, model: modelOverride ?? model, chatOnly: chatOnly,
                     choose: { [weak self] in self?.onModel?() }, motion: theme.animatesControls,
+                    active: interruptible, enqueue: { [weak self] in self?.submit() },
+                    steer: { [weak self] in self?.onSteer?() },
                     palette: theme.palette, dark: theme.isDark)
     }
 
@@ -369,6 +372,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             self.editable = editable
             input.isEditable = editable && !covered
             interruptible = active
+            bar.rootView = controls()
             send.image = symbol(active ? "stop.fill" : editable ? "arrow.up" : "lock", active ? 12 : 15)
         }
         send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
@@ -413,7 +417,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func submit() {
-        guard !interruptible, !stopping, send.isEnabled, !input.hasMarkedText() else { return }
+        guard !stopping, send.isEnabled, !input.hasMarkedText(), input.isEditable else { return }
+        if interruptible { onSubmit?(input.string); return }
         guard !sent else { return }
         sent = true
         onSubmit?(input.string)

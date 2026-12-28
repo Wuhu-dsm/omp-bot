@@ -27,7 +27,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "queue-window", "aside-live", "aside-note", "aside-branch", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -50,6 +50,7 @@ struct ShellChecks {
         window.contentView = body
         body.layoutSubtreeIfNeeded()
         switch action {
+        case "queue-ui", "queue-retry": return try await queueChecks(body, action)
         case "commands", "references", "predictions": return try await completionChecks(body, action)
         case "paste", "protect", "media": return try attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
@@ -65,6 +66,7 @@ struct ShellChecks {
         case "recall": return try recall(body)
         case "editor-size": return try editorSize(body)
         case "clipboard": return try clipboard(body)
+        case "aside-ui": return try inspectAside(body)
         case "disclosure": return try inspectDisclosure(theme)
         case "scroll": return try inspectScrolling(theme)
         case "markdown", "diagrams", "thumbnails", "categories": return try inspectRich(action, theme)
@@ -1050,8 +1052,13 @@ extension ShellChecks {
         else { throw InspectionFailure("missing sidebar, conversation list or title bar") }
         let buttons = strip.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
         try check(buttons.allSatisfy { $0.image != nil && !$0.bounds.isEmpty }, "missing control icon or frame")
-        let top = buttons.sorted { $0.frame.minX < $1.frame.minX }.map { $0.accessibilityLabel() ?? "" }
-        try check(top == ["会话与服务", "选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
+        let ordered = buttons.sorted { $0.frame.minX < $1.frame.minX }
+        let top = ordered.map { $0.accessibilityLabel() ?? "" }
+        try check(top == ["侧问概览", "会话与服务", "选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
+        let aside = view.aside.toggle
+        try check(ordered.first === aside && aside.isEnabled && strip.bounds.contains(aside.frame) &&
+                  aside.frame.maxX < ordered[1].frame.minX && aside.frame.midY == ordered[1].frame.midY,
+                  "side question control missing or overlapping inspector")
         let area = list.convert(list.bounds, to: host)
         let gap = host.bounds.height - 44 - area.maxY
         try check((6...10).contains(gap), "list to settings gap \(gap)")

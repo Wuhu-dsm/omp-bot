@@ -1,3 +1,4 @@
+import type { Delivery } from "./delivery.ts";
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -330,6 +331,17 @@ export class Coordinator {
     this.changed(id);
     this.pump();
     return publicTask(task);
+  }
+
+  delivery(queue: Delivery, target: { conversation: string; id: string }, steer: boolean) {
+    const link = this.link;
+    if (steer && link) {
+      const job = queue.claim(target, link.worker);
+      if (job?.images) void this.sendImages(link, job).catch(() => link.socket.destroy());
+      else if (job) link.send({ op: "prepare", job });
+    }
+    this.changed(target.id);
+    setImmediate(() => this.pump());
   }
 
   private async sendImages(link: Link, source: Prepare) {

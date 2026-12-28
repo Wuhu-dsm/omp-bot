@@ -256,3 +256,15 @@ test("cancel or reference protected paste without revealing values", async () =>
 test("retain valid uploads around rejected media and preview at scale", async () => {
   expect(await windowCase("media")).toEqual([1, 4]);
 });
+
+test("isolate queued edits and run immediate commands during generation", async () => {
+  expect(await windowCase("queue-ui")).toEqual(["b", "主草稿", 0]);
+});
+
+test("fence retry by failed turn and preserve the unrelated draft", async () => {
+  expect(await windowCase("queue-retry")).toEqual(["f1", "f2", "主草稿"]);
+});
+
+test("keep side question drafts and navigation independent", async () => {
+  expect(await windowCase("aside-ui")).toEqual(["单独的草稿", "新的草稿"]);
+});

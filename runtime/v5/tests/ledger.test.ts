@@ -1,3 +1,4 @@
+import { Delivery } from "../server/delivery.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -367,3 +368,72 @@ test("refuse an incomplete stamped ledger without claiming its epoch", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("isolate queued edits from retries and stale completions after reopen", () =>
+  trial((l, restart) => {
+    const time = Date.now;
+    Date.now = () => 1730000000000;
+    try {
+      const failed = l.submit(a);
+      const first = l.claim("w")!;
+      l.finish(first, { state: "failed" });
+      const twin = { ...b, text: a.text, mode: "followUp" as const };
+      const queued = l.submit(twin);
+      const neighbor = l.submit({ ...twin, request: "another" });
+      expect(queued.id).not.toBe(neighbor.id);
+      l = restart();
+      const queue = new Delivery(l);
+      expect(queue.list("alpha").items.map(x => x.id)).toEqual([queued.id, neighbor.id]);
+      const change = { conversation: "alpha", id: queued.id, request: "edit", text: "changed" };
+      queue.edit(change);
+      queue.edit(change);
+      expect(() => queue.edit({ ...change, text: "wrong" })).toThrow("request_conflict");
+      expect(() => queue.edit({ ...change, conversation: "beta" })).toThrow("not_found");
+      const retry = { conversation: "alpha", request: "again", id: failed.id };
+      expect(() => queue.retry({ ...retry, conversation: "beta" })).toThrow("unsafe_retry");
+      const accepted = queue.retry(retry);
+      expect(queue.retry(retry)).toMatchObject({ id: accepted.id, duplicate: true });
+      expect(l.finish(first, { state: "completed", receipt: "late" })).toBe(false);
+      expect(queue.list("alpha").items.map(x => x.text)).toEqual(["changed", "one"]);
+      const head = l.claim("w")!;
+      expect(head.id).toBe(queued.id);
+      l.finish(head, { state: "uncertain" });
+      expect(l.claim("w")).toBeNull();
+      expect(() => queue.retry({ ...retry, request: "unsafe", id: queued.id })).toThrow("unsafe_retry");
+      l.forget(failed.id);
+      expect(() => queue.retry({ ...retry, request: "new" })).toThrow("unsafe_retry");
+    } finally { Date.now = time }
+  }));
+
+test("reject repeated retries after a newer turn and fence branch versions", () =>
+  trial((l, restart) => {
+    const queue = new Delivery(l);
+    const first = l.submit(a);
+    l.failBeforeDispatch();
+    l.submit(b);
+    const next = l.claim("w")!;
+    l.authorize(next, binding);
+    l.finish(next, { state: "completed", receipt: "one" });
+    expect(() => queue.retry({ conversation: a.conversation, request: "old", id: first.id })).toThrow("unsafe_retry");
+    const fresh = (value: string) => { if (value !== "latest") throw Error("stale_version"); };
+    l.submit({ conversation: "alpha", request: "branch", target: "x", version: "latest" }, fresh);
+    const start = l.claim("w")!;
+    l.authorize(start, binding);
+    l.finish(start, { state: "completed", receipt: "branch" });
+    const failure = l.submit({ ...b, request: "new", version: "latest" }, fresh);
+    l.failBeforeDispatch();
+    const command = { conversation: a.conversation, request: "manual", id: failure.id };
+    expect(() => queue.retry(command, fresh)).toThrow("version_required");
+    expect(() => queue.retry({ ...command, version: "stale" }, fresh)).toThrow("stale_version");
+    const retry = queue.retry({ ...command, version: "latest" }, fresh);
+    l = restart();
+    const recovered = new Delivery(l);
+    expect(() => recovered.retry({ ...command, request: "twice", version: "latest" }, fresh)).toThrow("unsafe_retry");
+    expect(recovered.retry({ ...command, version: "latest" }, fresh)).toMatchObject({ duplicate: true, id: retry.id });
+    const active = l.claim("w")!;
+    l.authorize(active, binding);
+    const changed = () => { throw Error("stale_version") };
+    const input = { ...a, request: "during", mode: "followUp" as const, version: "latest" };
+    expect(() => recovered.add({ ...input, version: "earlier" }, changed)).toThrow("stale_version");
+    expect(recovered.add(input, changed).duplicate).toBe(false);
+  }));

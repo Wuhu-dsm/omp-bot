@@ -20,9 +20,11 @@ final class Workspace: Plane {
     let sidebar: Sidebar
     let transcript: TranscriptView
     lazy var reading = ReadingTools(self)
+    let aside: AsidePanel
     let editor: Composer
     var shortcuts: ShortcutPanel?
     lazy var completions = Completions(self)
+    lazy var outbox = Outbox(self)
     let card: DecisionCard
     let error: Banner
     let status: StatusBar
@@ -93,6 +95,7 @@ final class Workspace: Plane {
         sidebar = Sidebar(look, workspace: path.lastPathComponent)
         transcript = TranscriptView(look)
         editor = Composer(look, workspace: path, branch: branch)
+        aside = AsidePanel(look, path: path)
         inspector = Inspector(look, path: path, branch: branch)
         card = DecisionCard(look)
         error = Banner(look)
@@ -111,13 +114,23 @@ final class Workspace: Plane {
         divider.wantsLayer = true
         strip.wantsLayer = true
         status.contextAnchor = editor.bar
-        backdrop.install(sky, transcript, connectionLine, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
+        backdrop.install(sky, transcript, connectionLine, cat, editor, outbox, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
+        backdrop.addSubview(aside, positioned: .below, relativeTo: veil)
+        aside.onPresent = { [weak self] in
+            guard let self else { return }
+            reading.close(focus: false)
+            dismissOverlay()
+            if showInspector { toggleInspector(appearance: inspector.showingAppearance) }
+            completions.dismiss()
+        }
+        aside.onHome = { [weak self] in self?.window?.makeFirstResponder(self?.editor.input) }
+        aside.onChange = { [weak self] in self?.needsLayout = true }
         backdrop.addSubview(reading.drawer, positioned: .below, relativeTo: veil)
         reading.localText = { [weak editor] url in editor?.localText(url) }
         editor.completionSecretNames = { [weak editor] in editor?.secretNames ?? [] }
         heading.matchContainer()
         railStrip.install(heading)
-        strip.install(breadcrumb, tools, info, divider, art, theme)
+        strip.install(breadcrumb, tools, info, divider, art, theme, aside.toggle)
         veil.isBordered = false
         veil.isTransparent = true
         veil.wantsLayer = true
@@ -258,9 +271,11 @@ final class Workspace: Plane {
         sidebar.apply()
         transcript.apply()
         editor.apply()
+        outbox.redraw()
         status.apply()
         connectionLine.title.textColor = p.ink
         inspector.apply()
+        aside.apply()
         error.apply()
         card.apply()
         needsLayout = true
@@ -286,7 +301,9 @@ final class Workspace: Plane {
             card.update(nil)
             layer?.removeAnimation(forKey: "palette")
         }
+        if switched || value.approval != nil || value.review != nil { aside.close(focus: false) }
         state = value
+        aside.update(value)
         transcript.isHidden = value.welcome
         let request = value.card(expanded: expanded)
         if lostFocus { settle() }
@@ -311,6 +328,7 @@ final class Workspace: Plane {
                       model: value.connected ? value.service?.model : "未连接",
                       placeholder: value.placeholder)
         if finished, let turn = value.active?.id, value.focused && value.connected { completions.finished(turn) }
+        outbox.update(value)
         inspector.update(value)
         status.update(value.service, connected: value.connected)
         needsLayout = true
@@ -363,6 +381,7 @@ final class Workspace: Plane {
     }
 
     func toggleInspector(appearance: Bool = false) {
+        aside.close()
         reading.close()
         let switching = inspector.showingAppearance != appearance
         if drawer == 0 { animate(0, (\.panelWidth, appearance ? 286 : 252)) }
@@ -388,42 +407,17 @@ final class Workspace: Plane {
 
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
+        if !aside.isHidden {
+            if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
+            if event.keyCode == 53 { aside.close(); return true }
+            if let target = window?.firstResponder as? NSView, target.isDescendant(of: aside) { return false }
+        }
         if let shortcuts { return shortcuts.handle(event) }
         if reading.search != nil { return reading.handle(event) }
         if event.keyCode == 53 && status.usage.isPresented { status.closeUsage(); return true }
         if backdrop.suspended { return scenery.handleKey(event) }
-        if shielded {
-            if event.keyCode == 53 { dismissOverlay(); return true }
-            if window?.firstResponder === editor.input && [36, 76].contains(event.keyCode) { return true }
-        }
-        if !shielded, card.state?.token == nil, state.review == nil {
-            if reading.handle(event) { return true }
-            if completions.handle(event) || handleEditing(event) { return true }
-        }
-        if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
-            inspector.onClose?()
-            return true
-        }
-        if !card.covered && card.key(event) { return true }
-        let flags = event.modifierFlags.intersection([.control, .command, .shift, .option])
-        if flags == .control || flags == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "b": toggleSidebar()
-            case "t": transcript.toggleThinking()
-            default: return false
-            }
-            return true
-        }
-        if event.keyCode == 53 {
-            if !error.isHidden { error.present(nil); return true }
-            if state.interruptible { editor.onCancel?(); return true }
-            if window?.firstResponder === editor.input { window?.makeFirstResponder(nil); return true }
-        }
-        guard !shielded && card.state?.token == nil && state.review == nil else { return false }
-        if let focus = window?.firstResponder as? NSView, !focus.isHiddenOrHasHiddenAncestor,
-           focus is NSControl || focus.isDescendant(of: heading) || focus.isDescendant(of: sidebar) ||
-            focus.isDescendant(of: inspector) || focus.isDescendant(of: editor) { return false }
-        return scenery.handleKey(event)
+        if outbox.draft?.input.hasMarkedText() == true { return false }
+        return routeKey(event, shielded: shielded, inspector: inspector, showInspector: showInspector)
     }
 
     override func layout() {
@@ -442,6 +436,7 @@ final class Workspace: Plane {
         let inset = (panel * drawer).rounded()
         let floor = h - GlassMetrics.footer
         let right = inset + reading.layout(available: w - left - inset, left: left, bottom: floor)
+            + aside.placeDrawer(width: w - left - inset, left: left, bottom: floor)
         let area = w - left - right
         backdrop.frame = bounds
         scenery.frame = bounds
@@ -470,7 +465,7 @@ final class Workspace: Plane {
         heading.place(leading, 0, width, 36)
         railStrip.place(0, 0, heading.frame.maxX + 2, 36)
         var x = w - right - 15
-        for button in [theme, art, info] {
+        for button in [theme, art, info, aside.toggle] {
             if button === info {
                 x -= 14
                 divider.place(x + 6, 11, 1, 15)
@@ -516,9 +511,10 @@ final class Workspace: Plane {
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head : inputY - notice
         card.place(origin, promptY, col, card.height)
+        let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
-        connectionLine.place(origin, inputY - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
-        transcript.place(left, head + (atTop ? notice : 0), area, inputY - notice - head - progressHeight - 9)
+        connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
+        transcript.place(left, head + (atTop ? notice : 0), area, inputY - queueHeight - notice - head - progressHeight - 9)
         scenery.readingRect = state.welcome ? .zero : scenery.convert(transcript.readingRect, from: transcript)
     }
 }

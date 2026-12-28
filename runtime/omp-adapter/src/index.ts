@@ -1,3 +1,4 @@
+import { dispatch, Steering, type DeliveryTask, type DeliverySession, type Chat } from "./delivery.ts";
 import { suggestion } from "./suggestion.ts";
 import { measure, type MeteredSession, type ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
@@ -38,12 +39,8 @@ type Store = {
   onPersistenceError(cb: () => void): () => void;
 };
 type Event = { type: string; assistantMessageEvent?: { type: string; delta: string } };
-type Agent = ProtectedSession & MeteredSession & Parameters<typeof suggestion>[1] & {
+type Agent = ProtectedSession & DeliverySession & MeteredSession & Parameters<typeof suggestion>[1] & {
   subscribe(cb: (event: Event) => void): () => void;
-  prompt(
-    text: string,
-    options: { runCommands: false; expandPromptTemplates: false; throwOnDrop: true },
-  ): Promise<void>;
   navigateTree(id: string, options: { summarize: false; requireIdle: true }): Promise<{ cancelled: boolean }>;
   waitForRunEnd(): Promise<void>;
   isRunActive: boolean;
@@ -187,7 +184,8 @@ async function initialize(config: Config) {
 type Opened = {
   meter: ContextMeter;
   session: Agent;
-  chat?: (text: string, cancelled: () => boolean, images?: PromptImage[]) => Promise<"cancelled" | undefined>;
+  steering?: Steering;
+  chat?: Chat;
   store: Store;
   binding: Binding;
   approve?: Approval;
@@ -397,16 +395,12 @@ export class OmpAdapter {
     return store.getLeafId()!;
   }
 
+  steer(conversation: string, id: string, input: string, images?: PromptImage[]) {
+    this.sessions.get(conversation)?.steering?.join(id, input, images);
+  }
+
   async execute(
-    task: {
-      conversation: string;
-      input: string;
-      images?: PromptImage[];
-      id: string;
-      attempt: string;
-      checkout?: { target: string };
-      rewind?: string;
-    },
+    task: DeliveryTask,
     events: { delta: (part: string) => void; approve: Approval; cancelled: () => boolean },
   ) {
     const item = this.sessions.get(task.conversation);
@@ -430,18 +424,9 @@ export class OmpAdapter {
         if (task.checkout) return await this.record(item, task, target, checkoutType);
       }
       const before = store.getBranch().at(-1)?.id;
-      if (item.chat) {
-        const state = await item.chat(task.input, events.cancelled, task.images);
-        if (state) return { state };
-      } else {
-        if (events.cancelled()) return { state: "cancelled" } as const;
-        if (task.images) await session.agent.prompt(task.input, task.images);
-        else await session.prompt(task.input, {
-          throwOnDrop: true,
-          runCommands: false,
-          expandPromptTemplates: false,
-        });
-      }
+      const steering = item.steering = new Steering(session.agent);
+      const state = await dispatch(task, session, item.chat, steering, events.cancelled);
+      if (state) return { state };
       await session.waitForRunEnd();
       await store.flush();
       if (!ended || session.isRunActive || item.invalid) throw Error("unconfirmed_turn");
@@ -456,13 +441,15 @@ export class OmpAdapter {
         return { state: "cancelled" } as const;
       }
       if (!answer || answer.message?.stopReason !== "stop") throw Error("unknown_stop");
-      return await this.record(item, task, answer.id, completeType);
+      const joined = steering.confirmed(branch.slice(from));
+      return { ...await this.record(item, task, answer.id, completeType), joined };
     } catch (error) {
       // An incomplete SDK turn may have appended a partial answer and changed
       // in-memory context. Retire its writer *before* offering a manual retry.
       item.invalid = true;
       throw error;
     } finally {
+      item.steering = undefined;
       item.busy = false;
       item.approve = undefined;
       remove();

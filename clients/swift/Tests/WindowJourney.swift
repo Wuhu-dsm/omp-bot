@@ -2,7 +2,7 @@ import AppKit
 import OmpClient
 
 @MainActor
-private func wait(_ line: Int = #line, until ready: () -> Bool) async throws {
+func wait(_ line: Int = #line, until ready: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while !ready() {
         if ContinuousClock.now > deadline { throw InspectionFailure("timeout", line: line) }
@@ -73,6 +73,8 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     let first = try await window()
     defer { first.window.close() }
+    if action == "queue-window" { return try await queueJourney(first, root: root) }
+    if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
     if action == "photo" {
         let photo = root.appendingPathComponent("private selection/private sample.png")
         let raw = try Data(contentsOf: photo)

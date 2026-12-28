@@ -236,3 +236,41 @@ extension Workspace {
         if page == .history, let more = editor.recall.older { panel.load(more) }
     }
 }
+
+extension Workspace {
+    func routeKey(_ event: NSEvent, shielded: Bool, inspector: Inspector, showInspector: Bool) -> Bool {
+        if shielded {
+            if event.keyCode == 53 { dismissOverlay(); return true }
+            if let draft = outbox.draft, window?.firstResponder === draft.input { return true }
+            if window?.firstResponder === editor.input && [36, 76].contains(event.keyCode) { return true }
+        }
+        if !shielded, card.state?.token == nil, state.review == nil {
+            if outbox.handle(event) || reading.handle(event) { return true }
+            if completions.handle(event) || handleEditing(event) { return true }
+        }
+        if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
+            inspector.onClose?()
+            return true
+        }
+        if !card.covered && card.key(event) { return true }
+        let flags = event.modifierFlags.intersection([.control, .command, .shift, .option])
+        if flags == .control || flags == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "b": toggleSidebar()
+            case "t": transcript.toggleThinking()
+            default: return false
+            }
+            return true
+        }
+        if event.keyCode == 53 {
+            if !error.isHidden { error.present(nil); return true }
+            if state.interruptible { editor.onCancel?(); return true }
+            if window?.firstResponder === editor.input { window?.makeFirstResponder(nil); return true }
+        }
+        guard !shielded && card.state?.token == nil && state.review == nil else { return false }
+        if let focus = window?.firstResponder as? NSView, !focus.isHiddenOrHasHiddenAncestor,
+           focus is NSControl || focus.isDescendant(of: heading) || focus.isDescendant(of: sidebar) ||
+            focus.isDescendant(of: inspector) || focus.isDescendant(of: editor) { return false }
+        return scenery.handleKey(event)
+    }
+}

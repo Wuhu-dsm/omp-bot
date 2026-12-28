@@ -32,11 +32,11 @@
 | 切片 | 原型状态 | 源码模块前缀 | 参考资产 |
 | --- | --- | --- | --- |
 | 00 Brand Shell | Signed | `clients/swift/UI/shell` | `ui-reference/00-brand-shell/scenery/preview/games.html`（风景与外观抽屉）、`ui-reference/M2-conversation/m2-3/index.html`（复用外壳原型）、`ui-reference/00-brand-shell/theme-colors.json`、`ui-reference/00-brand-shell/welcome/dark-coat/catboy.wgsl`（注：`00-brand-shell/welcome/index.html` 仅为截图画廊页，不作壳层事实） |
-| M2.1 | Signed | `clients/swift/UI/composer`、`clients/swift/UI/panels` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
+| M2.1 | Signed | `clients/swift/UI/composer` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
 | M2.2 | Signed | `clients/swift/UI/completion` | `ui-reference/M2-conversation/m2-2/index.html`、`ui-reference/M2-conversation/m2-3/index.html` |
-| M2.3 | Signed | `clients/swift/UI/attachments` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |
-| M2.4 | Signed | `clients/swift/UI/transcript`、`clients/swift/UI/connection`、`clients/swift/UI/status_bar`、`clients/swift/UI/rich`、`clients/swift/UI/projection` | `ui-reference/M2-conversation/m2-3/index.html?slice=4`（已排除 R9 HTML 预览卡） |
-| M2.5 | Signed | `clients/swift/UI/history`、`clients/swift/UI/reader`、`clients/swift/UI/webview` | `ui-reference/M2-conversation/m2-3/index.html?slice=5` |
+| M2.3 | Signed | `clients/swift/UI/composer/AttachmentShelf`、`clients/swift/UI/composer/Paste`、`clients/swift/UI/composer/ImageGallery` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |
+| M2.4 | Signed | `clients/swift/UI/transcript`、`clients/swift/UI/rich`、`clients/swift/UI/status_bar` | `ui-reference/M2-conversation/m2-3/index.html?slice=4`（已排除 R9 HTML 预览卡） |
+| M2.5 | Signed | `clients/swift/UI/reader`、`clients/swift/UI/webview` | `ui-reference/M2-conversation/m2-3/index.html?slice=5` |
 | M2.6 | Signed | `clients/swift/UI/queue` | `ui-reference/M2-conversation/m2-3/index.html?slice=6` |
 | M2.7 | Signed | `clients/swift/UI/aside` | `ui-reference/M2-conversation/m2-3/index.html?slice=7` |
 | M3.1 | Signed | `clients/swift/UI/tools` | `ui-reference/M3-tools/m3-1-tool-stream/signed-r3.html`、`ui-reference/M3-tools/m3-1-tool-stream/index.html` |

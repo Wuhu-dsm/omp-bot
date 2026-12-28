@@ -15,7 +15,8 @@ struct ComposerBar: View {
     let model: String
     let chatOnly: Bool
     let choose: () -> Void
-    let motion: Bool
+    let motion, active: Bool
+    let enqueue, steer: () -> Void
     let palette: Palette
     let dark: Bool
 
@@ -44,6 +45,19 @@ struct ComposerBar: View {
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
+            if active {
+                Menu {
+                    Button("当前轮次结束后发送 ↩", action: enqueue)
+                    Button("本轮插话 ⌥ ↩", action: steer)
+                } label: {
+                    Image(systemName: "text.badge.plus")
+                        .font(.system(size: 15)).frame(width: 26, height: 28)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("待发消息 · 回车续发，⌥ 回车插话")
+            }
             UsageRing(meter: usage, palette: palette)
             ComposerAction(button: send).frame(width: 32, height: 32)
         }

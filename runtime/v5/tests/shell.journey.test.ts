@@ -148,3 +148,74 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     expect(lab.sql("SELECT input,state FROM runs")).toEqual([{input:null,state:"completed"}]);
     expect(lab.model.posts).toHaveLength(1);
   }), 40000);
+
+test("edit one same-title queued message through the window and dispatch its image once", () =>
+  withModel(async lab => {
+    const raw = photo(80);
+    writeFileSync(join(lab.p.root, "append.png"), raw);
+    try {
+      const [result] = await Promise.all([
+        windowCase<string[]>("queue-window", lab.p.root),
+        (async () => {
+          await until(() => existsSync(join(lab.p.root, "queued")), 22000, "queue ready");
+          expect(lab.model.posts).toHaveLength(1);
+          lab.model.release("V5_HOLD67");
+        })(),
+      ]);
+      expect(result).toEqual(["主草稿", "REPLY_V5_FOLLOW67 FINISH_V5_FOLLOW67"]);
+      expect(lab.model.posts).toHaveLength(2);
+      const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
+      expect(wire).toContain("V5_FOLLOW67");
+      expect(wire).toContain(raw.toString("base64"));
+      expect(wire).not.toContain("撤回文字");
+      expect(wire).not.toContain("主草稿");
+    } finally {
+      lab.model.release("V5_HOLD67");
+    }
+  }, lab => { lab.options.idleMs = 60000; }), 40000);
+
+test("run side question alongside the main reply and transfer once", () =>
+  withModel(async (lab) => {
+    try {
+      const result = await windowCase<{ main: string; side: string; reply: string }>("aside-live", lab.p.root);
+      expect(result.side).not.toBe(result.main);
+      expect(lab.sql("SELECT conversation,state FROM runs ORDER BY seq")).toEqual([
+        { conversation: result.main, state: "cancelled" },
+        { conversation: result.side, state: "cancelled" },
+        { conversation: result.side, state: "completed" },
+        { conversation: result.main, state: "completed" },
+      ]);
+      const sent = lab.model.posts.map((post) => JSON.stringify(post.messages));
+      expect(sent).toHaveLength(4);
+      expect(sent[1]).not.toContain("主输入独有");
+      expect(sent[2]).toContain("仅在旁支");
+      expect(sent[3]).not.toContain("仅在旁支");
+      expect(sent[3]).toContain(result.reply);
+    } finally {
+      lab.model.release("V5_HOLD681");
+      lab.model.release("V5_HOLD682");
+    }
+  }, (lab) => {
+    lab.options.idleMs = 60_000;
+    writeFileSync(join(lab.p.agent, "config.yml"), "steeringTarget: aside\n", { mode: 0o600 });
+  }));
+
+test("restore side question notes without disclosing them to the model", () =>
+  withModel(async (lab) => {
+    const result = await windowCase<{ main: string; side: string }>("aside-note", lab.p.root);
+    const peer = await attach(lab.options);
+    try {
+      await expect(peer.rpc("asides.save", {
+        conversation: result.main, id: result.side, title: "", note: "覆盖", branch: true,
+      })).rejects.toThrow("read_only");
+      await peer.rpc("service.stop");
+    } finally { peer.close(); }
+    await until(() => !existsSync(lab.p.api), 12000, "restart to restore notes");
+    await start(lab.options, true);
+    expect(await windowCase("aside-branch", lab.p.root)).toEqual(result);
+    expect(lab.model.posts).toHaveLength(3);
+    expect(JSON.stringify(lab.model.posts)).not.toContain("便笺绝密");
+    expect(lab.sql("SELECT conversation FROM runs ORDER BY seq")).toEqual([
+      { conversation: result.main }, { conversation: result.side }, { conversation: result.side },
+    ]);
+  }, (lab) => { lab.options.idleMs = 60_000; }));

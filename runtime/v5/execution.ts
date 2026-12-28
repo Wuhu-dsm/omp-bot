@@ -3,10 +3,12 @@ import type { Decision, End } from "./protocol.ts";
 
 export const parallelism = 4;
 export type Key = { id: string; attempt: string };
-export type Result = { state: End; receipt?: string; reason?: string };
+export type Result = { state: End; joined?: string[]; receipt?: string; reason?: string };
 
 export type PromptImage = { type: "image"; data: string; mimeType: string };
 export type Prepare = Key & {
+  parent?: Key;
+  mode?: "steer" | "followUp";
   conversation: string;
   input: string;
   images?: PromptImage[];

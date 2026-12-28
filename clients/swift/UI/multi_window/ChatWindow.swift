@@ -19,6 +19,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     let body: Workspace
     let session = DesktopSession()
     let transcript = Conversation()
+    private var queueBridge: QueueBridge?
+    lazy var sideQuestions = SideQuestions(self, root: root)
     private var drafts = Drafts()
     private var attachments = [String?: [DraftAttachment]]()
     private var displayed: String?
@@ -59,6 +61,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     private func bind() {
+        queueBridge = QueueBridge(session, body.outbox)
         body.completions.bind(session)
         body.completions.search = { [weak body] in body?.openReadingSearch() }
         transcript.restoreTitles(defaults)
@@ -227,13 +230,15 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    private func remember() {
+    func remember() {
         if let id = session.selection {
             if defaults.string(forKey: Self.recent) != id { defaults.set(id, forKey: Self.recent) }
         } else { defaults.removeObject(forKey: Self.recent) }
     }
 
     private func send(_ text: String) {
+        if sideQuestions.route(text) { return }
+        if body.outbox.route(text) { return }
         guard session.canSend, !opening, session.selection == displayed else { return }
         let shelf = body.editor.attachments
         guard !shelf.blocked else { return }
@@ -338,9 +343,12 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.status.setUsage(session.snapshot.usage, for: name)
         let active = session.connected && request == nil && session.active?.conversation == name ? session.active : nil
         body.connectionLine.update(active, bytes: session.streaming.utf8.count)
-        body.list(session.conversations, titles: titles)
+        if session.connected { sideQuestions.sync() } else { sideQuestions.disconnect() }
+        listMain()
         transcript.render(session, in: body.transcript, sending: intent)
     }
+
+    func listMain() { body.list(sideQuestions.visible(session.conversations), titles: titles) }
 
     private func title(_ text: String) -> String {
         String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))
@@ -362,7 +370,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                 }
                 titleQueue.removeFirst()
             }
-            if !closed { body.list(session.conversations, titles: titles) }
+            if !closed { listMain() }
         }
     }
 
@@ -411,6 +419,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         closed = true
+        sideQuestions.disconnect(close: true)
         body.reading.close(focus: false)
         poll?.cancel()
         reconnect?.cancel()

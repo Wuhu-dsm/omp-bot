@@ -1,0 +1,136 @@
+import { expect, test } from "bun:test";
+import { connect } from "node:net";
+import { Peer, run, until, type Lab } from "./fixture.ts";
+import { history, readAll } from "./transcript.ts";
+import { photo, upload } from "./photo.ts";
+import { Ledger } from "../server/ledger.ts";
+
+type Item = { id: string; text: string; mode: "steer" | "followUp"; images: number };
+type List = { items: Item[]; active?: { id: string } };
+const conversation = "a";
+async function open(lab: Lab, edit = true) {
+  const client = new Peer(connect(lab.p.api));
+  const result = await client.rpc<{ capabilities: string[] }>("hello", {
+    version: 1, token: lab.secret, capabilities: ["desktop", "queue"],
+  });
+  expect(result.capabilities).toContain("queue");
+  if (edit) expect(await client.rpc("sessions.edit", { conversation })).toMatchObject({ access: "edit" });
+  return client;
+}
+const add = (peer: Peer, request: string, text: string, mode: Item["mode"] = "followUp", images?: string[]) =>
+  peer.rpc<List>("queue.add", { conversation, request, text, mode, images });
+const list = (peer: Peer) => peer.rpc<List>("queue.list", { conversation });
+
+test("edit a selected follow up with images after reconnect and remove only its neighbor", () =>
+  run(async lab => {
+    await lab.start();
+    const first = await open(lab);
+    const active = await first.submit("V5_HOLD61");
+    await until(() => lab.model.posts.length === 1);
+    const before = await add(first, "one", "同名");
+    const raw = photo(32), part = upload(raw, "a", "two");
+    await first.rpc("attachments.put", part);
+    const batch = await add(first, "two", "同名", "followUp", [part.sha256]);
+    const id = batch.items[1]!.id, other = before.items[0]!.id;
+    expect(id).not.toBe(other);
+    expect(batch.active?.id).toBe(active.id);
+    expect(batch.items[1]!.images).toBe(1);
+    first.close();
+    await lab.stopServer();
+    await lab.start();
+    const peer = await open(lab), observer = await open(lab, false);
+    expect(await list(peer)).toEqual(batch);
+    expect(await peer.rpc("runs.lookup", { request: "two" })).toMatchObject({ id });
+    await expect(observer.rpc("queue.remove", { conversation, id })).rejects.toThrow("read_only");
+    observer.close();
+    const image = photo(), p = upload(image, "a", "edit");
+    const update = { conversation, request: p.request, text: "V5_ALTER", id, images: [p.sha256] };
+    for (let pass = 0; pass < 2; pass++) {
+      for (let offset = 0; offset < image.length; offset += 128 * 1024) {
+        const data = image.subarray(offset, offset + 128 * 1024).toString("base64");
+        await peer.rpc("attachments.put", { ...p, offset, data });
+      }
+      const changed = await peer.rpc<List>("queue.edit", update);
+      expect(changed.items).toEqual([before.items[0]!, { id, text: "V5_ALTER", mode: "followUp", images: 2 }]);
+    }
+    await peer.rpc("queue.remove", { conversation, id: other });
+    expect((await peer.get(other)).state).toBe("cancelled");
+    await expect(peer.rpc("queue.edit", { conversation, request: "late", text: "bad", id: other })).rejects.toThrow("not_found");
+    expect(lab.model.posts).toHaveLength(1);
+    lab.model.release("V5_HOLD61");
+    await peer.wait(id);
+    expect(lab.model.posts).toHaveLength(2);
+    const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
+    for (const bytes of [raw, image]) expect(wire.split(bytes.toString("base64")).length).toBe(2);
+    for (const omitted of ["同名", id, other]) expect(wire.includes(omitted)).toBe(false);
+    expect(wire.includes("V5_ALTER")).toBe(true);
+    expect((await list(peer)).items).toHaveLength(0);
+    const control = await lab.connect();
+    await control.rpc("runner.release");
+    await until(async () => !(await control.status()).runnerPid);
+    const rows = (await history(peer, conversation)).filter(x => x.role === "user");
+    expect(rows.map(x => x.text)).toEqual(["V5_HOLD61", "V5_ALTER"]);
+    expect((await readAll(peer, rows[1]!, 0)).sha256).toBe(part.sha256);
+    expect((await readAll(peer, rows[1]!, 1)).sha256).toBe(p.sha256);
+    peer.close();
+  }), 30000);
+
+test("steer inside one attempt and promote one pending item without a parallel prompt", () =>
+  run(async lab => {
+    await lab.start();
+    const peer = await open(lab);
+    for (const round of [1, 2]) {
+      const tag = "V5_HOLD6" + (round + 1);
+      const active = await peer.submit(tag);
+      await until(() => lab.model.posts.length === 2 * round - 1);
+      const request = "turn" + round, next = "V5_HOLD7" + round;
+      const batch = await add(peer, request, next, round === 1 ? "steer" : "followUp");
+      if (round === 2) await peer.rpc("queue.advance", { conversation, id: batch.items[0]!.id });
+      const accepted = await peer.rpc<{ id: string }>("runs.lookup", { request });
+      expect(lab.model.posts).toHaveLength(2 * round - 1);
+      expect((await list(peer)).active?.id).toBe(active.id);
+      lab.model.release(tag);
+      await until(() => lab.model.posts.length === 2 * round);
+      expect((await peer.get(active.id)).state).toBe("running");
+      const wire = JSON.stringify(lab.model.posts.at(-1)?.messages.at(-1));
+      expect(wire).toContain(next);
+      expect(wire).not.toContain(accepted.id);
+      lab.model.release(next);
+      await peer.wait(active.id);
+      await peer.wait(accepted.id);
+      const rows = (await history(peer, conversation)).filter(x => x.role === "user").map(x => x.text);
+      expect(rows.slice(-2)).toEqual([tag, next]);
+      expect(rows).toHaveLength(round * 2);
+    }
+    const stop = await peer.submit("V5_HOLD80");
+    await until(() => lab.model.posts.length === 5);
+    const at = performance.now();
+    await peer.rpc("runs.cancel", { id: stop.id });
+    expect(performance.now() - at).toBeLessThan(1000);
+    await peer.wait(stop.id, "cancelled");
+    peer.close();
+  }), 30000);
+
+test("retry a retained failure once and refuse an uncertain result", () =>
+  run(async lab => {
+    const db = new Ledger(lab.p.db);
+    const failed = db.submit({ conversation, request: "first", text: "V5_RETRY" });
+    db.failBeforeDispatch();
+    db.close();
+    await lab.start();
+    const peer = await open(lab);
+    const params = { conversation, id: failed.id, request: "manual" };
+    const accepted = await peer.rpc<{ id: string }>("runs.retry", params);
+    await expect(peer.rpc("runs.retry", { ...params, request: "double-click" })).rejects.toThrow("unsafe_retry");
+    await peer.wait(accepted.id);
+    expect(await peer.rpc("runs.retry", params)).toMatchObject({ id: accepted.id, duplicate: true });
+    expect(lab.model.posts).toHaveLength(1);
+    const hold = await peer.submit("V5_HOLD81");
+    await until(() => lab.model.posts.length === 2);
+    const control = await lab.connect();
+    await lab.stopRunner(await lab.runnerPid(control));
+    await peer.wait(hold.id, "uncertain");
+    await expect(peer.rpc("runs.retry", { conversation, id: hold.id, request: "unsafe" })).rejects.toThrow("unsafe_retry");
+    expect(lab.model.posts).toHaveLength(2);
+    peer.close();
+  }), 30000);

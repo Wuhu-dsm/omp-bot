@@ -1,4 +1,4 @@
-import { unpack } from "./uploads.ts";
+import { admission, payload, finishDelivery, publicTask } from "./delivery.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding, Page } from "@omp-bot/omp-adapter/history";
@@ -34,13 +34,7 @@ export function receiptFor(task: Task, proof: Page["proof"]) {
   return proof.receipt;
 }
 
-export const publicTask = ({ id, conversation, state, reason, seq }: Task) => ({
-  id,
-  conversation,
-  state,
-  reason,
-  seq,
-});
+export { publicTask };
 
 /** Sole writer. One DB per trusted local profile, with a single workspace in this slice. */
 export class Ledger {
@@ -90,14 +84,7 @@ export class Ledger {
 
   submit(intent: Submit, validate?: (version: string) => void, images?: Prepare["images"]) {
     const { conversation, request, version } = intent;
-    const checkout = "target" in intent;
-    const kind = checkout ? "checkout" : "prompt";
-    const text = checkout ? JSON.stringify({ target: intent.target, version }) : intent.text;
-    const pending = images ? Buffer.from(JSON.stringify({ input: text, images })) : text;
-    const digest = createHash("sha256")
-      .update(JSON.stringify(version ? [conversation, kind, text, version] : [conversation, text]))
-      .update(images ? JSON.stringify(images) : "")
-      .digest("hex");
+    const { checkout, kind, mode, pending, digest } = admission(intent, images);
     return this.db
       .transaction(() => {
         const existing = this.db
@@ -130,9 +117,9 @@ export class Ledger {
         this.db.run("INSERT OR IGNORE INTO conversations(id) VALUES(?)", [conversation]);
         const id = randomUUID();
         this.db.run(
-          `INSERT INTO runs(id,request,digest,input,conversation,state,kind)
-        VALUES(?,?,?,?,?,'queued',?)`,
-          [id, request, digest, pending, conversation, kind],
+          `INSERT INTO runs(id,request,digest,input,conversation,state,kind,reason)
+        VALUES(?,?,?,?,?,'queued',?,?)`,
+          [id, request, digest, pending, conversation, kind, mode ?? null],
         );
         return { ...publicTask(this.get(id)!), duplicate: false };
       })
@@ -338,7 +325,7 @@ export class Ledger {
   private head() {
     return this.db
       .query<Task, []>(
-        `SELECT * FROM runs r WHERE state='queued' AND
+        `SELECT * FROM runs r WHERE state='queued' AND worker IS NULL AND
       NOT EXISTS (SELECT 1 FROM runs p WHERE p.conversation=r.conversation
       AND p.seq<r.seq AND p.state IN ${blocker}) ORDER BY seq LIMIT 1`,
       )
@@ -385,7 +372,7 @@ export class Ledger {
           id: task.id,
           attempt,
           conversation: task.conversation,
-          ...(task.kind === "checkout" ? { input: "" } : unpack(task.input!)),
+          ...(task.kind === "checkout" ? { input: "" } : payload(task)),
           checkout: task.kind === "checkout" ? JSON.parse(task.input as string) : undefined,
           rewind: task.checkpoint ?? undefined,
           retryVersion: task.retryVersion ?? undefined,
@@ -408,7 +395,7 @@ export class Ledger {
           task.conversation,
         ]);
         this.db.run(
-          "UPDATE runs SET state='running',retryVersion=NULL,checkpoint=COALESCE(checkpoint,?) WHERE id=?",
+          "UPDATE runs SET state='running',reason=NULL,retryVersion=NULL,checkpoint=COALESCE(checkpoint,?) WHERE id=?",
           [checkpoint ?? null, task.id],
         );
         return true;
@@ -444,6 +431,7 @@ export class Ledger {
   }
 
   cancel(id: string) {
+    if (this.db.query("SELECT 1 FROM runs WHERE id=? AND state='queued' AND worker IS NOT NULL").get(id)) throw Error("busy");
     this.db.run(
       `UPDATE runs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancelling' END,
       retryVersion=NULL,
@@ -455,7 +443,15 @@ export class Ledger {
     return this.get(id);
   }
 
-  finish({ id, attempt }: Key, result: Result) {
+  finish(key: Key, result: Result) {
+    return this.db.transaction(() => {
+      if (!this.settle(key, result)) return false;
+      finishDelivery(this, key, result);
+      return true;
+    }).immediate();
+  }
+
+  private settle({ id, attempt }: Key, result: Result) {
     if (result.state === "completed" && !result.receipt) throw Error("missing_receipt");
     const failed = result.state === "failed";
     const saved = this.db.run(

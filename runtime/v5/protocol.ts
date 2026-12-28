@@ -3,7 +3,7 @@ import { z } from "zod";
 export type End = "completed" | "failed" | "cancelled" | "uncertain";
 export type State = z.infer<typeof state>;
 export type Submit = { conversation: string; request: string } & (
-  { text: string; version?: string; images?: string[] } | { target: string; version: string }
+  { text: string; version?: string; images?: string[]; mode?: "steer" | "followUp"; retryOf?: string } | { target: string; version: string }
 );
 export type Resolution = {
   id: string;
@@ -35,6 +35,19 @@ function request<T extends string, U extends z.ZodRawShape>(method: T, params: U
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const deliveryMode = z.enum(["steer", "followUp"]);
+const submitParams = {
+    images: z.array(sha256).min(1).max(16).optional(),
+    request: name,
+    conversation: name,
+    text: z.string().min(1).max(32768),
+    model: z.string().min(1).max(128).optional(),
+    version: version.optional(),
+};
+const topic = {
+  conversation: name, id: z.string().regex(/^side-[a-fA-F0-9-]{36}$/),
+  note: z.string().max(1800), title: z.string().max(96), branch: z.boolean(),
+};
 const methods = z.discriminatedUnion("method", [
   request("hello", {
     version: z.literal(1),
@@ -51,14 +64,15 @@ const methods = z.discriminatedUnion("method", [
     mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     data: z.string().min(1).max(174764).base64(),
   }),
-  request("runs.submit", {
-    images: z.array(sha256).min(1).max(16).optional(),
-    request: name,
-    conversation: name,
-    text: z.string().min(1).max(32768),
-    model: z.string().min(1).max(128).optional(),
-    version: version.optional(),
+  request("runs.submit", submitParams),
+  request("runs.retry", { conversation: name, id: name, request: name, version: version.optional() }),
+  request("queue.list", { conversation: name }),
+  request("queue.add", { ...submitParams, mode: deliveryMode }),
+  request("queue.edit", {
+    conversation: name, id: name, request: name, text: submitParams.text, images: submitParams.images,
   }),
+  request("queue.remove", { conversation: name, id: name }),
+  request("queue.advance", { conversation: name, id: name }),
   request("runs.review", { id: name }),
   request("runs.resolve", {
     id: name,
@@ -92,6 +106,8 @@ const methods = z.discriminatedUnion("method", [
   request("sessions.branches", { ...page, conversation: name }),
   request("sessions.detail", part),
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
+  request("asides.list", { before: z.number().int().positive().optional() }),
+  request("asides.save", topic),
   request("editor.complete", { scope: z.enum(["file", "git"]), query: z.string().max(512) }),
   request("editor.predict", { before: z.string().max(256), prefix: z.string().min(1).max(96) }),
   request("editor.sentence", { conversation: name, turn: name, allowCharge: z.literal(true) }),
@@ -261,7 +277,11 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop", "editor"] as const;
+export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue"] as const;
+const queue = z.strictObject({
+  items: z.array(z.strictObject({ id: name, text: submitParams.text, images: count, mode: deliveryMode })).max(32),
+  active: task.optional(),
+});
 const results = {
   hello: z.strictObject({
     version: z.literal(1),
@@ -269,6 +289,12 @@ const results = {
     capabilities: z.array(z.enum(desktopCapabilities)).optional(),
   }),
   "runs.submit": admitted,
+  "runs.retry": admitted,
+  "queue.list": queue,
+  "queue.add": queue,
+  "queue.edit": queue,
+  "queue.remove": queue,
+  "queue.advance": queue,
   "runs.review": review,
   "runs.resolve": z.strictObject({ id: name, request: name, action, duplicate: z.boolean() }),
   "runs.list": z.array(task),
@@ -289,6 +315,8 @@ const results = {
   "attachments.read": chunk,
   "attachments.put": z.strictObject({ next: positive }),
   "service.stop": z.strictObject({ stopping: z.literal(true), active: count }),
+  "asides.list": z.strictObject({ items: z.array(z.strictObject(topic)).max(32), next: positive.optional(), automatic: z.boolean() }),
+  "asides.save": z.strictObject({ saved: z.literal(true) }),
   "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
   "editor.sentence": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),
   "editor.predict": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),

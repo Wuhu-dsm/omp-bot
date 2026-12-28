@@ -1,3 +1,5 @@
+import { Delivery, queueCommand } from "./delivery.ts";
+import { listAsides, saveAside } from "./asides.ts";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
@@ -49,6 +51,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   const listen = ownEndpoint(options, "server");
   const secret = credential(p, "server");
   const db = new Ledger(p.db),
+    queue = new Delivery(db),
     reviews = new Reviews(db, p.sessions, hooks),
     transcripts = new Transcripts(p.sessions, p.agent),
     pages = new Pages(p.sessions, (b) => db.hint(b));
@@ -210,6 +213,18 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     }
   }
 
+  const validate = (conversation: string) => (version: string) => {
+    const b = db.binding(conversation);
+    if (!b) throw Error("not_found");
+    let stamp: string;
+    try {
+      stamp = current(sessionPath(p.sessions, b));
+    } catch {
+      throw Error("history_unavailable");
+    }
+    if (stamp !== version) throw Error("stale_version");
+  };
+
   async function invoke(client: Client, q: Request) {
     if ("result" in q) {
       const r = [...approvals.values()].find((x) => x.token === q.id && x.owner === client);
@@ -238,6 +253,21 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         requireEdit(client, q.params.conversation, true);
         if (!configuredModel(options)) throw Error("attachment_unavailable");
         return (client.uploads ??= new Uploads()).put(q.params);
+      case "queue.list":
+      case "queue.add":
+      case "queue.edit":
+      case "queue.remove":
+      case "queue.advance":
+      case "runs.retry": {
+        if (!client.desktop || !client.capabilities.includes("queue")) throw Error("capability_required");
+        const { conversation } = q.params;
+        if (q.method !== "queue.list") lifetime.ensureAccepting();
+        requireEdit(client, conversation, q.method !== "queue.list");
+        return queueCommand(q, queue, configuredModel(options), client.uploads, validate(conversation), (id, steer) => {
+          if (q.method === "queue.add" || q.method === "runs.retry") initiators.set(id, client);
+          coordinator.delivery(queue, { conversation, id }, steer);
+        });
+      }
       case "sessions.checkout":
       case "runs.submit": {
         lifetime.ensureAccepting();
@@ -250,17 +280,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         if (!manifest) client.uploads?.clear();
         const images = manifest && client.uploads?.take(q.params.conversation, q.params.request, manifest);
         if (manifest && (!images || !configuredModel(options))) throw Error("attachment_unavailable");
-        const task = db.submit(q.params, (version) => {
-          const b = db.binding(q.params.conversation);
-          if (!b) throw Error("not_found");
-          let stamp: string;
-          try {
-            stamp = current(sessionPath(p.sessions, b));
-          } catch {
-            throw Error("history_unavailable");
-          }
-          if (stamp !== version) throw Error("stale_version");
-        }, images);
+        const task = db.submit(q.params, validate(q.params.conversation), images);
         if (!task.duplicate) initiators.set(task.id, client);
         hooks.afterSubmit?.();
         setImmediate(() => coordinator.pump());
@@ -307,6 +327,14 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         if (q.params.conversation) requireEdit(client, q.params.conversation);
         focus(client, q.params.conversation);
         return { conversation: client.focus };
+      case "asides.list":
+        if (!client.desktop) throw Error("capability_required");
+        return listAsides(db, p.agent, q.params.before);
+      case "asides.save":
+        if (!client.desktop) throw Error("capability_required");
+        lifetime.ensureAccepting();
+        requireEdit(client, q.params.conversation, true);
+        return saveAside(db, q.params);
       case "editor.complete":
         if (!client.desktop) throw Error("capability_required");
         return { items: await references(p.workspace, q.params.query, q.params.scope === "git") };

@@ -37,6 +37,7 @@ function schema(db: Database) {
   if (
     columns(db, "controller").join() !== "id,epoch" ||
     columns(db, "conversations").join() !== "id,sdk,file" ||
+    !["", "id,conversation,title,note,branch"].includes(columns(db, "aside_topics").join()) ||
     !["", "sdk,hint"].includes(columns(db, "display_offsets").join())
   )
     throw Error("unsupported_schema");
@@ -152,6 +153,10 @@ export function openStore(file: string) {
         const state = schema(db);
         if (state === "legacy") backup(file);
         if (state !== "current") upgrade(db);
+        db.exec(`CREATE TABLE IF NOT EXISTS aside_topics (
+          id TEXT PRIMARY KEY, conversation TEXT NOT NULL, title TEXT NOT NULL,
+          note TEXT NOT NULL, branch INTEGER NOT NULL CHECK(branch IN (0,1))
+        )`);
         db.exec(`CREATE TABLE IF NOT EXISTS display_offsets (
         sdk TEXT PRIMARY KEY REFERENCES conversations(sdk) ON DELETE CASCADE,
         hint TEXT NOT NULL CHECK(length(hint)<=8192)

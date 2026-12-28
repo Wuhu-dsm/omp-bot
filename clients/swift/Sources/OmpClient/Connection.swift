@@ -19,6 +19,7 @@ public final class Connection {
     private let link: LocalSocket
     private let desktop: Bool
     private var capabilities = Set<String>()
+    public var supportsQueue: Bool { capabilities.contains("queue") }
     public var supportsEditor: Bool { capabilities.contains("editor") }
     private(set) var stopping: ServiceInfo?
     private var serial = 0
@@ -41,7 +42,7 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue"] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }
@@ -186,6 +187,9 @@ public final class Connection {
         repeat {
             let page = try await runs(conversation, before: before)
             newest = newest ?? page.first
+            if supportsQueue, let live = page.first(where: { $0.state.inFlight && $0.state != .queued }) {
+                return live
+            }
             if let started = page.first(where: { $0.state != .queued }) {
                 return started.state.isTerminal ? newest : started
             }

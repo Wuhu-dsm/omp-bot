@@ -25,6 +25,12 @@
 | `attachments.read` | 记录内指定附件的字节块、媒体类型与摘要 | 只读。按同一记录和偏移续取，拒绝任意文件路径。 |
 | `sessions.checkout` | 任务摘要与 `duplicate` | 调度写操作。要求目标和版本，丢失应答原样重发。 |
 | `runs.submit` | 任务摘要与 `duplicate` | 持久受理。同意图重发使用原 `request`。可选 `model` 约束受理时的配置，与当前服务模型不符返回 `not_configured`，不能切换凭据域。 |
+| `queue.list` | `items` 与可选的当前执行摘要 `active` | 需 `desktop`、`queue` 和会话编辑权。待发项包括 `id`、`text`、`images` 数量和 `mode`。 |
+| `queue.add` | 最新待发清单 | 与 `runs.submit` 同一请求和图片规则，另需 `mode` 为 `steer` 或 `followUp`。断线先以原 `request` 调用 `runs.lookup`。 |
+| `queue.edit` | 最新待发清单 | 传 `conversation`、稳定 `id`、独立的 `request` 与 `text`，可选追加 `images` 的摘要数组。同一次编辑只追加一次，不可改已进入执行的项。 |
+| `queue.remove` | 最新待发清单 | 传 `conversation` 与 `id`，只撤回未投递项并清除原始图文。 |
+| `queue.advance` | 最新待发清单 | 传 `conversation` 与 `id`，仅将目标转为本轮插话，不并行启动主请求。 |
+| `runs.retry` | 新任务摘要与 `duplicate` | 传 `conversation`、`id` 和新 `request`，切过分支时还需 `version`。只重试明确失败且原文仍可取的最近提问，已有新轮次或已受理重试时拒绝新请求。未知结果必须先核对。 |
 | `runs.list` | 按顺序号倒序的任务摘要数组 | 只读。使用 `before` 加载旧任务，重连后另刷新新项。 |
 | `runs.lookup` | 按 `request` 查任务摘要，未受理返回空 | 回执丢失先查询，不凭相同文本重发。 |
 | `runs.forget` | 对已失败的 `id` 返回 `cleared` | 仅主动清除该项投递原文，重复清除返回假。 |
@@ -34,6 +40,8 @@
 | `runs.review` | 核对证据、近期审批、重试资格和短时票据 | 不改任务。重新核对使该连接上一次的票据失效。 |
 | `runs.resolve` | 任务号、决定号、动作和 `duplicate` | 决定与状态迁移同一事务。丢失应答只重发原决定。 |
 | `service.stop` | `stopping` 与在途的 `active` | 停止新受理，保留排队和在途任务。仅桌面连接。 |
+| `asides.list` | 可选游标 `before` | 桌面端按最新话题分页，返回绑定的主会话、标题、便笺、分支状态与隔离配置的 `steeringTarget` 是否为 aside。 |
+| `asides.save` | `id`、`conversation`、`title`、`note`、`branch` | 限主会话编辑方，已绑定的话题不能改归属。分支沿用独立 SDK 会话。便笺仅留在产品库，确认转交走以侧问回复任务 ID 去重的 `runs.submit`。 |
 | `editor.complete` | `scope` 为 file 或 git、`query` | 桌面端按当前工作区返回相对名字，拒绝路径越界和隐藏文件，不读文件正文。 |
 | `editor.predict` | `before`、`prefix` | 本地原生词预测。无匹配返回空对象。 |
 | `editor.sentence` | `conversation`、`turn` 和 `allowCharge: true` | 仅在用户显式启用后对最新已完成轮次请求一次 OMP 临时预测。要求编辑权与驻留会话，不写主历史。当前仅支持隔离回环，Kimi 的凭据域禁用模型侧流。 |
@@ -41,6 +49,8 @@
 | `service.info` | 配置、模型名、可选 `vision: true` 和 `chatOnly: true`、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。纯对话不显示工具授权提示。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
+
+队列写入与明确重试要求 `desktop`、`queue` 和当前会话编辑权。待发清单最多 32 项，序列化后不超过 420 KiB。普通续发保留编辑权直到获得该会话的执行租约，独立执行进程用 OMP `followUp` 和仅消费待发消息的续跑完成。插话与提前发送在原任务执行中绑定其尝试代次，投递期间不能再编辑。只有原代次明确未接收才能解除绑定。成功后以 SDK 落盘和完整收据核对，失去执行进程且无法确认时冻结，不自动重放。队列变化收到 `run.changed` 后重新查询，不能按文本推测状态。
 
 桌面连接可协商 `serviceStop`。受理显式停止时，Server 向已协商的窗口推送 `service.stopping`，字段同 `service.info`，其中 `stopping` 为真。受理只表示不再接收新任务。窗口保留连接直至在途任务和审批收尾，断线后等待手动重连。普通断线仍自动恢复。
 

@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 public final class DesktopSession {
     public var onChange: (() -> Void)?
+    public var onQueueChange: (() -> Void)?
     public var onActivityChange: (() -> Void)?
     public var onError: ((Error) -> Void)?
     public private(set) var connection: Connection?
@@ -281,7 +282,13 @@ public final class DesktopSession {
         let position = conversations.firstIndex { $0.seq < run.seq } ?? conversations.endIndex
         conversations.insert(run, at: position)
         guard run.conversation == selection else { return }
-        if let active, !active.state.isTerminal, run.state == .queued, active.id != run.id { return }
+        if let active, !active.state.isTerminal, active.id != run.id {
+            if run.state == .queued { return }
+            if active.state.inFlight && active.state != .queued && run.state.isTerminal {
+                reloadAfterEvent()
+                return
+            }
+        }
         selectedChanges += 1
         if active?.id != run.id || run.state == .preparing || run.state == .queued { resetStream() }
         active = run
@@ -295,6 +302,7 @@ public final class DesktopSession {
         switch event {
         case .changed(let run):
             record(run)
+            if run.conversation == selection && connection?.supportsQueue == true { onQueueChange?() }
             if run.state == .preparing || !run.state.inFlight { onActivityChange?() }
         case .delta(let id, let number, let text):
             guard active?.id == id, active?.state.inFlight == true, let sequence else { return }

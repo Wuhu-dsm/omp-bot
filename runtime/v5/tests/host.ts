@@ -35,11 +35,11 @@ export function instance(options: Options, role = "server") {
   };
 }
 
-export async function attach(options: Options, conversation?: string) {
+export async function attach(options: Options, conversation?: string, capabilities = ["desktop"]) {
   const s = connect(options.p.api);
   await new Promise<void>((ok, fail) => s.once("connect", ok).once("error", fail));
   const peer = new Peer(s);
-  await peer.rpc("hello", { version: 1, token: credential(options.p, "server"), capabilities: ["desktop"] });
+  await peer.rpc("hello", { version: 1, token: credential(options.p, "server"), capabilities });
   if (conversation) {
     const grant = await peer.rpc<{ access: string }>("sessions.edit", { conversation });
     if (grant.access !== "edit") throw Error("missing editing authority");

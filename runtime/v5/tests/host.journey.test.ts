@@ -108,12 +108,15 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
     const prompt = "/skill:demo @AGENTS.md @../kimi.key @s:provider-key @" + absolute + " " + crypto.randomUUID();
     const followup = "!touch live-command @AGENTS.md";
     const privateText = crypto.randomUUID(), nextKey = crypto.randomUUID();
+    const pause = Promise.withResolvers<void>();
     const requests: { source: string | null; auth: string | null; body: string }[] = [];
     const local = Bun.serve({
       hostname: "127.0.0.1", port: 0,
       async fetch(req) {
         if (req.headers.has("authorization") || req.headers.has("x-api-key")) return new Response(null, { status: 400 });
         requests.push({ source: req.headers.get("source"), auth: req.headers.get("auth"), body: await req.text() });
+        if (requests.length === 9) await pause.promise;
+        if (requests.length >= 9 && requests.length <= 11) return streamReply(resumed);
         if (requests.length === 2) return errorReply("api_error", nextKey, 503);
         if (requests.length === 4) return errorReply("overloaded_error", nextKey);
         if (requests.length === 5) return streamReply("");
@@ -222,11 +225,34 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       await selected.rpc("attachments.put", other);
       await expect(selected.rpc("runs.submit", { ...send, images: [other.sha256] })).rejects.toThrow("conflict");
       selected.close();
+      const during = await attach(opts, "delivery", ["desktop", "queue"]);
+      const main = await during.submit("原始请求", "delivery");
+      await until(() => requests.length === 9);
+      const next = "插话 @s:provider-key @../kimi.key", after = "结束后发送 @AGENTS.md";
+      for (const [mode, text] of [["steer", next], ["followUp", after]] as const) {
+        await during.rpc("queue.add", { conversation: "delivery", request: mode, text, mode });
+      }
+      expect(requests).toHaveLength(9);
+      pause.resolve();
+      await during.wait(main.id);
+      for (const request of ["steer", "followUp"]) {
+        const current = await during.rpc<{ id: string }>("runs.lookup", { request });
+        await during.wait(current.id);
+      }
+      expect(requests).toHaveLength(11);
+      expect(requests[9]?.body).toContain(next);
+      expect(requests[9]?.body).not.toContain(after);
+      expect(requests[10]?.body).toContain(after);
+      for (const message of requests.slice(8)) {
+        expect(message.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
+        expect(message.body.includes(privateText) || message.body.includes(p.root)).toBe(false);
+      }
+      during.close();
       for (const req of requests) expect(req.body.includes(key) || req.body.includes(nextKey)).toBe(false);
       await peer.rpc("service.stop");
       peer.close();
       await until(() => !existsSync(p.api) && !existsSync(p.internal), 12000, "isolated Kimi service exit");
-      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(8).fill("https://api.kimi.com/coding/v1/messages"));
+      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(11).fill("https://api.kimi.com/coding/v1/messages"));
       expect(lstatSync(workspaceFile).mode & 0o777).toBe(0o400);
       for (const base of [p.bot, p.agent, p.home, p.temp]) {
         for (const path of readdirSync(base, { recursive: true, encoding: "utf8" })) {
@@ -238,6 +264,7 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
         }
       }
     } finally {
+      pause.resolve();
       local.stop(true);
     }
   }));

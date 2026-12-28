@@ -15,6 +15,15 @@
 | `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中 |
 | `GlassMetrics`、`GlassMotion` | 两栏、编辑框、列表、标题与[原生按钮](../clients/swift/UI/shell/Appearance/MotionButton.swift) | 统一边距、弧度、回弹参数与动效时长。面板位置由[同一个窗口时钟](../clients/swift/UI/shell/WorkspaceMotion.swift)驱动 |
 
+### 会话与输入
+
+| 组件 | 复用方式 | 交互约束 |
+| --- | --- | --- |
+| [命令候选和引用](../clients/swift/UI/completion/Choices.swift)、[编辑历史](../clients/swift/UI/composer/Shortcuts.swift) | SwiftUI 绘制列表与选中态，由原生输入框处理选区和组合输入 | 鼠标与键盘指向同一候选。取消时还原草稿、选区和焦点，过期响应不得写到另一份草稿 |
+| [附件条](../clients/swift/UI/composer/AttachmentShelf.swift)、[图片预览](../clients/swift/UI/composer/ImageGallery.swift) | 胶囊与原生预览共用本次选择的顺序和编号 | 失败项可移除。预览、切换、取消不上传，关闭后返回原图 |
+| [富文本](../clients/swift/UI/rich/ReadingMarkup.swift)、[阅读抽屉](../clients/swift/UI/reader/ReadingDrawer.swift) | TextKit 保持连续选区，图表和图片占独立行。抽屉复用右侧面板 | 流式更新保留阅读位置。正文保留可复制源码，网页仅在独立预览内加载 |
+| [用量](../clients/swift/UI/status_bar/UsagePanel.swift)、[队列](../clients/swift/UI/queue/QueueCard.swift)、[侧问](../clients/swift/UI/aside/AsidePanel.swift) | 用量和队列卡片复用 SwiftUI 视图，侧问复用原生编辑器与右侧面板 | 按会话切换读数。队列按消息 ID 操作。侧问概览、详情互斥，便笺留在本机，转交主线前必须确认 |
+
 ## 加一个面板内操作
 
 在已有玻璃面板中复用内层填色。下例中的 `palette`、`motion` 和 `retry` 来自外观快照和上层命令。
