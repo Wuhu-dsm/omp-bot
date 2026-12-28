@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Peer, run, until, type Lab } from "./fixture.ts";
-import { history, readAll } from "./transcript.ts";
+import { history, readAll, type Page } from "./transcript.ts";
 import { photo, upload } from "./photo.ts";
 import { Ledger } from "../server/ledger.ts";
 
@@ -114,6 +116,7 @@ test("steer inside one attempt and promote one pending item without a parallel p
       lab.model.release(next);
       await peer.wait(active.id);
       await peer.wait(accepted.id);
+      expect(await peer.rpc("runs.cancel", { id: active.id })).toMatchObject({ state: "completed" });
       expect(lab.model.posts).toHaveLength(2 * round);
       expect(lab.sql(`SELECT child.id AS child, parent.id AS parent FROM runs child JOIN runs parent
         ON child.worker=parent.attempt AND child.receipt=parent.receipt
@@ -129,7 +132,97 @@ test("steer inside one attempt and promote one pending item without a parallel p
     await peer.rpc("runs.cancel", { id: stop.id });
     expect(performance.now() - at).toBeLessThan(1000);
     await peer.wait(stop.id, "cancelled");
+    await peer.rpc("approvals.focus", { conversation });
+    for (const sent of [false, true]) {
+      const tag = sent ? "V5_HOLD82" : "V5_HOLD81", request = sent ? "sent" : "pending";
+      const input = sent ? "V5_HOLD83" : "V5_INTERRUPTED";
+      const before = lab.model.posts.length;
+      const owner = await peer.submit(tag);
+      await until(() => lab.model.posts.length === before + 1);
+      await add(peer, request, input, "steer");
+      const { id } = await peer.rpc<{ id: string }>("runs.lookup", { request });
+      await peer.event("run.changed", f => f.params?.id === id && f.params.reason === "steer_queued");
+      if (sent) {
+        lab.model.release(tag);
+        await until(() => lab.model.posts.length === before + 2);
+      }
+      await peer.rpc("runs.cancel", { id: owner.id });
+      await peer.wait(owner.id, "cancelled");
+      await peer.wait(id, "uncertain");
+      expect(peer.frames.filter(f => f.method === "run.changed" && f.params?.id === id)
+        .map(f => f.params?.state)).toEqual(["queued", "queued", "uncertain"]);
+      expect(lab.model.posts).toHaveLength(before + (sent ? 2 : 1));
+      const review = await peer.rpc<{ token: string; input: string }>("runs.review", { id });
+      expect(review.input).toBe(input);
+      await peer.rpc("runs.resolve", { id, token: review.token, action: "abandon", request: "close-" + request });
+      await peer.wait((await peer.submit("V5_NEXT")).id);
+      const rows = await history(peer, conversation);
+      expect(rows.filter(row => row.role === "user" && row.text === input)).toHaveLength(sent ? 1 : 0);
+      expect(JSON.stringify(lab.model.posts.at(-1)?.messages.at(-1))).toContain("V5_NEXT");
+      expect(JSON.stringify(lab.model.posts.at(-1)?.messages)).not.toContain("V5_INTERRUPTED");
+      expect(lab.model.posts).toHaveLength(before + (sent ? 3 : 2));
+    }
     peer.close();
+  }), 30000);
+
+test("publish the joined steer outcome when a follow up was queued first", () =>
+  run(async lab => {
+    await lab.start();
+    const peer = await open(lab), observer = await open(lab, false), control = await lab.connect();
+    try {
+      for (const text of ["V5_MATH", "V5_SVG", "V5_CODE"]) await peer.wait((await peer.submit(text)).id);
+      const image = photo(604), part = upload(image);
+      for (let offset = 0; offset < image.length; offset += 128 * 1024) {
+        const data = image.subarray(offset, offset + 128 * 1024).toString("base64");
+        await peer.rpc("attachments.put", { ...part, offset, data });
+      }
+      const photoRun = await peer.rpc<{ id: string }>("runs.submit", {
+        conversation, request: part.request, text: "V5_IMAGE", images: [part.sha256],
+      });
+      await peer.wait(photoRun.id);
+      const past = await peer.rpc<Page>("sessions.history", { conversation, limit: 3 });
+      expect(past.next).toBeTruthy();
+      const main = await peer.submit("V5_HOLD670");
+      await until(() => lab.model.posts.length === 5);
+      const follow = (await add(peer, "first", "V5_HOLD671")).items[0]!;
+      await add(peer, "second", "V5_STEER67", "steer");
+      const steer = await peer.rpc<{ id: string }>("runs.lookup", { request: "second" });
+      await peer.event("run.changed", f => f.params?.id === steer.id && f.params.reason === "steer_queued");
+      lab.model.release("V5_HOLD670");
+      await until(() => lab.model.posts.length === 7);
+      expect((await list(peer)).active?.id).toBe(follow.id);
+      const pending = await peer.rpc<Page>("sessions.snapshot", { conversation });
+      lab.model.release("V5_HOLD671");
+      await peer.wait(follow.id);
+      const final = await peer.rpc<Page>("sessions.snapshot", { conversation });
+      expect(final.version).not.toBe(pending.version);
+      expect(final.items.filter(i => i.role === "user").map(i => i.text)).toEqual(
+        ["V5_MATH", "V5_SVG", "V5_CODE", "V5_IMAGE", "V5_HOLD670", "V5_STEER67", "V5_HOLD671"]);
+      await expect(peer.rpc("sessions.history", { conversation, cursor: past.next })).rejects.toThrow("stale_cursor");
+      await expect(readAll(peer, past.items.find(i => i.text === "V5_IMAGE")!, 0)).rejects.toThrow("stale_version");
+      const rows = await history(peer, conversation);
+      expect((await readAll(peer, rows.find(i => i.text === "V5_IMAGE")!, 0)).sha256).toBe(part.sha256);
+      expect(lab.sql(`SELECT child.id, parent.id AS parent FROM runs child JOIN runs parent
+        ON child.worker=parent.attempt AND child.receipt=parent.receipt WHERE child.receipt<>''`))
+        .toEqual([{ id: steer.id, parent: main.id }]);
+      for (const client of [peer, observer]) {
+        const page = await client.rpc<{ items: { id: string; seq: number; state: string }[] }>("sessions.page");
+        expect(page.items[0]).toMatchObject({ id: steer.id, state: "completed" });
+        const updates = client.frames.filter(f => f.method === "run.changed" && f.params?.id === steer.id);
+        expect(updates.map(f => f.params?.state)).toEqual(["queued", "queued", "completed"]);
+        expect(updates.at(-1)?.params).toMatchObject(page.items[0]!);
+      }
+      await control.rpc("runner.release");
+      await until(async () => !(await control.status()).runnerPid);
+      const file = join(lab.p.sessions, lab.sql<{ file: string }>("SELECT file FROM conversations")[0]!.file);
+      const bytes = readFileSync(file);
+      writeFileSync(file, bytes.subarray(0, -1));
+      await expect(peer.page()).rejects.toThrow("history_unavailable");
+      await expect(peer.rpc("sessions.history", { conversation })).rejects.toThrow("history_unavailable");
+    } finally {
+      peer.close();
+      observer.close();
+    }
   }), 30000);
 
 test("retry a retained failure once and refuse an uncertain result", () =>

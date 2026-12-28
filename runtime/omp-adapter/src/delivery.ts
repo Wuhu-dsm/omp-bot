@@ -34,6 +34,7 @@ export type DeliveryTask = {
 };
 export type DeliverySession = {
   agent: QueueAgent;
+  clearQueue(options: { forInterrupt: true }): void;
   prompt(text: string, options: { runCommands: false; expandPromptTemplates: false; throwOnDrop: true }): Promise<void>;
 };
 export type Chat = (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[],

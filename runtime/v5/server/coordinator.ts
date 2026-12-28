@@ -111,9 +111,8 @@ export class Coordinator {
             /* Missing, changed or partial evidence never authorizes a retry. */
           }
         }
-        this.db.lost(task, recovered);
+        this.db.lost(task, recovered, ids => this.changed(...ids));
         if (binding && offsets) this.remember(binding.sdk, offsets);
-        this.changed(task.id);
       }
     } finally {
       guard.close();
@@ -198,8 +197,7 @@ export class Coordinator {
               task.worker !== msg.worker ||
               !msg.jobs.some((j) => j.attempt === task.attempt && j.id === task.id)
             ) {
-              this.db.lost(task);
-              this.changed(task.id);
+              this.db.lost(task, undefined, ids => this.changed(...ids));
             }
           }
           for (const job of msg.jobs) this.update(job);
@@ -264,8 +262,8 @@ export class Coordinator {
     });
   }
 
-  private changed(id: string) {
-    this.events.push("run.changed", publicTask(this.db.get(id)!));
+  private changed(...ids: string[]) {
+    for (const id of ids) this.events.push("run.changed", publicTask(this.db.get(id)!));
   }
   private update(view: Snapshot) {
     const link = this.link,
@@ -286,10 +284,10 @@ export class Coordinator {
     if (view.phase === "ended" && view.result) {
       this.events.pending(key, undefined);
       this.hooks.beforeFinish?.();
-      if (this.db.finish(key, view.result)) {
+      this.db.finish(key, view.result, ids => {
         this.hooks.afterFinish?.();
-        this.changed(id);
-      }
+        this.changed(...ids);
+      });
       if (view.result.state === "completed" && view.binding && view.hint)
         this.remember(view.binding.sdk, view.hint);
       link.send({ op: "ack", ...key });

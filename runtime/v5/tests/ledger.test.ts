@@ -414,17 +414,24 @@ test("requeue a steer only when its owner confirms non-delivery", () => {
     const bound = new Delivery(l).claim(child, "worker")!;
     expect(bound.parent).toEqual({ id: owner.id, attempt: owner.attempt });
     expect(l.claim("worker")).toBeNull();
+    const observed: string[][] = [];
+    const committed = (ids: string[]) => {
+      expect(l.db.inTransaction).toBe(false);
+      observed.push(ids);
+    };
     if (live) {
-      l.finish(owner, { state: "completed", receipt: "main", joined: [] });
+      l.finish(owner, { state: "completed", receipt: "main", joined: [] }, committed);
       const next = l.claim("worker")!;
       expect(next).toMatchObject({ id: child.id, input: b.text });
       expect(next.attempt).not.toBe(bound.attempt);
     } else {
       l = restart();
-      l.lost(l.get(owner.id)!, { state: "completed", receipt: "main" });
+      l.lost(l.get(owner.id)!, { state: "completed", receipt: "main" }, committed);
       expect(l.get(child.id)).toMatchObject({ state: "uncertain", input: b.text, receipt: null });
       expect(l.claim("worker")).toBeNull();
     }
+    expect(l.finish(owner, { state: "completed", receipt: "late" }, committed)).toBe(false);
+    expect(observed).toEqual([[owner.id, child.id]]);
   });
 });
 

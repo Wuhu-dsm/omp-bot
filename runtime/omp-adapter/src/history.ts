@@ -1,10 +1,10 @@
 import { publicUsage, type Usage } from "./usage.ts";
 import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
 import { createHash } from "node:crypto";
-import { constants, openSync, closeSync, lstatSync } from "node:fs";
+import { constants, openSync, closeSync } from "node:fs";
 import { dlopen } from "bun:ffi";
 import { open } from "node:fs/promises";
-import { sessionPath, current, stamp, scan, type Binding } from "./journal.ts";
+import { sessionPath, current, stamp, scan, appendedVersion, type Binding } from "./journal.ts";
 export { sessionPath, current, type Binding } from "./journal.ts";
 
 const { lockf } = dlopen("/usr/lib/libSystem.B.dylib", {
@@ -242,16 +242,14 @@ export class Pages {
     // The next prompt and its reply can each interrupt the previous turn's snapshot.
     // Only display pages may restart a full read. Cursors and proofs stay version-bound.
     const path = sessionPath(this.directory, b);
-    let before = lstatSync(path, { bigint: true });
+    let version = current(path);
     for (let retries = 0; ; retries++) {
       try {
         return await project(this.directory, b);
       } catch (error) {
-        if (retries >= 2 || !(error instanceof Error) ||
-            !["changed_or_oversized", "incomplete", "history_changed"].includes(error.message)) throw error;
-        const after = lstatSync(path, { bigint: true });
-        if (before.dev !== after.dev || before.ino !== after.ino || after.size <= before.size) throw error;
-        before = after;
+        const next = retries < 2 && appendedVersion(path, version, error);
+        if (!next) throw error;
+        version = next;
       }
     }
   }

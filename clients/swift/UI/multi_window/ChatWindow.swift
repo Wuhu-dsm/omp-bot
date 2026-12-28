@@ -349,7 +349,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         transcript.render(session, in: body.transcript, sending: intent)
     }
 
-    func listMain() { body.list(sideQuestions.visible(session.conversations), titles: titles) }
+    func listMain() { body.list(sideQuestions.visible(session.displayedRuns), titles: titles) }
 
     private func title(_ text: String) -> String {
         String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))

@@ -443,12 +443,13 @@ export class Ledger {
     return this.get(id);
   }
 
-  finish(key: Key, result: Result) {
-    return this.db.transaction(() => {
+  finish(key: Key, result: Result, committed?: (ids: string[]) => void) {
+    const children = this.db.transaction(() => {
       if (!this.settle(key, result)) return false;
-      finishDelivery(this, key, result);
-      return true;
+      return finishDelivery(this, key, result);
     }).immediate();
+    if (children) committed?.([key.id, ...children]);
+    return children !== false;
   }
 
   private settle({ id, attempt }: Key, result: Result) {
@@ -476,17 +477,18 @@ export class Ledger {
   }
 
   /** Only after the prior writer is fenced. Never turn a possibly dispatched run into a retry. */
-  lost(task: Task, recovered?: Result) {
+  lost(task: Task, recovered?: Result, committed?: (ids: string[]) => void) {
     if (task.state === "preparing") {
-      this.db.run(
+      if (this.db.run(
         `UPDATE runs SET state='queued',attempt=NULL,worker=NULL
         WHERE id=? AND attempt=? AND state='preparing'`,
         [task.id, task.attempt],
-      );
+      ).changes) committed?.([task.id]);
     } else if (task.attempt) {
       this.finish(
         { id: task.id, attempt: task.attempt },
         recovered ?? { state: "uncertain", reason: "owner_lost" },
+        committed,
       );
     }
   }

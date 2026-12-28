@@ -265,6 +265,32 @@ test("refresh a snapshot crossed by a new turn without accepting damaged records
     await expect(pages.read(source)).rejects.toThrow("broken_graph");
   }));
 
+test("distinguish a concurrent append from damaged history without mixing versions", () =>
+  trial(async (t, write, dir) => {
+    const path = join(dir, source.file);
+    write([answer("first", null)]);
+    const first = await new Pages(dir).read(source);
+    const history = () => t.list(() => [source], "history", {});
+    const pending = history();
+    const detail = t.part(source, { version: first.version, id: "first" });
+    appendFileSync(path, JSON.stringify(answer("next", "first")) + "\n");
+    await Promise.all([
+      expect(pending).rejects.toThrow("stale_version"),
+      expect(detail).rejects.toThrow("stale_version"),
+    ]);
+    const current = await history() as Page;
+    expect(current.version).not.toBe(first.version);
+    expect(current.items.map(row => row.id)).toEqual(["first", "next"]);
+    const replaced = history();
+    renameSync(path, path + ".old");
+    write([answer("other", null, "x".repeat(2048))]);
+    await expect(replaced).rejects.toThrow("history_unavailable");
+    const interrupted = history();
+    appendFileSync(path, '{"invalid"');
+    await expect(interrupted).rejects.toThrow("history_unavailable");
+    await expect(history()).rejects.toThrow("history_unavailable");
+  }));
+
 test("mark rich tail entries for authenticated expansion", () =>
   trial(async (t, write, dir) => {
     const bytes = Buffer.from("synthetic image bytes");

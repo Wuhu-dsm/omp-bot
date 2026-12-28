@@ -488,7 +488,9 @@ export class OmpAdapter {
   }
 
   async abort(conversation: string) {
-    await this.sessions.get(conversation)?.session.abort();
+    const item = this.sessions.get(conversation);
+    if (item?.steering?.authorized) item.session.clearQueue({ forInterrupt: true });
+    await item?.session.abort();
   }
   async dispose() {
     for (const { store, session } of this.sessions.values()) await this.close(store, session);

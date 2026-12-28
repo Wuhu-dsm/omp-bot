@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { current, scan, sessionPath, stamp, type Binding, type Pointer } from "./journal.ts";
+import { current, scan, sessionPath, stamp, appendedVersion, type Binding, type Pointer } from "./journal.ts";
 import {
   digest,
   prefix,
@@ -150,6 +150,18 @@ export class Transcripts {
   }
 
   private async inspect<T>(view: View, use: (r: Reader) => Promise<T>): Promise<T> {
+    try {
+      return await this.read(view, use);
+    } catch (error) {
+      // Reject every cross-version read, even if the newly appended turn is valid.
+      // Only a fully validated successor can be offered for an explicit refresh.
+      const next = appendedVersion(view.path, view.version, error);
+      if (next && (await scan(this.directory, view)).version === next) throw Error("stale_version");
+      throw error;
+    }
+  }
+
+  private async read<T>(view: View, use: (r: Reader) => Promise<T>): Promise<T> {
     const { path, version } = view,
       key = JSON.stringify([view.sdk, view.file]);
     let index = this.indexes.get(key),

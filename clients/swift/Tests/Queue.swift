@@ -93,17 +93,32 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
         editor.input.insertText(value, replacementRange: editor.input.selectedRange())
         editor.input.keyDown(with: key(36, "\r"))
     }
+    let render = session.onChange
+    var preparing = Set<String>()
+    session.onChange = { [weak session] in
+        render?()
+        if let run = session?.active, run.state == .preparing { preparing.insert(run.id) }
+    }
+    let prior = root.appendingPathComponent("prior.png")
+    let original = try Data(contentsOf: prior)
+    editor.addFiles([prior])
+    try await wait { editor.attachments.images.count == 1 }
+    send("V5_MEDIA67")
+    try await wait {
+        session.active?.state == .completed && session.canSend &&
+        client.transcript.lines.contains { $0.text == "V5_MEDIA67" && $0.images == [original] }
+    }
     send("V5_HOLD67")
     try await wait { session.streaming.contains("REPLY_V5_HOLD67") && editor.interruptible }
     guard let selected = session.selection else { throw InspectionFailure("selection") }
-    client.window.makeFirstResponder(editor.input)
-    editor.input.insertText("V5_STEER67", replacementRange: editor.input.selectedRange())
-    try check(client.body.handle(key(36, "\r", .option)), "steer")
-    try await wait { !view.busy && editor.input.string.isEmpty }
     for count in 1...2 {
         send("撤回文字")
         try await wait { view.items.count == count && !view.busy && editor.input.string.isEmpty }
     }
+    client.window.makeFirstResponder(editor.input)
+    editor.input.insertText("V5_STEER67", replacementRange: editor.input.selectedRange())
+    try check(client.body.handle(key(36, "\r", .option)), "steer")
+    try await wait { !view.busy && editor.input.string.isEmpty }
     let ids = view.items.map(\.id)
     try check(Set(ids).count == 2, "duplicate item identifier")
     try await session.select(nil)
@@ -113,20 +128,41 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     editor.input.insertText("主草稿", replacementRange: editor.input.selectedRange())
     view.edit(ids[1])
     guard let draft = view.draft else { throw InspectionFailure("missing queue draft") }
-    draft.replace("V5_FOLLOW67")
+    draft.replace("V5_HOLDFOLLOW67")
     draft.addFiles([root.appendingPathComponent("append.png")])
     try await wait { draft.attachments.images.count == 1 }
     draft.input.keyDown(with: key(36, "\r"))
-    try await wait { !view.busy && view.items.last?.images == 1 && view.items.last?.text == "V5_FOLLOW67" }
+    try await wait { !view.busy && view.items.last?.images == 1 && view.items.last?.text == "V5_HOLDFOLLOW67" }
     try check(view.items.first?.text == "撤回文字", "neighbor changed")
     view.change(.remove, id: ids[0])
     try await wait { !view.busy && view.items.map(\.id) == [ids[1]] }
     try Data().write(to: root.appendingPathComponent("queued"))
-    try await wait { session.canSend && session.snapshot.items.last?.text.contains("FINISH_V5_FOLLOW67") == true }
+    try await wait {
+        session.active?.id == ids[1] && session.active?.state == .running &&
+        session.streaming.contains("REPLY_V5_HOLDFOLLOW67")
+    }
+    try check(preparing.contains(ids[1]) && editor.interruptible && !session.canSend,
+              "earlier queued follow-up missed its active state")
+    func row() -> Run? { client.body.sidebar.host.rootView.runs.first { $0.conversation == selected } }
+    let newest = session.conversations.first { $0.conversation == selected }
+    try check(newest?.id != ids[1] && newest?.state == .completed, "admission order lost")
+    try check(row()?.id == ids[1] && row()?.state == .running, "sidebar hid the executing follow-up")
+    try await session.select(nil)
+    try check(row()?.state == .running, "left running conversation appeared idle")
+    try await session.select(selected)
+    try check(session.active?.id == ids[1] && session.active?.state == .running, "lost active follow-up on return")
+    try Data().write(to: root.appendingPathComponent("following"))
+    try await wait { session.canSend && session.snapshot.items.last?.text.contains("FINISH_V5_HOLDFOLLOW67") == true }
     let image = try Data(contentsOf: root.appendingPathComponent("append.png"))
     try await wait { view.items.isEmpty && client.transcript.lines.contains { $0.images == [image] } }
+    try check(client.transcript.lines.contains { $0.text == "V5_MEDIA67" && $0.images == [original] },
+              "earlier image disappeared")
+    try check(row()?.state == .completed && row()?.id == ids[1], "sidebar lost follow-up result")
+    try check(session.active?.id == ids[1] && session.conversations.first == newest,
+              "completion changed admission order or regressed to the steer")
     try check(errors.isEmpty && client.body.error.isHidden, "queue error \(errors) \(client.body.error.text.stringValue)")
-    try check(session.snapshot.items.filter { $0.role == "user" }.map(\.text) == ["V5_HOLD67", "V5_STEER67", "V5_FOLLOW67"], "wrong history")
+    let prompts = session.snapshot.items.filter { $0.role == "user" }.map(\.text)
+    try check(prompts == ["V5_MEDIA67", "V5_HOLD67", "V5_STEER67", "V5_HOLDFOLLOW67"], "wrong history")
     client.remember()
     return [editor.input.string, session.snapshot.items.last?.text ?? ""]
 }
@@ -134,12 +170,29 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
 @MainActor
 func queueReopen(_ client: ChatWindow, root: URL) async throws -> [String] {
     let image = try Data(contentsOf: root.appendingPathComponent("append.png"))
-    try await wait { client.transcript.lines.contains { $0.text == "V5_FOLLOW67" && $0.images == [image] } }
+    try await wait { client.transcript.lines.contains { $0.text == "V5_HOLDFOLLOW67" && $0.images == [image] } }
     try check(client.body.error.isHidden && client.session.canSend, "reopened history unavailable")
+    let session = client.session, editor = client.body.editor
+    try await session.focus(true)
+    editor.replace("V5_HOLDSTOP67")
+    editor.input.keyDown(with: key(36, "\r"))
+    try await wait { session.streaming.contains("REPLY_V5_HOLDSTOP67") }
+    client.window.makeFirstResponder(editor.input)
+    editor.replace("V5_PENDING67")
+    try check(client.body.handle(key(36, "\r", .option)), "could not steer before cancel")
+    try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("joined").path) }
+    editor.send.performClick(nil)
+    try await wait { session.conversations.first?.state == .uncertain && !session.loading }
+    guard let pending = session.active, pending.state == .uncertain else { throw InspectionFailure("lost steer review") }
+    try check(!session.canSend && client.body.sidebar.host.rootView.runs.first?.state == .uncertain,
+              "cancelled owner masked unresolved steer")
+    try await session.inspect(pending.id)
+    try await session.resolve(.abandon)
+    try await wait { session.canSend && client.transcript.lines.contains { $0.images == [image] } }
+    try check(client.body.error.isHidden, "unexpected banner before corruption: \(client.body.error.text.stringValue)")
     try Data().write(to: root.appendingPathComponent("restored"))
     try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("damaged").path) }
     client.body.status.usage.onRefresh?()
-    try await wait { !client.body.error.isHidden }
-    try check(!client.session.canSend, "corrupt history remained writable")
+    try await wait { !client.body.error.isHidden && !client.session.canSend }
     return [client.body.error.text.stringValue]
 }

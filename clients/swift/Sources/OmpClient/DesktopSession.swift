@@ -11,6 +11,15 @@ public final class DesktopSession {
     public var connectedEpoch: Int? { connection?.epoch }
     public private(set) var service: ServiceInfo?
     public private(set) var conversations = [Run]()
+    public var displayedRuns: [Run] { conversations.map(displayed) }
+    private var followUps = [String: (admission: String, run: Run)]()
+
+    private func displayed(_ latest: Run) -> Run {
+        guard let item = followUps[latest.conversation], item.admission == latest.id,
+              latest.state.isTerminal || (latest.state == .queued && item.run.state.inFlight) else { return latest }
+        return item.run
+    }
+
     public private(set) var selection: String?
     public private(set) var snapshot = Snapshot.empty
     public private(set) var active: Run?
@@ -87,6 +96,7 @@ public final class DesktopSession {
         visit += 1
         access = .observe
         content = .stale
+        followUps.removeAll()
         service = nil
         clearAuthority()
         resetStream()
@@ -133,7 +143,7 @@ public final class DesktopSession {
         selection = conversation
         access = .observe
         resetStream()
-        active = conversations.first { $0.conversation == conversation }
+        active = conversations.first { $0.conversation == conversation }.map(displayed)
         content = .loading
         onChange?()
         do {
@@ -186,6 +196,18 @@ public final class DesktopSession {
         return try result.get()
     }
 
+    /// A queued turn may append between the snapshot and its background history read.
+    public func refreshAppendedHistory() async throws {
+        let latest = try await readSelection { client, name, version in
+            let page = try await client.snapshot(name)
+            guard page.version != nil, page.version != version else { throw ClientError.service("stale_version") }
+            return page
+        }
+        try Task.checkCancellation()
+        snapshot = latest
+        onChange?()
+    }
+
     private func reload() async throws {
         guard let connection, let selection else { return }
         read += 1
@@ -194,8 +216,13 @@ public final class DesktopSession {
             let current = try await connection.currentRun(selection)
             guard visit == here, read == at else { return }
             if selectedChanges == before {
-                if current?.id != active?.id || current?.state.isTerminal == true { resetStream() }
-                active = current
+                if let current, current.state.inFlight, current.state != .queued,
+                   let latest = conversations.first(where: { $0.conversation == selection }), latest.seq > current.seq {
+                    followUps[selection] = (latest.id, current)
+                }
+                let next = current.map(displayed)
+                if next?.id != active?.id || next?.state.isTerminal == true { resetStream() }
+                active = next
             }
             let latest = try await connection.snapshot(selection)
             guard visit == here, read == at else { return }
@@ -274,13 +301,23 @@ public final class DesktopSession {
 
     private func record(_ run: Run) {
         changes += 1
-        if let previous = conversations.first(where: { $0.conversation == run.conversation }), previous.seq > run.seq {
-            if run.conversation == selection, active?.id == run.id { reloadAfterEvent() }
-            return
+        let name = run.conversation
+        let latest = conversations.first { $0.conversation == name }
+        if let latest, latest.seq > run.seq {
+            // Keep admission order, while tracking the follow-up dispatched after a newer steer.
+            guard connection?.supportsQueue == true, run.state != .queued else {
+                if active?.id == run.id { reloadAfterEvent() }
+                return
+            }
+            if run.state.inFlight || followUps[name]?.run.id == run.id {
+                followUps[name] = run.state.inFlight || latest.state.isTerminal ? (latest.id, run) : nil
+            } else if active?.id != run.id { return }
+        } else {
+            if latest?.id != run.id || (run.state.inFlight && run.state != .queued) { followUps[name] = nil }
+            conversations.removeAll { $0.conversation == run.conversation }
+            let position = conversations.firstIndex { $0.seq < run.seq } ?? conversations.endIndex
+            conversations.insert(run, at: position)
         }
-        conversations.removeAll { $0.conversation == run.conversation }
-        let position = conversations.firstIndex { $0.seq < run.seq } ?? conversations.endIndex
-        conversations.insert(run, at: position)
         guard run.conversation == selection else { return }
         if let active, !active.state.isTerminal, active.id != run.id {
             if run.state == .queued { return }

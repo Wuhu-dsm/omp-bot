@@ -20,6 +20,16 @@ export function current(file: string) {
   return stamp(lstatSync(file, { bigint: true }));
 }
 
+// Both versions must come from the same regular file. Growth alone does not
+// prove the new records are valid, so callers must still validate the journal.
+export function appendedVersion(path: string, version: string, error: unknown) {
+  if (!(error instanceof Error) || !["changed_or_oversized", "incomplete", "history_changed"].includes(error.message))
+    return;
+  const [dev, ino, size] = version.split(":");
+  const next = lstatSync(path, { bigint: true });
+  if (dev === String(next.dev) && ino === String(next.ino) && next.size > BigInt(size!)) return stamp(next);
+}
+
 type Entry = { type: string; id: string; parentId: string | null; activeLeafId?: string | null };
 
 // Concurrent projections can share one immutable parse. Never retain the bytes

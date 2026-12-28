@@ -82,6 +82,7 @@ def conversation(source: str, plan: dict) -> dict:
         'M2.4-02': {'M61.3-01', 'M61.3-02', 'M61.4-01', 'M61.4-02', 'M61.4-03', 'M61.4-04'},
         'M2.5-02': {'M61.3-03', 'M65.1-07', 'M65.1-08'},
         'M2.5-03': {'M65.1-08'},
+        'M2.6-06': {'M67.1-03', 'M67.1-04', 'M67.1-05'},
         'M2.7-01': {'M65.1-07', 'M68.1-04'},
     }.items():
         require(ids <= refs[key], f'{key}: missing regression cases {sorted(ids - refs[key])}')
@@ -190,6 +191,7 @@ def conversation_appendix(root: Path, record: dict):
         ('L3.5a', 'M2.2-01', ['tabs']), ('L3.5a', 'M2.2-05', ['commands']),
         ('L3.5a', 'M2.4-02', ['equations', 'diagram', 'rich', 'bubble', 'reference-4']),
         ('L3.5a', 'M2.5-02', ['drawer-narrow']), ('L3.5a', 'M2.5-03', ['web']),
+        ('L3.5a', 'M2.6-01', ['rollover']),
         ('L3.5a', 'M2.7-01', ['aside', 'aside-motion']), ('L3.5b', 'M2.6-03', ['package']),
     ):
         evidence = record[layer].get(case, {}).get('evidence', [])

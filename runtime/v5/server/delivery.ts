@@ -138,7 +138,7 @@ export class Delivery {
 export function finishDelivery(ledger: Ledger, key: Key, result: Result) {
   const db = ledger.db;
   const children = db.query<{ id: string }, [string]>(
-    "SELECT id FROM runs WHERE state='queued' AND reason='steer' AND worker=?",
+    "SELECT id FROM runs WHERE state='queued' AND reason='steer' AND worker=? ORDER BY seq",
   ).all(key.attempt);
   for (const { id } of children) {
     if (result.joined && !result.joined.includes(id)) {
@@ -152,6 +152,7 @@ export function finishDelivery(ledger: Ledger, key: Key, result: Result) {
       reason=?,receipt=? WHERE id=?`, [state, state, state === "uncertain" ? "owner_lost" : null,
       confirmed ? result.receipt! : null, id]);
   }
+  return children.map(row => row.id);
 }
 
 

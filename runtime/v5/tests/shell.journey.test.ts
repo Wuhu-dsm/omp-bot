@@ -176,7 +176,8 @@ test("send selected media once and recover bytes from cold SDK history", () =>
 
 test("edit one same-title queued message through the window and dispatch its image once", () =>
   withModel(async lab => {
-    const raw = photo(80);
+    const raw = photo(80), prior = photo(610);
+    writeFileSync(join(lab.p.root, "prior.png"), prior);
     writeFileSync(join(lab.p.root, "append.png"), raw);
     const observer = await attach(lab.options);
     try {
@@ -185,15 +186,18 @@ test("edit one same-title queued message through the window and dispatch its ima
         (async () => {
           await until(() => existsSync(join(lab.p.root, "queued")), 22000, "queue ready");
           await observer.event("run.changed", f => f.params?.reason === "steer_queued");
-          expect(lab.model.posts).toHaveLength(1);
+          expect(lab.model.posts).toHaveLength(2);
           lab.model.release("V5_HOLD67");
+          await until(() => existsSync(join(lab.p.root, "following")), 12000, "follow-up active");
+          lab.model.release("V5_HOLDFOLLOW67");
         })(),
       ]);
-      expect(result).toEqual(["主草稿", "REPLY_V5_FOLLOW67 FINISH_V5_FOLLOW67"]);
-      expect(lab.model.posts).toHaveLength(3);
-      expect(JSON.stringify(lab.model.posts[1]?.messages.at(-1))).toContain("V5_STEER67");
-      const wire = JSON.stringify(lab.model.posts[2]?.messages.at(-1));
-      expect(wire).toContain("V5_FOLLOW67");
+      expect(result).toEqual(["主草稿", "REPLY_V5_HOLDFOLLOW67 FINISH_V5_HOLDFOLLOW67"]);
+      expect(lab.model.posts).toHaveLength(4);
+      expect(JSON.stringify(lab.model.posts[0]?.messages.at(-1))).toContain(prior.toString("base64"));
+      expect(JSON.stringify(lab.model.posts[2]?.messages.at(-1))).toContain("V5_STEER67");
+      const wire = JSON.stringify(lab.model.posts[3]?.messages.at(-1));
+      expect(wire).toContain("V5_HOLDFOLLOW67");
       expect(wire).toContain(raw.toString("base64"));
       expect(wire).not.toContain("撤回文字");
       expect(wire).not.toContain("主草稿");
@@ -201,25 +205,33 @@ test("edit one same-title queued message through the window and dispatch its ima
     } finally {
       observer.close();
       lab.model.release("V5_HOLD67");
+      lab.model.release("V5_HOLDFOLLOW67");
     }
     await until(() => !existsSync(lab.p.api), 12000, "restart after queue delivery");
     await start(lab.options, true);
     const records = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(records).toHaveLength(1);
     const file = join(lab.p.sessions, records[0]!);
-    const data = readFileSync(file);
+    let data = readFileSync(file);
+    const resumed = await attach(lab.options);
     try {
       const [banner] = await Promise.all([
         windowCase<string[]>("queue-reopen", lab.p.root),
         (async () => {
+          await resumed.event("run.changed", f => f.params?.reason === "steer_queued");
+          writeFileSync(join(lab.p.root, "joined"), "");
           await until(() => existsSync(join(lab.p.root, "restored")), 12000, "cold image");
+          data = readFileSync(file);
           writeFileSync(file, data.subarray(0, -1));
           writeFileSync(join(lab.p.root, "damaged"), "");
         })(),
       ]);
       expect(banner).toEqual(["记录不可用或已变化，请重新打开会话。"]);
-      expect(lab.model.posts).toHaveLength(3);
+      expect(lab.model.posts).toHaveLength(5);
+      expect(JSON.stringify(lab.model.posts.at(-1)?.messages)).not.toContain("V5_PENDING67");
     } finally {
+      resumed.close();
+      lab.model.release("V5_HOLDSTOP67");
       writeFileSync(file, data);
     }
   }, lab => { lab.options.idleMs = 60000; }), 40000);

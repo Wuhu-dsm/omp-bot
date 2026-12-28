@@ -35,6 +35,7 @@ final class Conversation {
     private var reading = false
     private var restoring: Task<Void, Never>?
     private var hydrate: Task<Void, Never>?
+    private var refreshedRun: String?
     private(set) var lines = [TranscriptLine]()
     private(set) var canReadMore = false
 
@@ -65,8 +66,7 @@ final class Conversation {
                !snapshot.items.contains(where: { $0.id == anchor && $0.truncated != true }) {
                 restoring = Task { [weak self, weak session, weak transcript] in
                     guard let self, let session, let transcript else { return }
-                    do { try await load(session, through: anchor) }
-                    catch { if !Task.isCancelled { session.onError?(error) } }
+                    await loadPreview(session, through: anchor)
                     guard !Task.isCancelled else { return }
                     restoring = nil
                     render(session, in: transcript)
@@ -75,8 +75,7 @@ final class Conversation {
                 // Paint the bounded preview immediately, then resolve recent media and large replies.
                 hydrate = Task { [weak self, weak session, weak transcript] in
                     guard let self, let session, let transcript, !Task.isCancelled else { return }
-                    do { try await load(session, through: recent.id) }
-                    catch { if !Task.isCancelled { session.onError?(error) } }
+                    await loadPreview(session, through: recent.id)
                     guard !Task.isCancelled else { return }
                     hydrate = nil
                     render(session, in: transcript)
@@ -144,6 +143,20 @@ final class Conversation {
         try await load(session, all: all)
     }
 
+    private func loadPreview(_ session: DesktopSession, through anchor: String) async {
+        do {
+            try await load(session, through: anchor)
+        } catch {
+            guard !Task.isCancelled else { return }
+            guard case ClientError.service("stale_version") = error, let run = session.active,
+                  run.state.inFlight, refreshedRun != run.id else { session.onError?(error); return }
+            // Refresh once per writer. Rendering the new snapshot discards old cursors and chunks.
+            refreshedRun = run.id
+            do { try await session.refreshAppendedHistory() }
+            catch { if !Task.isCancelled { session.onError?(error) } }
+        }
+    }
+
     private func load(_ session: DesktopSession, through anchor: String? = nil, all: Bool = false) async throws {
         guard let id = selected else { return }
         let version = tail.version
@@ -182,6 +195,7 @@ final class Conversation {
                     } catch {
                         try Task.checkCancellation()
                         if case ClientError.staleSelection = error { throw error }
+                        if case ClientError.service("stale_version") = error { throw error }
                         body += (body.isEmpty ? "" : "\n") + "第 \(index + 1) 张图片不可用"
                     }
                 }

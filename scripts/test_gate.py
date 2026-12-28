@@ -178,7 +178,8 @@ class GateChecksTest(unittest.TestCase):
         self.assertEqual(len(layers['L3.5a']), 21)
         self.assertEqual(layers['L3.5b'], ['M2.6-03'])
         self.assertEqual(set(layers['L4-ONLY']), {'M2.1-04', 'M2.5-04', 'M2.5-05'})
-        for key in ('M61.3-01', 'M61.3-02', 'M63.2-01', 'M64.1-01', 'M65.1-08'):
+        for key in ('M61.3-01', 'M61.3-02', 'M63.2-01', 'M64.1-01', 'M65.1-08',
+                    'M67.1-03', 'M67.1-04', 'M67.1-05'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 milestone.conversation(source, {k: c for k, c in plan.items() if k != key})
         with self.assertRaises(ValueError):
@@ -196,6 +197,7 @@ class GateChecksTest(unittest.TestCase):
             'M2.2-01': ['tabs'], 'M2.2-05': ['commands'],
             'M2.4-02': ['equations', 'diagram', 'rich', 'bubble', 'reference-4'],
             'M2.5-02': ['drawer-narrow'], 'M2.5-03': ['web'],
+            'M2.6-01': ['rollover'],
             'M2.7-01': ['aside', 'aside-motion'], 'M2.6-03': ['package'],
         }.items():
             layer = 'L3.5b' if case == 'M2.6-03' else 'L3.5a'
@@ -213,6 +215,7 @@ class GateChecksTest(unittest.TestCase):
                     content + '\n旁注 ![旧图](acceptance-assets/macos/m2/stale.webp)\n',
                     content + '\n![未审图](acceptance-assets/macos/m2/extra.webp) 补充\n',
                     content.replace('tabs.webp', 'commands.webp'), '<!--' + content + '-->',
+                    content.replace('![实拍](acceptance-assets/macos/m2/rollover.webp)', ''),
                     content.replace('![实拍](acceptance-assets/macos/m2/web.webp)', '')):
             self.write('docs/acceptance.md', bad)
             with self.assertRaises(ValueError):
