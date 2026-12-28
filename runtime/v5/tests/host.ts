@@ -2,11 +2,17 @@ import { connect } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { childEnv, credential, type Options } from "../profile.ts";
-import { Peer, run, until, type Lab } from "./fixture.ts";
+import { instance as endpoint } from "../host/endpoint.ts";
+import { Peer, run, until, alive, type Lab } from "./fixture.ts";
 
 export function launch(options: Options, loopback = false, env: Record<string, string> = {}) {
   return Bun.spawn(
-    [process.execPath, "--no-env-file", join(import.meta.dir, "../host/main.ts"), ...(loopback ? ["--loopback"] : [])],
+    [
+      process.execPath,
+      "--no-env-file",
+      join(import.meta.dir, "../host/main.ts"),
+      ...(loopback ? ["--loopback"] : []),
+    ],
     { cwd: options.p.workspace, env: { ...childEnv(options), ...env }, stdout: "pipe", stderr: "pipe" },
   );
 }
@@ -46,6 +52,15 @@ export async function withModel(body: Parameters<typeof run>[0], setup?: (lab: L
     await start(lab.options, true);
     try {
       await body(lab);
+    } catch (error) {
+      if (!existsSync(lab.p.api)) {
+        const orphan = endpoint(lab.p, "runner");
+        if (orphan && alive(orphan.pid)) {
+          process.kill(orphan.pid, "SIGTERM");
+          await until(() => !alive(orphan.pid), 3500, "failed test runner cleanup");
+        }
+      }
+      throw error;
     } finally {
       if (existsSync(lab.p.api)) {
         const peer = await attach(lab.options);

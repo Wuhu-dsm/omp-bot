@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
-import { openSync, closeSync, constants } from "node:fs";
+import { openSync, closeSync, constants, lstatSync } from "node:fs";
 import { project } from "@omp-bot/omp-adapter/history";
 import { instance, releasedRunner } from "../host/endpoint.ts";
 import { channel } from "../channel.ts";
@@ -30,6 +30,7 @@ export class Coordinator {
   private probing = false;
   private pending?: ReturnType<typeof setTimeout>;
   private launched = 0;
+  private launches = 0;
   private backoff = 60;
   private closing = false;
   private secret: string;
@@ -50,6 +51,10 @@ export class Coordinator {
   }
   get busy() {
     return this.probing || this.closing;
+  }
+
+  get installed() {
+    return lstatSync(join(this.options.sdkRoot, "bunfig.toml"), { throwIfNoEntry: false })?.isFile() === true;
   }
 
   get hasWork() {
@@ -96,10 +101,20 @@ export class Coordinator {
     }
     if (!this.options.port || !this.db.hasWork()) return;
     if (Date.now() - this.launched > 1500) {
+      if (!this.installed || this.launches >= 3) {
+        this.launches = 0;
+        for (const id of this.db.failBeforeDispatch()) this.changed(id);
+        return;
+      }
+      this.launches++;
       this.launched = Date.now();
       const file = join(this.options.p.bot, "runner.log");
       privateFile(file);
-      const log = openSync(file, constants.O_APPEND | constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      const log = openSync(
+        file,
+        constants.O_APPEND | constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW,
+        0o600,
+      );
       try {
         const child = spawn(
           process.execPath,
@@ -156,6 +171,7 @@ export class Coordinator {
           this.link = { socket, send, worker: msg.worker, pid: msg.pid, resident: msg.resident };
           this.probing = false;
           this.backoff = 60;
+          this.launches = 0;
           attached = true;
           for (const task of this.db.live()) {
             if (

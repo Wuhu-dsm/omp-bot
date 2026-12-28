@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { childEnv, profile } from "../profile.ts";
 import { run } from "./fixture.ts";
 import { sample } from "./loopback.ts";
+import { swiftModuleCache } from "./desktop.ts";
 
 test(
   "resume Swift sessions and deny through the public socket",
@@ -20,7 +21,7 @@ test(
         if (process.env[key]) buildEnv[key] = process.env[key]!;
       }
       const compiler = Bun.spawn(
-        ["swiftc", "-swift-version", "6", "-module-cache-path", join(lab.p.temp, "modules"), source, "-o", client],
+        ["swiftc", "-swift-version", "6", "-module-cache-path", swiftModuleCache, source, "-o", client],
         { cwd: lab.p.temp, env: buildEnv, stdout: "ignore", stderr: "inherit", timeout: 90000 },
       );
       expect(await compiler.exited).toBe(0);

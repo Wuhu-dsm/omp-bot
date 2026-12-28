@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { createServer } from "node:net";
 import {
-  chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync,
-  unlinkSync, writeFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { acquire, credential, profile, type Options } from "../profile.ts";
@@ -169,8 +179,21 @@ test("recover the original approval after a supervised server crash", () =>
     const question = await peer.event("approval.request");
     const runner = instance(lab.options, "runner").pid;
     const server = instance(lab.options).pid;
-    process.kill(server, "SIGKILL");
-    await until(() => lab.sql<{ epoch: number }>("SELECT epoch FROM controller")[0]!.epoch > 1);
+    const contention = new Database(lab.p.db);
+    contention.exec("BEGIN IMMEDIATE");
+    try {
+      process.kill(server, "SIGKILL");
+      await until(() => !alive(server));
+      await Bun.sleep(720);
+    } finally {
+      contention.exec("ROLLBACK");
+      contention.close();
+    }
+    await until(
+      () => lab.sql<{ epoch: number }>("SELECT epoch FROM controller")[0]!.epoch > 1,
+      4000,
+      "new epoch after contention",
+    );
     const next = await until(() => attach(lab.options, "a").catch(() => null));
     const again = await next.event("approval.request");
     expect(again.id).not.toBe(question.id);
@@ -238,9 +261,9 @@ test("drain accepted work before stopping and keep its receipts on relaunch", ()
       expect(lock).not.toBeNull();
       lock?.close();
     }
-    expect(lab.sql("SELECT id FROM runs WHERE state='completed' AND receipt IS NOT NULL ORDER BY seq")).toEqual([
-      { id: first.id }, { id: second.id },
-    ]);
+    expect(
+      lab.sql("SELECT id FROM runs WHERE state='completed' AND receipt IS NOT NULL ORDER BY seq"),
+    ).toEqual([{ id: first.id }, { id: second.id }]);
     expect(lab.model.posts).toHaveLength(2);
     expect(JSON.stringify(lab.model.posts[1]!.messages)).toContain("FINISH_V5_HOLD915");
     expect((await start(lab.options)).epoch).toBe(2);
@@ -285,3 +308,49 @@ test("do not resurrect an explicitly stopped replacement during restart backoff"
     expect(existsSync(opts.p.api)).toBe(false);
     expect((await start(opts)).epoch).toBe(first.epoch + 2);
   }));
+
+test(
+  "stop retrying a broken runner installation before dispatch",
+  () =>
+    withModel(
+      async (lab) => {
+        const client = await attach(lab.options, "a");
+        const config = join(lab.options.sdkRoot, "bunfig.toml");
+        try {
+          let unexpected: string | undefined;
+          try {
+            await expect(
+              client.submit("do not accept").then((run) => {
+                unexpected = run.id;
+              }),
+            ).rejects.toThrow("runner_unavailable");
+          } finally {
+            if (unexpected) await client.rpc("runs.cancel", { id: unexpected });
+          }
+          expect(await client.rpc("runs.list")).toEqual([]);
+          writeFileSync(config, "[broken installation\n", { mode: 0o600 });
+          const task = await client.submit("preserve me");
+          try {
+            const failed = await client.wait(task.id, "failed");
+            expect(failed.reason).toBe("runner_unavailable");
+            expect(lab.sql("SELECT input,attempt,inputExpiresAt IS NOT NULL AS expires FROM runs")).toEqual([
+              { input: "preserve me", attempt: null, expires: 1 },
+            ]);
+            expect(existsSync(join(lab.p.bot, "runner.instance"))).toBe(false);
+            expect(lab.model.posts).toEqual([]);
+          } finally {
+            if ((await client.get(task.id)).state === "queued")
+              await client.rpc("runs.cancel", { id: task.id });
+          }
+          expect(await client.rpc("service.stop")).toEqual({ stopping: true, active: 0 });
+          await until(() => !existsSync(lab.p.api), 5000, "broken install stopped");
+        } finally {
+          client.close();
+        }
+      },
+      (lab) => {
+        lab.options.sdkRoot = mkdtempSync(join(lab.p.root, "missing-sdk-"));
+      },
+    ),
+  30000,
+);

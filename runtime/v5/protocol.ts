@@ -226,6 +226,7 @@ export const errors = [
   "read_busy",
   "invalid_query",
   "read_only",
+  "runner_unavailable",
   "not_configured",
   "stopping",
   "capability_required",

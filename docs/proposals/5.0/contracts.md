@@ -51,6 +51,7 @@ Server 推送 `sessions.access`、`run.changed`、`message.delta`、`approval.cl
 | `stale_cursor`、`read_busy`、`busy` | 分别处理为重新分页、限制读取并发、等待已有写入落定。 |
 | `history_unavailable`、`attachment_unavailable`、`not_found` | 区分原文件不可用、资源不可用与未找到目标。不能静默创建空会话。 |
 | `invalid_branch`、`bad_offset`、`invalid_query` | 重新选择可见路径或修正参数。无效请求不自动重发。 |
+| `runner_unavailable` | 执行组件缺失或连续启动失败。缺少启动配置时拒绝新受理。已排队但未派发的任务保留原文，人工重试不能覆写旧的不确定结果。 |
 | `read_only` | 编辑权变更或外部写锁。保留草稿，不自动提交或接管。 |
 | `stopping`、`not_configured` | 服务停止中或没有配置模型。保留草稿，禁止自动提交。 |
 | `capability_required`、`forbidden` | 未协商或无权限，禁止自动回退重试。 |

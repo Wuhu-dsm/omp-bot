@@ -1,0 +1,230 @@
+import { beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { channel } from "../channel.ts";
+import { credential, profile } from "../profile.ts";
+import { compileDesktop, desktop } from "./desktop.ts";
+import frames from "./desktop.json";
+
+beforeAll(compileDesktop, 240000);
+type Query = { id: number; method: string; params: Record<string, string | number> };
+type Reply = (frame: object) => boolean;
+async function peer<T>(mode: string, receive: (q: Query, send: Reply, socket: Socket) => void): Promise<T> {
+  const p = profile(mkdtempSync("/private/tmp/omp-wire-"));
+  const token = credential(p, "server");
+  const server = createServer((socket) => {
+    const send = channel(
+      socket,
+      (frame) => {
+        const query = frame as Query;
+        if (query.method === "hello") {
+          if (query.params.token !== token || query.params.version !== 1) socket.destroy();
+          else send(frames.hello);
+        } else receive(query, send, socket);
+      },
+      () => {},
+    );
+  });
+  try {
+    await new Promise<void>((ready) => server.listen(p.api, ready));
+    chmodSync(p.api, 0o600);
+    return await desktop<T>(p.root, mode);
+  } finally {
+    server.close();
+    rmSync(p.root, { recursive: true, force: true });
+  }
+}
+
+test("route interleaved Swift requests and fail pending calls on disconnect", async () => {
+  const calls: Query[] = [];
+  const value = await peer("wire", (q, send, socket) => {
+    calls.push(q);
+    if (calls.length === 2) {
+      const pending = calls.slice().reverse();
+      for (const frame of [frames.approval, frames.delta, frames.closed, frames.rejected]) send(frame);
+      for (const call of pending) {
+        send({ ...(call.method === "runs.submit" ? frames.submitted : frames.conflict), id: call.id });
+      }
+      send(frames.changed);
+    }
+    if (calls.length === 4) socket.end('{"jsonrpc":"2.0","id":');
+  });
+  expect(calls.map((q) => q.method).sort()).toEqual(["runs.get", "runs.get", "runs.get", "runs.submit"]);
+  const token = frames.approval.id;
+  expect(value).toMatchObject({
+    epoch: 2,
+    receipt: "queued",
+    duplicate: false,
+    checks: [false, true],
+    interrupted: 2,
+  });
+  const events = (value as { events: string[] }).events;
+  expect(events.filter((e) => e !== "conflict")).toEqual([
+    "ask:" + token + ":读取 note.txt",
+    "task-1:示例",
+    "closed:" + token,
+    "rejected:" + token,
+    "task-1:completed",
+    "offline",
+  ]);
+  expect(events.filter((e) => e === "conflict")).toHaveLength(1);
+});
+
+test("reject unsafe Swift endpoints before sending credentials", async () => {
+  const p = profile(mkdtempSync("/private/tmp/omp-owner-"));
+  const token = join(p.bot, "server.token");
+  credential(p, "server");
+  let connections = 0;
+  const server = createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  try {
+    await new Promise<void>((ready) => server.listen(p.api, ready));
+    chmodSync(p.api, 0o600);
+    const alias = join(p.root, "alias");
+    symlinkSync(p.root, alias);
+    expect(await desktop(alias, "unsafe")).toEqual({ unsafe: true });
+    chmodSync(p.root, 0o755);
+    expect(await desktop(p.root, "unsafe")).toEqual({ unsafe: true });
+    chmodSync(p.root, 0o700);
+    renameSync(token, token + ".real");
+    symlinkSync(token + ".real", token);
+    expect(await desktop(p.root, "unsafe")).toEqual({ unsafe: true });
+    renameSync(token + ".real", token);
+    chmodSync(p.api, 0o666);
+    expect(await desktop(p.root, "unsafe")).toEqual({ unsafe: true });
+    expect(connections).toBe(0);
+    await new Promise<void>((done) => server.close(() => done()));
+    writeFileSync(p.api, "not a socket");
+    expect(await desktop(p.root, "unsafe")).toEqual({ unsafe: true });
+  } finally {
+    if (server.listening) server.close();
+    rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test("discard stale Swift selections and reload on stream gaps", async () => {
+  let delayed = 0,
+    reads = 0;
+  const task = { id: "task-1", conversation: "a", state: "running", seq: 1 };
+  const value = await peer("stale", (q, send, socket) => {
+    const reply = (result: unknown, id = q.id) => send({ jsonrpc: "2.0", id, result });
+    const snapshot = (id: string) => ({ items: [{ id, role: "assistant", text: id }], version: id });
+    const conversation = q.params.conversation;
+    switch (q.method) {
+      case "sessions.page":
+        return reply({ items: [], revision: 0, next: null });
+      case "service.info":
+        reply({ configured: true, active: 1, running: true, stopping: false });
+        if (reads === 3) socket.end();
+        return;
+      case "sessions.edit":
+        return reply({ conversation, access: conversation ? "edit" : "observe" });
+      case "approvals.focus":
+        return reply({ conversation });
+      case "runs.list":
+        return reply(conversation === "a" ? [task] : []);
+      case "sessions.snapshot":
+        if (conversation !== "a") return reply({ items: [], version: null });
+        reads++;
+        if (reads === 1) {
+          delayed = q.id;
+          return send({ ...frames.changed, params: { ...task, conversation: "marker" } });
+        }
+        if (reads === 2) {
+          reply(snapshot("new"));
+          reply(snapshot("old"), delayed);
+          send(frames.delta);
+          return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
+        }
+        reply(snapshot("recovered"));
+    }
+  });
+  expect(reads).toBe(3);
+  expect(value).toEqual({
+    latest: "recovered",
+    selection: "a",
+    fragments: ["示例"],
+    snapshots: ["new", "recovered"],
+    send: false,
+  });
+});
+
+test("reject corrupted Swift chunks before exposing bytes", async () => {
+  const ids = ["offset", "size", "digest", "end"];
+  const value = await peer("broken", (q, send) => {
+    const reply = (result: object) => send({ jsonrpc: "2.0", id: q.id, result });
+    if (q.method === "sessions.history")
+      return reply({
+        items: ids.map((id) => ({
+          id,
+          conversation: "x",
+          role: "user",
+          text: "abc",
+          version: "v",
+          canSelect: false,
+        })),
+        next: null,
+        version: "v",
+      });
+    const { id, offset } = q.params;
+    return reply({
+      offset: id === "offset" ? 1 : offset,
+      next: offset === 0 && id !== "end" ? 1 : null,
+      total: id === "size" && offset === 1 ? 4 : 3,
+      mimeType: "application/json",
+      sha256: createHash("sha256")
+        .update(id === "digest" ? "abd" : "abc")
+        .digest("hex"),
+      data: Buffer.from(offset === 0 ? "a" : "bc").toString("base64"),
+    });
+  });
+  expect(value).toEqual({ bad: ids });
+});
+
+test("keep Swift transcript reads bound to one selection and version", async () => {
+  let delayed = 0,
+    histories = 0;
+  const pages: unknown[] = [];
+  const a = { id: "r2", conversation: "a", state: "completed", seq: 2 };
+  const b = { ...a, id: "r1", conversation: "b", seq: 1 };
+  const value = await peer("browse", (q, send) => {
+    const reply = (result: unknown, id = q.id) => send({ jsonrpc: "2.0", id, result });
+    const fail = (message: string) => send({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } });
+    const conversation = q.params.conversation;
+    switch (q.method) {
+      case "sessions.page":
+        pages.push(q.params.cursor);
+        if (pages.length === 1) return reply({ items: [b], revision: 1, next: "stale" });
+        if (pages.length === 2) return fail("stale_cursor");
+        if (pages.length === 3) return reply({ items: [a], revision: 2, next: "next" });
+        return reply({ items: [b], revision: 2, next: null });
+      case "service.info":
+        return reply({ configured: true, active: 0, running: false, stopping: false });
+      case "sessions.edit":
+        return reply({ conversation, access: conversation ? "edit" : "observe" });
+      case "approvals.focus":
+        return reply({ conversation });
+      case "runs.list":
+        return reply(conversation === "a" ? [a] : [b]);
+      case "sessions.snapshot":
+        reply({ items: [], version: "current" });
+        if (conversation === "a" && delayed) reply({ items: [], next: null, version: "current" }, delayed);
+        return;
+      case "sessions.history":
+        histories++;
+        if (histories > 1) return fail(histories === 2 ? "read_busy" : "history_unavailable");
+        delayed = q.id;
+        return send({ ...frames.changed, params: { ...a, conversation: "marker", id: "r3", seq: 3 } });
+      case "sessions.branches":
+        return reply({ items: [], next: null, version: "obsolete" });
+      case "sessions.search":
+        return reply({ items: [], next: null, version: "current" });
+    }
+  });
+  expect(pages).toEqual([undefined, "stale", undefined, "next"]);
+  expect(value).toEqual({ names: ["a", "b"], hits: 0, send: true });
+});

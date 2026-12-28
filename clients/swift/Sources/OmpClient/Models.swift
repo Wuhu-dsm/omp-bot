@@ -1,0 +1,170 @@
+import Foundation
+
+public enum ClientError: Error, Equatable, Sendable {
+    case unsafeProfile, disconnected, timeout, invalidFrame, incompatible, busy
+    case staleSelection, readOnly, approvalGuard, expired, acknowledgementRequired
+    case service(String)
+}
+
+public enum RunState: String, Codable, Sendable {
+    case queued, preparing, running, waiting, cancelling, completed, failed, cancelled, uncertain, resolved
+
+    public var inFlight: Bool {
+        switch self {
+        case .queued, .preparing, .running, .waiting, .cancelling: true
+        case .completed, .failed, .cancelled, .uncertain, .resolved: false
+        }
+    }
+    public var isTerminal: Bool { !inFlight && self != .uncertain }
+}
+
+public struct Run: Decodable, Equatable, Sendable {
+    public let id: String
+    public let conversation: String
+    public let seq: Int
+    public let state: RunState
+    public let reason: String?
+    public let duplicate: Bool?
+}
+
+public enum BlockCategory: String, Codable, Sendable, CaseIterable {
+    case markdownText = "MarkdownText"
+    case thinking = "Thinking"
+    case fileRead = "FileRead"
+    case fileEdit = "FileEdit"
+    case shellExec = "ShellExec"
+    case webAndSearch = "WebAndSearch"
+    case agentAndPlan = "AgentAndPlan"
+    case memoryAndMeta = "MemoryAndMeta"
+}
+
+public struct Message: Decodable, Equatable, Sendable {
+    public let id: String
+    public let role: String
+    public let text: String
+    public let truncated: Bool?
+    public let thinking: String?
+}
+
+public struct Snapshot: Decodable, Equatable, Sendable {
+    public let items: [Message]
+    public let version: String?
+    public static let empty = Snapshot(items: [], version: nil)
+}
+
+public struct ServiceInfo: Decodable, Sendable {
+    public let configured: Bool
+    public let running: Bool
+    public let stopping: Bool
+    public let active: Int
+    public let model: String?
+    public let memoryMiB: Int?
+}
+
+public enum Access: String, Decodable, Sendable { case edit, observe, locked }
+public enum ApprovalDecision: String, Codable, Sendable { case once, deny }
+public enum ReviewAction: String, Codable, Sendable { case confirm, abandon, retry }
+
+public struct Approval: Sendable {
+    public let token: String
+    public let id: String
+    public let conversation: String
+    public let description: String
+    public let expires: Int64
+
+    public var expired: Bool { Date().timeIntervalSince1970 * 1_000 >= Double(expires) }
+}
+
+public struct Review: Decodable, Sendable {
+    public let id: String
+    public let conversation: String
+    public let reason: String?
+    public let kind: String
+    public let input: String?
+    public let target: String?
+    public let recentIds: [String]
+    public let priorDecisionCount: Int
+    public let priorDecisions: [Decision]
+    public let retryCount: Int
+    public let hasCompletionEvidence: Bool
+    public let canRetry: Bool
+    public let replayMayRepeatEffects: Bool
+    let token: String
+    let validForMs: Int
+
+    public struct Decision: Decodable, Sendable {
+        public let decision: ApprovalDecision
+        public let decided: Int64
+        public let currentAttempt: Bool
+    }
+}
+
+public enum ClientEvent: Sendable {
+    case changed(Run)
+    case delta(id: String, sequence: Int, text: String)
+    case access(conversation: String, access: Access)
+    case approval(Approval)
+    case closed(id: String, token: String)
+    case rejected(token: String)
+    case disconnected(ClientError)
+}
+
+struct EditResult: Decodable {
+    let conversation: String?
+    let access: Access
+}
+
+enum Incoming: Decodable {
+    case response(Int, ClientError?)
+    case event(ClientEvent)
+
+    enum Key: CodingKey { case jsonrpc, id, method, result, error, params }
+
+    init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: Key.self)
+        guard try row.decode(String.self, forKey: .jsonrpc) == "2.0" else { throw ClientError.invalidFrame }
+        if !row.contains(.method) {
+            guard row.contains(.result) != row.contains(.error) else { throw ClientError.invalidFrame }
+            let id = try row.decode(Int.self, forKey: .id)
+            if row.contains(.error) {
+                struct Failure: Decodable { let code: Int; let message: String }
+                let failure = try row.decode(Failure.self, forKey: .error)
+                self = .response(id, .service(failure.message))
+            } else {
+                self = .response(id, nil)
+            }
+            return
+        }
+        let method = try row.decode(String.self, forKey: .method)
+        guard !row.contains(.result), !row.contains(.error), row.contains(.id) == (method == "approval.request")
+        else { throw ClientError.invalidFrame }
+        switch method {
+        case "run.changed":
+            self = .event(.changed(try row.decode(Run.self, forKey: .params)))
+        case "message.delta":
+            struct Delta: Decodable { let id: String; let seq: Int; let text: String }
+            let p = try row.decode(Delta.self, forKey: .params)
+            self = .event(.delta(id: p.id, sequence: p.seq, text: p.text))
+        case "sessions.access":
+            let p = try row.decode(EditResult.self, forKey: .params)
+            guard let name = p.conversation else { throw ClientError.invalidFrame }
+            self = .event(.access(conversation: name, access: p.access))
+        case "approval.request":
+            struct Prompt: Decodable { let id: String; let conversation: String; let description: String; let expires: Int64 }
+            let token = try row.decode(String.self, forKey: .id)
+            guard UUID(uuidString: token) != nil else { throw ClientError.invalidFrame }
+            let p = try row.decode(Prompt.self, forKey: .params)
+            self = .event(.approval(Approval(token: token, id: p.id, conversation: p.conversation,
+                                             description: p.description, expires: p.expires)))
+        case "approval.closed":
+            struct Closed: Decodable { let id: String; let token: String }
+            let p = try row.decode(Closed.self, forKey: .params)
+            self = .event(.closed(id: p.id, token: p.token))
+        case "approval.rejected":
+            struct Rejection: Decodable { let token: String }
+            self = .event(.rejected(token: try row.decode(Rejection.self, forKey: .params).token))
+        default:
+            throw ClientError.invalidFrame
+        }
+    }
+}

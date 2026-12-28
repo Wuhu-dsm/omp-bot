@@ -119,6 +119,7 @@ def run_pr(run: Run, env: dict[str, str], sdk: str, plan: dict):
     with run.stage('TypeScript'):
         run.invoke(['bun', '--no-env-file', 'run', 'check:types'], env)
     with run.stage('Swift IPC and Bun functional tests'):
+        env['SWIFT_MODULECACHE_PATH'] = str(Path(env['XDG_CACHE_HOME']) / 'swift-modules')
         report = run.out / 'bun.xml'
         run.invoke(['bun', '--no-env-file', 'run', 'test', '--parallel=3', '--reporter=junit',
                     f'--reporter-outfile={report}'], env, timeout=900)

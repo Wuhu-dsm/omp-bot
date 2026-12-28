@@ -25,6 +25,7 @@ export class Lifetime {
   ensureAccepting() {
     if (this.stopping) throw Error("stopping");
     if (!this.options.port) throw Error("not_configured");
+    if (!this.coordinator.installed) throw Error("runner_unavailable");
   }
 
   stop() {

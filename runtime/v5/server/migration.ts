@@ -139,7 +139,7 @@ function upgrade(db: Database) {
 export function openStore(file: string) {
   const db = new Database(file, { create: true, strict: true });
   try {
-    db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA busy_timeout=0;");
+    db.exec("PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;");
     const epoch = db
       .transaction(() => {
         const state = schema(db);
@@ -157,7 +157,7 @@ export function openStore(file: string) {
           .get()!.epoch;
       })
       .immediate();
-    db.exec("PRAGMA journal_mode=WAL");
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=0;");
     return { db, epoch };
   } catch (error) {
     db.close();

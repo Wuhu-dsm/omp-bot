@@ -1,0 +1,424 @@
+import Foundation
+
+@MainActor
+public final class DesktopSession {
+    public var onChange: (() -> Void)?
+    public var onError: ((Error) -> Void)?
+    public private(set) var connection: Connection?
+    public var connected: Bool { connection?.connected == true }
+    public var connectedEpoch: Int? { connection?.epoch }
+    public private(set) var service: ServiceInfo?
+    public private(set) var conversations = [Run]()
+    public private(set) var selection: String?
+    public private(set) var snapshot = Snapshot.empty
+    public private(set) var active: Run?
+    public private(set) var streaming = ""
+    public private(set) var access = Access.observe
+    private enum Content { case loading, ready, stale }
+    private var content = Content.stale
+    public var loading: Bool { content == .loading }
+    public private(set) var focused = true
+    public private(set) var approval: Approval?
+    public private(set) var review: Review?
+    public var canApprove: Bool {
+        guard let approval, let visibleSince, focused, access == .edit else { return false }
+        return approval.canApprove(visibleSince: visibleSince, now: .now)
+    }
+    public var canSend: Bool {
+        guard connected, content == .ready, service?.configured == true, service?.stopping == false else { return false }
+        guard let name = selection else { return true }
+        return access == .edit && pending[name] == nil && (active?.state.isTerminal ?? true)
+    }
+
+    private var visit = 0
+    private var read = 0
+    private var changes = 0
+    private var selectedChanges = 0
+    private var rightsChanges = 0
+    private var sequence: Int? = 0
+    private var pending = [String: String]()
+    private var visibleSince: ContinuousClock.Instant?
+    private var visibilityTimer: Task<Void, Never>?
+    private var expiryTimer: Task<Void, Never>?
+    private var answered: String?
+    private var reviewExpiry: ContinuousClock.Instant?
+    private var unconfirmed = [String: Resolution]()
+
+    public init() {}
+
+    public func connect(root: URL) async throws {
+        disconnect()
+        let generation = visit
+        let client = try await Connection.open(root: root)
+        guard visit == generation else { client.close(); throw ClientError.staleSelection }
+        connection = client
+        client.onEvent = { [weak self, weak client] event in
+            guard let self, let client, self.connection === client else { return }
+            self.receive(event)
+        }
+        do {
+            try await refreshList(client)
+            for (name, request) in pending {
+                let found = try await client.lookup(request: request)
+                guard connection === client else { throw ClientError.disconnected }
+                if pending[name] == request {
+                    pending[name] = nil
+                    if let found { record(found) }
+                }
+            }
+            if let active {
+                let original = try await client.run(active.id)
+                if visit == generation { record(original) }
+            }
+            if visit == generation { try await select(selection) }
+        } catch {
+            if connection === client, visit == generation { disconnect() }
+            throw error
+        }
+    }
+
+    public func disconnect() {
+        let old = connection
+        connection = nil
+        visit += 1
+        access = .observe
+        content = .stale
+        service = nil
+        clearAuthority()
+        resetStream()
+        old?.close()
+        onChange?()
+    }
+
+    private func refreshList(_ client: Connection) async throws {
+        let at = changes
+        let list = try await client.sessions()
+        let info = try await client.serviceInfo()
+        guard connection === client else { throw ClientError.disconnected }
+        if changes == at { conversations = list }
+        else {
+            let existing = Set(conversations.map(\.conversation))
+            conversations += list.filter { !existing.contains($0.conversation) }
+        }
+        service = info
+        onChange?()
+    }
+
+    public func refreshService() async throws {
+        guard let connection else { throw ClientError.disconnected }
+        let info = try await connection.serviceInfo()
+        guard self.connection === connection else { throw ClientError.disconnected }
+        service = info
+        onChange?()
+    }
+
+    public func refresh() async throws {
+        guard let connection else { throw ClientError.disconnected }
+        try await refreshList(connection)
+        try await reload()
+    }
+
+    public func select(_ conversation: String?) async throws {
+        guard let connection else { throw ClientError.disconnected }
+        visit += 1
+        let here = visit
+        clearAuthority()
+        if selection != conversation { snapshot = .empty }
+        selection = conversation
+        access = .observe
+        resetStream()
+        active = conversations.first { $0.conversation == conversation }
+        content = .loading
+        onChange?()
+        do {
+            let version = rightsChanges
+            let rights = try await connection.edit(conversation)
+            guard here == visit else { return }
+            if version == rightsChanges { access = rights }
+            try await connection.focus(focused && access == .edit ? conversation : nil)
+            guard here == visit else { return }
+            if conversation == nil {
+                content = .ready
+                onChange?()
+            } else {
+                try await reload()
+            }
+        } catch {
+            guard here == visit else { return }
+            content = .stale
+            onChange?()
+            throw error
+        }
+    }
+
+    public func focus(_ focused: Bool) async throws {
+        self.focused = focused
+        if !focused { clearAuthority() }
+        onChange?()
+        guard let connection else { return }
+        try await connection.focus(focused && access == .edit ? selection : nil)
+    }
+
+    public func takeover() async throws {
+        guard let connection, let selection else { throw ClientError.readOnly }
+        let here = visit, version = rightsChanges
+        let rights = try await connection.edit(selection, takeover: true)
+        guard visit == here else { return }
+        if version == rightsChanges { access = rights }
+        try await focus(focused)
+        try await reload()
+    }
+
+    func readSelection<Value>(_ read: @MainActor (Connection, String, String?) async throws -> Value) async throws -> Value {
+        guard let connection else { throw ClientError.disconnected }
+        guard let selection, content == .ready else { throw ClientError.staleSelection }
+        let here = visit, version = snapshot.version
+        let result: Result<Value, Error>
+        do { result = .success(try await read(connection, selection, version)) }
+        catch { result = .failure(error) }
+        guard here == visit, content == .ready, version == snapshot.version else { throw ClientError.staleSelection }
+        return try result.get()
+    }
+
+    private func reload() async throws {
+        guard let connection, let selection else { return }
+        read += 1
+        let here = visit, at = read, before = selectedChanges
+        do {
+            let current = try await connection.currentRun(selection)
+            guard visit == here, read == at else { return }
+            let latest = try await connection.snapshot(selection)
+            guard visit == here, read == at else { return }
+            snapshot = latest
+            if selectedChanges == before {
+                if current?.id != active?.id || current?.state.isTerminal == true { resetStream() }
+                active = current
+            }
+            content = .ready
+            onChange?()
+        } catch {
+            guard visit == here, read == at else { return }
+            content = .stale
+            onChange?()
+            throw error
+        }
+    }
+
+    private func reloadAfterEvent() {
+        let here = visit
+        read += 1
+        content = .loading
+        Task { [weak self] in
+            guard let self, self.visit == here else { return }
+            do { try await self.reload() }
+            catch { if self.visit == here { self.onError?(error) } }
+        }
+    }
+
+    @discardableResult
+    public func submit(_ text: String, request: String = UUID().uuidString) async throws -> Run {
+        guard !text.isEmpty, text.utf16.count <= 32768 else { throw ClientError.invalidFrame }
+        guard let connection else { throw ClientError.disconnected }
+        if selection == nil {
+            let fresh = UUID().uuidString
+            try await select(fresh)
+            guard selection == fresh else { throw ClientError.staleSelection }
+        }
+        guard let name = selection, access == .edit else { throw ClientError.readOnly }
+        guard canSend else { throw ClientError.busy }
+        pending[name] = request
+        let version = snapshot.version
+        onChange?()
+        do {
+            let accepted = try await connection.submit(text, conversation: name, request: request, version: version)
+            pending[name] = nil
+            if self.connection === connection, !conversations.contains(where: { $0.id == accepted.id }) {
+                record(accepted)
+            }
+            onChange?()
+            return accepted
+        } catch {
+            if connection.connected { pending[name] = nil }
+            onChange?()
+            throw error
+        }
+    }
+
+    public func cancel(_ id: String) async throws {
+        guard let connection, access == .edit, active?.id == id, active?.state.inFlight == true
+        else { throw ClientError.staleSelection }
+        _ = try await connection.cancel(id)
+    }
+
+    @discardableResult
+    public func stopService() async throws -> Int {
+        guard let connection else { throw ClientError.disconnected }
+        struct Receipt: Decodable { let stopping: Bool; let active: Int }
+        let reply: Receipt = try await connection.call("service.stop", [String: String]())
+        guard reply.stopping else { throw ClientError.invalidFrame }
+        return reply.active
+    }
+
+    private func resetStream() {
+        streaming = ""
+        sequence = 0
+    }
+
+    private func record(_ run: Run) {
+        changes += 1
+        if let previous = conversations.first(where: { $0.conversation == run.conversation }), previous.seq > run.seq {
+            if run.conversation == selection, active?.id == run.id { reloadAfterEvent() }
+            return
+        }
+        conversations.removeAll { $0.conversation == run.conversation }
+        let position = conversations.firstIndex { $0.seq < run.seq } ?? conversations.endIndex
+        conversations.insert(run, at: position)
+        guard run.conversation == selection else { return }
+        if let active, !active.state.isTerminal, run.state == .queued, active.id != run.id { return }
+        selectedChanges += 1
+        if active?.id != run.id || run.state == .preparing || run.state == .queued { resetStream() }
+        active = run
+        if !run.state.inFlight {
+            clearAuthority()
+            reloadAfterEvent()
+        }
+    }
+
+    private func receive(_ event: ClientEvent) {
+        switch event {
+        case .changed(let run):
+            record(run)
+        case .delta(let id, let number, let text):
+            guard active?.id == id, active?.state.inFlight == true, let sequence else { return }
+            guard number == sequence + 1 else {
+                streaming = ""
+                self.sequence = nil
+                reloadAfterEvent()
+                onChange?()
+                return
+            }
+            streaming += text
+            self.sequence = number
+        case .access(let name, let rights):
+            guard name == selection else { return }
+            rightsChanges += 1
+            access = rights
+            if rights != .edit { clearAuthority() }
+        case .approval(let prompt):
+            guard focused, access == .edit, selection == prompt.conversation, !prompt.expired else { return }
+            setApproval(prompt)
+        case .closed(_, let token):
+            if approval?.token == token { setApproval(nil) }
+            if answered == token { answered = nil }
+        case .rejected(let token):
+            guard token == approval?.token || token == answered else { return }
+            setApproval(nil)
+            answered = nil
+            onError?(ClientError.service("approval_rejected"))
+        case .disconnected(let error):
+            disconnect()
+            onError?(error)
+            return
+        }
+        onChange?()
+    }
+
+    private func clearAuthority() {
+        setApproval(nil)
+        answered = nil
+        review = nil
+        reviewExpiry = nil
+    }
+
+    private func setApproval(_ prompt: Approval?) {
+        approvalVisible(nil)
+        expiryTimer?.cancel()
+        approval = prompt
+        guard let prompt else { return }
+        let remaining = max(0, prompt.expires - Int64(Date().timeIntervalSince1970 * 1000))
+        expiryTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(remaining))
+            guard !Task.isCancelled, self?.approval?.token == prompt.token else { return }
+            self?.setApproval(nil)
+            self?.onChange?()
+        }
+    }
+
+    public func approvalVisible(_ token: String?) {
+        guard let token, token == approval?.token, focused, access == .edit else {
+            visibleSince = nil
+            visibilityTimer?.cancel()
+            return
+        }
+        guard visibleSince == nil else { return }
+        let start = ContinuousClock.now
+        visibleSince = start
+        visibilityTimer = Task { [weak self] in
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(500)), clock: .continuous)
+            guard !Task.isCancelled, self?.approval?.token == token else { return }
+            self?.onChange?()
+        }
+    }
+
+    public func answer(_ decision: ApprovalDecision, token: String) async throws {
+        guard let connection, let approval, approval.token == token, !approval.expired,
+              approval.conversation == selection, focused, access == .edit else { throw ClientError.expired }
+        guard decision == .deny || canApprove else { throw ClientError.approvalGuard }
+        answered = token
+        setApproval(nil)
+        onChange?()
+        try await connection.answer(decision, token: token)
+    }
+
+    public func inspect(_ id: String) async throws {
+        guard let connection, focused, access == .edit, active?.id == id, active?.state == .uncertain
+        else { throw ClientError.staleSelection }
+        let here = visit
+        let start = ContinuousClock.now
+        review = nil
+        let ticket: Review = try await connection.call("runs.review", ["id": id])
+        guard visit == here, focused, access == .edit, ticket.conversation == selection,
+              ticket.id == id, active?.state == .uncertain else { throw ClientError.staleSelection }
+        review = ticket
+        reviewExpiry = start.advanced(by: .milliseconds(ticket.validForMs))
+        onChange?()
+    }
+
+    private struct Resolution: Encodable {
+        let id: String
+        let token: String
+        let request: String
+        let action: ReviewAction
+        let acceptReplayRisk: Bool
+    }
+
+    public func resolve(_ action: ReviewAction, acceptReplayRisk: Bool = false) async throws {
+        guard let review, let expiry = reviewExpiry, .now < expiry,
+              review.id == active?.id, review.conversation == selection else { throw ClientError.expired }
+        if action == .retry, !acceptReplayRisk || !review.canRetry || review.hasCompletionEvidence {
+            throw ClientError.acknowledgementRequired
+        }
+        unconfirmed[review.conversation] = Resolution(id: review.id, token: review.token,
+            request: UUID().uuidString, action: action, acceptReplayRisk: action == .retry && acceptReplayRisk)
+        self.review = nil
+        try await repeatResolution()
+    }
+
+    public func repeatResolution() async throws {
+        struct Receipt: Decodable { let id: String; let request: String; let action: ReviewAction; let duplicate: Bool }
+        guard let connection, focused, access == .edit, let selection, let command = unconfirmed[selection]
+        else { throw ClientError.staleSelection }
+        let here = visit
+        let receipt: Receipt = try await connection.call("runs.resolve", command)
+        guard receipt.id == command.id, receipt.request == command.request, receipt.action == command.action
+        else { throw ClientError.invalidFrame }
+        if unconfirmed[selection]?.request == receipt.request { unconfirmed[selection] = nil }
+        if visit == here { try await reload() }
+    }
+}
+
+extension Approval {
+    public func canApprove(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        !expired && visibleSince.duration(to: now) >= .milliseconds(500)
+    }
+}

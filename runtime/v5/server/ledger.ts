@@ -59,17 +59,21 @@ export class Ledger {
     const now = Date.now();
     let next: number | null;
     try {
-      this.db.run("UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE state='failed' AND inputExpiresAt<=?", [now]);
-      next = this.db.query<{ next: number | null }, []>(
-        "SELECT min(inputExpiresAt) AS next FROM runs WHERE inputExpiresAt IS NOT NULL AND state='failed'",
-      ).get()!.next;
+      this.db.run(
+        "UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE state='failed' AND inputExpiresAt<=?",
+        [now],
+      );
+      next = this.db
+        .query<{ next: number | null }, []>(
+          "SELECT min(inputExpiresAt) AS next FROM runs WHERE inputExpiresAt IS NOT NULL AND state='failed'",
+        )
+        .get()!.next;
     } catch {
       console.error("failed input cleanup deferred");
       next = now + 60000;
     }
-    this.expiry = next === null
-      ? undefined
-      : setTimeout(() => this.expire(), Math.min(next - now, retentionMs)).unref();
+    this.expiry =
+      next === null ? undefined : setTimeout(() => this.expire(), Math.min(next - now, retentionMs)).unref();
   }
 
   forget(id: string) {
@@ -81,9 +85,11 @@ export class Ledger {
   }
 
   lookup(request: string) {
-    return this.db.query<ReturnType<typeof publicTask>, [string]>(
-      "SELECT id,conversation,state,reason,seq FROM runs WHERE request=?",
-    ).get(request);
+    return this.db
+      .query<ReturnType<typeof publicTask>, [string]>(
+        "SELECT id,conversation,state,reason,seq FROM runs WHERE request=?",
+      )
+      .get(request);
   }
 
   submit(intent: Submit, validate?: (version: string) => void) {
@@ -107,8 +113,10 @@ export class Ledger {
         // cannot submit to the wrong branch, even after a restart or a lost acknowledgement.
         if (
           this.db
-            .query(`SELECT 1 FROM runs WHERE conversation=? AND state IN ${blocker}
-          AND (?=1 OR kind='checkout') LIMIT 1`)
+            .query(
+              `SELECT 1 FROM runs WHERE conversation=? AND state IN ${blocker}
+          AND (?=1 OR kind='checkout') LIMIT 1`,
+            )
             .get(conversation, checkout ? 1 : 0)
         )
           throw Error("busy");
@@ -135,9 +143,7 @@ export class Ledger {
 
   resolution({ id, action, request }: Resolution) {
     const row = this.db
-      .query<{ run: string; action: string }, [string]>(
-        "SELECT run,action FROM resolutions WHERE request=?",
-      )
+      .query<{ run: string; action: string }, [string]>("SELECT run,action FROM resolutions WHERE request=?")
       .get(request);
     if (!row) return;
     if (row.run !== id || row.action !== action) throw Error("request_conflict");
@@ -155,11 +161,7 @@ export class Ledger {
         const retry = action === "retry";
         if (
           retry &&
-          (!version ||
-            !command.acceptReplayRisk ||
-            !task.checkpoint ||
-            task.kind !== "prompt" ||
-            !task.input)
+          (!version || !command.acceptReplayRisk || !task.checkpoint || task.kind !== "prompt" || !task.input)
         )
           throw Error("unsafe_retry");
         this.db.run("INSERT INTO resolutions VALUES(?,?,?,?,?,?,?)", [
@@ -297,9 +299,11 @@ export class Ledger {
     const before = parts ? Number(parts[1]) : Number.MAX_SAFE_INTEGER;
     if (!Number.isSafeInteger(top) || !Number.isSafeInteger(before) || before < 1 || before > top)
       throw Error("stale_cursor");
-    const head = this.db.query<{ seq: number; id: string }, [number]>(
-      "SELECT seq,id FROM runs WHERE seq<=? ORDER BY seq DESC LIMIT 1",
-    ).get(top);
+    const head = this.db
+      .query<{ seq: number; id: string }, [number]>(
+        "SELECT seq,id FROM runs WHERE seq<=? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(top);
     if (!head) {
       if (cursor !== undefined) throw Error("stale_cursor");
       return { revision: 0, items: [], next: null };
@@ -307,15 +311,23 @@ export class Ledger {
     const revision = head.seq;
     const token = (seq: number) => {
       const key = revision + "." + seq;
-      return key + "." + createHash("sha256").update(key + "." + head.id).digest("base64url");
+      return (
+        key +
+        "." +
+        createHash("sha256")
+          .update(key + "." + head.id)
+          .digest("base64url")
+      );
     };
     if (cursor !== undefined && cursor !== token(before)) throw Error("stale_cursor");
     type Item = Pick<Task, "id" | "conversation" | "state" | "seq">;
-    const items = this.db.query<Item, [number, number, number]>(
-      `SELECT id,conversation,state,seq FROM runs r WHERE r.seq<? AND NOT EXISTS (
+    const items = this.db
+      .query<Item, [number, number, number]>(
+        `SELECT id,conversation,state,seq FROM runs r WHERE r.seq<? AND NOT EXISTS (
         SELECT 1 FROM runs n WHERE n.conversation=r.conversation AND n.seq>r.seq AND n.seq<=?
       ) ORDER BY r.seq DESC LIMIT ?`,
-    ).all(cursor === undefined ? revision + 1 : before, revision, limit + 1);
+      )
+      .all(cursor === undefined ? revision + 1 : before, revision, limit + 1);
     const next = items.length > limit ? token(items[limit - 1]!.seq) : null;
     if (next) items.pop();
     return { revision, items, next };
@@ -337,6 +349,26 @@ export class Ledger {
 
   hasWork() {
     return Boolean(this.head() || this.live().length);
+  }
+
+  failBeforeDispatch() {
+    const ids = this.db
+      .transaction(() => {
+        const changed: string[] = [];
+        const update = this.db.prepare(
+          `UPDATE runs SET state=?, inputExpiresAt=?, reason='runner_unavailable', retryVersion=NULL
+        WHERE id=? AND state='queued'`,
+        );
+        for (let job = this.head(); job; job = this.head()) {
+          const retry = job.retryVersion !== null;
+          update.run(retry ? "uncertain" : "failed", retry ? null : Date.now() + retentionMs, job.id);
+          changed.push(job.id);
+        }
+        return changed;
+      })
+      .immediate();
+    if (ids.length && !this.expiry) this.expiry = setTimeout(() => this.expire(), retentionMs).unref();
+    return ids;
   }
 
   /** A preparing runner may open the file, but cannot call prompt until authorize() commits. */
@@ -371,8 +403,7 @@ export class Ledger {
         const task = this.get(key.id);
         if (!task || task.attempt !== key.attempt || task.state !== "preparing") return false;
         const saved = this.binding(task.conversation);
-        if (saved && (saved.sdk !== binding.sdk || saved.file !== binding.file))
-          throw Error("wrong_session");
+        if (saved && (saved.sdk !== binding.sdk || saved.file !== binding.file)) throw Error("wrong_session");
         this.db.run("UPDATE conversations SET sdk=?,file=? WHERE id=?", [
           binding.sdk,
           binding.file,
