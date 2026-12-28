@@ -8,7 +8,7 @@ final class Wash: Plane {
 }
 
 final class Panel: Plane {
-    enum Kind { case left, right, tray, editor, notice }
+    enum Kind { case right, tray, editor, notice }
     private let theme: DesktopAppearance
     private let kind: Kind
     private let material: GlassHost
@@ -17,14 +17,14 @@ final class Panel: Plane {
     private var inside = false
     var focused = false { didSet { if oldValue != focused { outline() } } }
     var embedded = false { didSet { if oldValue != embedded { apply() } } }
-    private var rail: Bool { kind == .left || kind == .right }
+    private var rail: Bool { kind == .right }
     private let radius: CGFloat
 
     init(_ theme: DesktopAppearance, _ kind: Kind = .editor) {
         self.theme = theme
         self.kind = kind
         switch kind {
-        case .left, .right: radius = GlassMetrics.railRadius
+        case .right: radius = GlassMetrics.railRadius
         case .editor: radius = GlassMetrics.editorRadius
         case .tray: radius = GlassMetrics.trayRadius
         case .notice: radius = 18
@@ -79,7 +79,7 @@ final class Panel: Plane {
         let fill = rail || kind == .tray ? p.chrome : theme.hasScenery ? p.stock : p.control
         let tint: CGFloat
         switch kind {
-        case .left, .right: tint = theme.isDark ? 0.31 : 0.23
+        case .right: tint = theme.isDark ? 0.31 : 0.23
         case .tray: tint = 0.26
         case .editor: tint = embedded ? 0.57 : 0.41
         case .notice: tint = 0.82

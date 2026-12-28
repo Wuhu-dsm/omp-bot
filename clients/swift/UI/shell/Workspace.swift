@@ -16,6 +16,7 @@ private final class WorkspaceChrome: Plane {
 final class Workspace: Plane {
     let look: DesktopAppearance
     let scenery: SceneryView
+    let navigationGlass: NavigationGlassHost
     let sidebar: Sidebar
     let transcript: TranscriptView
     let editor: Composer
@@ -83,6 +84,7 @@ final class Workspace: Plane {
         self.look = look
         workspace = path.lastPathComponent
         scenery = SceneryView(look)
+        navigationGlass = NavigationGlassHost(look)
         sidebar = Sidebar(look, workspace: path.lastPathComponent)
         transcript = TranscriptView(look)
         editor = Composer(look, workspace: path, branch: branch)
@@ -103,7 +105,7 @@ final class Workspace: Plane {
         sky.wantsLayer = true
         divider.wantsLayer = true
         strip.wantsLayer = true
-        backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, sidebar, railStrip, status)
+        backdrop.install(sky, transcript, cat, editor, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status)
         heading.matchContainer()
         railStrip.install(heading)
         strip.install(breadcrumb, tools, info, divider, art, theme)
@@ -234,6 +236,7 @@ final class Workspace: Plane {
         updateTitle()
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for link in navigation { link.needsDisplay = true }
+        navigationGlass.apply(look)
         sidebar.apply()
         transcript.apply()
         editor.apply()
@@ -394,7 +397,7 @@ final class Workspace: Plane {
         let panel = min(panelWidth, max(0, w - left - 416))
         let right = (panel * drawer).rounded()
         let area = w - left - right
-        let floor = h - 30
+        let floor = h - GlassMetrics.footer
         backdrop.frame = bounds
         scenery.frame = bounds
         sky.place(0, 0, w, 110)
@@ -407,8 +410,9 @@ final class Workspace: Plane {
         }
         let gutter = GlassMetrics.gutter
         sidebar.isHidden = visibleSide == 0
-        sidebar.place(visibleSide - rail + gutter, 42, rail - gutter, floor - 42 - gutter)
-        status.place(0, floor, w, 30)
+        navigationGlass.position(in: bounds.size, rail: rail, visible: visibleSide)
+        sidebar.place(visibleSide - rail, 40, rail, floor - 40)
+        status.place(0, floor, w, GlassMetrics.footer)
         inspector.isHidden = right == 0
         inspector.place(w - right, gutter, panel - gutter, floor - 2 * gutter)
         if !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {

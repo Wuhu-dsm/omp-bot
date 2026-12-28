@@ -176,7 +176,8 @@ struct ShellChecks {
                 try checkPath(view)
                 let floor = view.status
                 try check(floor.frame == NSRect(x: 0, y: h - 30, width: w, height: 30), "status strip")
-                try check(floor.layer?.backgroundColor?.alpha == 1 && floor.subviews.count == 2, "strip opacity or controls")
+                try check((floor.layer?.backgroundColor?.alpha ?? 0) == 0 && floor.subviews.count == 2,
+                          "status hides shared material or changed controls")
                 try check(floor.model.frame.minX == 14 && floor.memory.frame.maxX < CGFloat(w), "strip alignment")
                 try check(!view.cat.isHidden && view.cat.frame.height > 50 && view.cat.frame.maxY < view.editor.frame.minY,
                           "cat overlap \(view.cat.frame) / \(view.editor.frame)")
@@ -780,10 +781,15 @@ extension ShellChecks {
         view.layoutSubtreeIfNeeded()
         let rails = view.sidebar.superview!.subviews.filter { $0 is Sidebar || $0 is Inspector }
         let panels = rails.flatMap(\.subviews).compactMap { $0 as? Panel }
-        try check(panels.count == 2, "both rails")
+        try check(rails.count == 2 && panels.count == 1 && panels[0].superview is Inspector, "duplicate or missing rail")
         for rail in rails {
             let box = rail.convert(rail.bounds, to: view)
-            let inset = rail === view.sidebar ? box.minX : view.bounds.width - box.maxX
+            if rail === view.sidebar {
+                try check(box.minX == 0 && box.maxY == view.status.frame.minY,
+                          "detached conversation block: \(box)")
+                continue
+            }
+            let inset = view.bounds.width - box.maxX
             try check(inset == 10 && box.minY >= 8 && view.status.frame.minY - box.maxY == 10,
                       "rail flush with window or status bar: \(box)")
         }
@@ -795,6 +801,7 @@ extension ShellChecks {
                 let glass = id != nil && !view.look.reduceTransparency &&
                     !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
                     !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                try checkNavigation(view, glass: glass)
                 for panel in panels {
                     guard let real = panel.subviews.compactMap({ $0 as? GlassHost }).first,
                           let layer = panel.subviews.last(where: { $0 !== real })?.layer else { throw InspectionFailure("lost backdrop or tint") }
@@ -838,10 +845,33 @@ extension ShellChecks {
         view.layoutSubtreeIfNeeded()
         try await checkChrome(view)
         resize(view, 640, 480)
+        try checkNavigation(view, glass: view.look.usesGlass)
         view.toggleSidebar()
         view.layoutSubtreeIfNeeded()
+        try checkNavigation(view, glass: view.look.usesGlass)
         try await checkChrome(view)
         return seen
+    }
+
+    static func checkNavigation(_ view: Workspace, glass: Bool) throws {
+        let host = view.navigationGlass
+        let frame = host.convert(host.bounds, to: view)
+        let floor = view.status.frame.minY, edge = view.sidebar.frame.maxX
+        let path = host.rootView.shape.path(in: frame)
+        func covered(_ x: CGFloat, _ y: CGFloat) -> Bool { path.contains(.init(x: x, y: y)) }
+        try check(!host.isHiddenOrHasHiddenAncestor && host.window === view.window &&
+                  host.rootView.glass == glass && host.hitTest(CGPoint(x: 7, y: 50)) == nil,
+                  "wrong navigation material or blocked input")
+        try check(covered(1, floor + 1) && covered(view.bounds.maxX - 1, floor + 29) &&
+                  !covered(view.bounds.midX, floor - 1), "footer gap or material across the chat")
+        if view.sidebar.isHidden {
+            try check(!covered(1, 25) && !covered(1, floor - 1), "collapsed glass remnant")
+        } else {
+            try check(covered(24, 18) && covered(24, 40) && covered(24, floor - 1) &&
+                      covered(edge - 1, 120) && !covered(edge + 1, 120), "disconnected header or list")
+            try check(!covered(edge - 1, 1) && covered(edge - 1, 20) &&
+                      !covered(edge + 1, floor - 20) && covered(edge + 1, floor - 1), "square navigation corner")
+        }
     }
 
     static func checkChrome(_ view: Workspace) async throws {
@@ -860,8 +890,7 @@ extension ShellChecks {
             return pixels
         }
         let empty = try image()
-        guard !host.isHiddenOrHasHiddenAncestor, sidebar.subviews.count == 2,
-              sidebar.subviews.first is Panel, host.frame == sidebar.bounds,
+        guard !host.isHiddenOrHasHiddenAncestor, sidebar.subviews == [host], host.frame == sidebar.bounds,
               let list = findList(host), !list.isHiddenOrHasHiddenAncestor,
               let strip = view.scenery.pickerAnchor?.superview
         else { throw InspectionFailure("missing sidebar, conversation list or title bar") }

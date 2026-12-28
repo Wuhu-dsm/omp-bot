@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Geometry shared by the AppKit container and SwiftUI surfaces, in points.
 enum GlassMetrics {
+    static let footer: CGFloat = 30
     static let gutter: CGFloat = 10
     static let controlRadius: CGFloat = 12
     static let railRadius: CGFloat = 20
@@ -47,6 +48,13 @@ struct GlassPress: ButtonStyle {
     }
 }
 
+extension Shape {
+    @ViewBuilder func systemGlass() -> some View {
+        if #available(macOS 26, *) { fill(.clear).glassEffect(.regular, in: self) }
+        else { fill(.thinMaterial) }
+    }
+}
+
 /// One system material per floating group. Child controls only paint their local states.
 struct GlassSurface: View {
     let glass: Bool
@@ -57,15 +65,15 @@ struct GlassSurface: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        Group {
+        ZStack {
             if !glass {
                 shape.fill(Color(nsColor: solid))
                     .overlay(shape.strokeBorder(Color(nsColor: border), lineWidth: 1))
-            } else if #available(macOS 26, *) {
-                shape.fill(.clear).glassEffect(.regular, in: shape)
             } else {
-                shape.fill(.thinMaterial)
-                    .overlay(shape.strokeBorder(Color(nsColor: border), lineWidth: 0.5))
+                shape.systemGlass()
+                if #unavailable(macOS 26) {
+                    shape.strokeBorder(Color(nsColor: border), lineWidth: 0.5)
+                }
             }
         }
         .environment(\.colorScheme, dark ? .dark : .light)

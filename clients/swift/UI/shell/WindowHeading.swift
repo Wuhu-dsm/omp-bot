@@ -87,7 +87,11 @@ struct WindowHeading: View {
         .accessibilityLabel(Text(label)).help(Text(label))
     }
 
-    private var surface: some View {
-        GlassSurface(glass: glass, dark: dark, radius: 14, solid: palette.control, border: palette.border)
+    @ViewBuilder private var surface: some View {
+        if expanded {
+            Capsule().fill(Color(nsColor: palette.hover))
+        } else {
+            GlassSurface(glass: glass, dark: dark, radius: 14, solid: palette.control, border: palette.border)
+        }
     }
 }

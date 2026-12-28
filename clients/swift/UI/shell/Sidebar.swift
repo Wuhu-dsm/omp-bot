@@ -20,7 +20,6 @@ extension RunState {
 
 final class Sidebar: Plane {
     private let theme: DesktopAppearance
-    private let surface: Panel
     private let workspace: String
     private var runs = [Run]()
     private var current: String?
@@ -35,10 +34,9 @@ final class Sidebar: Plane {
     init(_ theme: DesktopAppearance, workspace: String) {
         self.theme = theme
         self.workspace = workspace
-        surface = Panel(theme, .left)
         super.init(frame: .zero)
         host.matchContainer()
-        install(surface, host)
+        install(host)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -55,7 +53,6 @@ final class Sidebar: Plane {
     }
 
     func apply() {
-        surface.apply()
         host.rootView = content()
     }
 
@@ -72,7 +69,6 @@ final class Sidebar: Plane {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
         host.frame = bounds
     }
 }
@@ -141,7 +137,8 @@ struct SidebarContent: View {
             .accessibilityAddTraits(settingsSelected ? .isSelected : [])
             .padding(.top, 8)
         }
-        .padding(GlassMetrics.gutter)
+        .padding(.horizontal, 14)
+        .padding(.vertical, GlassMetrics.gutter)
         .foregroundStyle(ink)
         .font(.system(size: 13))
         .lineLimit(1)
