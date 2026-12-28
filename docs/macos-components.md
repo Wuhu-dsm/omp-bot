@@ -31,7 +31,7 @@
 - [内容抽屉](../clients/swift/UI/shell/ContentDrawer.swift)负责阅读和侧问的外框、缩放与关闭。窄窗与放大态保留窗口标题操作区。退场时正文与外框一起淡出，立即归还焦点并停止响应。切会话或撤销文件时立即清除旧内容。顶栏保留外观操作。
 - [公式](../clients/swift/UI/rich/MathText.swift)在正文、列表、表格与块级表达式里共用原生排版。核对中文下标、分数、幂和复合分母的分组。无法解析的表达式保留原文。金额和反引号内的示例保留字面值。
 - [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)和[表格](../clients/swift/UI/rich/TranscriptTable.swift)使用 TextKit 的实际文字范围绘制轻底。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
-- [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。
+- [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。阅读列右侧容不下回到底部按钮时，将它固定在复制热区左侧，与滚动条分开。悬停、聚焦和滚动不改变按钮横向位置。
 
 ## 加一个面板内操作
 

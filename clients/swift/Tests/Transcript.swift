@@ -436,7 +436,9 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         let selection = (doc.string as NSString).range(of: "print")
         doc.setSelectedRange(selection)
         func hover(_ index: Int, entering: Bool) throws -> NSButton {
-            let frame = bubbles[index]
+            let rows = doc.blocks.filter { $0.bubbleWidth > 0 }
+            guard rows.indices.contains(index) else { throw ReadingFailure("missing bubble") }
+            let frame = rows[index].frame
             let position = NSPoint(x: frame.midX, y: frame.midY)
             guard let area = doc.subviews.first(where: { $0.frame.contains(position) && !$0.trackingAreas.isEmpty }),
                   let copy = area.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制消息" }),
@@ -471,6 +473,44 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try hover(0, entering: true).performClick(nil)
         reader.show([question], in: "new")
         try check(previous.window == nil && active.window == nil, "copy action leaked to next conversation")
-        return [copied, reader.copyboard.string(forType: .string) ?? ""]
+        let first = reader.copyboard.string(forType: .string) ?? ""
+        guard let jump = reader.view.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "回到底部" }),
+              let rail = reader.view.subviews.first(where: { $0.accessibilityRole() == .scrollBar }),
+              let picture = theme.appIcon.tiffRepresentation
+        else { throw ReadingFailure("missing transcript controls") }
+        func hit(_ button: NSButton) -> NSView? {
+            let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+            return reader.view.hitTest(button.convert(center, to: reader.view.superview))
+        }
+        let filler = String(repeating: "正文\n", count: 32)
+        for width: CGFloat in [640, 416, 808, 1100] {
+            reader.window.setContentSize(.init(width: width, height: 320))
+            let probe = TranscriptLine(id: "ask", role: "user", text: width == 416 ? literal : "问", thinking: nil,
+                                       images: width == 416 ? [picture] : [])
+            reader.show([answer(filler), probe, .init(id: "tail", role: "assistant", text: filler, thinking: nil)],
+                        in: "narrow-\(width)")
+            let button = try hover(0, entering: false)
+            let target = doc.convert(button.bounds, from: button).midY - jump.frame.midY
+            reader.pane.contentView.scroll(to: .init(x: 0, y: target))
+            reader.pane.reflectScrolledClipView(reader.pane.contentView)
+            let fixed = jump.frame
+            _ = try hover(0, entering: true)
+            let rect = reader.view.convert(button.bounds, from: button)
+            try check(!jump.isHidden && !rail.isHidden && abs(rect.midY - jump.frame.midY) <= 1,
+                      "missing scroll fixture at width \(width)")
+            let railPoint = reader.view.convert(NSPoint(x: rail.frame.midX, y: rect.midY), to: reader.view.superview)
+            try check(hit(button) === button && hit(jump) === jump && reader.view.hitTest(railPoint) === rail,
+                      "blocked root hit at width \(width), copy \(rect), jump \(jump.frame)")
+            try check(!rect.intersects(jump.frame) && !rect.intersects(rail.frame) && !jump.frame.intersects(rail.frame),
+                      "overlapping transcript actions")
+            reader.copyboard.clearContents()
+            button.performClick(nil)
+            try check(reader.copyboard.string(forType: .string) == probe.text && jump.frame == fixed &&
+                      (width < 1100 || fixed.minX == width - 48),
+                      "wrong copy or displaced return button")
+            jump.performClick(nil)
+            try check(jump.isHidden, "failed to return to tail")
+        }
+        return [copied, first]
     }
 }

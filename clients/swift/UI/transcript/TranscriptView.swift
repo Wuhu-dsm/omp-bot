@@ -238,7 +238,6 @@ final class TranscriptView: Plane {
         pane.frame = bounds
         pane.layoutSubtreeIfNeeded()
         rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
-        jump.place(bounds.width - 48, bounds.height - 32, 28, 28)
         if dirty || reflow {
             let index = anchor.flatMap { saved in lines.firstIndex { $0.id == saved.id } } ?? lines.count
             var first = max(0, min(lines.count - Self.capacity, index - 128))
@@ -260,6 +259,11 @@ final class TranscriptView: Plane {
         } else {
             document.fit(pane.contentSize)
         }
+        // Reserve the bubble action column even when its button is hidden.
+        let right = readingRect.maxX
+        let preferred = bounds.width - 48
+        let jumpX = preferred >= right + 4 ? preferred : right - BubbleActions.clearance - 4 - 28
+        jump.place(max(0, jumpX), bounds.height - 32, 28, 28)
         var target = limit
         if let anchor {
             if let block = document.blocks.first(where: { $0.id == anchor.id && $0.kind == anchor.kind }) {
