@@ -291,6 +291,49 @@ test("distinguish a concurrent append from damaged history without mixing versio
     await expect(history()).rejects.toThrow("history_unavailable");
   }));
 
+test("reject a late history append before returning the first page", () =>
+  trial(async (t, write, dir) => {
+    const path = join(dir, source.file);
+    const pages = new Pages(dir);
+    const append = (id: string, parent: string) => appendFileSync(path, JSON.stringify(answer(id, parent)) + "\n");
+    const late = (change: () => void, cursor?: string) => {
+      let initial = true;
+      return t.list(() => {
+        if (!initial) change();
+        initial = false;
+        return [source];
+      }, "history", { cursor });
+    };
+
+    write([answer("a", null), answer("b", "a")]);
+    const before = await pages.read(source);
+    const first = await t.list(() => [source], "history", { limit: 1 });
+    expect(first.next).toBeTruthy();
+    await expect(late(() => append("c", "b"))).rejects.toThrow("stale_version");
+    await expect(t.list(() => [source], "history", { cursor: first.next! })).rejects.toThrow("stale_cursor");
+    const after = await pages.read(source);
+    const page = await t.list(() => [source], "history", {}) as Page;
+    expect(after.version).not.toBe(before.version);
+    expect(after.items.map(row => row.id)).toEqual(["a", "b", "c"]);
+    expect(page.version).toBe(after.version);
+    expect(page.items.map(row => [row.id, row.version])).toEqual(["a", "b", "c"].map(id => [id, after.version]));
+
+    const next = await t.list(() => [source], "history", { limit: 1 });
+    expect(next.next).toBeTruthy();
+    await expect(late(() => append("d", "c"), next.next!)).rejects.toThrow("stale_cursor");
+    let binding = source;
+    await expect(t.list(() => {
+      const original = binding;
+      binding = { ...source, conversation: "other" };
+      return [original];
+    }, "history", {})).rejects.toThrow("stale_cursor");
+    await expect(late(() => {
+      renameSync(path, path + ".old");
+      write([answer("replacement", null, "x".repeat(2048))]);
+    })).rejects.toThrow("history_unavailable");
+    await expect(late(() => append("bad", "missing"))).rejects.toThrow("history_unavailable");
+  }));
+
 test("mark rich tail entries for authenticated expansion", () =>
   trial(async (t, write, dir) => {
     const bytes = Buffer.from("synthetic image bytes");

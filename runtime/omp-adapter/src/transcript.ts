@@ -153,12 +153,15 @@ export class Transcripts {
     try {
       return await this.read(view, use);
     } catch (error) {
-      // Reject every cross-version read, even if the newly appended turn is valid.
-      // Only a fully validated successor can be offered for an explicit refresh.
-      const next = appendedVersion(view.path, view.version, error);
-      if (next && (await scan(this.directory, view)).version === next) throw Error("stale_version");
-      throw error;
+      return this.rejectChange(view, error);
     }
+  }
+
+  private async rejectChange(view: View, error: unknown): Promise<never> {
+    // Only a fully validated successor can be offered for an explicit refresh.
+    const next = appendedVersion(view.path, view.version, error);
+    if (next && (await scan(this.directory, view)).version === next) throw Error("stale_version");
+    throw error;
   }
 
   private async read<T>(view: View, use: (r: Reader) => Promise<T>): Promise<T> {
@@ -269,7 +272,16 @@ export class Transcripts {
           if (waiting) throw Error("stale_cursor");
         });
       }
-      if ((await scopeFor(sources().map((b) => this.view(b)))) !== scope) throw Error("stale_cursor");
+      const latest = sources().map((b) => this.view(b));
+      if ((await scopeFor(latest)) !== scope) {
+        // The writer can append while the reader closes its file after the last stamp check.
+        if (mode === "history" && !at && views.length === 1 && latest.length === 1) {
+          const before = views[0]!, after = latest[0]!;
+          if (before.conversation === after.conversation && before.sdk === after.sdk && before.file === after.file)
+            return this.rejectChange(before, Error("history_changed"));
+        }
+        throw Error("stale_cursor");
+      }
       return {
         items: mode === "history" ? items.reverse() : items,
         next,

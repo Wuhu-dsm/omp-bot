@@ -84,10 +84,17 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
 func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     let view = client.body.outbox, editor = client.body.editor, session = client.session
     var errors = [String]()
-    let banner = client.body.error, layout = client.body.error.onLayout
+    var phase = "首图与入队", cause = ""
+    let banner = client.body.error, layout = banner.onLayout, report = session.onError
+    defer { banner.onLayout = layout; session.onError = report }
+    session.onError = { error in
+        cause = (error as? ClientError).map { String(describing: $0) } ?? String(describing: type(of: error))
+        report?(error)
+        cause = ""
+    }
     banner.onLayout = { [weak banner] in
         layout?()
-        if let banner, !banner.isHidden { errors.append(banner.text.stringValue) }
+        if let banner, !banner.isHidden { errors.append("[\(phase) \(cause)] \(banner.text.stringValue)") }
     }
     func send(_ value: String) {
         editor.input.insertText(value, replacementRange: editor.input.selectedRange())
@@ -121,6 +128,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     try await wait { !view.busy && editor.input.string.isEmpty }
     let ids = view.items.map(\.id)
     try check(Set(ids).count == 2, "duplicate item identifier")
+    phase = "切回编辑待发消息"
     try await session.select(nil)
     try check(view.items.isEmpty, "cross-conversation leak")
     try await session.select(selected)
@@ -136,6 +144,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     try check(view.items.first?.text == "撤回文字", "neighbor changed")
     view.change(.remove, id: ids[0])
     try await wait { !view.busy && view.items.map(\.id) == [ids[1]] }
+    phase = "主问结束与续发"
     try Data().write(to: root.appendingPathComponent("queued"))
     try await wait {
         session.active?.id == ids[1] && session.active?.state == .running &&
@@ -147,6 +156,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     let newest = session.conversations.first { $0.conversation == selected }
     try check(newest?.id != ids[1] && newest?.state == .completed, "admission order lost")
     try check(row()?.id == ids[1] && row()?.state == .running, "sidebar hid the executing follow-up")
+    phase = "续发时切回"
     try await session.select(nil)
     try check(row()?.state == .running, "left running conversation appeared idle")
     try await session.select(selected)
@@ -183,6 +193,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
         deliveries += 1
         receive(event)
     }
+    phase = "手动刷新与续发结束"
     try Data().write(to: root.appendingPathComponent("following"))
     try await wait { deliveries > 0 && session.canSend && session.snapshot.items.last?.text.contains("FINISH_V5_HOLDFOLLOW67") == true }
     try check(visibleTail == "REPLY_V5_HOLDFOLLOW67 FINISH_V5_HOLDFOLLOW67", "tail did not append before refresh")
