@@ -169,7 +169,7 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
     let cheek = max(0.0, paint.r-paint.g)*smoothstep(0.52, 0.63, paint.r);
     paint += vec3<f32>(0.24, 0.026, 0.025)*cheek*joy;
 
-    // 只在字标下方取倒影。边缘渐隐给独立元素留下透明边界。
+    // 环境色渐隐至透明，字标下方保留自然留白。
     let dist = length((q-vec2<f32>(0.5, 0.496))*vec2<f32>(2.52, 1.42));
     let wash = (1.0-smoothstep(0.18, 0.80, dist))*(0.56+0.07*shine+0.13*near);
     let under = 1.0-smoothstep(0.08, 0.18, abs(q.y-0.788));
@@ -179,13 +179,6 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
         paint = mix(paint, vec3<f32>(1.0, 0.91, 0.71), spell*smoothstep(0.66, 0.679, a.y));
     }
     let fade = smoothstep(0.0, 0.10, min(q.y, 1.0-q.y));
-    var base = layer(vec4<f32>(0.0), paper, min(0.74, wash*(1.0+0.68*under))*fade);
-    let shadow = (q-vec2<f32>(0.5, 0.936))/vec2<f32>(0.238, 0.018);
-    base = layer(base, tint, 0.23*exp(-dot(shadow, shadow)));
-    if (q.y > 0.925 && q.y < 1.0) {
-        let h = q.y-0.925;
-        let reflected = rune_sample_srgb(vec2<f32>(q.x+0.004*sin(h*60.0+time*2.0), 0.925-4.45*h));
-        base = layer(base, mix(reflected.rgb, prism, 0.45), reflected.a*0.24*(1.0-smoothstep(0.006, 0.073, h)));
-    }
+    let base = layer(vec4<f32>(0.0), paper, min(0.74, wash*(1.0+0.68*under))*fade);
     return charm(layer(base, paint, body.a), a, joy, spell, near);
 }

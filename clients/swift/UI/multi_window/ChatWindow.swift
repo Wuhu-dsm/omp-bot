@@ -340,10 +340,24 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    // Keep the traffic-light clearance until macOS has hidden its title bar.
-    func windowDidEnterFullScreen(_ notification: Notification) { body.setFullScreen(true) }
-    func windowWillExitFullScreen(_ notification: Notification) { body.setFullScreen(false) }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { body.setFullScreen(true) }
+    // Keep the last windowed light positions while AppKit moves the title bar between spaces.
+    func windowWillEnterFullScreen(_ notification: Notification) { body.changingSpace = true }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { body.changingSpace = false }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        body.setFullScreen(true)
+        body.changingSpace = false
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        body.changingSpace = true
+        body.setFullScreen(false)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) { body.restoreWindowedTitle() }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        body.setFullScreen(true)
+        body.changingSpace = false
+    }
 
     func windowDidBecomeKey(_ notification: Notification) { focusChanged() }
     func windowDidResignKey(_ notification: Notification) { focusChanged() }

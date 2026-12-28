@@ -23,8 +23,10 @@ private final class Shortcut: Plane {
         let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
         theme.palette.hover.setFill()
         pill.fill()
-        theme.palette.border.setStroke()
-        pill.stroke()
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            theme.palette.ink.setStroke()
+            pill.stroke()
+        }
         let key = NSAttributedString(string: "Ctrl+T", attributes: [
             .font: theme.font(11, mono: true), .foregroundColor: theme.palette.secondary
         ])
@@ -396,8 +398,10 @@ final class TranscriptDocument: NSTextView {
             bubble.setFill()
             shape.fill()
             NSGraphicsContext.restoreGraphicsState()
-            p.line.setStroke()
-            shape.stroke()
+            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                p.ink.setStroke()
+                shape.stroke()
+            }
         }
         super.draw(dirtyRect)
     }

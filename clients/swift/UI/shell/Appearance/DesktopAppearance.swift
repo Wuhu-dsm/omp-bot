@@ -31,6 +31,7 @@ private struct ThemeFile: Decodable {
 }
 
 struct Palette {
+    let hasScenery: Bool
     let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
     let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
     let error, warning, success, alternate, shine, shadow: NSColor
@@ -38,6 +39,7 @@ struct Palette {
     let prism: [NSColor]
 
     fileprivate init(_ file: ThemeFile, dark: Bool, colors: ThemeFile.Colors? = nil) throws {
+        hasScenery = colors != nil
         let base = file.baseWithoutBackground[dark ? "dark" : "light"]
         func swatch(_ name: String) throws -> NSColor {
             guard let color = base?[name] else { throw DesktopAssetError("theme-colors.json · \(name)") }

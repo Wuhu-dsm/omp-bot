@@ -19,18 +19,10 @@ fn border_distance(q: vec2<f32>, size: vec2<f32>, r: f32) -> f32 {
 @fragment
 fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
     let q = input.uv;
-    var base = rune_sample(q);
+    let base = rune_sample(q);
     let id = i32(u_rune.params[4].x);
     if (id < 0) { return base; }
     let outer = u_rune.params[5].y > 0.5;
-    // 外托盘在编辑区下方留空，避免相叠的两层纸色几乎完全遮住背后的风景。
-    let card = u_rune.params[8];
-    if (outer && card.z > 0.0 && card.w > 0.0) {
-        let card_uv = (q*u_rune.size-card.xy)/card.zw;
-        let mask = border_distance(card_uv, card.zw, min(23.0, min(card.z, card.w)*0.5));
-        if (mask < -1.5) { return vec4<f32>(0.0); }
-        base *= smoothstep(-1.5, -0.5, mask);
-    }
     let radius = min(select(23.0, 26.0, outer), min(u_rune.size.x, u_rune.size.y)*0.5);
     let d = border_distance(q, u_rune.size, radius);
     if (d > 1.0 || d < -25.0) { return base; }
@@ -94,7 +86,6 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
     let reflection_layer = highlight + glaze*(1.0-highlight.a);
     let coverage = smoothstep(-25.0, -12.0, d)*(1.0-smoothstep(-0.6, 0.5, d));
     let film = reflection_layer*coverage;
-    // Rune 在底色下绘制一像素的聚焦描边，边缘只叠加反光，保留其可见度。
-    let border = 1.0-smoothstep(-1.4, -0.55, d);
-    return film + base*(border*(1.0-film.a));
+    // Single outer glint. The host supplies the glass and the focus shadow.
+    return film*0.42;
 }

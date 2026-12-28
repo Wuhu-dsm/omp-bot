@@ -87,13 +87,24 @@ struct SidebarContent: View {
     @Namespace var selection
     @Environment(\.colorSchemeContrast) var contrast
     private var ink: Color { Color(nsColor: palette.ink) }
-    private var accent: Color { Color(nsColor: palette.accent) }
+    private var accent: Color { contrast == .increased ? ink : Color(nsColor: palette.accent) }
     private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
-    private var outline: Color { contrast == .increased ? ink : Color(nsColor: palette.border) }
     private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous) }
     private var highlight: some View {
-        tile.fill(Color(nsColor: palette.picked))
-            .overlay(tile.strokeBorder(outline, lineWidth: contrast == .increased ? 1.5 : 0.5))
+        let tint = glass ? Color(nsColor: palette.picked) : accent.opacity(dark ? 0.16 : 0.12)
+        return tile.fill(tint)
+            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: 1.5) } }
+    }
+
+    private var createFace: some View {
+        let base = Color(nsColor: glass ? palette.stock : palette.control)
+        let shine = Color(nsColor: palette.shine)
+        let darkGlass = dark && glass
+        let light = shine.opacity(darkGlass ? 0 : dark ? 0.34 : 0.58)
+        return tile.fill(base.opacity(glass ? 0.72 : 1))
+            .overlay(tile.fill(LinearGradient(colors: [light, .clear], startPoint: .top, endPoint: .bottom)))
+            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: 1.5) } }
+            .shadow(color: Color(nsColor: palette.shadow).opacity(darkGlass ? 0.07 : 0.11), radius: 2, y: 1)
     }
 
     var body: some View {
@@ -107,11 +118,7 @@ struct SidebarContent: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
             }
-            .background {
-                tile.fill(Color(nsColor: glass ? palette.stock : palette.control).opacity(glass ? 0.72 : 1))
-                    .overlay(tile.strokeBorder(glass ? Color(nsColor: palette.shine) : outline, lineWidth: 1))
-                    .shadow(color: Color(nsColor: palette.shadow).opacity(0.07), radius: 2, y: 1)
-            }
+            .background { createFace }
             .accessibilityLabel("新建会话")
             heading("项目").padding(.top, 17)
             HStack(spacing: 9) {
@@ -193,11 +200,15 @@ struct SidebarContent: View {
         return Button { select(key) } label: {
             HStack(spacing: 9) {
                 ZStack {
-                    if selected { Circle().fill(accent).frame(width: 6, height: 6) }
-                    else { Image(systemName: "bubble.left").font(.system(size: 12)) }
+                    if selected {
+                        Circle().fill(accent).frame(width: 6, height: 6)
+                            .background(Circle().fill(accent.opacity(dark && glass ? 0 : 0.12)).padding(-3))
+                    } else {
+                        Image(systemName: "bubble.left").font(.system(size: 12))
+                    }
                 }
                 .frame(width: 16)
-                Text(name).fontWeight(selected ? .medium : .regular)
+                Text(name).fontWeight(selected ? (dark && glass ? .medium : .semibold) : .regular)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if run.state != .completed {
                     Text(run.state.label).font(.system(size: 11, weight: .medium))

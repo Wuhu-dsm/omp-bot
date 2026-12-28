@@ -45,16 +45,22 @@ struct NavigationGlass: View {
     var body: some View {
         let tint = Color(nsColor: palette.chrome)
         let foot = Color(nsColor: palette.statusBar)
-        let wash = LinearGradient(colors: [tint.opacity(glass ? (dark ? 0.38 : 0.30) : 1),
-                                           foot.opacity(glass ? (dark ? 0.22 : 0.15) : 1)],
+        let wash = LinearGradient(colors: [tint.opacity(glass ? (dark ? 0.38 : 0.24) : 1),
+                                           foot.opacity(glass ? (dark ? 0.22 : 0.12) : 1)],
                                   startPoint: .top, endPoint: .bottom)
         ZStack {
             if glass { shape.systemGlass() }
             shape.fill(wash)
-            shape.stroke(Color(nsColor: glass ? palette.shine : palette.line).opacity(glass ? 0.48 : 1),
-                         lineWidth: 1)
+            if !glass && !palette.hasScenery {
+                shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.075 : 0.44), .clear,
+                                                   Color(nsColor: palette.alternate).opacity(0.04)],
+                                          startPoint: .topLeading, endPoint: .bottomLeading))
+            }
+            shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(0.42), .clear,
+                                                Color(nsColor: palette.line).opacity(0.55)],
+                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.5)
         }
-        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : 0.06), radius: 12, x: 3)
+        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : dark ? 0.24 : 0.095), radius: 12, x: 3)
         .environment(\.colorScheme, dark ? .dark : .light)
         .accessibilityHidden(true)
         .allowsHitTesting(false)

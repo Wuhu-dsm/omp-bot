@@ -45,6 +45,7 @@ final class CatboyView: ArtView {
 
 @MainActor
 final class GlassRimView: ArtView {
+    var outer = true { didSet { if outer != oldValue { redraw() } } }
     var focused = false {
         didSet {
             if !look.motion { focus = focused ? 1 : 0 }
@@ -77,6 +78,7 @@ final class GlassRimView: ArtView {
     override func frameData() -> ArtFrame {
         var data = super.frameData()
         data.params[5].x = focus
+        data.params[5].y = outer ? 1 : 0
         data.params[7] = ArtVector(1, 1, 0, 0)
         return data
     }

@@ -3,6 +3,9 @@ import OmpClient
 
 final class StatusBar: Plane {
     private let theme: DesktopAppearance
+    private let tint = CAGradientLayer()
+    private let gleam = CAGradientLayer()
+    private let divider = CALayer()
     let model = ActionLabel()
     let memory = ActionLabel()
 
@@ -10,6 +13,10 @@ final class StatusBar: Plane {
         self.theme = theme
         super.init(frame: .zero)
         wantsLayer = true
+        for finish in [tint, gleam, divider] { layer?.addSublayer(finish) }
+        gleam.startPoint = CGPoint(x: 0, y: 0.5)
+        gleam.endPoint = CGPoint(x: 1, y: 0.5)
+        gleam.locations = [0, 0.09, 0.46, 1]
         model.set("用量 · 正在连接", symbol: "gauge.with.dots.needle.50percent")
         memory.set("", symbol: "memorychip")
         install(model, memory)
@@ -19,6 +26,16 @@ final class StatusBar: Plane {
     required init?(coder: NSCoder) { nil }
 
     func apply() {
+        // Tint the same continuous surface. A soft bevel distinguishes the footer from navigation.
+        let p = theme.palette, dark = theme.isDark
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let light = NSColor.white.withAlphaComponent(dark ? 0.09 : 0.35)
+        let base = (dark ? NSColor.black : p.stock).withAlphaComponent(dark ? 0.20 : 0.38)
+        tint.colors = [light.cgColor, p.statusBar.withAlphaComponent(0.15).cgColor, base.cgColor]
+        tint.locations = [0, 0.32, 1]
+        let edge = contrast ? p.ink : NSColor.white
+        gleam.colors = [0.06, dark ? 0.24 : 0.66, 0.14, 0.03].map { edge.withAlphaComponent($0).cgColor }
+        divider.backgroundColor = (contrast ? p.ink : p.border).cgColor
         model.apply(theme)
         memory.apply(theme)
         needsLayout = true
@@ -55,7 +72,10 @@ final class StatusBar: Plane {
         super.layout()
         let width = min(max(80, bounds.width - 340), model.idealWidth)
         model.place(14, 1, width, 28)
-        memory.place(width + 30, 1, min(memory.idealWidth, bounds.width - width - 40), 28)
+        memory.place(width + 38, 1, min(memory.idealWidth, bounds.width - width - 48), 28)
+        tint.frame = bounds
+        gleam.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+        divider.frame = CGRect(x: width + 25, y: 9, width: 1, height: 12)
     }
 }
 
@@ -71,7 +91,6 @@ final class Banner: Plane {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.borderWidth = 1
         install(text, dismiss)
         dismiss.perform = { [weak self] in self?.present(nil) }
         isHidden = true
@@ -82,7 +101,11 @@ final class Banner: Plane {
 
     func apply() {
         layer?.backgroundColor = theme.palette.chrome.cgColor
-        layer?.borderColor = theme.palette.error.withAlphaComponent(0.35).cgColor
+        layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0
+        layer?.borderColor = theme.palette.error.cgColor
+        layer?.shadowColor = theme.palette.shadow.cgColor
+        layer?.shadowRadius = 7
+        layer?.shadowOpacity = 0.12
         text.font = theme.font(13)
         text.textColor = theme.palette.error
         dismiss.needsDisplay = true

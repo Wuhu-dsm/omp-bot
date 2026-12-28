@@ -6,6 +6,8 @@ struct AppearanceDrawer: View {
     let scene: Landscape?
     let dark, motion: Bool
     let preview, clue: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var secondary: Color { Color(nsColor: contrast == .increased ? palette.ink : palette.secondary) }
 
     init(_ look: DesktopAppearance, preview: @escaping () -> Void, clue: @escaping () -> Void) {
         self.look = look
@@ -25,7 +27,7 @@ struct AppearanceDrawer: View {
                 .font(Font(NSFont(name: "STSongti-SC-Bold", size: 22) ?? look.font(21, weight: .bold)))
                 .padding(.top, 12)
             Text([scene?.game, dark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · "))
-                .font(Font(look.font(12))).foregroundStyle(Color(nsColor: palette.secondary))
+                .font(Font(look.font(12))).foregroundStyle(secondary)
                 .padding(.top, 3)
             swatches.padding(.top, 12)
             HStack {
@@ -41,7 +43,7 @@ struct AppearanceDrawer: View {
 
             Text("场景互动").fontWeight(.semibold).accessibilityAddTraits(.isHeader).padding(.top, 19)
             Text(scene?.landmark.interaction ?? "点顶栏的山景图标选择风景。")
-                .font(Font(look.font(12))).foregroundStyle(Color(nsColor: palette.secondary))
+                .font(Font(look.font(12))).foregroundStyle(secondary)
                 .lineSpacing(4).fixedSize(horizontal: false, vertical: true).padding(.top, 7)
             if let scene {
                 Button(action: clue) {
@@ -51,7 +53,7 @@ struct AppearanceDrawer: View {
                         .background(GlassInset(palette: palette))
                 }
                 .buttonStyle(GlassPress(motion: motion))
-                .foregroundStyle(Color(nsColor: palette.accent))
+                .foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.accent))
                 .accessibilityLabel(Text("播放" + scene.spell))
                 .help(Text("点击" + scene.landmark.target + "，" + scene.spell))
                 .padding(.top, 10)
@@ -69,7 +71,7 @@ struct AppearanceDrawer: View {
                 GridRow { Text("空格 播放或暂停"); Text("E 彩蛋") }
                 GridRow { Text("F 纯风景"); Text("Esc 返回") }
             }
-            .font(Font(look.font(11))).foregroundStyle(Color(nsColor: palette.muted))
+            .font(Font(look.font(11))).foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.muted))
         }
         .animation(motion ? GlassMotion.selection : nil, value: scene?.id)
     }
@@ -85,13 +87,16 @@ struct AppearanceDrawer: View {
         Binding(get: { look[keyPath: key] }, set: { if $0 != look[keyPath: key] { change() } })
     }
 
-    private var rule: some View { Rectangle().fill(Color(nsColor: palette.line)).frame(height: 1) }
+    private var rule: some View {
+        Rectangle().fill(Color(nsColor: contrast == .increased ? palette.secondary : palette.line))
+            .opacity(contrast == .increased ? 1 : 0.4).frame(height: 1)
+    }
 
     private var swatches: some View {
         let values = [palette.stock, palette.chrome, palette.ink, palette.accent, palette.alternate, palette.primary]
         return HStack(spacing: 6) {
             ForEach(values.indices, id: \.self) { index in
-                Swatch(color: values[index], border: palette.line, motion: motion)
+                Swatch(color: values[index], palette: palette, motion: motion)
             }
         }
     }
@@ -118,7 +123,9 @@ private struct Postcard: NSViewRepresentable {
 }
 
 private struct Swatch: View {
-    let color, border: NSColor
+    let color: NSColor
+    let palette: Palette
+    @Environment(\.colorSchemeContrast) private var contrast
     let motion: Bool
     private var copied = State(initialValue: "")
     private var hover = State(initialValue: false)
@@ -133,7 +140,9 @@ private struct Swatch: View {
             NSPasteboard.general.clearContents()
             copied.wrappedValue = NSPasteboard.general.setString(hex, forType: .string) ? hex : ""
         } label: {
-            shape.fill(Color(nsColor: color)).overlay(shape.strokeBorder(Color(nsColor: border)))
+            shape.fill(Color(nsColor: color))
+                .overlay { if contrast == .increased { shape.strokeBorder(Color(nsColor: palette.ink), lineWidth: 1.5) } }
+                .shadow(color: Color(nsColor: palette.shadow).opacity(0.13), radius: 2, y: 1)
                 .frame(height: 29)
         }
         .buttonStyle(GlassPress(motion: motion, radius: 8))

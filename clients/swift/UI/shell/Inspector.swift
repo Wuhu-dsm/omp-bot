@@ -90,7 +90,12 @@ struct InspectorContent: View {
     let appearance: AppearanceDrawer
     let close, stop, retry, forget: () -> Void
 
+    @Environment(\.colorSchemeContrast) private var contrast
     private var palette: Palette { appearance.palette }
+    private var glyph: Color {
+        if contrast == .increased { return Color(nsColor: palette.ink) }
+        return Color(nsColor: appearance.dark && appearance.scene != nil ? palette.secondary : palette.accent)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -139,11 +144,12 @@ struct InspectorContent: View {
                     .accessibilityLabel("清除本次失败请求的原文")
                     .disabled(!details.canForget).opacity(details.canForget ? 1 : 0.5)
             }
-            Rectangle().fill(Color(nsColor: palette.line)).frame(height: 1).padding(.vertical, 10)
+            Rectangle().fill(Color(nsColor: contrast == .increased ? palette.secondary : palette.line))
+                .opacity(contrast == .increased ? 1 : 0.4).frame(height: 1).padding(.vertical, 10)
             Text("后台服务").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
             row("desktopcomputer", details.service)
             Text(details.queue).font(Font(appearance.look.font(12)))
-                .foregroundStyle(Color(nsColor: palette.muted)).padding(.bottom, 6)
+                .foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.muted)).padding(.bottom, 6)
             if details.connected {
                 action("停止后台服务", "stop.circle", stop)
                     .disabled(!details.canStop).opacity(details.canStop ? 1 : 0.5)
@@ -155,7 +161,7 @@ struct InspectorContent: View {
 
     private func row(_ symbol: String, _ value: String) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: symbol).frame(width: 17).foregroundStyle(Color(nsColor: palette.secondary))
+            Image(systemName: symbol).frame(width: 17).foregroundStyle(glyph)
             Text(value).lineLimit(1).truncationMode(.middle)
         }
         .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)

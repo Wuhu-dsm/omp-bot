@@ -25,6 +25,7 @@ final class Workspace: Plane {
     let status: StatusBar
     let cat: CatboyView
     private(set) lazy var heading = HeadingHost(rootView: titleControls())
+    var changingSpace = false { didSet { needsLayout = true } }
     private var fullScreen = false
     private var titleTravel: CGFloat = 0 { didSet { needsLayout = true } }
     private var lightsEdge: CGFloat = 0
@@ -224,8 +225,16 @@ final class Workspace: Plane {
         appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
         layer?.backgroundColor = look.palette.stock.cgColor
         let p = look.palette
-        sky.isHidden = !look.hasScenery
-        sky.gradient.colors = [p.stock.withAlphaComponent(0.7).cgColor, p.stock.withAlphaComponent(0).cgColor]
+        sky.isHidden = !look.hasScenery && (look.reduceTransparency ||
+            NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        sky.gradient.startPoint = CGPoint(x: 0, y: 0)
+        sky.gradient.endPoint = CGPoint(x: look.hasScenery ? 0 : 0.8, y: 1)
+        sky.gradient.colors = look.hasScenery ?
+            [p.stock.withAlphaComponent(0.7).cgColor, p.stock.withAlphaComponent(0).cgColor] :
+            [p.prism[2].withAlphaComponent(look.isDark ? 0.065 : 0.085).cgColor,
+             p.stock.withAlphaComponent(0).cgColor,
+             p.prism[1].withAlphaComponent(look.isDark ? 0.065 : 0.055).cgColor]
         divider.layer?.backgroundColor = p.secondary.withAlphaComponent(0.28).cgColor
         strip.layer?.shadowColor = p.chrome.cgColor
         strip.layer?.shadowOffset = .init(width: 0, height: 1)
@@ -305,6 +314,13 @@ final class Workspace: Plane {
         fullScreen = enabled
         motion.move(self, seconds: look.animatesControls ? 0.32 : 0,
                     to: [(\.titleTravel, enabled ? 1 : 0)])
+    }
+
+    // AppKit can suspend the display link when a space is removed mid-spring.
+    func restoreWindowedTitle() {
+        fullScreen = false
+        changingSpace = false
+        motion.move(self, seconds: 0, to: [(\.titleTravel, 0)])
     }
 
     private func updateTitle() {
@@ -400,7 +416,7 @@ final class Workspace: Plane {
         let floor = h - GlassMetrics.footer
         backdrop.frame = bounds
         scenery.frame = bounds
-        sky.place(0, 0, w, 110)
+        sky.place(0, 0, w, look.hasScenery ? 110 : h)
         scenery.workspaceRight = right > 0 ? w - right : nil
         protectControls()
         veil.isHidden = !shielded
@@ -415,7 +431,7 @@ final class Workspace: Plane {
         status.place(0, floor, w, GlassMetrics.footer)
         inspector.isHidden = right == 0
         inspector.place(w - right, gutter, panel - gutter, floor - 2 * gutter)
-        if !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
+        if !changingSpace && !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
             lightsEdge = HeadingHost.lightsEdge(in: window)
         }
         let normal = max(8, lightsEdge + 5)

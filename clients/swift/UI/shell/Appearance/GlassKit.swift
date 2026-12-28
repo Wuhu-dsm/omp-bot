@@ -62,17 +62,19 @@ struct GlassSurface: View {
     let radius: CGFloat
     let solid: NSColor
     let border: NSColor
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
             if !glass {
                 shape.fill(Color(nsColor: solid))
-                    .overlay(shape.strokeBorder(Color(nsColor: border), lineWidth: 1))
+                    .overlay(shape.strokeBorder(contrast == .increased ? Color.primary : Color(nsColor: border).opacity(0.6),
+                                                lineWidth: contrast == .increased ? 1.5 : 0.5))
             } else {
                 shape.systemGlass()
                 if #unavailable(macOS 26) {
-                    shape.strokeBorder(Color(nsColor: border), lineWidth: 0.5)
+                    shape.strokeBorder(Color(nsColor: border).opacity(0.6), lineWidth: 0.5)
                 }
             }
         }
@@ -107,16 +109,43 @@ extension GlassSurface {
     }
 }
 
-/// Tint for actions inside a panel. Reuse the parent's refraction and depth.
-struct GlassInset: View {
+/// Local highlights, not a second material. Keep read-only badges flatter than actions.
+private struct InsetFinish<Tile: InsettableShape>: View {
+    let tile: Tile
     let palette: Palette
+    let badge: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let tile = RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-        tile.fill(Color(nsColor: palette.hover))
-            .overlay(tile.strokeBorder(Color(nsColor: contrast == .increased ? palette.ink : palette.line),
-                                       lineWidth: contrast == .increased ? 1.5 : 0.7))
+        let dark = scheme == .dark
+        if contrast == .increased || reduceTransparency {
+            tile.fill(Color(nsColor: palette.control))
+                .overlay(tile.strokeBorder(Color(nsColor: contrast == .increased ? palette.ink : palette.border),
+                                           lineWidth: contrast == .increased ? 1.5 : 0.5))
+        } else if dark && palette.hasScenery {
+            tile.fill(badge ? Color(nsColor: palette.control).opacity(0.40) : Color(nsColor: palette.hover))
+                .overlay(tile.strokeBorder(Color(nsColor: palette.line), lineWidth: 0.5))
+        } else {
+            let light = Color.white.opacity(dark ? 0.065 : palette.hasScenery ? 0.22 : 0.52)
+            let base = Color(nsColor: palette.control).opacity(palette.hasScenery ? 0.34 : 1)
+            let tint = Color(nsColor: palette.accent).opacity(badge ? 0.035 : 0.085)
+            tile.fill(base)
+                .overlay(tile.fill(LinearGradient(colors: [light, tint], startPoint: .top, endPoint: .bottom)))
+                .overlay(tile.strokeBorder(Color(nsColor: palette.line).opacity(0.65), lineWidth: 0.5))
+                .shadow(color: Color(nsColor: palette.shadow).opacity(badge ? 0 : dark ? 0.22 : 0.075),
+                        radius: 2, y: 1)
+        }
+    }
+}
+
+struct GlassInset: View {
+    let palette: Palette
+
+    var body: some View {
+        InsetFinish(tile: RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous),
+                    palette: palette, badge: false)
     }
 }
 
@@ -134,8 +163,7 @@ struct GlassBadge: View {
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(Color(nsColor: palette.ink))
         .padding(.horizontal, 10).frame(height: 27)
-        .background(Capsule().fill(Color(nsColor: palette.control).opacity(0.40)))
-        .overlay(Capsule().strokeBorder(Color(nsColor: palette.line), lineWidth: 0.8))
+        .background(InsetFinish(tile: Capsule(), palette: palette, badge: true))
         .accessibilityElement(children: .combine)
         .help(title)
     }

@@ -233,6 +233,17 @@ private struct AppearanceTests {
             try await face.ready()
             try await still.ready()
             let awake = try Pixels.capture(face)
+            // The original letters stop before row 296. Only a diffuse wash may remain underneath.
+            for x in [136, 225, 314] {
+                let letters = awake.count(CGRect(x: x, y: 216, width: 89, height: 76)) { awake.bytes[$0 + 3] > 225 }
+                try require(letters > 500, "missing wordmark near \(x), dark=\(dark)")
+            }
+            let echoes = awake.count(CGRect(x: 130, y: 296, width: 280, height: 24)) { i in
+                awake.bytes[i + 3] > 48 || abs(Int(awake.bytes[i + 3]) - Int(awake.bytes[i + 7])) > 4
+            }
+            try require(echoes == 0, "wordmark reflection or hard shadow: \(echoes) pixels, dark=\(dark)")
+            let wash = awake.count(CGRect(x: 245, y: 296, width: 50, height: 6)) { awake.bytes[$0 + 3] > 4 }
+            try require(wash > 100, "missing ambient wash, dark=\(dark)")
             advance(look, 0.7)
             let ear = CGRect(x: 155, y: 4, width: 47, height: 55)
             try require(try Pixels.capture(face).difference(awake, ear) > 15, "no breathing")

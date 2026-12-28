@@ -105,12 +105,11 @@ final class SceneTile: MotionButton {
             symbol("eye", at: NSRect(x: frame.midX - 10, y: frame.midY - 10, width: 20, height: 20))
         }
         NSGraphicsContext.restoreGraphicsState()
-        palette.line.setStroke()
-        crop.stroke()
         if selected || focused {
-            palette.accent.setStroke()
+            let strong = focused || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            palette.accent.withAlphaComponent(strong ? 1 : 0.52).setStroke()
             let ring = NSBezierPath(roundedRect: frame.insetBy(dx: -3, dy: -3), xRadius: 12, yRadius: 12)
-            ring.lineWidth = 2
+            ring.lineWidth = strong ? 2 : 1
             ring.stroke()
         }
         let color = selected || focused || rollover > 0.2 ? palette.accent : palette.ink

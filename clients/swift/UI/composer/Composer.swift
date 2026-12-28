@@ -166,6 +166,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.textStorage?.delegate = self
         input.onFocus = { [weak self] value in
             self?.card.focused = value
+            self?.envelope.focused = value
             self?.rim.focused = value
         }
         input.onSubmit = { [weak self] in self?.submit() }
@@ -178,9 +179,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
-        install(envelope, machine, workspace, branch, card)
+        install(envelope, machine, workspace, branch, card, rim)
         bar.matchContainer()
-        card.install(prompt, scroll, bar, rim)
+        card.install(prompt, scroll, bar)
         apply()
     }
 
@@ -247,6 +248,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
         envelope.isHidden = !welcome
         card.embedded = welcome
+        rim.outer = welcome
         for item in [machine, workspace, branch] { item.isHidden = !welcome }
         updateButton()
         needsLayout = true
@@ -299,7 +301,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         branch.place(98 + project, row, room - project, 28)
         card.place(edge, header, w - 2 * edge, bounds.height - header - edge)
         let width = card.bounds.width, h = card.bounds.height
-        rim.frame = card.bounds
+        rim.frame = bounds
         prompt.place(16, 14, width - 34, scenic ? 23 : 22)
         scroll.place(18, 14, width - 36, h - controls)
         input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(22, input.frame.height)))
@@ -336,7 +338,7 @@ final class ActionLabel: Plane {
     func apply(_ theme: DesktopAppearance) {
         label.font = theme.font(theme.hasScenery ? 13 : 14)
         label.textColor = theme.palette.secondary
-        glyph.contentTintColor = theme.palette.secondary
+        glyph.contentTintColor = theme.palette.accent.blended(withFraction: 0.42, of: theme.palette.secondary)
     }
 
     override func layout() {

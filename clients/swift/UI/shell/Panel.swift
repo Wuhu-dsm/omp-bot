@@ -13,7 +13,9 @@ final class Panel: Plane {
     private let kind: Kind
     private let material: GlassHost
     private let shade = Wash()
-    private let halo = CALayer()
+    private let innerEdge = CALayer()
+    private var nightScene: Bool { theme.hasScenery && theme.isDark }
+    private var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     private var inside = false
     var focused = false { didSet { if oldValue != focused { outline() } } }
     var embedded = false { didSet { if oldValue != embedded { apply() } } }
@@ -36,11 +38,12 @@ final class Panel: Plane {
         shade.gradient.masksToBounds = true
         shade.gradient.cornerCurve = .continuous
         shade.gradient.cornerRadius = radius
+        innerEdge.cornerCurve = .continuous
+        innerEdge.cornerRadius = radius - 1
+        innerEdge.borderWidth = 0.5
+        shade.gradient.addSublayer(innerEdge)
         install(material, shade)
-        if kind == .editor {
-            halo.borderWidth = 3
-            halo.cornerCurve = .continuous
-            layer?.addSublayer(halo)
+        if kind == .editor || kind == .tray {
             let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
                                       owner: self)
             addTrackingArea(area)
@@ -54,51 +57,75 @@ final class Panel: Plane {
     override func mouseExited(with event: NSEvent) { inside = false; outline() }
 
     private func outline() {
-        guard kind == .editor else { return }
+        guard !embedded, let layer else { return }
         let p = theme.palette
-        let border = focused ? p.glassFocus : inside ? p.accent.withAlphaComponent(0.52) : p.border
-        for (line, color) in [(shade.gradient as CALayer, border), (halo, focused ? p.hover : .clear)] {
-            if theme.animatesControls, let from = line.presentation()?.borderColor {
-                let fade = CABasicAnimation(keyPath: "borderColor")
+        let glow = (kind == .tray || kind == .editor) && focused
+        let shadow = glow ? p.shadow.blended(withFraction: 0.72, of: p.accent) ?? p.accent : p.shadow
+        let rim = theme.usesGlass ? p.shine.withAlphaComponent(theme.isDark ? 0.095 : 0.24) : p.line
+        let border: NSColor
+        if highContrast { border = glow ? p.ink : p.secondary }
+        else if glow || inside { border = p.accent.withAlphaComponent(glow ? 0.23 : 0.14) }
+        else { border = rim }
+        let depth: Float = nightScene ? 0.24 : theme.isDark ? 0.34 : theme.usesGlass ? 0.16 : 0.14
+        let opacity: Float = glow ? (theme.isDark ? 0.30 : 0.23) : depth
+        for (target, key, value) in [(layer, "shadowColor", shadow.cgColor), (shade.gradient, "borderColor", border.cgColor)] {
+            if theme.animatesControls, let from = target.presentation()?.value(forKey: key) {
+                let fade = CABasicAnimation(keyPath: key)
                 fade.fromValue = from
-                fade.toValue = color.cgColor
+                fade.toValue = value
                 fade.duration = GlassMotion.hoverDuration
-                line.add(fade, forKey: "focus")
+                target.add(fade, forKey: "focus")
             }
-            line.borderColor = color.cgColor
         }
+        layer.shadowColor = shadow.cgColor
+        layer.shadowOpacity = opacity
+        layer.shadowOffset = .init(width: 0, height: glow ? 2 : 5)
+        shade.gradient.borderWidth = highContrast ? (glow ? 2 : 1.5) : 0.5
+        shade.gradient.borderColor = border.cgColor
     }
 
     func apply() {
         let p = theme.palette
         let glass = theme.usesGlass
-        // The welcome editor is an inset of the tray. Never refract glass through glass.
+        // The welcome tray is the entire editor surface, including its focus glow.
         material.isHidden = !glass || embedded
+        shade.isHidden = embedded
+        if embedded {
+            layer?.shadowOpacity = 0
+            shade.gradient.borderWidth = 0
+            return
+        }
         if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
         let gradient = shade.gradient
         let fill = rail || kind == .tray ? p.chrome : theme.hasScenery ? p.stock : p.control
         let tint: CGFloat
         switch kind {
-        case .right: tint = theme.isDark ? 0.31 : 0.23
-        case .tray: tint = 0.26
-        case .editor: tint = embedded ? 0.57 : 0.41
-        case .notice: tint = 0.82
+        case .right: tint = theme.isDark ? 0.31 : 0.165
+        case .tray: tint = theme.isDark ? 0.26 : 0.14
+        case .editor: tint = theme.isDark ? 0.41 : 0.29
+        case .notice: tint = theme.isDark ? 0.82 : 0.72
         }
+        // Keep the backing fully opaque without scenery or when transparency is reduced.
         gradient.backgroundColor = (glass ? fill.withAlphaComponent(tint) : fill).cgColor
-        gradient.colors = glass && rail ? [p.stock.withAlphaComponent(0.17).cgColor,
-                                          p.stock.withAlphaComponent(0).cgColor] : nil
         gradient.startPoint = CGPoint(x: 0.15, y: 0)
-        gradient.endPoint = CGPoint(x: 0.85, y: 0.60)
-        gradient.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1.5 : 1
-        let rim = p.shine.withAlphaComponent(p.shine.alphaComponent * (rail ? 0.52 : 0.7))
-        gradient.borderColor = (glass ? rim : p.border).cgColor
-        halo.cornerRadius = radius + 3
+        gradient.endPoint = CGPoint(x: 0.85, y: nightScene ? 0.60 : 1)
+        let plain = !theme.hasScenery && !highContrast && !theme.reduceTransparency &&
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        if plain {
+            gradient.colors = [NSColor.white.withAlphaComponent(theme.isDark ? 0.078 : 0.48).cgColor,
+                               NSColor.white.withAlphaComponent(theme.isDark ? 0.016 : 0.095).cgColor,
+                               p.shadow.withAlphaComponent(theme.isDark ? 0.13 : 0.035).cgColor]
+        } else if glass && !nightScene {
+            gradient.colors = [p.shine.withAlphaComponent(rail ? 0.14 : 0.095).cgColor,
+                               p.stock.withAlphaComponent(0.025).cgColor, p.accent.withAlphaComponent(0.016).cgColor]
+        } else {
+            gradient.colors = glass && rail ? [p.stock.withAlphaComponent(0.17).cgColor,
+                                               p.stock.withAlphaComponent(0).cgColor] : nil
+        }
+        innerEdge.isHidden = !plain
+        innerEdge.borderColor = NSColor.white.withAlphaComponent(theme.isDark ? 0.045 : 0.34).cgColor
+        layer?.shadowRadius = nightScene ? 13 : rail ? 16 : 12
         outline()
-        let lifted = !embedded
-        layer?.shadowColor = p.shadow.cgColor
-        layer?.shadowOpacity = lifted ? (theme.isDark ? 0.24 : 0.12) : 0.06
-        layer?.shadowRadius = lifted ? 13 : 3
-        layer?.shadowOffset = .init(width: 0, height: lifted ? 5 : 1)
         needsLayout = true
     }
 
@@ -106,7 +133,7 @@ final class Panel: Plane {
         super.layout()
         material.frame = bounds
         shade.frame = bounds
-        if kind == .editor { halo.frame = bounds.insetBy(dx: -3, dy: -3) }
+        innerEdge.frame = bounds.insetBy(dx: 1, dy: 1)
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 }

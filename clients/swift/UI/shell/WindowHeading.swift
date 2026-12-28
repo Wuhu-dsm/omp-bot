@@ -5,7 +5,8 @@ final class HeadingHost: NSHostingView<WindowHeading> {
     static func lightsEdge(in window: NSWindow) -> CGFloat {
         [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { window.standardWindowButton($0) }
-            .filter { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 }
+            // AppKit may fade the frame or hide its container without removing the controls.
+            .filter { !$0.isHidden }
             .map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
     }
 

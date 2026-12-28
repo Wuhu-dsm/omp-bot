@@ -178,6 +178,16 @@ struct ShellChecks {
                 try check(floor.frame == NSRect(x: 0, y: h - 30, width: w, height: 30), "status strip")
                 try check((floor.layer?.backgroundColor?.alpha ?? 0) == 0 && floor.subviews.count == 2,
                           "status hides shared material or changed controls")
+                guard let layers = floor.layer?.sublayers,
+                      let tint = layers.compactMap({ $0 as? CAGradientLayer }).first(where: { $0.frame == floor.bounds }),
+                      let colors = tint.colors as? [CGColor], colors.count > 1 else {
+                    throw InspectionFailure("status has no separate translucent finish")
+                }
+                try check(colors.allSatisfy { $0.alpha < 0.6 } && colors.first != colors.last &&
+                          layers.contains { $0.frame.width == floor.bounds.width && (0.5...1).contains($0.frame.height) } &&
+                          layers.contains { $0.frame.width == 1 && $0.frame.height > 8 &&
+                              $0.frame.minX > floor.model.frame.maxX && $0.frame.maxX < floor.memory.frame.minX },
+                          "opaque footer or missing highlight / separator")
                 try check(floor.model.frame.minX == 14 && floor.memory.frame.maxX < CGFloat(w), "strip alignment")
                 try check(!view.cat.isHidden && view.cat.frame.height > 50 && view.cat.frame.maxY < view.editor.frame.minY,
                           "cat overlap \(view.cat.frame) / \(view.editor.frame)")
@@ -278,6 +288,12 @@ struct ShellChecks {
             try check(sources.count == (view.look.usesGlass ? 1 : 0), "welcome glass stacked or absent")
             guard let editor = panels().last, let layout = input.input.layoutManager,
                   let scroll = input.input.enclosingScrollView else { throw InspectionFailure("editor absent") }
+            let washes = editor.subviews.compactMap { $0 as? Wash }
+            let rims = input.subviews.compactMap { $0 as? GlassRimView }
+            try check(editor.embedded && (editor.layer?.shadowOpacity ?? 0) == 0 &&
+                      washes.allSatisfy { $0.gradient.borderWidth == 0 } &&
+                      rims.count == 1 && rims[0].frame == input.bounds && rims[0].outer,
+                      "a second outline surrounds the draft within the welcome surface")
             let edge: CGFloat = scenery ? 3 : 5
             try check(editor.frame.minX == edge && editor.frame.maxX == input.bounds.maxX - edge &&
                       editor.frame.maxY == input.bounds.maxY - edge && editor.frame.minY > input.branch.frame.maxY,
@@ -601,6 +617,13 @@ struct ShellChecks {
         live.focused = true
         view.update(live)
         try await frame(view, "return did not clear lights") { view.heading.frame.minX == regular }
+        view.setFullScreen(true)
+        try await frame(view, "missed second full-screen entry") { view.heading.frame.minX == 8 }
+        view.changingSpace = true
+        view.setFullScreen(false)
+        view.restoreWindowedTitle()
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX == regular && !view.changingSpace, "stalled display link left title on lights")
         let left = view.sidebar
         guard let right = left.superview?.subviews.first(where: { $0 is Inspector }) else {
             throw InspectionFailure("missing inspector")
@@ -639,6 +662,23 @@ struct ShellChecks {
         view.layoutSubtreeIfNeeded()
         try check(view.heading.frame.minX == regular, "paused title did not restore")
         let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        // The title bar may detach before the desktop space transition completes.
+        view.setFullScreen(true)
+        view.layoutSubtreeIfNeeded()
+        view.changingSpace = true
+        for lamp in lights { lamp.isHidden = true }
+        view.setFullScreen(false)
+        view.layoutSubtreeIfNeeded()
+        try check(view.heading.frame.minX == regular, "lost window clearance while leaving full screen")
+        view.changingSpace = false
+        for lamp in lights { lamp.isHidden = false }
+        // Titlebar fades can temporarily set alpha to zero, without removing its controls.
+        for lamp in lights { lamp.alphaValue = 0 }
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        for lamp in lights { lamp.alphaValue = 1 }
+        try check(view.heading.frame.minX == regular,
+                  "title under traffic lights after fade: \(view.heading.frame.minX), expected \(regular)")
         for lamp in lights { lamp.isHidden = true }
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()

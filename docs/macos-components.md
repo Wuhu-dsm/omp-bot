@@ -9,7 +9,7 @@
 | 组件 | 适用位置 | 用法 |
 | --- | --- | --- |
 | `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。一个按钮组共用一个底面 |
-| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的异形玻璃。收起时整片平移，底部铺满窗口，列表和读数保持透明底。不要在内部另放材质 |
+| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的异形玻璃。收起时整片平移。底部铺满窗口，用透明渐变、渐隐亮边和读数间的细分隔形成独立区域，不叠加第二层模糊 |
 | [Panel](../clients/swift/UI/shell/Panel.swift) | `.right`、`.tray`、`.editor`、`.notice` | 对同一幅背景采样，叠加主题着色、亮边与投影。欢迎页托盘中的编辑器用 `embedded` 关闭第二次采样 |
 | `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者提供内层按钮底色。状态变化仍由使用方负责 |
 | `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中 |
@@ -32,7 +32,8 @@ Button(action: retry) {
 
 - 左上角给交通灯、字标和开合按钮留出 40 pt 高的操作区。导航底面从顶端向下延伸，沿 20 pt 的内弧转入 30 pt 高的状态栏。内容区与拖动区独立命中。底栏切换背景后立即按新字体重新量宽。
 - 右侧抽屉包含自己的标题，距上下边界与右侧各 10 pt，连续圆角 20 pt。内层操作常用 12 pt 圆角。
-- 编辑框圆角 23 pt，欢迎页托盘 26 pt。正文、选择区和代码不铺玻璃。会话标题对齐正文列，欢迎页对齐输入框。
+- 普通边缘依靠浅高光、填色与柔投影。浅色风景降低面板着色，纯色界面保留微弱的明暗过渡。高对比度与键盘焦点保留易辨认的边界。
+- 编辑框圆角 23 pt，欢迎页托盘 26 pt。项目、草稿、工具行共用一个外轮廓和焦点柔光。内嵌编辑区只负责排版，关闭内部采样、描边和投影。欢迎页字标不绘制镜像。正文、选择区和代码不铺玻璃。会话标题对齐正文列，欢迎页对齐输入框。
 - 控件按下缩至 96.5%，弹簧响应 0.22 s，阻尼比 0.76。列表共用同一个选中底色，在会话间以 0.32 s 响应、0.86 阻尼比移动。侧栏以 0.30 s 收敛，输入增高以 0.21 s 收敛。反向时从当前位置接续。
 - macOS 26 起用系统液态玻璃，旧系统回退到薄材质。纯色、减少透明度与提高对比度时改为实底。关闭动效或启用系统减少动态效果时，位置和按压状态立即就位，输入焦点与操作结果仍可见。
 

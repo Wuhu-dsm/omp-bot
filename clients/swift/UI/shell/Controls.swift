@@ -108,8 +108,9 @@ class Action: MotionButton {
             (down ? p.picked : effect.withAlphaComponent(effect.alphaComponent * hot)).setFill()
             shape.fill()
         }
-        if style == .subtle || style == .line || style == .accent {
-            (style == .subtle && hot < 0.5 && theme.usesGlass ? p.shine : p.border).setStroke()
+        if (style == .subtle || style == .line || style == .accent) &&
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            p.ink.setStroke()
             shape.stroke()
         }
         let color = isEnabled || style == .primary || style == .line ? tint : p.muted
