@@ -28,6 +28,7 @@ public final class DesktopSession {
     private enum Content { case loading, ready, stale }
     private var content = Content.stale
     public var loading: Bool { content == .loading }
+    public var historyReady: Bool { connected && selection != nil && content == .ready }
     public private(set) var focused = true
     public private(set) var approval: Approval?
     public private(set) var review: Review?

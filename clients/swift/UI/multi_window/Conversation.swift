@@ -33,8 +33,8 @@ final class Conversation {
     private var cursor: String?
     private var loaded = false
     private var reading = false
-    private var restoring: Task<Void, Never>?
-    private var hydrate: Task<Void, Never>?
+    private var pendingPreview: (anchor: String, restoring: Bool)?
+    private var previewTask: Task<Void, Never>?
     private var refreshedRun: String?
     private(set) var lines = [TranscriptLine]()
     private(set) var canReadMore = false
@@ -53,10 +53,14 @@ final class Conversation {
     func render(_ session: DesktopSession, in transcript: TranscriptView, sending intent: Drafts.Pending? = nil) {
         let snapshot = session.snapshot
         let name = session.selection ?? intent?.conversation
-        if name != selected || snapshot.version != tail.version {
-            hydrate?.cancel()
-            restoring?.cancel()
-            restoring = nil
+        let changed = name != selected || snapshot.version != tail.version
+        // A reload can interrupt a page or image read and still return the same version.
+        if changed || !session.historyReady {
+            previewTask?.cancel()
+            previewTask = nil
+        }
+        if changed {
+            pendingPreview = nil
             pages = []
             cursor = nil
             loaded = false
@@ -64,25 +68,23 @@ final class Conversation {
             tail = snapshot
             if replacing, expandable, let anchor = transcript.readingID,
                !snapshot.items.contains(where: { $0.id == anchor && $0.truncated != true }) {
-                restoring = Task { [weak self, weak session, weak transcript] in
-                    guard let self, let session, let transcript else { return }
-                    await loadPreview(session, through: anchor)
-                    guard !Task.isCancelled else { return }
-                    restoring = nil
-                    render(session, in: transcript)
-                }
+                pendingPreview = (anchor, true)
             } else if let recent = snapshot.items.suffix(8).first(where: { $0.truncated == true }) {
                 // Paint the bounded preview immediately, then resolve recent media and large replies.
-                hydrate = Task { [weak self, weak session, weak transcript] in
-                    guard let self, let session, let transcript, !Task.isCancelled else { return }
-                    await loadPreview(session, through: recent.id)
-                    guard !Task.isCancelled else { return }
-                    hydrate = nil
-                    render(session, in: transcript)
-                }
+                pendingPreview = (recent.id, false)
             }
         }
-        guard restoring == nil else { return }
+        if let pendingPreview, previewTask == nil, session.historyReady {
+            previewTask = Task { [weak self, weak session, weak transcript] in
+                guard let self, let session, let transcript, !Task.isCancelled else { return }
+                await loadPreview(session, through: pendingPreview.anchor)
+                guard !Task.isCancelled else { return }
+                self.pendingPreview = nil
+                previewTask = nil
+                render(session, in: transcript)
+            }
+        }
+        guard pendingPreview?.restoring != true else { return }
         selected = name
         let last = lines.last
         let seen = Set(pages.map(\.id))
@@ -133,13 +135,15 @@ final class Conversation {
     }
 
     func earlier(_ session: DesktopSession, all: Bool = false) async throws {
-        guard !reading, canReadMore, !session.loading else { return }
+        guard !reading, canReadMore, session.historyReady else { return }
         reading = true
         defer { reading = false }
         let name = selected, version = tail.version
-        await restoring?.value
-        await hydrate?.value
-        guard name == selected, version == tail.version, canReadMore else { return }
+        while let task = previewTask {
+            await task.value
+            guard task != previewTask, name == selected, version == tail.version,
+                  session.historyReady, canReadMore else { return }
+        }
         try await load(session, all: all)
     }
 
