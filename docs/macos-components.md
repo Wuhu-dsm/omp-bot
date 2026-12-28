@@ -9,7 +9,7 @@
 | 组件 | 适用位置 | 用法 |
 | --- | --- | --- |
 | `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。一个按钮组共用一个底面 |
-| [NavigationGlass](../clients/swift/UI/shell/Appearance/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的异形玻璃。收起时整片平移，底部铺满窗口，列表和读数保持透明底。不要在内部另放材质 |
+| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的异形玻璃。收起时整片平移，底部铺满窗口，列表和读数保持透明底。不要在内部另放材质 |
 | [Panel](../clients/swift/UI/shell/Panel.swift) | `.right`、`.tray`、`.editor`、`.notice` | 对同一幅背景采样，叠加主题着色、亮边与投影。欢迎页托盘中的编辑器用 `embedded` 关闭第二次采样 |
 | `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者提供内层按钮底色。状态变化仍由使用方负责 |
 | `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中 |
