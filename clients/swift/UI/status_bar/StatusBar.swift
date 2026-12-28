@@ -10,7 +10,7 @@ final class StatusBar: Plane, NSPopoverDelegate {
     let usageButton: Action
     let usage: UsageState
     weak var contextAnchor: NSView?
-    private let popover = NSPopover()
+    private(set) var popover = NSPopover()
     private var conversation: String?
     let memory = ActionLabel()
 
@@ -28,8 +28,6 @@ final class StatusBar: Plane, NSPopoverDelegate {
         usageButton.perform = { [weak self] in self?.showUsage() }
         usage.onDismiss = { [weak self] in self?.closeUsage() }
         usage.onContext = { [weak self] in self?.showUsage(.context) }
-        popover.behavior = .transient
-        popover.delegate = self
         memory.set("", symbol: "memorychip")
         model.install(usageButton)
         install(model, memory)
@@ -40,13 +38,18 @@ final class StatusBar: Plane, NSPopoverDelegate {
 
     func setUsage(_ report: UsageReport?, for name: String?) {
         if name != conversation {
-            closeUsage()
+            closeUsage(restoreFocus: false)
             conversation = name
         }
         if usage.report != report { usage.report = report }
     }
 
     func showUsage(_ section: UsageState.Section = .overview) {
+        // A prior close can finish after AppKit has already displayed the next panel.
+        closeUsage(restoreFocus: false)
+        popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
         usage.section = section
         usage.isPresented = true
         popover.animates = theme.animatesControls
@@ -58,11 +61,21 @@ final class StatusBar: Plane, NSPopoverDelegate {
         }
     }
 
-    func popoverDidClose(_ notification: Notification) { usage.isPresented = false }
+    func popoverDidClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover, !popover.isShown else { return }
+        popover.delegate = nil
+        usage.isPresented = false
+    }
 
-    func closeUsage() {
+    func closeUsage(restoreFocus: Bool = true) {
+        let presented = usage.isPresented || popover.isShown
+        popover.delegate = nil
         usage.isPresented = false
         if popover.isShown { popover.close() }
+        if presented, restoreFocus, let window, let workspace = window.contentView as? Workspace,
+           workspace.editor.input.isEditable, !workspace.editor.input.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(workspace.editor.input)
+        }
     }
 
     func apply() {

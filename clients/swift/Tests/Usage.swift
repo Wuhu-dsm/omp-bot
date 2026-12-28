@@ -29,7 +29,9 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     let json = #"{"model":"loopback","capacity":128000,"threshold":96000,"used":32000,"categories":[31,0,0,0,0,31969],"input":300,"output":100,"cacheRead":100,"cacheWrite":0,"total":500,"cost":0.25,"missing":0}"#
     let report = try JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
     let status = body.status, meter = status.usage
+    body.update(try ShellChecks.state())
     status.setUsage(report, for: "a")
+    try check(body.window?.makeFirstResponder(body.editor.input) == true, "editor focus before usage")
     var refreshes = 0
     meter.onRefresh = { refreshes += 1 }
     let target = status.model.frame
@@ -46,6 +48,19 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(map.cells.first?.covered == [0, 5] && map.cells.first?.owner == 5, "small category unreachable")
     try check(map.cells.last?.owner == 7, "reserve not mapped")
     try check(current.cost == 0.25 && current.output == 100 && current.total == 500, "session counters")
+    let previous = status.popover
+    guard let oldDelegate = previous.delegate else { throw InspectionFailure("missing popover delegate") }
+    let delayed = Notification(name: NSPopover.didCloseNotification, object: previous)
+    status.closeUsage()
+    status.showUsage(.context)
+    oldDelegate.popoverDidClose?(delayed)
+    try check(meter.isPresented && meter.section == .context && meter.report == report,
+              "old popover close dismissed new context")
+    try check(previous !== status.popover && previous.delegate == nil, "reused popover or stale delegate")
+    body.window?.makeFirstResponder(nil)
+    try check(body.handle(key(53, "")) && !meter.isPresented && !status.popover.isShown &&
+              body.window?.firstResponder === body.editor.input, "Esc did not close and restore the editor")
+    status.showUsage()
     status.setUsage(nil, for: "b")
     try check(meter.report == nil && !meter.isPresented, "previous report visible")
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]
