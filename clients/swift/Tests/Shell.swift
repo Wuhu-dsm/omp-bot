@@ -497,10 +497,14 @@ struct ShellChecks {
         view.update(live)
         let single = editor.frame.height
         editor.replace("首行\n次行")
+        view.layoutSubtreeIfNeeded()
+        let target: CGFloat = 156
+        try check(editor.preferredHeight == target && editor.frame.height == single, "missing multiline measurement")
+        usleep(180_000)
         try await frame(view, "multiline editor jumped") {
-            editor.frame.height > single && editor.frame.height < editor.preferredHeight
+            editor.frame.height > single && editor.frame.height < target
         }
-        try await frame(view, "multiline editor did not settle") { editor.frame.height == editor.preferredHeight }
+        try await frame(view, "multiline editor did not settle") { editor.frame.height == target }
         let welcome = editor.frame
         var chat = live
         chat.selected = "A"
