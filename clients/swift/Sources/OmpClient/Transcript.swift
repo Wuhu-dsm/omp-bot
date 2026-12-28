@@ -1,6 +1,38 @@
 import CryptoKit
 import Foundation
 
+/// Deltas belong to a run on this connection, independent of the selected conversation.
+struct LiveReplies {
+    private var replies = [String: (sequence: Int?, text: String)]()
+
+    subscript(_ run: Run?) -> String {
+        guard let run, run.state.inFlight else { return "" }
+        return replies[run.id]?.text ?? ""
+    }
+
+    mutating func observe(_ run: Run, selected: Bool = true) {
+        if !run.state.inFlight || run.state == .queued || run.state == .preparing {
+            replies[run.id] = nil
+        } else if selected && replies[run.id] == nil && replies.count < 4 {
+            // One entry per Runner slot. Only a new attempt can restart a broken sequence.
+            replies[run.id] = (0, "")
+        }
+    }
+
+    enum Update { case ignored, appended, interrupted }
+
+    mutating func append(_ text: String, to id: String, number: Int) -> Update {
+        guard let sequence = replies[id]?.sequence else { return .ignored }
+        guard number == sequence + 1, (replies[id]?.text.utf8.count ?? 0) + text.utf8.count <= 1024 * 1024 else {
+            replies[id] = (nil, "")
+            return .interrupted
+        }
+        replies[id]?.sequence = number
+        replies[id]?.text += text
+        return .appended
+    }
+}
+
 public struct HistoryPage: Decodable, Sendable {
     public let items: [Entry]
     public let next: String?

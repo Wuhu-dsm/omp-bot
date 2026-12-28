@@ -84,13 +84,21 @@ struct Desktop {
         try await session.connect(root: root)
         let old = Task { try await session.select("a") }
         try await until { session.conversations.contains { $0.conversation == "marker" } }
+        guard session.streaming == "示例" else { throw Failure.mismatch("lost delta while acquiring edit access") }
         try await session.select("b")
         try await session.select("a")
         try await old.value
         try await until { !snippets.isEmpty }
         guard snippets == ["示例"], session.snapshot.version == "new" else { throw Failure.unexpected }
+        try await session.select("b")
+        guard session.streaming.isEmpty, snippets == ["示例"] else { throw Failure.mismatch("B received A's reply") }
+        try await session.select("a")
+        guard session.streaming == "示例后台" else { throw Failure.mismatch("lost background delta on return") }
+        try await session.refreshService()
+        try await until { session.streaming == "示例后台回来" }
         try await session.refreshService()
         try await until { session.snapshot.items.last?.id == "recovered" }
+        guard session.streaming.isEmpty else { throw Failure.mismatch("gap retained unconfirmed text") }
         let latest = session.snapshot.items.last?.text
         try await session.refreshService()
         try await until { session.active?.state == .completed && !session.loading }
@@ -123,7 +131,7 @@ struct Desktop {
         do { try await session.submit("disabled"); throw Failure.unexpected }
         catch ClientError.disconnected {
             try emit(["latest": latest as Any, "locks": locks, "selection": session.selection as Any,
-                      "snapshots": snapshots.sorted(), "fragments": Array(snippets), "send": session.canSend])
+                      "snapshots": snapshots.sorted(), "fragments": snippets.sorted(), "send": session.canSend])
         }
     }
 
@@ -390,6 +398,10 @@ struct Desktop {
         guard session.streaming == "REPLY_V5_HOLD78" else {
             throw Failure.mismatch("reselection discarded the current stream")
         }
+        try await session.select(nil)
+        guard session.streaming.isEmpty else { throw Failure.mismatch("stream leaked to a new chat") }
+        try await session.select(first.conversation)
+        guard session.streaming == "REPLY_V5_HOLD78" else { throw Failure.mismatch("lost stream on return") }
         let stop = ContinuousClock.now.advanced(by: .seconds(1))
         try await session.cancel(first.id)
         try await until { session.active?.state == .cancelled && session.canSend }

@@ -384,10 +384,21 @@ private func feedback(_ client: ChatWindow) async throws -> [String] {
     try await inspectSentBubble(doc, animates: false)
     guard let id = session.active?.id, let connection = session.connection else { throw InspectionFailure("lost task") }
     _ = try await connection.run(id)
-    try await wait { client.transcript.lines.last?.text == "示例" }
+    try await wait { client.transcript.lines.last?.text == " \n示例" }
     try check(!working(client), "first visible delta did not replace waiting state")
+    let render = session.onChange
+    var cancelling: String?
+    session.onChange = { [weak client] in
+        render?()
+        if client?.session.active?.state == .cancelled, client?.session.loading == true {
+            cancelling = client?.transcript.lines.last?.text
+        }
+    }
     try await session.cancel(id)
     try await wait { session.canSend && session.active?.state == .cancelled }
+    session.onChange = render
+    try check(cancelling == " \n示例" && client.transcript.lines.last?.text == "示例" && session.streaming.isEmpty,
+              "cancel should preserve visible text until the snapshot replaces it")
     view.look.toggleMotion()
     try enter(client, "拒收")
     try check(working(client), "paused motion hid the status")

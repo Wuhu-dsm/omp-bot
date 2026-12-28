@@ -132,7 +132,7 @@ test("show progress and animate only the submitted bubble", async () => {
           history.push({ id: "q2", role: "user", text: sent[0]! });
           return send({ ...frames.delta, params: { ...frames.delta.params, text: " \n" } });
         case "runs.get":
-          send(frames.delta);
+          send({ ...frames.delta, params: { ...frames.delta.params, seq: 2 } });
           return reply(run);
         case "runs.cancel":
           run.state = "cancelled";

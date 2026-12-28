@@ -133,6 +133,7 @@ test("reject unsafe Swift endpoints before sending credentials", async () => {
 test("discard stale Swift selections and reload on stream gaps", async () => {
   let delayed = 0,
     reads = 0;
+  let resumed = false, continued = false;
   const task = { id: "task-1", conversation: "a", state: "running", seq: 1 };
   let locks = 0,
     tickets = 0;
@@ -142,7 +143,7 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
     const conversation = q.params.conversation;
     switch (q.method) {
       case "sessions.page":
-        return reply({ items: [], revision: 0, next: null });
+        return reply({ items: [task], revision: 1, next: null });
       case "service.info":
         const info = { configured: true, active: 1, running: true, stopping: false };
         if (reads === 5) {
@@ -152,7 +153,11 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         }
         reply(info);
         if (reads === 2) {
-          return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "do not append" } });
+          if (!continued) {
+            continued = true;
+            return send({ ...frames.delta, params: { ...frames.delta.params, seq: 3, text: "回来" } });
+          }
+          return send({ ...frames.delta, params: { ...frames.delta.params, seq: 5, text: "do not append" } });
         }
         if (reads === 3) {
           task.state = "completed";
@@ -160,6 +165,7 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         }
         return;
       case "sessions.edit":
+        if (conversation === "a" && reads === 0) send(frames.delta);
         return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus":
         return reply({ conversation });
@@ -186,7 +192,13 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
       case "runs.resolve":
         throw Error("expired review was sent");
       case "sessions.snapshot":
+        if (conversation === "b" && reads === 2)
+          send({ ...frames.delta, params: { ...frames.delta.params, seq: 2, text: "后台" } });
         if (conversation !== "a") return reply({ items: [], version: null });
+        if (reads === 2 && !resumed) {
+          resumed = true;
+          return reply(snapshot("new"));
+        }
         reads++;
         if (reads === 1) {
           delayed = q.id;
@@ -194,8 +206,7 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
         }
         if (reads === 2) {
           reply(snapshot("new"));
-          reply(snapshot("old"), delayed);
-          return send(frames.delta);
+          return reply(snapshot("old"), delayed);
         }
         if (reads === 3) return reply(snapshot("recovered"));
         if (reads === 4) return reply(snapshot("finished"));
@@ -209,7 +220,7 @@ test("discard stale Swift selections and reload on stream gaps", async () => {
     latest: "recovered",
     selection: "lock",
     locks: [true, false, true],
-    fragments: ["示例"],
+    fragments: ["示例", "示例后台", "示例后台回来"],
     snapshots: ["finished", "new", "recovered"],
     send: false,
   });

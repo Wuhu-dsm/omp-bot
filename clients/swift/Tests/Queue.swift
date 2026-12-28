@@ -151,23 +151,26 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     try check(row()?.state == .running, "left running conversation appeared idle")
     try await session.select(selected)
     try check(session.active?.id == ids[1] && session.active?.state == .running, "lost active follow-up on return")
+    try check(client.transcript.lines.last?.text == "REPLY_V5_HOLDFOLLOW67", "lost visible reply on return")
     try await wait { client.transcript.lines.contains { $0.images == [original] } }
 
-    // Return to a stream mid-reply. Deliver its real completion after gap recovery paints the
-    // final snapshot, so the terminal refresh interrupts the first read of its images.
+    // Let a manual refresh paint the final snapshot before delivering the real completion.
+    // Its automatic refresh must interrupt the pending image read without losing the pictures.
     guard let link = session.connection, let receive = link.onEvent else { throw InspectionFailure("missing link") }
     let image = try Data(contentsOf: root.appendingPathComponent("append.png"))
     func hasImage() -> Bool { client.transcript.lines.contains { $0.images == [image] } }
     let changed = session.onChange
     defer { link.onEvent = receive; session.onChange = changed }
     var tail = [ClientEvent](), completion: ClientEvent?, deliveries = 0
-    var interruptedVersion: String?
-    link.onEvent = { event in
+    var interruptedVersion: String?, visibleTail: String?
+    link.onEvent = { [weak client] event in
         switch event {
         case .delta(let id, _, _) where id == ids[1]: tail.append(event)
         case .changed(let run) where run.id == ids[1] && run.state == .completed:
             completion = event
             tail.forEach(receive)
+            visibleTail = client?.transcript.lines.last?.text
+            client?.body.status.usage.onRefresh?()
         default: receive(event)
         }
     }
@@ -182,6 +185,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     }
     try Data().write(to: root.appendingPathComponent("following"))
     try await wait { deliveries > 0 && session.canSend && session.snapshot.items.last?.text.contains("FINISH_V5_HOLDFOLLOW67") == true }
+    try check(visibleTail == "REPLY_V5_HOLDFOLLOW67 FINISH_V5_HOLDFOLLOW67", "tail did not append before refresh")
     try check(!tail.isEmpty && deliveries == 1 && interruptedVersion != nil && interruptedVersion == session.snapshot.version,
               "did not interrupt image loading with one same-version completion")
     do { try await wait { view.items.isEmpty && hasImage() } }

@@ -116,7 +116,8 @@ final class Conversation {
         }
         var streamingID: String?
         var live = session.streaming
-        if finishing, live.isEmpty, let last, last.role == "assistant", last.id == session.active?.id {
+        if session.loading, state == .completed || state == .cancelled,
+           live.isEmpty, let last, last.role == "assistant", last.id == session.active?.id {
             live = last.text
         }
         let hasText = live.contains { !$0.isWhitespace }

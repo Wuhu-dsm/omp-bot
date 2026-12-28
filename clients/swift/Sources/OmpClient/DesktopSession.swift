@@ -23,7 +23,7 @@ public final class DesktopSession {
     public private(set) var selection: String?
     public private(set) var snapshot = Snapshot.empty
     public private(set) var active: Run?
-    public private(set) var streaming = ""
+    public var streaming: String { replies[active] }
     public private(set) var access = Access.observe
     private enum Content { case loading, ready, stale }
     private var content = Content.stale
@@ -47,7 +47,7 @@ public final class DesktopSession {
     private var changes = 0
     private var selectedChanges = 0
     private var rightsChanges = 0
-    private var sequence: Int? = 0
+    private var replies = LiveReplies()
     private var pending = [String: String]()
     private var visibleSince: ContinuousClock.Instant?
     private var visibilityTimer: Task<Void, Never>?
@@ -100,7 +100,7 @@ public final class DesktopSession {
         followUps.removeAll()
         service = nil
         clearAuthority()
-        resetStream()
+        replies = LiveReplies()
         old?.close()
         onChange?()
     }
@@ -143,8 +143,8 @@ public final class DesktopSession {
         if selection != conversation { snapshot = .empty }
         selection = conversation
         access = .observe
-        resetStream()
         active = conversations.first { $0.conversation == conversation }.map(displayed)
+        if let active { replies.observe(active) }
         content = .loading
         onChange?()
         do {
@@ -222,7 +222,7 @@ public final class DesktopSession {
                     followUps[selection] = (latest.id, current)
                 }
                 let next = current.map(displayed)
-                if next?.id != active?.id || next?.state.isTerminal == true { resetStream() }
+                if let next { replies.observe(next) }
                 active = next
             }
             let latest = try await connection.snapshot(selection)
@@ -295,12 +295,8 @@ public final class DesktopSession {
         return reply.active
     }
 
-    private func resetStream() {
-        streaming = ""
-        sequence = 0
-    }
-
     private func record(_ run: Run) {
+        replies.observe(run, selected: run.conversation == selection)
         changes += 1
         let name = run.conversation
         let latest = conversations.first { $0.conversation == name }
@@ -328,7 +324,6 @@ public final class DesktopSession {
             }
         }
         selectedChanges += 1
-        if active?.id != run.id || run.state == .preparing || run.state == .queued { resetStream() }
         active = run
         if !run.state.inFlight {
             clearAuthority()
@@ -343,16 +338,9 @@ public final class DesktopSession {
             if run.conversation == selection && connection?.supportsQueue == true { onQueueChange?() }
             if run.state == .preparing || !run.state.inFlight { onActivityChange?() }
         case .delta(let id, let number, let text):
-            guard active?.id == id, active?.state.inFlight == true, let sequence else { return }
-            guard number == sequence + 1 else {
-                streaming = ""
-                self.sequence = nil
-                reloadAfterEvent()
-                onChange?()
-                return
-            }
-            streaming += text
-            self.sequence = number
+            let update = replies.append(text, to: id, number: number)
+            guard active?.id == id, update != .ignored else { return }
+            if update == .interrupted { reloadAfterEvent() }
         case .stopping(let info):
             service = info
         case .access(let name, let rights):
