@@ -224,7 +224,7 @@ final class SideQuestions {
         topic.sending = true
         topic.injected = nil
         topic.inform("正在发送侧问…")
-        if topic.title.isEmpty { topic.title = String(text.prefix(24)) }
+        if topic.title.isEmpty { topic.title = String(content.visibleTitle.prefix(24)) }
         act(topic) { owner, item in
             defer { item.sending = false; item.render() }
             try await owner.persist(item)

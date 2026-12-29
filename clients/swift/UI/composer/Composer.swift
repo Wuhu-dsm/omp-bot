@@ -44,6 +44,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var inputVersion = 0
     var insertingCompletion = false
     var pendingRead: Task<Void, Never>?
+    var readAnchor: FileAnchor?
     var secretAliases = Set<String>()
     var secretNames: [String] { secretAliases.sorted() }
     private lazy var strip = NSHostingView(rootView: attachmentStrip())
@@ -253,7 +254,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         needsLayout = true
     }
 
-    func replace(_ text: String) {
+    func replace(_ text: String, sideCommand: Bool = false) {
         inputVersion &+= 1
         input.endComposition()
         onReplace?()
@@ -261,6 +262,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         recall.reset()
         sent = false
         input.string = text
+        PromptChips.setCommand(sideCommand, in: input)
         attachments.restore(in: text)
         input.undoManager?.removeAllActions(withTarget: input)
         input.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))

@@ -122,13 +122,13 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
         let input = editor.input
         editor.replace("")
         input.insertText("/stop", replacementRange: input.selectedRange())
-        first.window.sendEvent(key(36, "\r"))
-        editor.send.perform?()
-        try check(input.string == "/stop" && main.active == nil, "disabled command sent")
+        try check(first.body.completions.rows.isEmpty && main.active == nil, "removed action returned")
         editor.replace("")
         input.insertText("/b", replacementRange: input.selectedRange())
         first.window.sendEvent(key(48, "\t"))
-        try check(input.string.isEmpty && panel.presented, "sole side command not invoked by Tab")
+        try check(input.chipRanges().count == 1 && !panel.presented, "Tab skipped confirmation")
+        first.window.sendEvent(key(36, "\r"))
+        try check(input.string.isEmpty && panel.presented, "confirmed side command did not open")
         try check(!panel.isHidden && first.window.firstResponder === topic.editor.input && panel.topics.count == 1 &&
                   topic.editor.input.string == "临时想法", "side command did not reopen existing draft")
         first.window.sendEvent(key(53, "\u{1b}"))

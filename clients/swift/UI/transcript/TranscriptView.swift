@@ -378,13 +378,15 @@ final class TranscriptView: Plane {
         layoutSubtreeIfNeeded()
         if !query.isEmpty, let block = document.blocks.first(where: { $0.id == id && $0.kind == .body }) {
             let row = document.attributedString().attributedSubstring(from: block.range)
-            let visible = row.withTableTabs.string as NSString
+            let search = PromptChips.SearchProjection(row.withTableTabs)
+            let visible = search.text.string as NSString
             var range = NSRange(location: 0, length: visible.length)
             for i in 0...occurrence {
                 let found = visible.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
                 guard found.location != NSNotFound else { return }
                 if i == occurrence {
-                    let selection = NSRange(location: block.range.location + found.location, length: found.length)
+                    let original = search.original(found)
+                    let selection = NSRange(location: block.range.location + original.location, length: original.length)
                     document.setSelectedRange(selection)
                     document.scrollRangeToVisible(selection)
                 } else {

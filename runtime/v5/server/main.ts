@@ -1,38 +1,21 @@
+import { Dashboards } from "./dashboard.ts";
 import { Delivery, queueCommand } from "./delivery.ts";
 import { listAsides, saveAside } from "./asides.ts";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
 import { Uploads } from "./uploads.ts";
-import { Reviews } from "./review.ts";
-import { Pages, current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
+import { Reviews, type Client, type Route } from "./review.ts";
+import { Pages, current, sessionPath, externalWriter, sessionReference } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
 import { configuredModel, credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { Predictions, references } from "./completion.ts";
 import { Lifetime } from "./lifetime.ts";
 import { api, desktopCapabilities, errors, event, failure, success, type Request } from "../protocol.ts";
-import type { Pending, Key } from "../execution.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
 
-type Client = Parameters<Reviews["open"]>[0] & {
-  desktop: boolean;
-  prediction?: string;
-  uploads?: Uploads;
-  capabilities: string[];
-  editing?: string;
-  blocked?: string;
-  send: (data: unknown) => boolean;
-};
-type Route = {
-  key: Key;
-  conversation: string;
-  prompt: Pending;
-  owner?: Client;
-  token?: string;
-  visible?: number;
-};
 export type Hooks = {
   diagnostics?: boolean;
   afterSubmit?: () => void;
@@ -50,8 +33,8 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   const { p } = options;
   const listen = ownEndpoint(options, "server");
   const secret = credential(p, "server");
-  const db = new Ledger(p.db),
-    queue = new Delivery(db),
+  const db = new Ledger(p.db, binding => sessionReference(p.sessions, binding)),
+    dashboards = new Dashboards(options), queue = new Delivery(db),
     reviews = new Reviews(db, p.sessions, hooks),
     transcripts = new Transcripts(p.sessions, p.agent),
     pages = new Pages(p.sessions, (b) => db.hint(b));
@@ -337,6 +320,10 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         return saveAside(db, q.params);
       case "editor.complete":
         if (!client.desktop) throw Error("capability_required");
+        if (q.params.scope === "chat") {
+          const url = db.chatReference(q.params.query);
+          return { items: url ? [url] : [] };
+        }
         return { items: await references(p.workspace, q.params.query, q.params.scope === "git") };
       case "editor.feedback":
         if (!client.desktop) throw Error("capability_required");
@@ -347,16 +334,17 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         return predictions.complete(client, q.params);
       }
       case "editor.sentence": {
-        if (!client.desktop || options.kimi) throw Error("forbidden");
+        if (!client.desktop) throw Error("forbidden");
         lifetime.ensureAccepting();
         const { conversation, turn } = q.params;
         requireEdit(client, conversation);
         const last = db.runs({ conversation, limit: 1 })[0] as { id: string; state: string } | undefined;
         if (last?.id !== turn || last.state !== "completed" || client.prediction === turn) return {};
         client.prediction = turn;
-        const result = await coordinator.sentence(conversation);
+        const result = await coordinator.sentence(conversation, turn);
         if (!result || !clients.has(client) || client.editing !== conversation || client.prediction !== turn) return {};
-        return predictions.complete(client, { before: "", prefix: "" }, result);
+        const hint = result.text ? await predictions.complete(client, { before: "", prefix: "" }, result.text) : {};
+        return { ...hint, usage: result.usage };
       }
       case "sessions.page":
         if (!client.desktop) throw Error("capability_required");
@@ -399,6 +387,9 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         }
         return receipt;
       }
+      case "usage.dashboard":
+        if (!client.desktop || !client.capabilities.includes("usageDashboard")) throw Error("capability_required");
+        return dashboards.load(db.sources(), q.params.refresh);
       case "service.info":
         if (!client.desktop) throw Error("capability_required");
         return serviceInfo();

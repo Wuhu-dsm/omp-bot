@@ -47,19 +47,19 @@ struct WelcomeLayout {
     let trayTop, logoHeight, logoTop, limit: CGFloat
 
     init(height: CGFloat, head: CGFloat, floor: CGFloat, notice: CGFloat, narrow: Bool,
-         scenic: Bool, shelf: CGFloat, clearance: CGFloat, showingMenu: Bool) {
+         scenic: Bool, shelf: CGFloat) {
         let gap: CGFloat = height <= 570 ? 8 : 14
         let logo: CGFloat = height <= 570 ? 120 : narrow ? 134 : 160
         let lift = scenic ? min(0.13 * height, max(0, 0.32 * height - 152)) : min(136, 0.15 * height) + 6
         let single: CGFloat = 133
         let block = single + gap + logo + notice
         let preferred = (floor + head - (narrow ? 22 : 0) - block - lift) / 2 + logo + gap
-        let bottom = floor - max(clearance, notice + 6)
+        let bottom = floor - max(14, notice + 6)
         let minimum = single + max(37, shelf)
-        trayTop = min(preferred.rounded(), bottom - minimum)
+        // Keep the signed welcome position regardless of which completion list is open.
+        trayTop = min(preferred.rounded(), floor - max(94, notice + 6) - minimum)
         logoHeight = min(logo, max(0, trayTop - gap - head))
         logoTop = trayTop - gap - logoHeight
-        let available = showingMenu ? bottom : floor - max(14, notice + 6)
-        limit = available - trayTop
+        limit = bottom - trayTop
     }
 }

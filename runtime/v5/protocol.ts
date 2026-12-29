@@ -40,8 +40,12 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const promptChip = z.strictObject({
   offset: z.number().int().min(0).max(32768),
   length: z.number().int().min(0).max(32768),
-  label: z.string().regex(/^〔(?:图片|文档|粘贴) #[1-9][0-9]{0,8}〕$/u),
+  label: z.string().regex(/^〔(?:图片|文档|粘贴|引用) #[1-9][0-9]{0,8}〕$/u),
   imageIndex: z.number().int().min(0).max(15).optional(),
+  reference: z.strictObject({
+    kind: z.enum(["file", "m", "chat", "git", "int", "ssh", "s"]),
+    title: z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
+  }).optional(),
 });
 const chips = z.array(promptChip).min(1).max(64).optional();
 const deliveryMode = z.enum(["steer", "followUp"]);
@@ -119,10 +123,11 @@ const methods = z.discriminatedUnion("method", [
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
   request("asides.list", { before: z.number().int().positive().optional() }),
   request("asides.save", topic),
-  request("editor.complete", { scope: z.enum(["file", "git"]), query: z.string().max(512) }),
-  request("editor.predict", { before: z.string().max(256), prefix: z.string().min(1).max(96) }),
+  request("editor.complete", { scope: z.enum(["file", "git", "chat"]), query: z.string().max(512) }),
+  request("editor.predict", { before: z.string().max(20000), prefix: z.string().min(1).max(96) }),
   request("editor.sentence", { conversation: name, turn: name, allowCharge: z.literal(true) }),
   request("editor.feedback", { ticket: z.string().uuid(), accepted: z.boolean() }),
+  request("usage.dashboard", { refresh: z.boolean() }),
   request("service.info", {}),
   request("service.stop", {}),
   request("service.status", {}),
@@ -189,8 +194,13 @@ const publicPart = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("video"), hasPreview: z.boolean(), originalStored: z.literal(false) }),
   z.strictObject({ type: z.literal("unsupported") }),
 ]);
+const predictionUsage = z.strictObject({
+  input: count, output: count, cacheRead: count, cacheWrite: count, total: positive, cost: z.number().nonnegative().optional(),
+});
+export type PredictionUsage = z.infer<typeof predictionUsage>;
 const usage = z.strictObject({
   model: z.string().min(1).max(128), capacity: positive, threshold: positive.optional(), used: count,
+  context: z.strictObject({ tokens: z.array(count).length(10), free: count, reserve: count }).optional(),
   categories: z.array(count).length(6), input: count, output: count, cacheRead: count, cacheWrite: count,
   total: count, cost: z.number().nonnegative(), missing: count,
 });
@@ -295,7 +305,29 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue"] as const;
+export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard"] as const;
+const cost = z.number().nonnegative();
+const daily = z.strictObject({
+  day: z.string().date(), level: count.max(4), requests: count, cost,
+});
+const quotaWindow = z.strictObject({
+  label: z.string().min(1).max(100), windowTag: z.string().max(40).optional(),
+  status: z.enum(["ok", "warning", "exhausted", "unknown"]).optional(),
+  fraction: z.number().nonnegative().optional(), resetAt: positive.optional(), amount: z.string().max(100).optional(),
+});
+export const dashboard = z.strictObject({
+  generatedAt: positive, partial: z.boolean(), priced: z.boolean(),
+  quotaStatus: z.enum(["available", "unsupported", "unavailable"]),
+  providers: z.array(z.strictObject({
+    provider: name, name: z.string().max(100), windows: z.array(quotaWindow).max(64),
+  })).max(16),
+  days: z.array(daily).min(365).max(371), busiest: daily.optional(),
+  totalRequests: count, monthRequests: count, totalCost: cost, monthCost: cost, activeDays: count, longestStreak: count,
+  models: z.array(z.strictObject({
+    provider: z.string().max(96), model: z.string().max(128), requests: count, input: count, output: count,
+    cacheRead: count, cacheWrite: count, total: count, cost, missing: count,
+  })).max(512),
+});
 const queue = z.strictObject({
   items: z.array(z.strictObject({ id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
   active: task.optional(),
@@ -336,9 +368,12 @@ const results = {
   "asides.list": z.strictObject({ items: z.array(z.strictObject(topic)).max(32), next: positive.optional(), automatic: z.boolean() }),
   "asides.save": z.strictObject({ saved: z.literal(true) }),
   "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
-  "editor.sentence": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),
+  "editor.sentence": z.strictObject({
+    ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional(), usage: predictionUsage.optional(),
+  }),
   "editor.predict": z.strictObject({ ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional() }),
   "editor.feedback": z.strictObject({ saved: z.boolean() }),
+  "usage.dashboard": dashboard,
   "service.info": z.strictObject({
     configured: z.boolean(),
     running: z.boolean(),

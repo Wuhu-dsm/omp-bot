@@ -1,10 +1,38 @@
 import { createHash } from "node:crypto";
-import type { PromptChip, Request, Submit } from "../protocol.ts";
+import type { PromptChip, Request, State, Submit } from "../protocol.ts";
 import type { Uploads } from "./uploads.ts";
 import type { Prepare, Result, Key, PromptImage } from "../execution.ts";
-import type { Ledger, Task } from "./ledger.ts";
+import type { Page } from "@omp-bot/omp-adapter/history";
+import type { Ledger } from "./ledger.ts";
 import { unpack } from "./uploads.ts";
 import { active } from "./migration.ts";
+
+export type Task = {
+  id: string;
+  conversation: string;
+  state: State;
+  attempt: string | null;
+  worker: string | null;
+  input: string | Uint8Array | null;
+  kind: "prompt" | "checkout";
+  checkpoint: string | null;
+  retryVersion: string | null;
+  receipt: string | null;
+  reason: string | null;
+  seq: number;
+};
+// The same completion test must govern crash recovery and a later manual review.
+export function receiptFor(task: Task, proof: Page["proof"]) {
+  if (
+    !proof ||
+    proof.id !== task.id ||
+    proof.attempt !== task.attempt ||
+    proof.checkout !== (task.kind === "checkout")
+  )
+    return;
+  if (proof.checkout && proof.answer !== JSON.parse(task.input as string).target) return;
+  return proof.receipt;
+}
 
 type Target = { conversation: string; id: string };
 type Change = Target & { request: string; text: string; chips?: PromptChip[]; keepImages?: number[] };
@@ -25,6 +53,15 @@ function layout(text: string, imageCount: number, chips?: PromptChip[]) {
     if (/[\uDC00-\uDFFF]/.test(text.charAt(part.offset)) || /[\uDC00-\uDFFF]/.test(text.charAt(end)) ||
         (index === undefined && part.label.startsWith("〔图片 #")) ||
         (!part.length && part.label.startsWith("〔粘贴 #"))) throw Error("attachment_unavailable");
+    const ref = part.reference;
+    if (!!ref !== part.label.startsWith("〔引用 #")) throw Error("attachment_unavailable");
+    if (ref) {
+      const value = text.slice(part.offset, end);
+      const prefix = ref.kind === "chat" ? "session://" : ref.kind === "file" ? "@" : "@" + ref.kind + ":";
+      if (!value.startsWith(prefix) || value.length <= prefix.length || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
+          (ref.kind === "s" && (!/^[\p{L}\p{Nd}_-]{1,48}$/u.test(ref.title) || value !== prefix + ref.title)))
+        throw Error("attachment_unavailable");
+    }
     if (index !== undefined) {
       if (index >= imageCount || usedImages.has(index) || part.length !== 0 || !part.label.startsWith("〔图片 #"))
         throw Error("attachment_unavailable");
@@ -112,6 +149,7 @@ export class Delivery {
         throw Error("attachment_unavailable");
       const images = [...(keepImages?.map(index => existing[index]!) ?? existing), ...append];
       layout(text, images.length, chips);
+      this.ledger.checkReferences(text, chips);
       if (images.length > 16 || images.reduce((n, image) => n + Buffer.byteLength(image.data, "base64"), 0) > 20 * 1024 * 1024)
         throw Error("attachment_unavailable");
       if (edits.length >= 128) throw Error("busy");

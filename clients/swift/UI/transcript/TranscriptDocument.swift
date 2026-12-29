@@ -25,6 +25,7 @@ final class TranscriptDocument: NSTextView {
         var control: NSView?
         var source: String?
         var chips: [NSRange] = []
+        var prompt: TranscriptLine?
         var isText: Bool { kind == .body || kind == .summary }
     }
 
@@ -45,10 +46,10 @@ final class TranscriptDocument: NSTextView {
         var remaining: CGFloat = 1
     }
 
-    private let theme: DesktopAppearance
+    let theme: DesktopAppearance
     private let clipboard: NSPasteboard
     private let contents = NSTextStorage()
-    private let badges = InlineBadges()
+    let badges = InlineBadges()
     private(set) var blocks: [Block] = []
     private var lineEnds: [Int] = []
     private var reveal = StreamReveal()
@@ -93,6 +94,7 @@ final class TranscriptDocument: NSTextView {
         manager.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
         manager.delegate = badges
+        badges.open = { [weak self] in self?.openChip($0) }
         isEditable = false
         isSelectable = true
         drawsBackground = false
@@ -238,6 +240,7 @@ final class TranscriptDocument: NSTextView {
             }
             if user && (!line.text.isEmpty || !line.chips.isEmpty) {
                 append(line.text, line.id, .body, user: true, chips: line.chips)
+                if !line.chips.isEmpty { blocks[blocks.count - 1].prompt = line }
             }
             lineEnds.append(blocks.count)
         }
@@ -357,13 +360,15 @@ final class TranscriptDocument: NSTextView {
 
     private func animateInk(at now: TimeInterval, interval: TimeInterval? = nil) {
         lastFrame = now
-        if var entry = entrance, let row = moving, let interval {
-            let start = entry.start ?? (now - interval)
-            entry.start = start
-            entry.remaining = pow(max(0, 1 - (now - start) / 0.22), 3)
-            entrance = entry.remaining == 0 ? nil : entry
+        if var entry = entrance, let row = moving {
+            if let interval {
+                let start = entry.start ?? (now - interval)
+                entry.start = start
+                entry.remaining = pow(max(0, 1 - (now - start) / 0.22), 3)
+                entrance = entry.remaining == 0 ? nil : entry
+            }
             if !row.chips.isEmpty {
-                badges.animate(row.range, in: self, dy: 9 * entry.remaining, alpha: 1 - 0.48 * entry.remaining)
+                badges.animate(row.range, dy: bubbleFrame(row).minY - row.frame.minY, alpha: 1 - 0.48 * entry.remaining)
             }
             let dirty = row.frame.insetBy(dx: -8, dy: -18)
             if dirty.intersects(visibleRect) {

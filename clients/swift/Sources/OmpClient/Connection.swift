@@ -19,6 +19,7 @@ public final class Connection {
     private let link: LocalSocket
     private let desktop: Bool
     private var capabilities = Set<String>()
+    public var supportsDashboard: Bool { capabilities.contains("usageDashboard") }
     public var supportsQueue: Bool { capabilities.contains("queue") }
     public var supportsEditor: Bool { capabilities.contains("editor") }
     private(set) var stopping: ServiceInfo?
@@ -42,7 +43,7 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue", "usageDashboard"] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }

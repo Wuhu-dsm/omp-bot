@@ -255,9 +255,8 @@ test("cycle reference scopes and insert only at the original selection", async (
 
 test("fit semantic commands and distinguish completion from execution", async () => {
   const [wide, narrow, sends] = await windowCase<[number, number, number]>("commands");
-  expect(wide).toBe(5);
-  expect(narrow).toBeGreaterThanOrEqual(3);
-  expect(narrow).toBeLessThanOrEqual(5);
+  expect(wide).toBe(3);
+  expect(narrow).toBe(2);
   expect(sends).toBe(0);
 });
 
@@ -294,7 +293,16 @@ test("paste inline collapse and expand selected long text", async () => {
 });
 
 test("cancel or reference protected paste without revealing values", async () => {
-  expect(await windowCase("protect")).toEqual(["前后", "前@s:sample后", "sample"]);
+  const { detectPastedSecrets, isUnsafeSecretName } = await import(
+    process.env.V5_SDK_ROOT + "/packages/coding-agent/src/secrets/detect.ts");
+  const url = "postgres://demo:DummyExample123@localhost/test";
+  const probes = [url, "含 " + url, "npm_abcdef0123456789ABCDEF0123456789", "@s:sample",
+    "https://localhost/test", "普通文本"].map(text => detectPastedSecrets(text).length > 0);
+  const blocked = ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"]
+    .map(name => isUnsafeSecretName(name, "sk-syntheticPrivateValue0123456789"));
+  expect(probes).toEqual([true, true, true, false, false, false]);
+  expect(blocked).toEqual([true, true, false]);
+  expect(await windowCase("protect")).toEqual(["前后", "前@s:sample后", "sample", probes, blocked]);
 });
 
 test("retain valid uploads around rejected media and preview at scale", async () => {
@@ -302,7 +310,7 @@ test("retain valid uploads around rejected media and preview at scale", async ()
 });
 
 test("isolate queued edits and run immediate commands during generation", async () => {
-  expect(await windowCase("queue-ui")).toEqual(["b", "主草稿", 2, 0]);
+  expect(await windowCase("queue-ui")).toEqual(["b", "主草稿", 1, 0]);
 });
 
 test("fence retry by failed turn and preserve the unrelated draft", async () => {

@@ -67,6 +67,11 @@ final class RichControls {
     private var cards: [Card] = []
     var cardBounds: NSRect { cards.reduce(.null) { $0.union($1.rect) } }
 
+    func openImage(at index: Int) {
+        let photos = controls.compactMap { $0 as? TranscriptThumbnail }
+        if photos.indices.contains(index) { photos[index].performClick(nil) }
+    }
+
     func remove() {
         for control in controls { control.removeFromSuperview() }
         controls.removeAll()

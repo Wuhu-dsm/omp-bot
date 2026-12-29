@@ -23,6 +23,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     lazy var sideQuestions = SideQuestions(self, root: root)
     private var drafts = Drafts()
     private var attachments = [String?: [DraftAttachment]]()
+    private var sideDrafts = Set<String?>()
     private var displayed: String?
     private var titles = [String: String]()
     private var titleQueue = [String]()
@@ -85,7 +86,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
         body.editor.recall.prompts = { [weak session] in
             session?.snapshot.items.reversed().compactMap {
-                $0.role == "user" && $0.truncated != true ? $0.text : nil
+                $0.role == "user" && $0.truncated != true ? .init(text: $0.text, chips: $0.chips ?? []) : nil
             } ?? []
         }
         body.editor.onSubmit = { [weak self] text in self?.send(text) }
@@ -104,6 +105,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                     client.body.error.present(removed ? "已清除失败请求的原文" : "已无可清除的原文")
                 }
             }
+        }
+        body.status.usage.fetch = { [weak session] refresh in
+            guard let connection = session?.connection else { throw ClientError.disconnected }
+            return try await connection.dashboard(refresh: refresh)
         }
         body.status.usage.onRefresh = { [weak self] in self?.act { try await $0.session.refresh() } }
         body.reading.loadHistory = { [weak self] in
@@ -304,10 +309,11 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         let vision = session.service?.vision == true
         if shelf.vision != vision { shelf.vision = vision }
         if name != displayed {
+            if body.editor.recall.hasSideTag(body.editor.input) { sideDrafts.insert(displayed) }
             let saved = body.editor.recall.draftItems
             attachments[displayed] = saved.isEmpty ? nil : saved
             shelf.items = attachments.removeValue(forKey: name) ?? []
-            body.editor.replace(drafts[name])
+            body.editor.replace(drafts[name], sideCommand: sideDrafts.remove(name) != nil)
             displayed = name
             body.error.present(nil)
         }
@@ -319,9 +325,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             return Card.review(id: ticket.id, evidence: context, canRetry: ticket.canRetry && !ticket.hasCompletionEvidence)
         }
         let pending = name.flatMap { drafts.pending[$0] }
-        if let name, titles[name] == nil,
-           let first = session.snapshot.items.first(where: { $0.role == "user" })?.text ?? pending?.text {
-            titles[name] = title(first)
+        if let name, titles[name] == nil {
+            if let first = session.snapshot.items.first(where: { $0.role == "user" }) {
+                titles[name] = title(first.text, chips: first.chips)
+            } else if let pending { titles[name] = title(pending.text, chips: pending.chips) }
         }
         if let run = session.active, run.state == .failed, lastFailure != run.id {
             lastFailure = run.id
@@ -353,8 +360,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     func listMain() { body.list(sideQuestions.visible(session.displayedRuns), titles: titles) }
 
-    private func title(_ text: String) -> String {
-        String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))
+    private func title(_ text: String, chips: [PromptChip]?) -> String {
+        let visible = PromptComposition(text: text, chips: chips ?? []).visibleTitle
+        return String(visible.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))
     }
 
     private func loadTitle(_ name: String) {
@@ -368,8 +376,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             while !closed, let connection = session.connection, !titleQueue.isEmpty {
                 let key = titleQueue[0]
                 let page = try? await connection.snapshot(key)
-                if let text = page?.items.first(where: { $0.role == "user" })?.text, titles[key] == nil {
-                    titles[key] = title(text)
+                if let first = page?.items.first(where: { $0.role == "user" }), titles[key] == nil {
+                    titles[key] = title(first.text, chips: first.chips)
                 }
                 titleQueue.removeFirst()
             }

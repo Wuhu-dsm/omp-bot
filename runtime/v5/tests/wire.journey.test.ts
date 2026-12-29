@@ -341,6 +341,14 @@ test("reject incomplete repeated and transferred uploads before admission", () =
     const head = { ...part, data: part.data.slice(0, 100) };
     const reject = (change: object = {}) => expect(peer.rpc("runs.submit", { ...send, ...change })).rejects.toThrow("attachment_unavailable");
     try {
+      expect(await peer.rpc("editor.complete", { scope: "chat", query: "a" })).toEqual({ items: [] });
+      const url = "session://expired";
+      await reject({ images: undefined, text: url, chips: [{ offset: 0, length: url.length, label: "〔引用 #1〕",
+        reference: { kind: "chat", title: "不可用" } }] });
+      const reference = { offset: 0, length: 5, label: "〔引用 #1〕", reference: { kind: "s", title: "ok" } };
+      for (const chip of [reference, { ...reference, label: "〔文档 #1〕" }, { ...reference, reference: undefined }]) {
+        await reject({ text: "@m:ok", images: undefined, chips: [chip] });
+      }
       expect(await peer.rpc("attachments.put", head)).toEqual({ next: 75 });
       await reject();
       for (const invalid of [head, { ...head, offset: 80 }, { ...head, offset: 75, total: head.total + 1 }]) {

@@ -39,7 +39,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "prediction", "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)

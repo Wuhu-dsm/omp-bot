@@ -1,7 +1,7 @@
 import { createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { constants, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
 import { credential, loadOptions, privateKeyFile } from "../profile.ts";
@@ -17,15 +17,31 @@ if (process.argv[2] === "--predict") {
   process.exit(0);
 }
 
-const options = loadOptions(process.argv.slice(2)),
+const isDashboard = process.argv[2] === "--dashboard";
+const options = loadOptions(process.argv.slice(isDashboard ? 3 : 2)),
   { p } = options;
-if (
-  (!options.kimi && !options.port) ||
-  process.env.PI_CODING_AGENT_DIR !== p.agent ||
-  process.env.OMP_BOT_HOME !== p.bot ||
-  process.env.HOME !== p.home ||
-  process.env.OMP_DAEMON_DIR !== p.daemon
-)
+
+if (process.env.OMP_BOT_HOME !== p.bot || process.env.HOME !== p.home || process.env.OMP_DAEMON_DIR !== p.daemon)
+  throw Error("invalid_runner_profile");
+
+// A one-shot read has no execution endpoint, lease, writable session or model.
+if (isDashboard) {
+  const isolated = process.env.PI_CODING_AGENT_DIR;
+  if (!process.send || !process.connected || !isolated || dirname(isolated) !== p.temp ||
+      !basename(isolated).startsWith("usage-")) throw Error("invalid_dashboard_profile");
+  const closed = new Promise<void>(resolve => process.once("disconnect", resolve));
+  const query = new Promise<Parameters<typeof OmpAdapter.dashboard>[2]>(resolve => process.once("message", resolve));
+  const sources = await Promise.race([closed, query]);
+  if (sources) {
+    const result = await Promise.race([
+      closed, OmpAdapter.dashboard(options.sdkRoot, p.sessions, sources, options.kimi ? kimiKey : undefined),
+    ]);
+    if (result && process.connected) process.send(result);
+  }
+  await closed;
+  process.exit(0);
+}
+if ((!options.kimi && !options.port) || process.env.PI_CODING_AGENT_DIR !== p.agent)
   throw Error("invalid_runner_profile");
 
 function kimiKey() {
@@ -75,19 +91,19 @@ type Job = {
 const jobs = new Map<string, Job>();
 const predicting = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
-function suggest(id: string, conversation: string) {
-  if (predicting.has(conversation) || options.kimi || closing) {
+function suggest(id: string, conversation: string, turn: string) {
+  if (predicting.has(conversation) || closing) {
     current?.send({ op: "sentence", id });
     return;
   }
   const client = current;
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4200)]);
-  const done = adapter.sentence(conversation, signal)
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+  const done = adapter.sentence(conversation, turn, signal)
     .catch(() => undefined)
-    .then((text) => {
+    .then((result) => {
       predicting.delete(conversation);
-      if (client === current) client?.send({ op: "sentence", id, text });
+      if (client === current) client?.send({ op: "sentence", id, result });
     });
   predicting.set(conversation, { controller, done });
 }
@@ -96,6 +112,7 @@ function publish(job: Job) {
   const pinned = new Set(
     [...jobs.values()].filter((j) => j.view.phase !== "ended").map((j) => j.input.conversation),
   );
+  for (const id of predicting.keys()) pinned.add(id);
   adapter.trim(pinned, parallelism);
   current?.send({ op: "update", job: job.view, resident: adapter.resident });
 }
@@ -256,7 +273,7 @@ function armIdle() {
   if (idleEligible()) idle = setTimeout(() => void release(), options.idleMs);
 }
 function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
-  if (cmd.op === "sentence") return suggest(cmd.id, cmd.conversation);
+  if (cmd.op === "sentence") return suggest(cmd.id, cmd.conversation, cmd.turn);
   if (cmd.op === "release") {
     void release();
     return;

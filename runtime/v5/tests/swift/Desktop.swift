@@ -428,16 +428,16 @@ struct Desktop {
                 do { _ = try await Connection.open(root: root); throw Failure.unexpected }
                 catch ClientError.unsafeProfile { try emit(["unsafe": true]) }
             case "command-catalog":
-                let idle = CommandMenu(hasModel: false, interruptible: false, predictable: false, sentences: false)
-                let live = CommandMenu(hasModel: true, interruptible: true, predictable: true, sentences: false)
+                let idle = CommandMenu(predictable: false, sentences: false)
+                let live = CommandMenu(predictable: true, sentences: false)
                 try emit(["icon": CommandMenu.iconSize, "row": CommandMenu.rowHeight,
                           "menu": live.matching("/").map(\.value),
                           "children": (live.matching("/usage ") + live.matching("/prediction ")).map(\.value),
-                          "denied": idle.matching("/prediction ").filter(\.disabled).map(\.value),
+                          "denied": idle.matching("/prediction").filter(\.disabled).map(\.value),
                           "side": idle.matching("/b").map(\.value), "sideIcon": idle.matching("/btw").first?.icon ?? "",
                           "sideHint": idle.matching("/btw").first?.detail ?? "",
                           "titles": live.matching("/").prefix(2).map(\.title) + live.matching("/usage ").map(\.title),
-                          "usage": idle.matching("/usage ").map(\.icon), "prediction": live.matching("/prediction ").map(\.icon),
+                          "usage": idle.matching("/usage ").map(\.icon), "prediction": live.matching("/prediction").map(\.icon),
                           "idle": idle.matching("/").filter(\.disabled).map(\.value),
                           "running": live.matching("/").filter(\.disabled).map(\.value)])
             case "reader-paths":

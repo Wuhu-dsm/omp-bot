@@ -78,11 +78,13 @@ def conversation(source: str, plan: dict) -> dict:
     require(not gaps, f'M2 missing layers: {gaps}')
     for key, ids in {
         'M2.2-01': {'M63.1-04', 'M63.1-05', 'M63.2-01'},
-        'M2.2-02': {'M63.1-02', 'M63.1-06', 'M68.1-04'},
-        'M2.2-04': {'M63.1-03', 'M63.1-06', 'M63.2-03'},
+        'M2.2-02': {'M62.1-09', 'M63.1-02', 'M63.1-06', 'M68.1-04'},
+        'M2.2-03': {'M63.2-02', 'M63.2-04'},
+        'M2.2-04': {'M63.1-03', 'M63.1-06', 'M63.2-03', 'M63.2-04'},
         'M2.2-05': {'M63.1-06', 'M63.3-01'},
         'M2.3-01': {'M64.1-08', 'M64.1-09', 'M64.1-10'},
         'M2.3-03': {'M64.1-03', 'M64.1-09', 'M64.1-10'},
+        'M2.4-03': {'M62.1-08', 'M62.1-09'},
         'M2.4-05': {'M61.1-03'},
         'M2.6-01': {'M67.1-01', 'M67.1-03', 'M67.1-06', 'M66.1-02'},
         'M2.4-01': {'M61.4-04'},
@@ -107,6 +109,9 @@ def conversation(source: str, plan: dict) -> dict:
         require(plan[key].layer == 'L2' and plan[key].ref == 'shell.ui.test.ts::' + name,
                 f'{key}: wrong native editor test')
     for key, binding in {
+        'M62.1-08': 'transcript.journey.test.ts::aggregate bound activity across cold sessions without starting a turn',
+        'M62.1-09': 'host.journey.test.ts::fetch Kimi quota only for a negotiated dashboard and never redirect credentials',
+        'M63.2-04': 'shell.journey.test.ts::complete a local word and suggest once in the Kimi desktop editor',
         'M64.1-08': 'shell.journey.test.ts::expand pasted and selected text exactly once through the real runner',
         'M64.1-10': 'shell.journey.test.ts::inspect raw agent messages for inline pictures and pasted content',
         'M67.1-06': 'delivery.journey.test.ts::project edited follow ups and active steering through SDK rich text',
@@ -219,7 +224,8 @@ def conversation_appendix(root: Path, record: dict):
     used = set()
     for layer, case, names in (
         ('L3.5a', 'M2.2-01', ['tabs']), ('L3.5a', 'M2.2-05', ['commands']),
-        ('L3.5a', 'M2.2-02', ['command-tag']), ('L3.5a', 'M2.3-03', ['document-clipboard-tags']),
+        ('L3.5a', 'M2.2-02', ['command-tag', 'usage']), ('L3.5a', 'M2.3-03', ['document-clipboard-tags']),
+        ('L3.5a', 'M2.4-03', ['context']),
         ('L3.5a', 'M2.4-02', ['equations', 'diagram', 'rich', 'bubble', 'reference-4']),
         ('L3.5a', 'M2.5-02', ['drawer-narrow']), ('L3.5a', 'M2.5-03', ['web']),
         ('L3.5a', 'M2.6-01', ['rollover']),

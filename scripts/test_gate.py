@@ -188,7 +188,7 @@ class GateChecksTest(unittest.TestCase):
             swapped = {key: plan[key]._replace(ref=plan[other].ref), other: plan[other]._replace(ref=plan[key].ref)}
             with self.subTest(key=key), self.assertRaises(ValueError):
                 milestone.conversation(source, {**plan, **swapped})
-        for key in ('M64.1-08', 'M64.1-10', 'M67.1-06', 'M68.1-05'):
+        for key in ('M62.1-08', 'M62.1-09', 'M63.2-04', 'M64.1-08', 'M64.1-10', 'M67.1-06', 'M68.1-05'):
             bad = plan[key]._replace(ref=plan['M64.1-04'].ref)
             with self.subTest(key=key), self.assertRaises(ValueError):
                 milestone.conversation(source, {**plan, key: bad})
@@ -208,8 +208,9 @@ class GateChecksTest(unittest.TestCase):
         files = {}
         content = '## M2 真窗复验\n\n受检构建 `current`\n'
         for case, names in {
-            'M2.2-01': ['tabs'], 'M2.2-02': ['command-tag'], 'M2.2-05': ['commands'],
+            'M2.2-01': ['tabs'], 'M2.2-02': ['command-tag', 'usage'], 'M2.2-05': ['commands'],
             'M2.3-03': ['document-clipboard-tags'],
+            'M2.4-03': ['context'],
             'M2.4-02': ['equations', 'diagram', 'rich', 'bubble', 'reference-4'],
             'M2.5-02': ['drawer-narrow'], 'M2.5-03': ['web'],
             'M2.6-01': ['rollover'],
@@ -230,6 +231,8 @@ class GateChecksTest(unittest.TestCase):
                     content + '\n旁注 ![旧图](../acceptance-assets/macos/m2/stale.webp)\n',
                     content + '\n![未审图](../acceptance-assets/macos/m2/extra.webp) 补充\n',
                     content.replace('tabs.webp', 'commands.webp'), '<!--' + content + '-->',
+                    content.replace('![实拍](../acceptance-assets/macos/m2/usage.webp)', ''),
+                    content.replace('![实拍](../acceptance-assets/macos/m2/context.webp)', ''),
                     content.replace('![实拍](../acceptance-assets/macos/m2/command-tag.webp)', ''),
                     content.replace('![实拍](../acceptance-assets/macos/m2/document-clipboard-tags.webp)', ''),
                     content.replace('![实拍](../acceptance-assets/macos/m2/rollover.webp)', ''),

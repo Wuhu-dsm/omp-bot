@@ -1,4 +1,6 @@
-export type PromptChip = { offset: number; length: number; label: string; imageIndex?: number };
+const scopes = ["file", "m", "chat", "git", "int", "ssh", "s"] as const;
+type Reference = { kind: typeof scopes[number]; title: string };
+export type PromptChip = { offset: number; length: number; label: string; imageIndex?: number; reference?: Reference };
 
 /** Read only the bounded display annotations. They never participate in provider projection. */
 export function promptChips(value: unknown, limit: number): PromptChip[] | undefined {
@@ -6,13 +8,21 @@ export function promptChips(value: unknown, limit: number): PromptChip[] | undef
   const chips: PromptChip[] = [];
   let end = 0;
   for (const item of value) {
-    const { offset, length, label, imageIndex } = item ?? {};
+    const { offset, length, label, imageIndex, reference } = item ?? {};
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < end || length < 0 ||
-        typeof label !== "string" || !/^〔(?:图片|文档|粘贴) #[1-9][0-9]{0,8}〕$/u.test(label)) return;
+        typeof label !== "string" || !/^〔(?:图片|文档|粘贴|引用) #[1-9][0-9]{0,8}〕$/u.test(label)) return;
     if (imageIndex !== undefined && (!Number.isSafeInteger(imageIndex) || imageIndex < 0 || imageIndex > 15 ||
         length !== 0 || !label.startsWith("〔图片 #"))) return;
+    const chip: PromptChip = { offset, length, label };
+    if (imageIndex !== undefined) chip.imageIndex = imageIndex;
+    if (label.startsWith("〔引用 #")) {
+      const { kind, title } = reference ?? {};
+      if (!length || !scopes.includes(kind) || typeof title !== "string" || !title || title.length > 64 ||
+          /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)) return;
+      chip.reference = { kind, title };
+    } else if (reference !== undefined) return;
     end = offset + length;
-    if (end <= limit) chips.push({ offset, length, label, ...(imageIndex === undefined ? {} : { imageIndex }) });
+    if (end <= limit) chips.push(chip);
   }
   return chips.length ? chips : undefined;
 }
@@ -24,7 +34,7 @@ export function displayPrompt(text: string, msg?: { richText?: unknown; ompBotPr
   if (!chips) return text;
   let result = "", cursor = 0, gaps = 0;
   for (const chip of chips) {
-    if (chip.imageIndex === undefined && !chip.label.startsWith("〔粘贴 #")) continue;
+    if (chip.imageIndex === undefined && chip.reference?.kind !== "chat" && !chip.label.startsWith("〔粘贴 #")) continue;
     const at = chip.offset + chip.length + gaps;
     if (text[at] !== " ") return text;
     result += text.slice(cursor, at);

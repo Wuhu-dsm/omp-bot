@@ -1,4 +1,5 @@
 import { prompt, type Mode, type QueueAgent, type Steering } from "./delivery.ts";
+import type { Prediction } from "./suggestion.ts";
 import type { PromptChip } from "./prompt-chips.ts";
 import { join } from "node:path";
 
@@ -6,6 +7,7 @@ export type ModelTarget = { port: number } | { kimiKey: () => string; kimiPro?: 
 export type PromptImage = { type: "image"; data: string; mimeType: string };
 type Model = { input?: string[]; provider: string; id: string; baseUrl: string };
 type StreamOptions = {
+  apiKey?: string;
   signal?: AbortSignal;
   onProviderRetry?: (retry: { reason?: string }) => void;
   fetch?: (input: Request | URL | string, init?: RequestInit) => Promise<Response>;
@@ -22,6 +24,9 @@ export type ProtectedSession = {
   agent: QueueAgent & {
     streamFn(model: Model, context: unknown, options?: StreamOptions): unknown;
   };
+  prepareConversationRequest(model: Model, context: unknown, options: StreamOptions): {
+    context: unknown; options: StreamOptions;
+  };
   registerNamedSecret(id: string, value: string, options: { ephemeral: true }): Promise<unknown>;
 };
 
@@ -30,6 +35,33 @@ export function bindProvider(session: ProtectedSession, project: (context: unkno
   const { agent } = session;
   const dispatch = secure ? secure(agent.streamFn) : agent.streamFn;
   agent.streamFn = (model, context, options) => dispatch(model, project(context), options);
+}
+
+type PredictionAccess = {
+  key: string;
+  options(model: Model, options: StreamOptions): StreamOptions;
+};
+
+// runEphemeralTurn has its own transport, independent of agent.streamFn and
+// getApiKey. The runner serializes this one request with all main dispatches.
+export function bindPrediction(session: ProtectedSession, project: (context: unknown) => unknown,
+  authorize?: () => PredictionAccess) {
+  return async (run: () => Promise<Prediction>) => {
+    const access = authorize?.();
+    if (access) await session.registerNamedSecret("provider-key", access.key, { ephemeral: true });
+    const prepare = session.prepareConversationRequest;
+    session.prepareConversationRequest = (model, context, options) => {
+      const next = prepare.call(session, model, context, options);
+      return { context: project(next.context), options: access?.options(model, next.options) ?? next.options };
+    };
+    try {
+      const result = await run();
+      if (access && result.text?.includes(access.key)) return { usage: result.usage };
+      return result;
+    } finally {
+      session.prepareConversationRequest = prepare;
+    }
+  };
 }
 
 export async function selectModel(sdk: ModelSource, agent: string, target: ModelTarget) {
@@ -53,32 +85,56 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
   }
   assertDispatchModel(model);
 
+  // The Anthropic transport can retry independently of the session's retry setting.
+  function guarded(options: StreamOptions | undefined, gate: AbortController, take: () => boolean): StreamOptions {
+    return {
+      ...options,
+      signal: options?.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal,
+      onProviderRetry(retry) {
+        // SDK stores this raw error separately from the redacted transcript.
+        delete retry.reason;
+        gate.abort();
+      },
+      async fetch(input, init) {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (gate.signal.aborted || url.href !== baseUrl + "/messages" || !take()) {
+          gate.abort();
+          throw Error("unexpected_dispatch");
+        }
+        return (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
+      },
+    };
+  }
+
   const chat = () => {
     let key: string | undefined;
     let rearm: ((context?: unknown) => string | undefined) | undefined;
     return {
+      prediction(): PredictionAccess {
+        const token = target.kimiKey();
+        const gate = new AbortController();
+        let available = true;
+        return {
+          key: token,
+          options(request, options) {
+            assertDispatchModel(request);
+            return guarded({ ...options, apiKey: token }, gate, () => {
+              const permitted = available;
+              available = false;
+              return permitted;
+            });
+          },
+        };
+      },
       bind(session: ProtectedSession, project: (context: unknown) => unknown) {
         const { agent } = session;
-        // Kimi's Anthropic transport retries independently of the session's retry setting.
         const gate = new AbortController();
-        bindProvider(session, project, dispatch => (model, context, options) => dispatch(model, context, {
-          ...options,
-          signal: options?.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal,
-          onProviderRetry(retry) {
-            // SDK stores this raw error separately from the redacted transcript.
-            delete retry.reason;
-            gate.abort();
-          },
-          async fetch(input, init) {
-            const url = new URL(input instanceof Request ? input.url : input);
-            if (!(key ?? rearm?.(context)) || url.origin + url.pathname !== baseUrl + "/messages") {
-              gate.abort();
-              throw Error("unexpected_dispatch");
-            }
+        bindProvider(session, project, dispatch => (model, context, options) => dispatch(model, context,
+          guarded(options, gate, () => {
+            const granted = !!(key ?? rearm?.(context));
             key = undefined;
-            return (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
-          },
-        }));
+            return granted;
+          })));
         return async (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[], mode?: Mode,
           chips?: PromptChip[]) => {
           if (images && !model.input?.includes("image")) throw Error("expected_vision_model");

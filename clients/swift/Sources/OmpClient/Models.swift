@@ -47,21 +47,32 @@ public struct Message: Decodable, Equatable, Sendable {
     public let chips: [PromptChip]?
 }
 
+public struct PromptReference: Codable, Hashable, Sendable {
+    public let kind, title: String
+
+    public init(kind: String, title: String) {
+        self.kind = kind
+        self.title = title
+    }
+}
+
 public struct PromptChip: Codable, Equatable, Sendable {
     public let offset, length: Int
     public let label: String
     public let imageIndex: Int?
+    public let reference: PromptReference?
     public var range: NSRange { NSRange(location: offset, length: length) }
     public var attachmentNumber: Int? {
         guard let hash = label.lastIndex(of: "#"), label.hasSuffix("〕") else { return nil }
         return Int(label[label.index(after: hash)..<label.index(before: label.endIndex)])
     }
 
-    public init(range: NSRange, label: String, imageIndex: Int? = nil) {
+    public init(range: NSRange, label: String, imageIndex: Int? = nil, reference: PromptReference? = nil) {
         offset = range.location
         length = range.length
         self.label = label
         self.imageIndex = imageIndex
+        self.reference = reference
     }
 }
 
@@ -70,6 +81,11 @@ public struct UsageReport: Decodable, Equatable, Sendable {
     public let capacity, used: Int
     public let threshold: Int?
     public let categories: [Int]
+    public struct Context: Decodable, Equatable, Sendable {
+        public let tokens: [Int]
+        public let free, reserve: Int
+    }
+    public let context: Context?
     public let input, output, cacheRead, cacheWrite, total, missing: Int
     public let cost: Double
 

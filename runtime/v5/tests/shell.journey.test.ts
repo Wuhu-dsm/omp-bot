@@ -8,9 +8,75 @@ import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
 import { alive, run, until } from "./fixture.ts";
-import { attach, instance, start, withModel } from "./host.ts";
+import { attach, errorReply, instance, launch, redirectSdk, start, streamReply, withModel } from "./host.ts";
 
 beforeAll(compileShell, 360000);
+
+test("complete a local word and suggest once in the Kimi desktop editor", () =>
+  run(async lab => {
+    const key = crypto.randomUUID();
+    const requests: { source: string | null; auth: string | null; body: string }[] = [];
+    const local = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(request) {
+        const body = await request.text();
+        requests.push({ source: request.headers.get("source"), auth: request.headers.get("auth"), body });
+        if (body.includes("正常主线") && body.includes("NO_PREDICTION")) return streamReply("NO_PREDICTION");
+        if (body.includes("模拟过载") && body.includes("NO_PREDICTION")) return errorReply("overloaded_error", key, 529);
+        return streamReply(body.includes("NO_PREDICTION") ? "继续查看细节" : "已完成");
+      },
+    });
+    const sdkRoot = redirectSdk(lab.options, local.url, false);
+    writeFileSync(join(lab.p.root, "kimi.key"), key, { mode: 0o600 });
+    try {
+      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--kimi"]);
+      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+      const [id, draft] = await windowCase<[string, string]>("prediction", lab.p.root);
+      expect(draft).toBe("继续查看细节");
+      expect(requests).toHaveLength(2);
+      expect(rawTurns(lab, id).map(m => m.content[0]?.text)).toEqual(["桌面建议测试"]);
+      const peer = await attach(lab.options, id);
+      try {
+        const suggest = (turn: string) => peer.rpc("editor.sentence", { conversation: id, turn, allowCharge: true });
+        expect(await suggest(lab.sql<{id:string}>("SELECT id FROM runs")[0]!.id)).toEqual({});
+        expect(requests).toHaveLength(2);
+        const second = await peer.submit("模拟过载", id);
+        await peer.wait(second.id);
+        expect(await suggest(second.id)).toEqual({});
+        expect(requests).toHaveLength(4);
+        expect(requests[3]?.body).toContain("NO_PREDICTION");
+        const third = await peer.submit("正常主线", id);
+        await peer.wait(third.id);
+        expect(requests).toHaveLength(5);
+        expect(requests[4]?.body).not.toContain("NO_PREDICTION");
+        const before = await peer.page(id);
+        const skipped = await suggest(third.id);
+        expect(skipped).toMatchObject({ usage: { input: 8, output: 10, total: 18 } });
+        expect(Object.keys(skipped as object)).toEqual(["usage"]);
+        expect(await peer.page(id)).toEqual(before);
+        expect(requests).toHaveLength(6);
+      } finally { peer.close(); }
+      for (const {source, auth, body} of requests) {
+        expect(source).toBe("https://api.kimi.com/coding/v1/messages");
+        expect(auth === Bun.hash("Bearer " + key).toString()).toBe(true);
+        expect(JSON.parse(body).model).toBe("k3.2-flash");
+        expect(JSON.parse(body).tools ?? []).toHaveLength(0);
+        expect(body).toContain("桌面建议测试");
+        for (const privateText of [lab.p.root, key, "Thank y", "你好世界", draft]) expect(body.includes(privateText)).toBe(false);
+      }
+      expect(requests[0]?.body).not.toContain("NO_PREDICTION");
+      expect(requests[1]?.body).toContain("NO_PREDICTION");
+      expect(requests[1]?.body).toContain("已完成");
+    } finally {
+      local.stop(true);
+      if (existsSync(lab.p.api)) {
+        const peer = await attach(lab.options);
+        await peer.rpc("service.stop");
+        peer.close();
+        await until(() => !existsSync(lab.p.api), 12000, "orderly test shutdown");
+      }
+    }
+  }), 40000);
 
 test("send through a window and reopen the selected conversation", () =>
   withModel(async (lab) => {
@@ -192,8 +258,12 @@ test("project side question media without leaking into main history", () =>
     const [main, side] = await windowCase<[string, string]>("side-chips", lab.p.root);
     const users = rawTurns(lab, side);
     expect(users).toHaveLength(1);
-    expect(rawTurns(lab, main).map(m => m.content[0]?.text)).toEqual(["主线 V5_MAIN", "只问主线 V5_FOLLOW"]);
+    expect(rawTurns(lab, main).map(m => m.content[0]?.text)).toEqual(["我是左凌 V5_MAIN", "只问主线 V5_FOLLOW"]);
     expect(lab.model.posts).toHaveLength(3);
+    const context = JSON.stringify(lab.model.posts[1]?.messages);
+    expect(context).toContain("我是左凌");
+    expect(context).toContain("REPLY_V5_MAIN");
+    expect(JSON.stringify(users)).not.toContain("我是左凌");
     richTurn(users[0]!, lab.model.posts[1]!, "前 中 后", rich, prompt, images, true);
     // The SDK system manual mentions IMG syntax even in a text-only chat.
     const parent = lab.model.posts[2]!;
@@ -212,12 +282,21 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const file = join(chosen, "private sample.png");
     writeFileSync(file, raw);
     await lab.start();
-    const [conversation, text] = await windowCase<[string, string]>("photo", lab.p.root);
-    expect(text).toBe("V5_IMAGE @s:sample");
-    expect(lab.model.posts).toHaveLength(1);
-    const wire = JSON.stringify(lab.model.posts[0]?.messages.at(-1));
-    expect(wire.includes("V5_IMAGE @s:sample")).toBe(true);
-    expect(wire.includes("sk-syntheticPrivateValue0123456789")).toBe(false);
+    const [conversation, text, source] = await windowCase<[string, string, string]>("photo", lab.p.root);
+    const binding = lab.sql<{ id: string; sdk: string; file: string }>("SELECT id,sdk,file FROM conversations")
+      .find(row => row.id === source)!;
+    const uri = "session://" + binding.sdk;
+    const expected = "V5_IMAGE @s:sample @s:db " + uri;
+    expect(text).toBe(expected);
+    const turn = rawTurns(lab, conversation)[0]!;
+    expect(turn.content[0]?.text).toBe(" " + expected + " ");
+    expect(turn.richText?.[2]).toMatchObject({ type: "mention", category: "chat", url: uri });
+    expect(lab.model.posts).toHaveLength(2);
+    const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
+    expect(wire).toContain(expected);
+    for (const value of [source, binding.file, "合成标题", "V5_SOURCE", "@chat:", "〔引用"]) expect(wire).not.toContain(value);
+    const forbidden = ["sk-syntheticPrivateValue0123456789", "synthetic_private_value", "DummyExample123", "postgres://demo:"];
+    for (const value of forbidden) expect(wire.includes(value)).toBe(false);
     expect(wire.includes(raw.toString("base64"))).toBe(true);
     // Check both SDK workspace metadata and selected file identity.
     for (const word of [chosen, "private selection", "private sample.png", "〔图片", "ompBotPromptChips"]) {
@@ -231,20 +310,31 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     await lab.start();
     const cold = await lab.connect();
     const user = (await history(cold, conversation)).find(item => item.role === "user")!;
-    expect(user.text).toBe("V5_IMAGE @s:sample");
-    expect(user.chips).toEqual([{ offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0 }]);
+    expect(user.text).toBe(expected);
+    expect(user.chips).toEqual([
+      { offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0 },
+      { offset: 9, length: 9, label: "〔引用 #2〕", reference: { kind: "s", title: "sample" } },
+      { offset: 19, length: 5, label: "〔引用 #3〕", reference: { kind: "s", title: "db" } },
+      { offset: 25, length: uri.length, label: "〔引用 #4〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
+    ]);
     const sessions = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(sessions.length).toBeGreaterThan(0);
     for (const path of [...sessions.map(name => join(lab.p.sessions, name)), join(lab.p.bot, "runner.log")]) {
-      expect(readFileSync(path, "utf8").includes("sk-syntheticPrivateValue0123456789")).toBe(false);
+      const stored = readFileSync(path, "utf8");
+      for (const value of forbidden) expect(stored.includes(value)).toBe(false);
     }
     expect(user.parts?.filter(p => p.type === "attachment")).toHaveLength(1);
     const image = await readAll(cold, user, 0);
     expect(image.sha256).toBe(createHash("sha256").update(raw).digest("hex"));
     expect(image.parts).toBeGreaterThan(1);
     expect((await cold.status()).runnerPid).toBeNull();
-    expect(lab.sql("SELECT input,state FROM runs")).toEqual([{input:null,state:"completed"}]);
-    expect(lab.model.posts).toHaveLength(1);
+    expect(lab.sql("SELECT input,state FROM runs")).toEqual(Array(2).fill({input:null,state:"completed"}));
+    unlinkSync(join(lab.p.sessions, binding.file));
+    const desktop = await attach(lab.options);
+    expect(await desktop.rpc("editor.complete", { scope: "chat", query: source })).toEqual({ items: [] });
+    expect((await cold.status()).runnerPid).toBeNull();
+    desktop.close();
+    expect(lab.model.posts).toHaveLength(2);
   }), 40000);
 
 test("edit one same-title queued message through the window and dispatch its image once", () =>
@@ -328,7 +418,8 @@ test("run side question alongside the main reply and transfer once", () =>
       ]);
       const sent = lab.model.posts.map((post) => JSON.stringify(post.messages));
       expect(sent).toHaveLength(4);
-      expect(sent[1]).not.toContain("主输入独有");
+      expect(sent[1]).toContain("主输入独有");
+      expect(JSON.stringify(rawTurns(lab, result.side))).not.toContain("主输入独有");
       expect(sent[2]).toContain("仅在旁支");
       expect(sent[3]).not.toContain("仅在旁支");
       expect(sent[3]).toContain(result.reply);

@@ -9,7 +9,7 @@ import { channel } from "../channel.ts";
 import { childEnv, credential, modelArgs, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision } from "../protocol.ts";
-import type { Command, Notice, Pending, Snapshot, Key, Result, Prepare } from "../execution.ts";
+import type { Command, Notice, Pending, Snapshot, Key, Result, Prepare, Prediction } from "../execution.ts";
 import { Ledger, publicTask, receiptFor } from "./ledger.ts";
 import type { Hooks } from "./main.ts";
 
@@ -68,17 +68,17 @@ export class Coordinator {
     return this.hasModel ? this.db.hasWork() : this.db.live().length > 0;
   }
 
-  private suggestions = new Map<string, (text?: string) => void>();
-  sentence(conversation: string): Promise<string | undefined> {
+  private suggestions = new Map<string, (result?: Prediction) => void>();
+  sentence(conversation: string, turn: string): Promise<Prediction | undefined> {
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.suggestions.get(id)?.(), 5500);
-      this.suggestions.set(id, (text) => {
+      const timer = setTimeout(() => this.suggestions.get(id)?.(), 13500);
+      this.suggestions.set(id, (result) => {
         clearTimeout(timer);
         this.suggestions.delete(id);
-        resolve(text);
+        resolve(result);
       });
-      if (!this.link?.send({ op: "sentence", id, conversation })) this.suggestions.get(id)?.();
+      if (!this.link?.send({ op: "sentence", id, conversation, turn })) this.suggestions.get(id)?.();
     });
   }
 
@@ -218,7 +218,7 @@ export class Coordinator {
             break;
           }
           case "sentence":
-            this.suggestions.get(msg.id)?.(msg.text);
+            this.suggestions.get(msg.id)?.(msg.result);
             break;
           case "update":
             this.link.resident = msg.resident;

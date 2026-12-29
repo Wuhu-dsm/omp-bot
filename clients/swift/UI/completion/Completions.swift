@@ -63,10 +63,14 @@ final class Completions: Plane {
             guard let connection = session?.connection else { throw ClientError.disconnected }
             return try await connection.references(scope: scope, query: query)
         }
-        predict = { [weak session] before, prefix, sentence in
+        predict = { [weak session, weak self] before, prefix, sentence in
             guard let session, let connection = session.connection else { return nil }
+            let selected = session.selection
             return try await connection.predict(before: before, prefix: prefix,
-                after: sentence ? session.active?.id : nil, conversation: session.selection)
+                after: sentence ? session.active?.id : nil, conversation: selected) { [weak self, weak session] value in
+                guard session?.connection === connection, session?.selection == selected else { return }
+                self?.body.editor.usage.account(value)
+            }
         }
         feedback = { [weak session] ticket, accepted in
             if let connection = session?.connection { Task { try? await connection.feedback(ticket, accepted: accepted) } }
@@ -111,21 +115,17 @@ final class Completions: Plane {
         list.rootView = content()
     }
 
-    var minimumHeight: CGFloat { (references ? 50 : 16) + CommandMenu.rowHeight * (references ? 1 : 2) }
+    var minimumHeight: CGFloat { (references ? 50 : 16) + CommandMenu.rowHeight * (references ? 1 : min(2, CGFloat(max(1, rows.count)))) }
 
-    // One reference row, its tabs, and a gap on either side.
-    static var welcomeClearance: CGFloat { 50 + CommandMenu.rowHeight + 12 }
-
-    func position(ceiling: CGFloat, floor: CGFloat) {
+    func position(ceiling: CGFloat) {
         guard !isHidden else { return }
         let editor = body.editor.frame, w = editor.width
-        let below = body.state.welcome
-        let available = below ? floor - editor.maxY - 12 : editor.minY - 6 - ceiling
+        let available = editor.minY - 6 - ceiling
         let fixed: CGFloat = references ? 50 : 16
         let wasPreview = preview, oldCapacity = capacity
         capacity = min(10, max(1, Int((available - fixed) / CommandMenu.rowHeight)))
         let h = fixed + CGFloat(min(capacity, max(1, rows.count))) * CommandMenu.rowHeight
-        place(editor.minX, below ? editor.maxY + 6 : editor.minY - 6 - h, w, h)
+        place(editor.minX, editor.minY - 6 - h, w, h)
         if capacity != oldCapacity || preview != wasPreview { revealSelection() }
         surface.frame = bounds
         tabs.isHidden = !references
@@ -177,14 +177,15 @@ final class Completions: Plane {
         } else if let i = prefix.lastIndex(where: { $0 == "@" || $0 == "^" }),
                   i == prefix.startIndex || prefix[prefix.index(before: i)].isWhitespace,
                   !prefix[i...].contains(where: \.isWhitespace) {
+            let offset = NSRange(i..<selection.lowerBound, in: source).location
+            guard !input.chipRanges().contains(where: { NSLocationInRange(offset, $0) }) else { return }
             start = i
         } else {
             guard selection.lowerBound == source.endIndex, !prefix.contains("@s:") else { return }
-            let word = prefix.reversed().prefix { $0.isLetter }.reversed()
-            guard word.count >= 2 && word.count <= 32 else { return }
-            let before = String(prefix.dropLast(word.count).suffix(56))
-            guard before.utf16.count <= 256 && String(word).utf16.count <= 96 else { return }
-            request(before, String(word), sentence: false)
+            // Only frame the two IPC fields. The SDK decides word boundaries and prose eligibility.
+            guard let tail = prefix.last, !tail.isWhitespace, prefix.utf16.count <= 20_000,
+                  String(tail).utf16.count <= 96 else { return }
+            request(String(prefix.dropLast()), String(tail), sentence: false)
             return
         }
         token = String(prefix[start...])
@@ -247,9 +248,26 @@ final class Completions: Plane {
         let icon = ReferenceTabs.icons[active]
         show(names.map { name in
             let quoted = name.contains(" ") ? "\"\(name)\"" : name
-            let caption = scope == "chat" ? body.sidebar.host.rootView.names[name] : nil
+            let caption = scope == "chat" ? (body.sidebar.host.rootView.names[name] ?? "会话") : nil
             return CompletionItem(prefix + quoted, ReferenceTabs.labels[active], icon, title: caption ?? name)
         })
+    }
+
+    private func selectChat(_ id: String, title: String) {
+        guard let resolve else { show([], "引用服务不可用"); return }
+        let version = body.editor.inputVersion
+        show([], "正在确认会话…")
+        task = Task { [weak self] in
+            let items = try? await resolve("chat", id)
+            guard let self, !Task.isCancelled, !isHidden, input.isEditable, !input.hasMarkedText(),
+                  version == body.editor.inputVersion, origin == input.selectedRange() else { return }
+            guard let url = items?.first, url.hasPrefix("session://") else {
+                show([], "会话已不可用")
+                return
+            }
+            dismiss()
+            body.editor.insertReference(url, kind: "chat", title: id == title ? "会话" : title, replacing: range)
+        }
     }
 
     private func insert(_ value: String) {
@@ -260,17 +278,22 @@ final class Completions: Plane {
         guard rows.indices.contains(row), !rows[row].disabled, !isHidden,
               input.isEditable, !input.hasMarkedText(), origin == input.selectedRange(),
               let at = Range(range, in: input.string), input.string[at] == token else { return }
-        let value = rows[row].value
+        let value = rows[row].value, title = rows[row].title
         if window?.firstResponder !== input { window?.makeFirstResponder(input) }
+        if references && scope == "chat" {
+            selectChat(String(value.dropFirst("@chat:".count)), title: title)
+            return
+        }
         if token.hasPrefix("/") {
             guard let command = DesktopCommand(rawValue: value), !catalog.item(command).disabled else { return }
-            if command == .prediction || (command == .usage && !execute) {
+            if command == .usage && !execute {
                 submenu = command
                 commands()
-            } else if command == .aside && !execute {
+            } else if command == .aside {
                 dismiss()
-                insert(value)
-                changed()
+                insert(PromptChips.sidePrefix)
+                PromptChips.setCommand(true, in: input)
+                body.editor.needsLayout = true
             } else {
                 dismiss()
                 insert("")
@@ -283,11 +306,23 @@ final class Completions: Plane {
             once = value
             insert("")
             body.editor.showModel(value + " · 本轮")
-        } else { insert(value) }
+        } else {
+            body.editor.insertReference(value, kind: scope, title: title, replacing: range)
+        }
+    }
+
+    private var bareSideTag: Bool {
+        input.string == PromptChips.sidePrefix && PromptChips.command(in: input) != nil
     }
 
     private func submit() -> Bool {
         guard !isHidden else {
+            if bareSideTag {
+                guard !catalog.item(.aside).disabled else { return true }
+                body.editor.insertCompletion("", replacing: PromptChips.sideRange)
+                perform(.aside)
+                return true
+            }
             // A dismissed action or restored filter cannot bypass list selection and reach the model.
             guard DesktopCommand.isAction(input.string) else { return false }
             changed()
@@ -306,6 +341,9 @@ final class Completions: Plane {
             dismiss(accepted: true)
             body.editor.insertCompletion(hint, replacing: origin)
             return true
+        }
+        if isHidden && flags.isEmpty && [36, 76].contains(event.keyCode) && bareSideTag {
+            return event.isARepeat || submit()
         }
         guard !isHidden || !ghost.isHidden else { return false }
         if flags.contains(.shift) && [36, 76].contains(event.keyCode) { dismiss(); return false }
@@ -344,7 +382,7 @@ final class Completions: Plane {
 
     func finished(_ id: String) {
         guard sentences && predictedTurn != id && input.isEditable && input.string.isEmpty &&
-              body.state.service?.chatOnly != true && !input.hasMarkedText() else { return }
+              body.state.service?.configured == true && !input.hasMarkedText() else { return }
         predictedTurn = id
         origin = input.selectedRange()
         request("", "", sentence: true)
@@ -381,8 +419,7 @@ final class Completions: Plane {
 extension Completions {
     private var catalog: CommandMenu {
         let service = body.state.service
-        return CommandMenu(hasModel: !models("").isEmpty, interruptible: body.state.interruptible,
-                           predictable: body.state.connected && service?.chatOnly != true && service?.configured == true,
+        return CommandMenu(predictable: body.state.connected && service?.configured == true,
                            sentences: sentences, canAsk: body.state.connected && body.state.editable)
     }
 
@@ -393,11 +430,7 @@ extension Completions {
         case .aside: body.aside.open()
         case .usage, .overview: body.status.showUsage()
         case .context: body.status.showUsage(.context)
-        case .model: pickModel()
-        case .enable: sentences = true
-        case .disable: sentences = false
-        case .stop: if body.state.interruptible { body.editor.onCancel?() }
-        case .prediction: break
+        case .prediction: sentences.toggle()
         }
     }
 

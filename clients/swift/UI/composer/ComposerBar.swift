@@ -97,7 +97,7 @@ struct AttachmentStrip: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(shelf.items) { item in
+                    ForEach(shelf.visibleItems) { item in
                         HStack(spacing: 0) {
                             Button { shelf.open?(item) } label: {
                                 HStack(spacing: 5) {

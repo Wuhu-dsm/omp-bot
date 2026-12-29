@@ -100,10 +100,17 @@ await Bun.build({
     entrypoints: [entry],
     files: { [entry]: "export {" + api + "} from " + JSON.stringify(source + "index.ts") +
         "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
+        "; export {buildSessionContextView} from " + JSON.stringify(source + "session/context-view.ts") +
+        "; export {allocateUsage} from " + JSON.stringify(source + "ui/overlays/panels/context-viewer.tsx") +
         "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") +
-        "; export {renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
-        "; export {SessionAtomRefs, richTextToPlainCopy} from " + JSON.stringify(source + "atoms/index.ts") +
+        "; export {COMPOSER_PREDICTION_USAGE_PURPOSE, COMPOSER_PREDICTION_MAX_TOKENS, composerPredictionCapFits, renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
+        "; export {SessionAtomRefs, mentionAtomRanges, richTextToPlainCopy} from " + JSON.stringify(source + "atoms/index.ts") +
         "; export {readImageHeaderDimensions} from " + JSON.stringify(source + "utils/image-resize.ts") +
+        "; export {buildProviderCards, buildCalendar, activityFigures, localIso, addDays} from " + JSON.stringify(source + "ui/overlays/panels/usage-dashboard-model.ts") +
+        "; export {parseAllSessionEntries, resolveUsageTotal} from " + JSON.stringify(source + "../../stats/src/parser.ts") +
+        "; export {kimiUsageProvider} from " + JSON.stringify(source + "../../ai/src/usage/kimi.ts") +
+        "; export {wordCompletionQuery} from " + JSON.stringify(source + "modes/view-model/prompt/word-completion.ts") +
+        "; export {buildSessionContext} from " + JSON.stringify(source + "session/session-context.ts") +
         "; export {btwPromptMessage} from " + JSON.stringify(source + "session/btw-turn.ts") +
         "; export {createSessionDateCwdReminderJournal, isDateCwdReminderControl} from " + JSON.stringify(source + "session/date-cwd-reminder.ts") +
         "; export {TextPredictor} from " + JSON.stringify(source + "../../natives/native/index.js") + ";" },
@@ -163,6 +170,10 @@ def compile_swift(root: Path, binary: Path, env: dict[str, str]):
     sources, views = swift_sources(root, paths(root))
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as tmp:
         work = Path(tmp)
+        rules = work / 'SDKPasteRules.swift'
+        run(['bun', '--no-env-file', '--no-install', root / 'scripts/gate_lib/paste_rules.ts',
+             env['V5_SDK_ROOT'], rules], env, work)
+        views.append(rules)
         common = ['swiftc', '-swift-version', '6', '-parse-as-library', '-whole-module-optimization', '-O',
                   '-target', f'{platform.machine()}-apple-macosx13.0', '-file-prefix-map', f'{root}=.',
                   '-module-cache-path', env.get('SWIFT_MODULECACHE_PATH', work / 'modules')]
@@ -208,7 +219,7 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
         }))
         desktop(root, contents / 'Resources', env)
         bundle_service(root, contents, sdk, env)
-        compile_swift(root, contents / 'MacOS' / APP_NAME, env)
+        compile_swift(root, contents / 'MacOS' / APP_NAME, dict(env, V5_SDK_ROOT=str(sdk)))
         run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
         validate(app, env)
         app.rename(destination)

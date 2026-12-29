@@ -359,15 +359,23 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         question.chips = [PromptChip(range: NSRange(location: 1, length: 0), label: "〔图片 #9〕", imageIndex: 0)]
         show([question])
         let userCells = doc.subviews.compactMap { $0 as? TranscriptThumbnail }
-        let bubble = doc.blocks.first { $0.bubbleWidth > 0 }
-        try check(userCells.count == 1 && bubble != nil && userCells[0].frame.maxY <= bubble!.frame.minY &&
-                  abs(userCells[0].frame.maxX - bubble!.frame.maxX) <= 1 &&
+        guard let bubble = doc.blocks.first(where: { $0.bubbleWidth > 0 }) else {
+            throw InspectionFailure("missing photo bubble")
+        }
+        try check(userCells.count == 1 && userCells[0].frame.maxY <= bubble.frame.minY &&
+                  abs(userCells[0].frame.maxX - bubble.frame.maxX) <= 1 &&
                   doc.string.contains("前〔图片 #9〕后"), "sent photo or chip misplaced")
         let markers = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
         try check(markers.count == 1 && markers[0].rootView.title == "图片 9" && markers[0].rootView.symbol == "photo"
                   && markers[0].rootView.inline && markers[0].rootView.glass == theme.usesGlass
-                  && markers[0].frame.width > 50 && bubble!.frame.contains(markers[0].frame)
+                  && markers[0].frame.width > 50 && bubble.frame.contains(markers[0].frame)
                   && markers[0].hitTest(.zero) == nil, "bubble used literal label or misplaced the glass badge")
+        let before = try offset("前")
+        try checkBadgeBaseline(markers[0], at: before)
+        doc.badges.animate(bubble.range, dy: 3.5, alpha: 0.8)
+        try checkBadgeBaseline(markers[0], at: before, dy: 3.5)
+        doc.badges.animate(bubble.range, dy: 0, alpha: 1)
+        try checkBadgeBaseline(markers[0], at: before)
         let photo = userCells[0]
         try check(photo.toolTip == "#9  原图.png" && photo.accessibilityLabel() == photo.toolTip,
                   "thumbnail lost its local name or tag number")
@@ -408,8 +416,52 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   pureTags.allSatisfy { $0.rootView.symbol == "photo" && !$0.isHiddenOrHasHiddenAncestor &&
                       $0.frame.width > 50 && pureBubble.frame.contains($0.frame) } &&
                   pureTags[0].frame.maxX <= pureTags[1].frame.minX, "pure image badges clipped, replaced or overlapped")
+        var shown: Int?
+        view.onImage = { images, index in if images == pure.images { shown = index } }
+        try check(pureTags[1].accessibilityPerformPress() && shown == 1, "inline image badge did not open its own picture")
+        var partial = pure
+        partial.images = [pure.images[1]]
+        partial.imageIndices = [1]
+        show([partial])
+        var partialIndex: Int?
+        view.onImage = { _, i in partialIndex = i }
+        let second = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.first { $0.rootView.title == "图片 2" }
+        try check(second?.accessibilityPerformPress() == true && partialIndex == 0 && view.selectedImageNumbers == [2],
+                  "partial image preview opened a neighbor")
+        var mixed = TranscriptLine(id: "mixed", role: "user", text: "前📎文档段落session://abc@s:sample后", thinking: nil)
+        mixed.chips = [
+            PromptChip(range: .init(location: 3, length: 2), label: "〔文档 #1〕"),
+            PromptChip(range: .init(location: 5, length: 2), label: "〔粘贴 #2〕"),
+            PromptChip(range: .init(location: 7, length: 13), label: "〔引用 #3〕", reference: .init(kind: "chat", title: "设计")),
+            PromptChip(range: .init(location: 20, length: 9), label: "〔引用 #4〕", reference: .init(kind: "s", title: "sample"))
+        ]
+        var opened = [String]()
+        doc.badges.present = { panel, _ in
+            if !panel.field.isEditable && panel.contentView is Panel && panel.done.superview == nil {
+                opened.append(panel.field.string)
+            }
+        }
+        show([mixed])
+        let tags = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+        try check(tags.map { $0.rootView.title } == ["文档 1", "粘贴 2", "设计", "sample"], "mixed badges changed")
+        for tag in tags {
+            try checkBadgeBaseline(tag, at: offset("前"))
+            let point = NSPoint(x: tag.frame.midX, y: tag.frame.midY)
+            try check(tag.hitTest(point) === tag && tag.accessibilityPerformPress(), "badge activation missing")
+        }
+        try check(opened == ["文档", "段落", "设计", "sample"], "wrong excerpt or leaked reference data")
         show([], name: "two")
+        try check(!tags[0].accessibilityPerformPress() && opened.count == 4, "detached badge still active")
         try check(cells.allSatisfy { $0.superview == nil }, "stale thumbnails")
+        view.render([question], conversation: "two", streamingID: nil, submitted: question.id)
+        view.layoutSubtreeIfNeeded()
+        guard let row = doc.blocks.first(where: { $0.bubbleWidth > 0 }),
+              let sent = doc.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+            throw InspectionFailure("missing inline badge at submission")
+        }
+        let shift = doc.bubbleFrame(row).minY - row.frame.minY
+        try check((shift > 0) == theme.animatesControls, "unexpected first frame of sent bubble")
+        try checkBadgeBaseline(sent, at: offset("前"), dy: shift)
         return result
     default:
         let diff = String(repeating: "+1234567890\n-abcdefg\n", count: 2100)

@@ -128,19 +128,9 @@ final class Outbox: Plane {
         field.useParentSurface()
         field.send.identify("保存修改")
         field.send.image = symbol("checkmark")
-        field.attachments.reserveNumbers(through: item.chips?.compactMap(\.attachmentNumber).max() ?? 0)
-        let display = PromptChips.presentation(PromptComposition(text: item.text, chips: item.chips ?? []))
-        field.replace(display.string)
-        let source = item.text as NSString
-        for range in PromptChips.ranges(display) {
-            guard let index = display.attribute(PromptChips.attribute, at: range.location, effectiveRange: nil) as? Int,
-                  let chip = item.chips?[index], let number = chip.attachmentNumber else { continue }
-            let text = chip.imageIndex == nil ? source.substring(with: chip.range) : nil
-            var saved = DraftAttachment(id: number, name: chip.imageIndex == nil ? "文本" : "图片", text: text,
-                                        token: chip.label, location: range.location, queuedImage: chip.imageIndex)
-            saved.countPriorCopies(in: display.string)
-            field.attachments.items.append(saved)
-        }
+        let stored = PromptComposition(text: item.text, chips: item.chips ?? []).draft(keepingImages: true)
+        field.replace(stored.text)
+        field.attachments.items = stored.items
         field.onSubmit = { [weak self] _ in self?.change(.edit, id: id) }
         field.onHeight = { [weak self] in self?.body.needsLayout = true }
         draft = field

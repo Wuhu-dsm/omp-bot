@@ -1,4 +1,5 @@
-import { unpack } from "./uploads.ts";
+import type { Pending, Key } from "../execution.ts";
+import { unpack, type Uploads } from "./uploads.ts";
 import { randomUUID } from "node:crypto";
 import { current, project, sessionPath } from "@omp-bot/omp-adapter/history";
 import type { Resolution } from "../protocol.ts";
@@ -15,6 +16,24 @@ type Ticket = {
   canRetry: boolean;
 };
 type Owner = { focus?: string | null; review?: Ticket };
+
+export type Client = Owner & {
+  desktop: boolean;
+  prediction?: string;
+  uploads?: Uploads;
+  capabilities: string[];
+  editing?: string;
+  blocked?: string;
+  send: (data: unknown) => boolean;
+};
+export type Route = {
+  key: Key;
+  conversation: string;
+  prompt: Pending;
+  owner?: Client;
+  token?: string;
+  visible?: number;
+};
 
 // One short-lived review per authenticated connection. No pending capability survives a
 // focus change, disconnect or Server restart. The decision, once committed, is durable.

@@ -186,6 +186,7 @@ struct GlassInset: View {
 
 /// Inline placeholders use the shared glass surface. Model indicators remain a quiet inset.
 struct GlassBadge: View {
+    static let inlineHeight: CGFloat = 20
     let title: String
     let symbol: String
     let palette: Palette
@@ -202,7 +203,7 @@ struct GlassBadge: View {
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(Color(nsColor: palette.ink))
-        .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? 20 : 27)
+        .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? Self.inlineHeight : 27)
         .background {
             if inline {
                 GlassSurface(glass: glass && !reduceTransparency && contrast != .increased,

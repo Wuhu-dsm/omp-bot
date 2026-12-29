@@ -2,99 +2,108 @@ import OmpClient
 import SwiftUI
 
 struct ShortcutRows: View {
-    var items: [String]
-    var start: Int
-    var selected: Int?
+    let items: [ShortcutPanel.Row]
+    let page: ShortcutPanel.Page
+    let selected: Int
+    let query: String
+    let message: String?
     let palette: Palette
     let isDark, motion: Bool
     let pick: (Int) -> Void
 
+    private var symbol: String {
+        switch page {
+        case .history: "clock.arrow.circlepath"
+        case .sessions: "bubble.left"
+        case .model: "cpu"
+        case .help: "keyboard"
+        }
+    }
+
     var body: some View {
         let p = palette
-        VStack(spacing: 2) {
-            if items.isEmpty {
-                Text("没有匹配项").foregroundStyle(Color(nsColor: p.muted)).frame(height: 32)
-            }
-            ForEach(items.indices, id: \.self) { index in
-                let item = items[index]
-                if let selected {
-                    let focused = selected == start + index
-                    Button { pick(start + index) } label: {
-                        HStack(spacing: 8) {
-                            Text(item).lineLimit(1).truncationMode(.tail)
-                            Spacer(minLength: 8)
-                            if focused { Image(systemName: "return").foregroundStyle(Color(nsColor: p.accent)) }
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background {
-                            if focused {
-                                RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                                    .fill(Color(nsColor: p.picked))
-                            }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if let message {
+                        Text(message).foregroundStyle(Color(nsColor: p.secondary)).padding(10)
+                    } else if !items.isEmpty && page != .help {
+                        Text(page.rawValue).font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(nsColor: p.muted)).padding(10).id("head")
+                    }
+                    ForEach(items.indices, id: \.self) { index in
+                        let item = items[index].label
+                        if page == .help {
+                            let pair = item.components(separatedBy: "\t")
+                            HStack {
+                                Text(pair[0])
+                                Spacer()
+                                Text(pair[1]).fontWeight(.medium).foregroundStyle(Color(nsColor: p.secondary))
+                            }.padding(.horizontal, 10).frame(height: 35)
+                        } else {
+                            SearchResult(icon: symbol, title: item, detail: "", query: query, lines: 1,
+                                         selected: selected == index, palette: p, motion: motion) { pick(index) }
+                                .id(index)
                         }
                     }
-                    .buttonStyle(GlassPress(motion: motion))
-                    .accessibilityAddTraits(focused ? [.isSelected] : [])
-                } else {
-                    let pair = item.components(separatedBy: "\t")
-                    HStack {
-                        Text(pair[0])
-                        Spacer()
-                        Text(pair[1]).fontWeight(.medium).foregroundStyle(Color(nsColor: p.secondary))
-                    }.padding(.horizontal, 10).frame(height: 32)
                 }
             }
-            Spacer(minLength: 0)
+            .overlay {
+                if items.isEmpty && message == nil { Text("无匹配项").foregroundStyle(Color(nsColor: p.secondary)) }
+            }
+            .task(id: selected) {
+                if selected == 0 { proxy.scrollTo("head", anchor: .top) }
+                else if items.indices.contains(selected) { proxy.scrollTo(selected) }
+            }
+            .id(query)
         }
         .font(.system(size: 13)).foregroundStyle(Color(nsColor: p.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }
 
-final class ShortcutPanel: Plane, NSSearchFieldDelegate {
+final class ShortcutPanel: Plane, NSTextFieldDelegate {
     enum Page: String { case history = "搜索输入历史", sessions = "切换会话", model = "选择会话模型", help = "快捷键" }
-    struct Row { let key: String; let label: String }
+    struct Row {
+        let key: String
+        let label: String
+        var prompt: PromptComposition?
+        @MainActor static func history(_ prompt: PromptComposition) -> Row {
+            Row(key: "", label: prompt.visibleTitle, prompt: prompt)
+        }
+    }
     let page: Page
-    let search = NSSearchField()
+    var search: NSTextField { header.field }
     private let surface: Panel
     private let theme: DesktopAppearance
-    private let heading = caption()
-    private let close: Action
+    let header: SearchHeader
+    private var message: String?
     private var source: [Row]
     private var results: [Row] = []
     private var selected = 0
-    private let choose: (String?) -> Void
+    private let choose: (Row?) -> Void
     private var loading: Task<Void, Never>?
     private lazy var rows = NSHostingView(rootView: content())
-    private var top: CGFloat { page == .help ? 46 : 84 }
-    private var placeholder: String {
-        switch page {
-        case .model: "搜索供应商或模型"
-        case .sessions: "输入标题或会话编号"
-        case .history, .help: "输入曾经发送的内容"
-        }
-    }
-    private var count: Int { min(8, max(1, Int((bounds.height - top - 54) / 34))) }
-
-    init(_ page: Page, theme: DesktopAppearance, rows: [Row], choose: @escaping (String?) -> Void) {
+    init(_ page: Page, theme: DesktopAppearance, rows: [Row], choose: @escaping (Row?) -> Void) {
         self.page = page
         self.theme = theme
         self.choose = choose
         self.source = rows
         surface = Panel(theme, .notice)
-        close = Action(theme, "关闭", icon: "xmark")
+        let prompt: String?
+        switch page {
+        case .history: prompt = "输入曾经发送的内容…"
+        case .sessions: prompt = "搜索会话标题或编号…"
+        case .model: prompt = "搜索供应商或模型…"
+        case .help: prompt = nil
+        }
+        header = SearchHeader(theme, name: page.rawValue, prompt: prompt)
         super.init(frame: .zero)
         wantsLayer = true
-        heading.stringValue = page.rawValue
-        heading.font = theme.font(14, weight: .semibold)
-        search.delegate = self
-        search.setAccessibilityLabel(page.rawValue)
-        search.isHidden = page == .help
-        close.perform = { [weak self] in self?.choose(nil) }
+        header.bind(self) { [weak self] in self?.choose(nil) }
         self.rows.matchContainer()
         install(surface)
-        surface.install(heading, close, search, self.rows)
+        surface.install(header, self.rows)
         apply()
         setAccessibilityLabel(page.rawValue)
         filter()
@@ -112,35 +121,33 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
     func apply() {
         surface.apply()
         layer?.backgroundColor = theme.palette.scrim.cgColor
-        heading.textColor = theme.palette.ink
-        styleInsetField(search, in: theme, placeholder: placeholder)
-        close.needsDisplay = true
+        header.apply()
         rows.rootView = content()
     }
 
     override func layout() {
         super.layout()
-        let width = min(500, bounds.width - 44)
-        let height = top + CGFloat(max(1, min(count, results.count))) * 34 + 14
-        surface.place(bounds.midX - width/2, bounds.midY - height/2, width, height)
-        heading.place(20, 12, width - 64, 24)
-        close.place(width - 40, 9, 30, 30)
-        search.place(16, 46, width - 32, 26)
-        rows.place(10, top, width - 20, height - top)
-        rows.rootView = content()
+        header.arrange(surface, in: bounds, results: rows)
     }
 
-    func load(_ more: @escaping () async throws -> [String]) {
-        heading.stringValue = "\(page.rawValue) · 正在读取…"
+    var hasLoadedHistory: Bool { loading == nil }
+
+    func load(_ more: @escaping () async throws -> [PromptComposition]) {
+        header.loading(true)
         loading = Task { [weak self] in
             do {
                 let all = try await more()
                 guard let self, !Task.isCancelled else { return }
-                heading.stringValue = page.rawValue
-                source = all.map { Row(key: $0, label: $0) }
+                loading = nil
+                header.loading(false)
+                source = all.map { Row.history($0) }
                 filter()
             } catch {
-                self?.heading.stringValue = "暂时无法读取更早的记录"
+                guard let self, !Task.isCancelled else { return }
+                loading = nil
+                header.loading(false)
+                message = "暂时无法读取更早的记录"
+                rows.rootView = content()
             }
         }
     }
@@ -167,16 +174,14 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
     }
 
     private func content() -> ShortcutRows {
-        let start = max(0, selected - count + 1)
-        let labels = results.dropFirst(start).prefix(count).map(\.label)
-        return ShortcutRows(items: labels, start: start, selected: page == .help ? nil : selected,
-                            palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls,
-                            pick: { [weak self] in self?.pick($0) })
+        ShortcutRows(items: results, page: page, selected: selected, query: search.stringValue, message: message,
+                     palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls,
+                     pick: { [weak self] in self?.pick($0) })
     }
 
     private func pick(_ index: Int) {
         guard results.indices.contains(index) else { return }
-        choose(results[index].key)
+        choose(results[index])
     }
 
     func handle(_ event: NSEvent) -> Bool {
@@ -229,18 +234,18 @@ extension Workspace {
             let list = sidebar.host.rootView
             rows = list.runs.map { .init(key: $0.conversation, label: list.names[$0.conversation] ?? $0.conversation) }
         case .history:
-            rows = editor.recall.prompts().map { .init(key: $0, label: $0) }
+            rows = editor.recall.prompts().map { ShortcutPanel.Row.history($0) }
         }
         let panel = ShortcutPanel(page, theme: look, rows: rows) { [weak self] choice in
             guard let self, shortcuts?.page == page else { return }
             closeShortcuts()
             guard let choice else { return }
-            if page == .model { completions.confirmModel(choice) }
-            else if page == .sessions { sidebar.onSelect?(choice) }
-            else if page == .history, editor.input.isEditable {
-                editor.attachments.items = []
-                editor.replace(choice)
-                editor.onEdit?(choice)
+            if page == .model { completions.confirmModel(choice.key) }
+            else if page == .sessions { sidebar.onSelect?(choice.key) }
+            else if page == .history, editor.input.isEditable, let saved = choice.prompt?.draft() {
+                editor.attachments.items = saved.items
+                editor.replace(saved.text)
+                editor.onEdit?(saved.text)
             }
         }
         shortcuts = panel

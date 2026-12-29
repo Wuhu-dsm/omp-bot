@@ -33,6 +33,7 @@ test("persist native prediction feedback and release the local worker on disconn
   withModel(async (lab) => {
     const peer = await attach(lab.options);
     const query = { before: "Thank ", prefix: "yo" };
+    expect(await peer.rpc("editor.predict", { ...query, before: "```md\nThank " })).toEqual({});
     for (const accepted of [true, false]) {
       const result = await peer.rpc<{ suffix: string; ticket: string }>("editor.predict", query);
       expect(result.suffix).toBe("u");
@@ -65,6 +66,7 @@ test("request one ephemeral OMP prediction only for the selected completed turn"
     const params = { conversation: "a", turn: first.id, allowCharge: true };
     const result = await peer.rpc<{ suffix: string; ticket: string }>("editor.sentence", params);
     expect(result.suffix).toContain("REPLY_");
+    expect(result).toMatchObject({ usage: { input: 35, output: 10, cacheRead: 0, cacheWrite: 0, total: 45, cost: 0 } });
     expect(lab.model.posts).toHaveLength(2);
     expect(JSON.stringify(lab.model.posts[1]?.messages)).toContain("NO_PREDICTION");
     expect(await peer.rpc("editor.feedback", {ticket: result.ticket, accepted: true})).toEqual({ saved: true });
@@ -73,6 +75,7 @@ test("request one ephemeral OMP prediction only for the selected completed turn"
     const second = await peer.submit("后续 V5_SECOND");
     await peer.wait(second.id);
     expect(lab.model.posts).toHaveLength(3);
+    expect(await peer.page()).toMatchObject({ usage: { input: 70, output: 20, total: 90 } });
     expect(JSON.stringify(lab.model.posts[2]?.messages)).not.toContain("NO_PREDICTION");
     peer.close();
   }), 40000);

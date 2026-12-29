@@ -150,7 +150,7 @@ func inspectSelectedFiles(_ view: Workspace, root: URL) async throws -> [String]
     try check(side.input.string == saved, "undo changed draft")
     try check(side.attachments.composed(saved) == expected, "undo lost document anchor")
     let history = before + first.token + " 来自历史"
-    side.recall.prompts = { [history] }
+    side.recall.prompts = { [.init(text: history)] }
     let pending = side.pasteLocation()
     try check(side.recall.handle(key(126, "\u{f700}"), input: side.input) && side.input.string == history,
               "did not enter prompt history")
@@ -169,7 +169,7 @@ func inspectSelectedFiles(_ view: Workspace, root: URL) async throws -> [String]
               "typing a literal reattached a file")
     editor.attachments.items = restored
     editor.replace(saved)
-    editor.recall.prompts = { [history] }
+    editor.recall.prompts = { [.init(text: history)] }
     view.openShortcuts(.history)
     try check(view.handle(key(36, "\r")) && editor.input.string == history, "failed to choose a history entry")
     try check(shelf.items.isEmpty && shelf.composed(editor.input.string) == history, "search inherited draft files")
@@ -412,11 +412,22 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         try check(view.handle(key(44, "/", .option)), "search shortcut")
         guard let search = reader.search else { throw InspectionFailure("missing reader search") }
         try check(search.scopes.segmentCount == 7, "search scopes")
+        try check(search.field.frame.minY < 25 && search.field.focusRingType == .none,
+                  "reading field retained the extra title and system focus bezel")
         search.query("测试线条")
         try await until { !search.busy && search.results.count == 1 }
         guard let resultPanel = search.subviews.compactMap({ $0 as? Panel }).first,
               let resultHost = resultPanel.subviews.compactMap({ $0 as? NSHostingView<SearchRows> }).first else {
             throw InspectionFailure("missing result list")
+        }
+        let original = search.frame
+        for size in [NSSize(width: 450, height: 340), original.size] {
+            search.setFrameSize(size)
+            search.layoutSubtreeIfNeeded()
+            try check(search.header.frame.maxY <= resultHost.frame.minY &&
+                      resultHost.frame.maxY <= search.scopes.frame.minY &&
+                      resultPanel.bounds.contains(search.scopes.frame) && resultHost.frame.height > 80 &&
+                      search.scopes.subviews.first?.frame == search.scopes.bounds, "search region clipped or covered")
         }
         try await checkResultInk(resultHost)
         let firstInk = search.field.textColor
@@ -442,12 +453,37 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         search.query("cat")
         try await until { !search.busy }
         let matches = search.results.map(\.text)
+        for (scope, count) in [(1, 4), (2, 0), (3, 1), (4, 0), (5, 4), (6, 0), (0, 4)] {
+            search.scopes.select(scope)
+            try await until { !search.busy }
+            try check(search.results.count == count && search.field.currentEditor() != nil,
+                      "scope \(scope) returned \(search.results.count) results or lost focus")
+        }
         try check(view.handle(key(125, "", [])) && transcript.readingID != nil, "preview did not move")
         let selected = doc.selectedRange()
         try check(view.handle(key(125, "")) && doc.selectedRange().location > selected.location,
                   "second match incorrectly jumped back to first occurrence")
         try check(view.handle(key(53, "")) && transcript.readingID == nil, "cancel did not restore")
         try fallback()
+        let ref = "session://409fe8fa-b877-4124-b16a-aaf15ec3c5d8", before = "同名讨论\n这里是 "
+        let chip = PromptChip(range: NSRange(location: before.utf16.count, length: ref.utf16.count),
+                              label: "〔引用 #1〕", reference: PromptReference(kind: "chat", title: "同名讨论"))
+        items.append(.init(id: "ref", role: "user", text: before + ref, thinking: nil, chips: [chip]))
+        show(items)
+        view.openReadingSearch("409fe8fa")
+        try await until { reader.search?.busy == false }
+        try check(reader.search?.results.isEmpty == true, "reference ID leaked into search")
+        reader.search?.query("讨论")
+        try await until { reader.search?.busy == false }
+        try check(reader.search?.results.map(\.text) == ["同名讨论", "这里是 同名讨论"], "wrong reference snippets")
+        for value in ["讨论", ref] {
+            try check(view.handle(key(125, "")), "missing search result")
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            try check(doc.writeSelection(to: board, type: .string) && board.string(forType: .string) == value,
+                      "wrong source range for selected title")
+        }
+        try check(view.handle(key(53, "")), "failed to dismiss reference search")
         view.openReadingSearch("新消息")
         items.append(.init(id: "new", role: "assistant", text: "新消息", thinking: nil))
         show(items, live: true)

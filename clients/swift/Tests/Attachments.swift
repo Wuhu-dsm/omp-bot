@@ -19,14 +19,47 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         guard let first = shelf.items.first else { throw InspectionFailure("missing text capsule") }
         try check(input.string == "前" + first.token + "后" && shelf.composed(input.string) == "前" + samples[1] + "后",
                   "capsule destroyed selection")
-        editor.expand(first)
+        body.layoutSubtreeIfNeeded()
+        var opened: AttachmentPreview?
+        input.badges.present = { panel, _ in opened = panel }
+        let badge = input.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.first
+        try check(badge?.accessibilityPerformPress() == true, "text capsule has no themed editor action")
+        guard let panel = opened else { throw InspectionFailure("missing text preview") }
+        try check(panel.contentView is Panel && panel.field.isEditable && panel.field.string == samples[1] &&
+                  panel.field.textColor == body.look.palette.ink && panel.done.style == .primary &&
+                  panel.field.enclosingScrollView?.scrollerStyle == .overlay, "unthemed paste editor")
+        for (label, editable) in [("〔粘贴 #6〕", true), ("〔文档 #12〕", false)] {
+            let preview = AttachmentPreview(body.look, text: "样例", label: label, apply: editable ? { _, _ in } : nil)
+            guard let header = preview.contentView?.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+                throw InspectionFailure("missing preview badge")
+            }
+            preview.contentView?.layoutSubtreeIfNeeded()
+            let ref = NSHostingView(rootView: header.rootView.fixedSize())
+            try check(header.rootView.title == label.dropFirst().dropLast().replacingOccurrences(of: "#", with: "") &&
+                      header.frame.width >= ceil(ref.fittingSize.width) + 4 && header.frame.maxX < preview.frame.width - 80,
+                      "preview title lacks glyph space: \(header.frame.width), ideal \(ref.fittingSize.width)")
+        }
+        panel.field.string = "取消修改"
+        panel.dismiss.performClick(nil)
+        try check(shelf.composed(input.string) == "前" + samples[1] + "后", "cancel changed text")
+        shelf.open?(first)
+        opened?.field.string = "更新"
+        opened?.done.performClick(nil)
+        try check(shelf.composed(input.string) == "前更新后" && input.string == "前" + first.token + "后",
+                  "save changed tags or neighbors")
+        if let saved = shelf.items.first { shelf.open?(saved) }
+        try check(opened?.field.string == "更新", "preview showed stale paste")
+        opened?.field.string = samples[1]
+        opened?.expand.performClick(nil)
         try check(input.string == "前" + samples[1] + "后", "expand changed surrounding text")
         input.setSelectedRange(.init(location: 1, length: samples[1].utf16.count))
         editor.pasteText(samples[3])
         guard let last = shelf.items.last, let link = last.previewURL else { throw InspectionFailure("missing local URL") }
         try check(editor.localText(link) == samples[3], "unreadable local paste")
         let stale = editor.pasteLocation()
+        shelf.edit?(last)
         editor.replace("新输入")
+        opened?.expand.performClick(nil)
         editor.pasteText("旧内容", at: stale)
         try check(input.string == "新输入", "stale clipboard replaced draft")
         input.setSelectedRange(.init(location: 0, length: 1))
@@ -38,10 +71,28 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         let secret = "sk-syntheticPrivateValue0123456789"
         try check(ProtectedPaste.matches(secret), "missed sensitive paste")
         try check(!ProtectedPaste.mask(secret).contains(secret), "unmasked sensitive paste")
+        let url = "postgres://demo:DummyExample123@localhost/test"
+        let probes = [url, "含 " + url, "npm_abcdef0123456789ABCDEF0123456789", "@s:sample",
+                      "https://localhost/test", "普通文本"].map(ProtectedPaste.matches)
+        editor.pasteText(url, protection: .cancel)
+        try check(input.string == "前后" && shelf.items.isEmpty, "connection password bypassed paste protection")
+        let names = ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"]
+        let blocked = names.map { name in
+            editor.pasteText(secret, protection: .protect(name))
+            let denied = input.string == "前后" && !editor.secretNames.contains(name) && shelf.items.isEmpty
+            if !denied { input.deleteBackward(nil) }
+            return denied
+        }
         editor.pasteText(secret, protection: .cancel)
         let cancelled = input.string
         editor.pasteText(secret, protection: .protect("sample"))
         let named = input.string
+        body.layoutSubtreeIfNeeded()
+        let protected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
+        try check(input.chipRanges() == [.init(location: 1, length: 9)] && protected.map(\.symbol) == ["key"] &&
+                  protected.map(\.title) == ["sample"] && shelf.height == 0, "protected alias is plain text")
+        input.deleteBackward(nil)
+        try check(input.string == "前后" && shelf.items.isEmpty, "protected alias split on backspace")
         editor.pasteText(secret, protection: .protect(""))
         try check(!input.string.contains(secret) && !shelf.composed(input.string).contains(secret), "leaked protected value")
         editor.pasteText(secret, protection: .original)
@@ -49,6 +100,8 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         for name in ["sample", ""] {
             editor.replace("图文 ")
             editor.pasteText(secret, protection: .protect(name))
+            try check(input.chipRanges().count == 1 && shelf.composition(input.string).chips.count == 1 &&
+                      shelf.composed(input.string) == input.string, "missing alias or changed raw text")
             try check(input.string.hasPrefix("图文 @s:") && body.completions.isHidden,
                       "resolved reference still intercepts submit")
             var sent = [String]()
@@ -56,7 +109,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
             if name.isEmpty { editor.send.perform?() } else { input.keyDown(with: key(36, "\r")) }
             try check(sent == [input.string] && !input.string.contains(secret), "resolved paste not sent exactly once")
         }
-        return [cancelled, named, editor.secretNames.first ?? ""]
+        return [cancelled, named, editor.secretNames.first ?? "", probes, blocked]
     }
     let png = testPNG
     shelf.add("1.png", bytes: png)
@@ -76,6 +129,22 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
     try check(gallery.index == 1 && gallery.zoom == 1.5, "gallery wrap or zoom reset")
     gallery.step(1)
     try check(gallery.index == 0 && ImageGallery.steps == [0.5, 0.75, 1, 1.5, 2], "gallery sizes")
+    guard let parent = body.window, let screen = parent.screen ?? NSScreen.main else {
+        throw InspectionFailure("missing preview screen")
+    }
+    let panel = gallery.makePanel(in: parent, theme: body.look)
+    try check(panel.frame == screen.frame && !panel.styleMask.contains(.titled) && panel.canBecomeKey &&
+              !panel.isVisible && !panel.hasShadow, "preview remains a windowed sheet: \(panel.frame)")
+    try check(gallery.paging && !ImageGallery([png], index: 0).paging, "single-image pager")
+    panel.keyDown(with: key(124, ""))
+    try check(gallery.index == 1 && gallery.zoom == 1.5, "lost shortcut or zoom")
+    let original = panel.backgroundColor
+    body.look.toggleTheme()
+    panel.apply(body.look)
+    try check(panel.backgroundColor == body.look.palette.stock && original != panel.backgroundColor, "stale preview theme")
+    body.look.toggleTheme()
+    panel.keyDown(with: key(53, ""))
+    try check(panel.contentView == nil && gallery.close == nil && input.string.contains("前"), "preview leaked after Esc")
     let clipboard = NSPasteboard.withUniqueName()
     defer { clipboard.releaseGlobally() }
     guard let undo = input.undoManager else { throw InspectionFailure("missing draft undo manager") }
@@ -98,6 +167,23 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
     undo.redo()
     try check(input.string == "前后" && shelf.items.map(\.id) == [1, 4], "redo retained the attachment")
     return shelf.items.map(\.id)
+}
+
+@MainActor
+func checkBadgeBaseline(_ badge: NSHostingView<GlassBadge>, at index: Int, dy: CGFloat = 0) throws {
+    guard let input = badge.superview as? NSTextView, let layout = input.layoutManager else {
+        throw InspectionFailure("badge not hosted by its text view")
+    }
+    let glyph = layout.glyphIndexForCharacter(at: index)
+    var line = NSRange()
+    let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
+    let neighbor = (line.location..<NSMaxRange(line)).first {
+        layout.propertyForGlyph(at: $0).intersection([.controlCharacter, .null]).isEmpty
+    } ?? glyph
+    let baseline = input.textContainerOrigin.y + fragment.minY + layout.location(forGlyphAt: neighbor).y + dy
+    let title = badge.frame.minY + badge.firstBaselineOffsetFromTop
+    try check(!badge.isHidden && abs(title - baseline) <= 0.5,
+              "\(badge.rootView.title) baseline \(title) vs text \(baseline), badge \(badge.frame) in \(fragment)")
 }
 
 @MainActor
@@ -136,6 +222,7 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
         labels = badges.map { $0.rootView.title }
         for (item, badge) in zip(editor.attachments.items, badges) {
             guard let range = item.marker(in: text) else { throw InspectionFailure("lost token") }
+            try checkBadgeBaseline(badge, at: range.location)
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
             try check(rect.height <= 26 && !badge.isHidden && badge.frame.width >= 52 && badge.frame.height <= 22 &&
@@ -160,5 +247,22 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
         try check(editor.attachments.items.count == count && input.string.hasSuffix(literal), "deleted neighboring token")
     }
     try check(input.string == prefix + literal && input.chipRanges().isEmpty, "literal marker became a badge")
+    let next = root.appendingPathComponent("后续.txt")
+    try Data("乙".utf8).write(to: next)
+    editor.replace("前后")
+    input.setSelectedRange(.init(location: 1, length: 0))
+    editor.addFiles([file])
+    editor.addFiles([next])
+    await editor.pendingRead?.value
+    try check(editor.attachments.composed(input.string) == "前内容乙后" && editor.attachments.items.count == 2,
+              "lost or reordered consecutive batches")
+    editor.addFiles([file])
+    editor.addFiles([next])
+    editor.replace("新草稿")
+    await editor.pendingRead?.value
+    try check(input.string == "新草稿" && editor.attachments.items.isEmpty, "late batch reached another draft")
+    editor.addFiles(Array(repeating: next, count: 33))
+    await editor.pendingRead?.value
+    try check(editor.attachments.items.last?.failure?.contains("32") == true, "silent batch truncation")
     return labels
 }

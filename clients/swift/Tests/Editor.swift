@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import OmpClient
 
@@ -122,7 +123,7 @@ extension ShellChecks {
         let enter = key(36, "\r")
         let search = key(15, "r", .control)
         let prompts = (0..<10_000).reversed().map { "历史 \($0)" }
-        body.editor.recall.prompts = { prompts }
+        body.editor.recall.prompts = { prompts.map { .init(text: $0) } }
         func query(_ text: String) throws {
             guard let field = body.shortcuts?.search, let editor = field.currentEditor() as? NSTextView else {
                 throw InspectionFailure("search field did not take focus")
@@ -136,7 +137,20 @@ extension ShellChecks {
         input.moveLeftAndModifySelection(nil)
         let range = input.selectedRange()
         try check(body.handle(search), "cannot open history")
+        guard let history = body.shortcuts else { throw InspectionFailure("history panel") }
+        guard let panel = history.header.superview as? Panel,
+              let list = panel.subviews.compactMap({ $0 as? NSHostingView<ShortcutRows> }).first else {
+            throw InspectionFailure("missing history rows")
+        }
+        let frame = panel.frame
+        try check(history.header.frame.maxY <= list.frame.minY && list.frame.maxY <= panel.bounds.maxY &&
+                  list.rootView.items.count == prompts.count, "history list clipped or truncated to one page")
+        for _ in 0..<14 { _ = body.handle(key(125, "")) }
+        try check(list.rootView.selected == 14, "could not navigate past the first page of results")
+        try check(history.search.frame.minY < 25 && history.search.focusRingType == .none,
+                  "history field retained the overlapping title and system focus bezel")
         try query("历史 0")
+        try check(panel.frame == frame && list.rootView.items.count == 1, "history jumped while filtering")
         try check(body.handle(esc) && body.window?.firstResponder === input && input.selectedRange() == range, "focus")
         try check(body.handle(key(122, "\u{f704}")) && body.shortcuts != nil && body.handle(esc), "help")
         input.moveLeftAndModifySelection(nil)

@@ -169,11 +169,15 @@ final class InputText: NSTextView {
 /// Transient editing state belongs to the current window and draft.
 @MainActor
 final class Recall {
-    var prompts: () -> [String] = { [] }
-    var older: (() async throws -> [String])?
-    private var history = [String]()
+    var prompts: () -> [PromptComposition] = { [] }
+    var older: (() async throws -> [PromptComposition])?
+    private var history = [PromptComposition]()
     private var cursor = -1
     private var draft = ""
+    private var selectedCommand = false
+    func hasSideTag(_ input: InputText) -> Bool {
+        cursor < 0 ? PromptChips.command(in: input) != nil : selectedCommand
+    }
     weak var shelf: AttachmentShelf?
     private var parked: [DraftAttachment]?
     var draftItems: [DraftAttachment] { parked ?? shelf?.items ?? [] }
@@ -266,6 +270,7 @@ final class Recall {
         guard atEdge(input, up: up), up || cursor >= 0 else { return false }
         if cursor < 0 {
             draft = input.string
+            selectedCommand = PromptChips.command(in: input) != nil
             position = input.selectedRange()
             history = prompts()
         }
@@ -297,9 +302,14 @@ final class Recall {
         if target < 0 {
             shelf?.items = parked ?? []
             parked = nil
-        } else if shelf?.items.isEmpty == false { shelf?.items = [] }
+            input.string = draft
+        } else {
+            let source = history[target].draft()
+            input.string = source.text
+            shelf?.items = source.items
+        }
         cursor = target
-        input.string = cursor < 0 ? draft : history[cursor]
+        PromptChips.setCommand(cursor < 0 && selectedCommand, in: input)
         input.undoManager?.removeAllActions(withTarget: input)
         input.setSelectedRange(cursor < 0 ? position : NSRange(location: input.string.utf16.count, length: 0))
         input.scrollRangeToVisible(input.selectedRange())
@@ -347,8 +357,8 @@ extension InputText {
 }
 
 extension DesktopSession {
-    func previousQuestions() async throws -> [String] {
-        var questions = [String]()
+    func previousQuestions() async throws -> [PromptComposition] {
+        var questions = [PromptComposition]()
         var cursor: String?
         let current = selection, revision = snapshot.version
         repeat {
@@ -357,10 +367,11 @@ extension DesktopSession {
             guard current == selection, revision == snapshot.version else { throw ClientError.staleSelection }
             for item in page.items.reversed() where item.role == "user" {
                 if item.truncated == true {
-                    struct Detail: Decodable { var text: String }
+                    struct Detail: Decodable { let text: String; let chips: [PromptChip]? }
                     let detail = try await resource(item)
-                    questions.append(try JSONDecoder().decode(Detail.self, from: detail.data).text)
-                } else { questions.append(item.text) }
+                    let full = try JSONDecoder().decode(Detail.self, from: detail.data)
+                    questions.append(.init(text: full.text, chips: full.chips ?? []))
+                } else { questions.append(.init(text: item.text, chips: item.chips ?? [])) }
             }
             cursor = page.next
         } while cursor != nil

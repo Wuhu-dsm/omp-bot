@@ -1,3 +1,4 @@
+import { writePasteRules } from "../../../scripts/gate_lib/paste_rules.ts";
 import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -27,10 +28,14 @@ async function withClientHome<T>(execute: (env: Record<string, string>) => Promi
   }
 }
 
+let rules: Promise<string> | undefined;
 export function swiftCompile(args: string[]) {
   return withClientHome(async (env) => {
     for (const key of ["SDKROOT", "DEVELOPER_DIR"]) {
       if (process.env[key]) env[key] = process.env[key]!;
+    }
+    if (args.some(name => name.endsWith("/AttachmentShelf.swift"))) {
+      args.push(await (rules ??= writePasteRules(process.env.V5_SDK_ROOT, join(swiftWork, "SDKPasteRules.swift"))));
     }
     const proc = Bun.spawn(
       ["swiftc", "-swift-version", "6", "-module-cache-path", swiftModuleCache, ...args],

@@ -26,15 +26,41 @@ enum PasteStyle: String {
 enum ProtectedPaste {
     case cancel, protect(String), original
 
+    // Compiled once from the pinned public patterns. No clipboard contents leave this process.
+    private static let credentials = try! NSRegularExpression(pattern: SDKPasteRules.credentials)
+    private static let connections = try! NSRegularExpression(pattern: SDKPasteRules.connection)
+    private static let conservative = try! NSRegularExpression(pattern: #"(?i)(?:\b(?:sk-|gh[pou]_|github_pat_|xox[baprs]-|AKIA|Bearer\s+)[a-z0-9_./+=-]{12,}|(?:api[_-]?key|password|secret|token|密钥|密码)\s*[:=]\s*\S{4,}|-----BEGIN [^\r\n]*PRIVATE KEY-----)"#)
+
+    private static func passwords(_ text: String) -> [NSRange] {
+        guard text.contains("://") else { return [] }
+        return connections.matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+            .map { $0.range(at: 1) }.filter { $0.length >= 8 }
+    }
+
     static func matches(_ text: String) -> Bool {
-        let pattern = #"(?i)(?:\b(?:sk-|gh[pou]_|github_pat_|xox[baprs]-|AKIA|Bearer\s+)[a-z0-9_./+=-]{12,}|(?:api[_-]?key|password|secret|token|密钥|密码)\s*[:=]\s*\S{4,}|-----BEGIN [^\r\n]*PRIVATE KEY-----)"#
-        return text.range(of: pattern, options: .regularExpression) != nil
+        let range = NSRange(location: 0, length: text.utf16.count)
+        return conservative.firstMatch(in: text, range: range) != nil ||
+            credentials.firstMatch(in: text, range: range) != nil || !passwords(text).isEmpty
     }
 
     static func mask(_ text: String) -> String { "••••••••（共 \(text.count) 个字符）" }
 
-    static func safeName(_ value: String) -> Bool {
-        value.range(of: #"^[\p{L}\d_-]{1,48}$"#, options: .regularExpression) != nil && !matches(value)
+    static func safeName(_ value: String, for secret: String? = nil) -> Bool {
+        guard value.utf16.count <= 64, value.range(of: #"^[\p{L}\d_-]{1,48}$"#, options: .regularExpression) != nil,
+              !matches(value) else { return false }
+        guard let secret else { return true }
+        guard !secret.contains(value) else { return false }
+        // isUnsafeSecretName also rejects aliases that encode the detected value, in either direction.
+        func normalized(_ text: String) -> String {
+            text.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        }
+        let name = normalized(value)
+        guard name.count >= 8 else { return true }
+        func reveals(_ text: String) -> Bool {
+            let folded = normalized(text)
+            return !folded.isEmpty && (folded.contains(name) || name.contains(folded))
+        }
+        return !reveals(secret) && !passwords(secret).contains { reveals((secret as NSString).substring(with: $0)) }
     }
 }
 
@@ -69,6 +95,7 @@ struct DraftAttachment: Identifiable, Sendable {
     var pasteURL: URL?
     var failure: String?
     var queuedImage: Int?
+    var reference: PromptReference?
     var previewURL: URL? { document?.url ?? pasteURL }
 
     func marker(in text: String) -> NSRange? {
@@ -120,7 +147,8 @@ final class AttachmentShelf: ObservableObject {
     var images: [SelectedImage] { items.orderedImages.compactMap(\.image) }
     var blocked: Bool { !vision && items.contains { $0.image != nil } }
     var failed: Bool { items.contains { $0.failure != nil } }
-    var height: CGFloat { items.isEmpty ? 0 : (failed || blocked ? 59 : 37) }
+    var visibleItems: [DraftAttachment] { items.filter { $0.reference == nil } }
+    var height: CGFloat { visibleItems.isEmpty ? 0 : (failed || blocked ? 59 : 37) }
 
     func add(_ display: String, bytes: Data?, error: String? = nil) {
         items.append(imageAttachment(display, bytes: bytes, error: error))
@@ -146,6 +174,10 @@ final class AttachmentShelf: ObservableObject {
         else { item.failure = "图片解码失败"; return item }
         item.image = SelectedImage(data: bytes, mimeType: mime)
         return item
+    }
+
+    func mention(_ reference: PromptReference, value: String) -> DraftAttachment {
+        DraftAttachment(id: next, name: reference.title, text: value, token: value, reference: reference)
     }
 
     func capsule(_ text: String, local: Bool, document: SelectedDocument?, at location: Int) -> DraftAttachment {
@@ -235,7 +267,9 @@ final class AttachmentShelf: ObservableObject {
             body.append(source.substring(with: NSRange(location: offset, length: range.location - offset)))
             let content = item.text ?? ""
             chips.append(.init(range: NSRange(location: body.length, length: content.utf16.count),
-                               label: item.token, imageIndex: item.queuedImage.flatMap { kept.firstIndex(of: $0) } ?? indices[item.id]))
+                               label: item.reference == nil ? item.token : "〔引用 #\(item.id)〕",
+                               imageIndex: item.queuedImage.flatMap { kept.firstIndex(of: $0) } ?? indices[item.id],
+                               reference: item.reference))
             body.append(content)
             offset = NSMaxRange(range)
         }

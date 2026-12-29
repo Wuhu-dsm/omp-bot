@@ -131,7 +131,7 @@ private struct QueuePrompt: NSViewRepresentable {
         line.isSelectable = false
         line.isVerticallyResizable = false
         line.drawsBackground = false
-        line.textContainerInset = NSSize(width: 0, height: 1)
+        line.textContainerInset = .zero
         layout.delegate = line.badges
         return line
     }
@@ -140,8 +140,9 @@ private struct QueuePrompt: NSViewRepresentable {
         guard let layout = view.layoutManager else { return }
         let span = PromptChips.presentation(content)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = 22
-        paragraph.maximumLineHeight = 22
+        // Keep the title baseline and the full capsule inside the 24 pt queue row.
+        paragraph.minimumLineHeight = GlassBadge.inlineHeight
+        paragraph.maximumLineHeight = GlassBadge.inlineHeight
         paragraph.lineBreakMode = .byTruncatingTail
         span.addAttributes([.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink, .paragraphStyle: paragraph],
                            range: NSRange(location: 0, length: span.length))

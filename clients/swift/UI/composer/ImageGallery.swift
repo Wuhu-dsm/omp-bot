@@ -23,22 +23,31 @@ final class ImageGallery: ObservableObject {
         index = (index + delta + images.count) % images.count
     }
 
+    var paging: Bool { images.count > 1 }
+
+    func makePanel(in parent: NSWindow, theme: DesktopAppearance) -> GalleryPanel {
+        let display = parent.screen ?? NSScreen.main
+        let panel = GalleryPanel(contentRect: display?.frame ?? parent.frame,
+                                 styleMask: .borderless, backing: .buffered, defer: true)
+        panel.gallery = self
+        panel.title = "图片预览"
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient]
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.source = parent.firstResponder
+        panel.apply(theme)
+        close = { [weak panel] in panel?.close() }
+        NotificationCenter.default.addObserver(panel, selector: #selector(GalleryPanel.parentClosed),
+                                               name: NSWindow.willCloseNotification, object: parent)
+        return panel
+    }
+
     func show(in parent: NSWindow, theme: DesktopAppearance) {
-        let width = max(460, min(1000, parent.frame.width - 48))
-        let height = max(340, min(720, parent.frame.height - 48))
-        let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: width, height: height),
-                            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-        panel.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
-        panel.backgroundColor = theme.palette.chrome
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.minSize = NSSize(width: 430, height: 280)
-        panel.contentView = NSHostingView(rootView: GalleryView(gallery: self, theme: theme))
-        close = { [weak parent, weak panel] in if let panel { parent?.endSheet(panel) } }
-        let initial = parent.firstResponder
-        parent.beginSheet(panel) { [weak parent, weak initial] _ in
-            if let initial { parent?.makeFirstResponder(initial) }
-        }
+        guard images.indices.contains(index) else { return }
+        let panel = makePanel(in: parent, theme: theme)
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
     }
 
     var name: String {
@@ -53,63 +62,154 @@ final class ImageGallery: ObservableObject {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                        kCGImageSourceCreateThumbnailWithTransform: true,
                                        kCGImageSourceThumbnailMaxPixelSize: 4096]
-        guard let source = CGImageSourceCreateWithData(images[index] as CFData, nil),
+        guard images.indices.contains(index), let source = CGImageSourceCreateWithData(images[index] as CFData, nil),
               let kind = CGImageSourceGetType(source) as String?, kind != "public.svg-image",
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: .zero)
     }
 }
 
+final class GalleryPanel: NSPanel {
+    fileprivate var gallery: ImageGallery?
+    fileprivate weak var source: NSResponder?
+    override var canBecomeKey: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        screen?.frame ?? frameRect
+    }
+
+    func apply(_ theme: DesktopAppearance) {
+        guard let gallery else { return }
+        appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        backgroundColor = theme.palette.stock
+        let host = NSHostingView(rootView: GalleryView(gallery: gallery, theme: theme,
+            margins: screen.map { screen in
+                let safe = screen.visibleFrame, rect = screen.frame
+                return EdgeInsets(top: max(rect.maxY - safe.maxY, screen.safeAreaInsets.top) + 14,
+                                  leading: safe.minX - rect.minX + 18,
+                                  bottom: safe.minY - rect.minY + 16,
+                                  trailing: rect.maxX - safe.maxX + 18)
+            } ?? EdgeInsets()))
+        host.matchContainer()
+        contentView = host
+    }
+
+    @objc fileprivate func parentClosed() {
+        parent?.removeChildWindow(self)
+        close()
+    }
+
+    override func close() {
+        let owner = parent
+        owner?.removeChildWindow(self)
+        NotificationCenter.default.removeObserver(self)
+        super.close()
+        gallery?.close = nil
+        gallery = nil
+        contentView = nil
+        if let owner, owner.isVisible {
+            owner.makeKey()
+            if let source { owner.makeFirstResponder(source) }
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        switch event.keyCode {
+        case 53: close()
+        case 123, 124: gallery?.step(event.keyCode == 123 ? -1 : 1)
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
 private struct GalleryView: View {
     @ObservedObject var gallery: ImageGallery
     let theme: DesktopAppearance
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    let margins: EdgeInsets
+
+    private var glass: some View {
+        GlassSurface(glass: theme.usesGlass, dark: theme.isDark, radius: GlassMetrics.railRadius,
+                     solid: theme.palette.chrome, border: theme.palette.border)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(gallery.name).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Menu("\(Int(gallery.zoom * 100))%") {
-                    ForEach(ImageGallery.steps, id: \.self) { value in
-                        Button("\(Int(value * 100))%") { gallery.zoom = value }
-                    }
-                }.frame(width: 84)
-                Button { gallery.close?() } label: { Image(systemName: "xmark").frame(width: 30, height: 30) }
-                    .help("关闭图片").keyboardShortcut(.cancelAction)
-            }.padding(.horizontal, 18).frame(height: 48)
+        ZStack {
             GeometryReader { box in
-                ZStack {
-                    if let image = gallery.picture {
-                        let fit = min(box.size.width / image.size.width, box.size.height / image.size.height)
-                        let size = fit * gallery.zoom
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(nsImage: image).resizable()
-                                .frame(width: image.size.width * size, height: image.size.height * size)
-                                .frame(minWidth: box.size.width, minHeight: box.size.height)
-                        }.id(gallery.index)
-                    } else { Text("无法预览此图") }
-                    if gallery.images.count > 1 {
-                        HStack {
-                            step(-1).keyboardShortcut(.leftArrow, modifiers: [])
-                            Spacer()
-                            step(1).keyboardShortcut(.rightArrow, modifiers: [])
-                        }.padding(14)
-                    }
-                }.background(Color(nsColor: theme.palette.stock))
+                if let image = gallery.picture {
+                    let size = min(box.size.width / image.size.width, box.size.height / image.size.height) * gallery.zoom
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(nsImage: image).resizable().accessibilityLabel(gallery.name)
+                            .frame(width: image.size.width * size, height: image.size.height * size)
+                            .frame(minWidth: box.size.width, minHeight: box.size.height)
+                    }.id(gallery.index)
+                } else {
+                    Text("无法预览此图").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            Text("\(gallery.index + 1) / \(gallery.images.count)").monospacedDigit().frame(height: 30)
+            .padding(.vertical, 48)
+            .padding(.horizontal, gallery.paging ? 48 : 0)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 16) {
+                    Text(gallery.name).lineLimit(1).truncationMode(.middle)
+                        .padding(.horizontal, 14).frame(height: 36).background(glass)
+                    Spacer()
+                    Button { gallery.close?() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
+                        .background(glass).accessibilityLabel("关闭图片").help("关闭图片（Esc）")
+                        .keyboardShortcut(.cancelAction)
+                }
+                Spacer()
+                if gallery.paging {
+                    HStack {
+                        step(-1).keyboardShortcut(.leftArrow, modifiers: [])
+                        Spacer()
+                        step(1).keyboardShortcut(.rightArrow, modifiers: [])
+                    }
+                }
+                Spacer()
+                HStack(spacing: 10) {
+                    if gallery.paging {
+                        Text("\(gallery.index + 1) / \(gallery.images.count)")
+                            .foregroundStyle(Color(nsColor: theme.palette.muted)).padding(.leading, 6)
+                        Divider().frame(height: 14)
+                    }
+                    Menu {
+                        ForEach(ImageGallery.steps, id: \.self) { value in
+                            Button("\(Int(value * 100))%") { gallery.zoom = value }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("\(Int(gallery.zoom * 100))%")
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }.frame(minWidth: 62, minHeight: 32)
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("缩放图片").help("缩放图片")
+                }
+                .monospacedDigit().padding(.horizontal, 9).frame(height: 36).background(glass)
+            }
         }
-        .buttonStyle(GlassPress(motion: theme.motion && !reduce, radius: 16))
+        .padding(margins)
+        .font(.system(size: 13, weight: .medium))
+        .buttonStyle(GlassPress(motion: theme.animatesControls, radius: GlassMetrics.railRadius))
         .foregroundStyle(Color(nsColor: theme.palette.ink))
-        .background(Color(nsColor: theme.palette.chrome))
-        .environment(\.colorScheme, theme.isDark ? .dark : .light).ignoresSafeArea()
+        .background(Color(nsColor: theme.palette.stock))
+        .environment(\.colorScheme, theme.isDark ? .dark : .light)
     }
 
     private func step(_ value: Int) -> some View {
         Button { gallery.step(value) } label: {
             Image(systemName: value < 0 ? "chevron.left" : "chevron.right")
-                .frame(width: 36, height: 36)
-                .background(Color(nsColor: theme.palette.control), in: Circle())
-        }.help(value < 0 ? "上一张" : "下一张")
+                .frame(width: 40, height: 40)
+        }
+        .background(glass)
+        .accessibilityLabel(value < 0 ? "上一张" : "下一张")
+        .help(value < 0 ? "上一张" : "下一张")
     }
 }

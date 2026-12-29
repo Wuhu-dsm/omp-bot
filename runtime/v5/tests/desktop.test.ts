@@ -28,13 +28,13 @@ test("classify pasted text and bind local captions to one entry", async () => {
 test("match command icons and availability in the native catalog", async () => {
   const catalog = await desktop(import.meta.dir, "command-catalog");
   expect(catalog).toEqual({
-    menu: ["/usage", "/btw", "/prediction", "/model", "/stop"],
-    children: ["/usage show", "/usage context", "/prediction on", "/prediction off"],
-    denied: ["/prediction on"],
+    menu: ["/usage", "/btw", "/prediction"],
+    children: ["/usage show", "/usage context"],
+    denied: ["/prediction"],
     icon: 15, row: 32, side: ["/btw"], sideIcon: "bubble.left.and.bubble.right",
     sideHint: expect.stringContaining("/btw 问题"), titles: ["usage", "btw", "usage show", "usage context"],
     usage: ["gauge.with.dots.needle.50percent", "gauge.with.dots.needle.50percent"],
-    prediction: ["text.cursor", "text.cursor"], idle: ["/model", "/stop"], running: [],
+    prediction: ["text.cursor"], idle: ["/prediction"], running: [],
   });
 });
 

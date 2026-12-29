@@ -73,6 +73,33 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     let first = try await window()
     defer { first.window.close() }
+    if action == "prediction" {
+        let editor = first.body.editor, panel = first.body.completions, input = editor.input
+        try await first.session.focus(true)
+        try await first.session.select(nil)
+        first.window.makeFirstResponder(input)
+        try check(first.body.state.welcome && !panel.sentences, "unexpected initial editor")
+        input.insertText("Thank y", replacementRange: input.selectedRange())
+        try await wait { !panel.ghost.isHidden }
+        try check(panel.ghost.stringValue == "ou" && panel.ghost.frame.intersects(input.visibleRect) &&
+                  first.body.handle(key(48, "")), "missing local word")
+        try check(input.string == "Thank you" && first.session.selection == nil, "unexpected first draft")
+        editor.replace("")
+        input.insertText("你好世界， 你", replacementRange: input.selectedRange())
+        try await wait { !panel.ghost.isHidden }
+        try check(first.body.handle(key(124, "")) && input.string == "你好世界， 你好世界", "Chinese local context")
+        editor.replace("")
+        input.insertText("/p", replacementRange: input.selectedRange())
+        try check(first.body.handle(key(36, "")) && panel.sentences && input.string.isEmpty, "Kimi opt in")
+        try enter(first, "桌面建议测试")
+        try await wait { first.session.active?.state == .completed && first.session.canSend }
+        try await wait { !panel.ghost.isHidden }
+        let suggestion = editor.usage.prediction
+        try check(suggestion?.total == 18 && suggestion?.input == 8 && suggestion?.output == 10,
+                  "missing independent SDK usage for prediction")
+        try check(first.body.handle(key(124, "")), "could not accept model hint")
+        return [first.session.selection ?? "", input.string]
+    }
     if action == "queue-window" { return try await queueJourney(first, root: root) }
     if action == "queue-reopen" { return try await queueReopen(first, root: root) }
     if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
@@ -89,13 +116,42 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         }
         try await wait { first.session.canSend }
         if side {
-            editor.replace("主线 V5_MAIN")
+            editor.replace("我是左凌 V5_MAIN")
             try await send()
             try await wait { first.sideQuestions.loaded == first.session.selection }
         }
         // Attach B first, then insert A before it. Shelf order must not decide provider order.
         let prefix = side ? "/btw 前" : "前"
-        editor.replace(prefix + "中")
+        if side {
+            first.window.makeFirstResponder(input)
+            input.insertText("/btw", replacementRange: input.selectedRange())
+            try check(input.chipRanges().isEmpty && first.body.handle(key(48, "")), "side prefix auto-confirmed")
+            input.insertText("前中", replacementRange: input.selectedRange())
+            let parent = first.session.selection
+            try await first.session.select(nil)
+            try await wait { first.session.canSend && input.string.isEmpty }
+            input.insertText("/btw 前中", replacementRange: input.selectedRange())
+            try check(input.chipRanges().isEmpty, "new draft inherited the previous side command")
+            try await first.session.select(parent)
+            try await wait { first.session.canSend && input.string == "/btw 前中" }
+            try check(input.chipRanges().count == 1, "confirmed side tag lost on returning")
+            input.setSelectedRange(.init(location: 5, length: 0))
+            input.deleteBackward(nil)
+            try check(input.string == "前中", "restored tag no longer atomic")
+            try await first.session.select(nil)
+            try await wait { first.session.canSend && input.string == "/btw 前中" }
+            try check(input.chipRanges().isEmpty, "unconfirmed draft became a command")
+            try await first.session.select(parent)
+            try await wait { first.session.canSend && input.string == "前中" }
+            first.window.makeFirstResponder(input)
+            input.setSelectedRange(.init(location: 0, length: 0))
+            input.insertText("/b", replacementRange: input.selectedRange())
+            try check(first.body.handle(key(36, "")), "cannot restore a prefix")
+            input.setSelectedRange(.init(location: input.string.utf16.count, length: 0))
+            try await wait { first.sideQuestions.loaded == first.session.selection }
+        } else {
+            editor.replace(prefix + "中")
+        }
         editor.addFiles([root.appendingPathComponent("other.png")])
         await editor.pendingRead?.value
         input.insertText("后", replacementRange: input.selectedRange())
@@ -166,6 +222,11 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         return [name]
     }
     if action == "photo" {
+        try enter(first, "合成标题 V5_SOURCE")
+        try await wait { first.session.active?.state == .completed }
+        guard let source = first.session.selection else { throw InspectionFailure("missing source session") }
+        try await first.session.select(nil)
+        try await wait { first.session.canSend && first.body.sidebar.host.rootView.names[source] != nil }
         let photo = root.appendingPathComponent("private selection/private sample.png")
         let raw = try Data(contentsOf: photo)
         let editor = first.body.editor
@@ -174,7 +235,23 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         try await wait { editor.attachments.items.first?.image != nil }
         try check(first.session.selection == nil && first.session.active == nil, "selecting a file submitted it")
         editor.input.insertText("V5_IMAGE ", replacementRange: editor.input.selectedRange())
-        editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("sample"))
+        let secret = "sk-syntheticPrivateValue0123456789"
+        let before = editor.input.string
+        editor.pasteText(secret, protection: .protect("synthetic_private_value"))
+        try check(editor.input.string == before && editor.secretNames.isEmpty, "accepted disguised sensitive alias")
+        editor.pasteText(secret, protection: .protect("sample"))
+        editor.input.insertText(" ", replacementRange: editor.input.selectedRange())
+        editor.pasteText("postgres://demo:DummyExample123@localhost/test", protection: .protect("db"))
+        try check(editor.input.string == before + "@s:sample @s:db", "unsafe text in protected draft")
+        let panel = first.body.completions
+        editor.input.insertText(" @chat:合成标题", replacementRange: editor.input.selectedRange())
+        try await wait { panel.rows.count == 1 }
+        panel.select(0, execute: true)
+        try await wait { panel.isHidden }
+        let reference = editor.attachments.composition(editor.input.string).chips.last
+        try check(reference?.reference == PromptReference(kind: "chat", title: "合成标题 V5_SOURCE") &&
+                  editor.input.string.contains("session://") && !editor.input.string.contains(source),
+                  "selected session is a product ID instead of a bound SDK mention")
         try check(editor.send.isEnabled, "not ready to send media")
         editor.input.keyDown(with: key(36, "\r"))
         try await wait { first.session.active?.state == .completed }
@@ -184,12 +261,45 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         }
         try check(editor.attachments.items.isEmpty, "accepted image retained")
         try check(first.transcript.lines.first?.imageNames == ["private sample.png"], "lost local name")
+        func inspectHistory(_ client: ChatWindow) async throws {
+            let body = client.body, input = body.editor.input
+            guard let id = client.session.selection, let title = body.sidebar.host.rootView.names[id] else {
+                throw InspectionFailure("missing history title")
+            }
+            try check(title.contains("合成标题") && !title.contains("session://") && !title.contains("@s:"),
+                      "reference URI in title: \(title)")
+            client.window.makeFirstResponder(input)
+            try check(body.handle(key(126, "")), "history key unavailable")
+            try await wait { input.string.contains("session://") }
+            try check(input.chipRanges().count == 3 && body.editor.attachments.images.isEmpty,
+                      "history did not restore three references or re-uploaded a picture")
+            try check(body.handle(key(125, "")) && input.string.isEmpty, "history did not restore empty draft")
+            body.openShortcuts(.history)
+            guard let field = body.shortcuts?.search.currentEditor() as? NSTextView else {
+                throw InspectionFailure("history filter not focused")
+            }
+            try await wait { body.shortcuts?.hasLoadedHistory == true }
+            field.insertText("合成标题", replacementRange: field.selectedRange())
+            try check(body.handle(key(36, "")) && input.chipRanges().count == 3 &&
+                      input.string.contains("session://") && body.editor.attachments.images.isEmpty,
+                      "history did not search by title or preserve the resendable reference")
+            input.deleteBackward(nil)
+            try check(!input.string.contains("session://") && input.chipRanges().count == 2, "recalled tag split")
+            body.editor.attachments.items = []
+            body.editor.replace("")
+        }
+        try await inspectHistory(first)
         let reopened = try await window()
         defer { reopened.window.close() }
         try await wait { reopened.transcript.lines.first?.images.first == raw }
         try check(reopened.transcript.lines.first?.imageNames == ["private sample.png"], "cold label lost")
         guard let name = first.session.selection else { throw InspectionFailure("missing session") }
-        return [name, first.transcript.lines.first?.text ?? ""]
+        try check(first.transcript.lines.first?.chips.last == reference &&
+                  reopened.transcript.lines.first?.chips.last == reference, "session chip did not survive reopen")
+        let history = try await reopened.session.previousQuestions()
+        try check(history.first?.visibleTitle.contains("合成标题") == true &&
+                  history.first?.draft().items.compactMap(\.reference).count == 3, "cold input lost reference metadata")
+        return [name, first.transcript.lines.first?.text ?? "", source]
     }
     if action == "archive" || action == "archive-append" {
         return try await archive(first, append: action == "archive-append")

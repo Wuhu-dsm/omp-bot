@@ -10,10 +10,30 @@ struct ReadingHit {
     let action: Destination
 }
 
+private extension ReadingHit {
+    var group: String {
+        switch action {
+        case .message: "聊天"
+        case .url(let url): url.scheme == "local" ? "文件" : "资料空间"
+        default: "快捷操作"
+        }
+    }
+
+    var icon: String {
+        switch action {
+        case .message: detail == "我" ? "person" : "bubble.left"
+        case .url(let url): url.scheme == "local" ? "doc" : "link"
+        case .top: "arrow.up.to.line"
+        case .resume: "square.and.pencil"
+        case .links: "link"
+        }
+    }
+}
+
 struct SearchRows: View {
     let hits: [ReadingHit]
     let selected: Int
-    let message: String
+    let query, message: String
     let palette: Palette
     let isDark, motion: Bool
     let choose: (Int) -> Void
@@ -22,36 +42,30 @@ struct SearchRows: View {
         let p = palette
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    if hits.isEmpty {
-                        Text(message).foregroundStyle(Color(nsColor: p.secondary)).padding(12)
-                    }
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(hits.indices, id: \.self) { i in
                         let current = hits[i]
-                        Button { choose(i) } label: {
-                            HStack(spacing: 12) {
-                                Text(current.text).lineLimit(3).multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(current.detail).font(.system(size: 11)).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            if i == 0 || hits[i - 1].group != current.group {
+                                Text(current.group).font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(Color(nsColor: p.secondary))
+                                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background {
-                                if i == selected {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color(nsColor: p.picked))
-                                }
+                            SearchResult(icon: current.icon, title: current.text, detail: current.detail,
+                                         query: query, lines: 3, selected: i == selected, palette: p, motion: motion) {
+                                choose(i)
                             }
-                        }
-                        .buttonStyle(GlassPress(motion: motion))
-                        .accessibilityAddTraits(i == selected ? [.isSelected] : [])
-                        .id(i)
+                        }.id(i)
                     }
                 }
             }
-            .task(id: selected) {
-                if selected >= 0 { proxy.scrollTo(selected, anchor: .center) }
+            .overlay {
+                if hits.isEmpty { Text(message).foregroundStyle(Color(nsColor: p.secondary)) }
             }
+            .task(id: selected) {
+                if hits.indices.contains(selected) { proxy.scrollTo(selected) }
+            }
+            .id(query)
         }
         .font(.system(size: 13))
         .foregroundStyle(Color(nsColor: p.ink))
@@ -59,19 +73,62 @@ struct SearchRows: View {
     }
 }
 
-final class ReadingSearch: Plane, NSSearchFieldDelegate {
-    private static let names = ["全部", "聊天", "操作", "资料空间", "文件", "文本", "用户"]
-    let scopes = NSSegmentedControl(labels: names, trackingMode: .selectOne, target: nil, action: nil)
-    let field = NSSearchField()
+private struct ScopeBar: View {
+    let tabs: PanelTabs
+    let dark: Bool
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) { tabs.padding(.horizontal, 6) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Color(nsColor: tabs.palette.line).frame(height: 1) }
+            .environment(\.colorScheme, dark ? .dark : .light)
+    }
+}
+
+final class ReadingScopes: Plane {
+    static let names = ["全部", "聊天", "操作", "资料空间", "文件", "文本", "用户"]
+    var segmentCount: Int { Self.names.count }
+    var selectedSegment = 0 { didSet { apply() } }
+    var changed: (() -> Void)?
+    private let theme: DesktopAppearance
+    private lazy var host = NSHostingView(rootView: bar())
+
+    init(_ theme: DesktopAppearance) {
+        self.theme = theme
+        super.init(frame: .zero)
+        host.matchContainer()
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+        setAccessibilityLabel("搜索范围")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func apply() { host.rootView = bar() }
+
+    func select(_ index: Int) {
+        guard index != selectedSegment, Self.names.indices.contains(index) else { return }
+        selectedSegment = index
+        changed?()
+    }
+
+    private func bar() -> ScopeBar {
+        let tabs = PanelTabs(names: Self.names, selected: selectedSegment, palette: theme.palette,
+                             motion: theme.animatesControls) { [weak self] in self?.select($0) }
+        return ScopeBar(tabs: tabs, dark: theme.isDark)
+    }
+}
+
+final class ReadingSearch: Plane, NSTextFieldDelegate {
+    let scopes: ReadingScopes
+    let header: SearchHeader
+    var field: NSTextField { header.field }
     let linksOnly: Bool
     private let theme: DesktopAppearance
     private let panel: Panel
-    private let close: Action
-    private let heading = caption()
     private lazy var list = NSHostingView(rootView: rows())
     private var lookup: Task<Void, Never>?
     private var selected = -1
-    private(set) var busy = false
+    private(set) var busy = false { didSet { header.loading(busy) } }
     private(set) var results = [ReadingHit]()
     private weak var transcript: TranscriptView?
     private let choose: (ReadingHit?, Bool) -> Void
@@ -83,24 +140,21 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
         self.choose = choose
         linksOnly = links
         panel = Panel(theme, .notice)
-        close = Action(theme, "关闭", icon: "xmark")
+        scopes = ReadingScopes(theme)
+        header = SearchHeader(theme, name: links ? "历史链接" : "搜索会话内容",
+                              prompt: links ? nil : "搜索聊天、操作或文件…")
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = theme.palette.scrim.cgColor
-        heading.stringValue = links ? "历史链接" : "搜索会话内容"
-        heading.textColor = theme.palette.ink
-        heading.font = theme.font(14, weight: .semibold)
-        field.delegate = self
-        field.isHidden = links
-        scopes.selectedSegment = 0
-        scopes.target = self
-        scopes.action = #selector(changeScope)
+        header.bind(self) { [weak self] in self?.choose(nil, false) }
+        scopes.changed = { [weak self] in
+            guard let self else { return }
+            changeScope()
+            window?.makeFirstResponder(field)
+        }
         scopes.isHidden = links
-        scopes.setAccessibilityLabel("搜索范围")
-        close.perform = { [weak self] in self?.choose(nil, false) }
         list.matchContainer()
         addSubview(panel)
-        panel.install(heading, field, scopes, close, list)
+        panel.install(header, scopes, list)
         apply()
         if theme.animatesControls {
             let fade = CABasicAnimation(keyPath: "opacity")
@@ -115,22 +169,15 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
 
     func apply() {
         panel.apply()
-        styleInsetField(field, in: theme, placeholder: linksOnly ? "按字母打开链接" : "在会话中搜索")
+        header.apply()
+        scopes.apply()
         layer?.backgroundColor = theme.palette.scrim.cgColor
-        heading.textColor = theme.palette.ink
-        close.needsDisplay = true
         list.rootView = rows()
     }
 
     override func layout() {
         super.layout()
-        let w = min(570, max(0, bounds.width - 48)), h = min(450, max(0, bounds.height - 80))
-        panel.place(bounds.midX - w/2, bounds.midY - h/2, w, h)
-        heading.place(18, 14, w - 62, 22)
-        close.place(w - 42, 8, 30, 30)
-        field.place(16, 45, w - 32, 28)
-        scopes.place(14, h - 40, w - 28, 26)
-        list.place(12, linksOnly ? 48 : 82, w - 24, h - (linksOnly ? 62 : 132))
+        header.arrange(panel, in: bounds, results: list, footer: linksOnly ? nil : scopes)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -143,10 +190,10 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) { changeScope() }
-    @objc func changeScope() { query(field.stringValue) }
+    func changeScope() { query(field.stringValue) }
 
     private func rows() -> SearchRows {
-        SearchRows(hits: results, selected: selected, message: busy ? "正在查找…" : "没有匹配项",
+        SearchRows(hits: results, selected: selected, query: field.stringValue, message: busy ? "正在查找…" : "无匹配项",
                    palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls) {
             [weak self] i in
             guard let self, results.indices.contains(i) else { return }
@@ -235,7 +282,8 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
             if !links && scope == 6 && line.role != "user" { continue }
             let raw: NSAttributedString
             if line.role == "user" {
-                raw = PromptChips.presentation(PromptComposition(text: line.text, chips: line.chips))
+                let span = PromptChips.presentation(PromptComposition(text: line.text, chips: line.chips))
+                raw = PromptChips.SearchProjection(span).text
             } else if !line.text.contains(where: { "#*_`~[|:<>$\\".contains($0) }) {
                 raw = NSAttributedString(string: line.text)
             } else {

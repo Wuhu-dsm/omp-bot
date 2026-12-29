@@ -57,11 +57,16 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(tags.map { $0.rootView.title } == ["图片 9", "文档 8"] &&
               tags.allSatisfy { $0.rootView.inline && $0.rootView.glass == body.look.usesGlass &&
                   $0.frame.width > 50 && !$0.isHiddenOrHasHiddenAncestor }, "queue flattened inline labels")
+    for tag in tags {
+        try checkBadgeBaseline(tag, at: 0)
+        try check(tag.superview?.bounds.contains(tag.frame) == true, "clipped queue label")
+    }
     view.edit("tag")
     body.layoutSubtreeIfNeeded()
     guard let editing = view.draft else { throw InspectionFailure("missing tagged editor") }
     let field = editing.input
     try check(field.string == "前〔图片 #9〕〔文档 #8〕后" && badges(field).count == 2, "edit lost existing chips")
+    for tag in badges(field) { try checkBadgeBaseline(tag, at: 0) }
     field.setSelectedRange(NSRange(location: 0, length: 0))
     field.insertText("改", replacementRange: field.selectedRange())
     let edited = editing.attachments.composition(field.string, kept: [0])
@@ -85,6 +90,22 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.layoutSubtreeIfNeeded()
     try check(view.draft?.input.string == "〔图片 #9〕" && view.draft?.input.chipRanges().count == 1,
               "pure image missing queue editor badge")
+    view.endEdit()
+    let quoted = try JSONDecoder().decode([QueueItem].self, from: Data(
+        #"[{"id":"ref","text":"前session://abc后","images":0,"mode":"followUp","chips":[{"offset":1,"length":13,"label":"〔引用 #1〕","reference":{"kind":"chat","title":"设计"}}]}]"#.utf8))
+    view.show(quoted)
+    body.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(90))
+    let references = badges(view).filter { !$0.isHiddenOrHasHiddenAncestor }
+    try check(references.map { $0.rootView.title } == ["设计"], "queue reference flattened or displayed its raw ID")
+    try checkBadgeBaseline(references[0], at: 0)
+    view.edit("ref")
+    body.layoutSubtreeIfNeeded()
+    guard let draft = view.draft else { throw InspectionFailure("missing reference draft") }
+    let after = draft.attachments.composition(draft.input.string)
+    try check(after.text == quoted.first?.text && after.chips == quoted.first?.chips &&
+              badges(draft.input).map { $0.rootView.title } == ["设计"], "queue reference changed on edit")
+    try checkBadgeBaseline(badges(draft.input)[0], at: 0)
     view.endEdit()
     let rows = try JSONDecoder().decode([QueueItem].self, from: Data(
         #"[{"id":"a","text":"相同","images":0,"mode":"followUp"},{"id":"b","text":"相同","images":1,"mode":"followUp"}]"#.utf8))
@@ -145,15 +166,12 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(body.handle(key(53, "")) && body.handle(key(36, "\r", .option)) &&
               !view.busy && editor.input.string == "/usage context", "steered a cancelled action")
     editor.replace("主草稿")
-    for (n, code) in [UInt16(48), 36].enumerated() {
-        editor.input.setSelectedRange(.init(location: 0, length: 0))
-        editor.input.insertText("/s", replacementRange: editor.input.selectedRange())
-        try check(body.completions.rows.map(\.value) == ["/stop"] && body.completions.rows.first?.disabled == false,
-                  "did not filter the running command at the caret")
-        let handled = body.handle(key(code, ""))
-        try check(handled && stops == n + 1 && ids.isEmpty && editor.input.string == "主草稿",
-                  "sole stop failed: key \(code), handled \(handled), stops \(stops), draft \(editor.input.string)")
-    }
+    editor.input.setSelectedRange(.init(location: 0, length: 0))
+    editor.input.insertText("/stop", replacementRange: editor.input.selectedRange())
+    try check(body.completions.rows.isEmpty, "stop command still shown during generation")
+    editor.replace("主草稿")
+    editor.send.perform?()
+    try check(stops == 1 && ids.isEmpty && editor.input.string == "主草稿", "stop button sent/erased the draft")
     let explicitStops = stops
     view.change(.advance, id: "b")
     try await wait { !view.busy }

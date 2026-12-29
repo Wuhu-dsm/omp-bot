@@ -529,10 +529,12 @@ test("retain measured usage and streamed text across cold reads", () =>
     await lab.start();
     const client = await lab.connect();
     const conversation = "report";
-    const run = await client.submit("V5_METER", conversation);
+    // Let both messages carry a measurable share after the SDK apportions the 35-token context.
+    const prompt = "V5_METER" + "C123".repeat(40);
+    const run = await client.submit(prompt, conversation);
     await client.wait(run.id);
     const deltas = client.frames.filter(f => f.method === "message.delta" && f.params?.id === run.id);
-    expect(deltas.map(f => f.params?.text).join("")).toBe("REPLY_V5_METER FINISH_V5_METER");
+    expect(deltas.map(f => f.params?.text).join("")).toBe("REPLY_" + prompt + " FINISH_" + prompt);
     const runner = await lab.runnerPid(client);
     await client.rpc("runner.release");
     await until(() => !alive(runner));
@@ -542,7 +544,10 @@ test("retain measured usage and streamed text across cold reads", () =>
     const before = await cold.status();
     const page = await cold.rpc<{
       items: { text: string }[];
-      usage?: { threshold?: number; categories: number[] };
+      usage?: {
+        threshold?: number; categories: number[]; used: number; capacity: number;
+        context?: { tokens: number[]; free: number; reserve: number };
+      };
     }>("sessions.snapshot", { conversation });
     expect(page.items.at(-1)?.text).toBe(deltas.map(f => f.params?.text).join(""));
     expect(page.usage).toMatchObject({ model: "loopback", input: 35, output: 10, total: 45, capacity: 128000 });
@@ -550,7 +555,53 @@ test("retain measured usage and streamed text across cold reads", () =>
     expect(page.usage!.threshold).toBeLessThan(128000);
     expect(page.usage!.categories).toHaveLength(6);
     expect(page.usage!.categories.some(n => n > 0)).toBe(true);
+    const { context, used, capacity } = page.usage!;
+    expect(context?.tokens).toHaveLength(10);
+    expect(context!.tokens.every(n => Number.isSafeInteger(n) && n >= 0)).toBe(true);
+    expect(context!.tokens.reduce((n, count) => n + count, 0)).toBe(used);
+    expect(context!.tokens[5]).toBeGreaterThan(0);
+    expect(context!.tokens[6]).toBeGreaterThan(0);
+    expect(context!.tokens[8]).toBe(0);
+    expect(context!.tokens[9]).toBe(0);
+    expect(context!.free + context!.reserve + used).toBe(capacity);
+    expect(Object.keys(context!).sort()).toEqual(["free", "reserve", "tokens"]);
     expect(await cold.rpc("sessions.snapshot", { conversation: "other" })).not.toHaveProperty("usage");
     expect(await cold.status()).toMatchObject({ changes: before.changes, runnerPid: null });
     expect(lab.model.posts).toHaveLength(1);
   }), 40000);
+
+
+test("aggregate bound activity across cold sessions without starting a turn", () =>
+  run(async lab => {
+    const rows = await seed(lab, "dashboard");
+    const hashes = rows.map(row => hash(original(lab, row.file)));
+    await lab.start();
+    const control = await lab.connect();
+    const before = await control.status();
+    const reader = await attach(lab.options, undefined, ["desktop", "usageDashboard"]);
+    try {
+      type View = { days: { day: string; level: number; requests: number; cost: number }[]; models: unknown[] };
+      const view = await reader.rpc<View>("usage.dashboard", { refresh: false });
+      expect(view).toMatchObject({
+        quotaStatus: "unsupported", providers: [], totalRequests: 5, totalCost: 1.25, monthRequests: 4,
+        monthCost: 1, activeDays: 4, longestStreak: 3, priced: true, partial: false,
+      });
+      expect(view.days.length).toBeGreaterThanOrEqual(365);
+      expect(view.days.length).toBeLessThanOrEqual(371);
+      expect(view.days.at(-2)).toMatchObject({ requests: 2, level: 4, cost: 0.5 });
+      expect(view.days.at(-32)?.requests).toBe(1);
+      expect(view).toMatchObject({ busiest: view.days.at(-2) });
+      expect(view.models).toMatchObject([
+        { provider: "validation", model: "loopback", requests: 4, total: 8, cost: 1, missing: 0 },
+        { provider: "validation", model: "second", requests: 1, total: 2, cost: 0.25, missing: 0 },
+      ]);
+      for (const word of [lab.p.root, "本机历史记录", rows[0]!.sdk]) expect(JSON.stringify(view)).not.toContain(word);
+      await expect(control.rpc("usage.dashboard", { refresh: true })).rejects.toThrow("capability_required");
+      expect(rows.map(row => hash(original(lab, row.file)))).toEqual(hashes);
+      const file = join(lab.p.sessions, rows[1]!.file);
+      renameSync(file, file + ".offline");
+      expect(await reader.rpc("usage.dashboard", { refresh: true })).toMatchObject({ totalRequests: 4, partial: true });
+      expect(await control.status()).toMatchObject({ changes: before.changes, runnerPid: null });
+      expect(lab.model.posts).toHaveLength(0);
+    } finally { reader.close(); }
+  }), 30000);

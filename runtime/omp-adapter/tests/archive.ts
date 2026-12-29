@@ -17,6 +17,7 @@ const entry = join(env.V5_SDK_ROOT!, "packages/coding-agent/src/index.ts");
 const { SessionManager } = await import(pathToFileURL(entry).href);
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 const bound = [];
+const dashboard = process.argv.includes("dashboard");
 const windowCase = process.argv.includes("window");
 for (const n of [100, 1000, 10000]) {
   const manager = SessionManager.create(process.cwd(), directory);
@@ -30,7 +31,10 @@ for (const n of [100, 1000, 10000]) {
     const summary = windowCase && n === 100 && i === 99
       ? [{ type: "thinking", thinking: "可见摘要", summary: true }, { type: "thinking", thinking: "PRIVATE_STEP" }]
       : [];
-    const timestamp = 1700000000000 + i;
+    const back = n === 100 ? [1, 1, 2, 3][(i - 1) / 2] : n === 1000 && i === 1 ? 31 : undefined;
+    const day = new Date();
+    day.setHours(12, 0, 0, 0);
+    const timestamp = dashboard && back !== undefined ? day.setDate(day.getDate() - back) : 1700000000000 + i;
     manager.appendMessage(
       i % 2 === 0
         ? { role: "user", content: text, timestamp }
@@ -39,10 +43,11 @@ for (const n of [100, 1000, 10000]) {
             content: [...summary, { type: "text", text }],
             api: "openai-completions",
             provider: "validation",
-            model: "loopback",
+            model: dashboard && n === 1000 ? "second" : "loopback",
             stopReason: "stop",
             timestamp,
-            usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost },
+            usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+              cost: dashboard && back !== undefined ? { ...cost, total: 0.25 } : cost },
           },
     );
   }

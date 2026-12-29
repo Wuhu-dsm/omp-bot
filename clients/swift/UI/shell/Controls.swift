@@ -1,5 +1,13 @@
 import AppKit
 
+final class WorkspaceChrome: Plane {
+    var suspended = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        suspended ? nil : super.hitTest(point)
+    }
+}
+
 extension NSView {
     func place(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
         let rect = NSRect(x: x.rounded(), y: y.rounded(), width: max(0, width.rounded()), height: max(0, height.rounded()))

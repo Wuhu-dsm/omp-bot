@@ -1,7 +1,7 @@
 import SwiftUI
 import OmpClient
 
-final class StatusBar: Plane, NSPopoverDelegate {
+final class StatusBar: Plane {
     private let theme: DesktopAppearance
     private let tint = CAGradientLayer()
     private let gleam = CAGradientLayer()
@@ -10,7 +10,7 @@ final class StatusBar: Plane, NSPopoverDelegate {
     let usageButton: Action
     let usage: UsageState
     weak var contextAnchor: NSView?
-    private(set) var popover = NSPopover()
+    private(set) var overlay: UsageOverlay?
     private var conversation: String?
     let memory = ActionLabel()
 
@@ -26,7 +26,6 @@ final class StatusBar: Plane, NSPopoverDelegate {
         gleam.locations = [0, 0.09, 0.46, 1]
         model.set("用量 · 正在连接", symbol: "gauge.with.dots.needle.50percent")
         usageButton.perform = { [weak self] in self?.showUsage() }
-        usage.onDismiss = { [weak self] in self?.closeUsage() }
         usage.onContext = { [weak self] in self?.showUsage(.context) }
         memory.set("", symbol: "memorychip")
         model.install(usageButton)
@@ -40,45 +39,49 @@ final class StatusBar: Plane, NSPopoverDelegate {
         if name != conversation {
             closeUsage(restoreFocus: false)
             conversation = name
+            usage.prediction = nil
         }
-        if usage.report != report { usage.report = report }
+        if usage.report != report {
+            usage.report = report
+            overlay?.needsLayout = true
+        }
     }
 
     func showUsage(_ section: UsageState.Section = .overview) {
-        // A prior close can finish after AppKit has already displayed the next panel.
+        guard let workspace = window?.contentView as? Workspace, workspace.state.approval == nil,
+              workspace.state.review == nil else { return }
         closeUsage(restoreFocus: false)
-        popover = NSPopover()
-        popover.behavior = .transient
-        popover.delegate = self
+        workspace.completions.dismiss()
         usage.section = section
-        usage.isPresented = true
-        popover.animates = theme.animatesControls
-        let panel = UsagePanel(meter: usage, motion: theme.animatesControls)
-        popover.contentViewController = NSHostingController(rootView: panel)
-        let anchor = section == .context ? contextAnchor ?? usageButton : usageButton
-        if anchor.window?.isVisible == true {
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        let panel = UsageOverlay(theme, meter: usage, anchor: contextAnchor)
+        panel.onDismiss = { [weak self, weak panel] in
+            guard let self, let panel, overlay === panel else { return }
+            closeUsage()
         }
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        guard notification.object as? NSPopover === popover, !popover.isShown else { return }
-        popover.delegate = nil
-        usage.isPresented = false
+        overlay = panel
+        panel.frame = workspace.bounds
+        panel.autoresizingMask = [.width, .height]
+        workspace.addSubview(panel)
+        panel.layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(nil)
+        usage.isPresented = true
+        usage.load()
     }
 
     func closeUsage(restoreFocus: Bool = true) {
-        let presented = usage.isPresented || popover.isShown
-        popover.delegate = nil
+        guard let panel = overlay else { return }
+        overlay = nil
         usage.isPresented = false
-        if popover.isShown { popover.close() }
-        if presented, restoreFocus, let window, let workspace = window.contentView as? Workspace,
+        usage.dismiss()
+        panel.removeFromSuperview()
+        if restoreFocus, let window, let workspace = window.contentView as? Workspace,
            workspace.editor.input.isEditable, !workspace.editor.input.isHiddenOrHasHiddenAncestor {
             window.makeFirstResponder(workspace.editor.input)
         }
     }
 
     func apply() {
+        overlay?.apply()
         // Tint the same continuous surface. A soft bevel distinguishes the footer from navigation.
         let p = theme.palette, dark = theme.isDark
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast

@@ -54,12 +54,16 @@ extension ShellChecks {
                         if symbol == "@" { try await frame(body, "missing file candidates") { panel.rows.count == 20 } }
                         body.layoutSubtreeIfNeeded()
                         let editor = body.editor.frame, menu = panel.frame
-                        try stable()
-                        let gap = welcome ? menu.minY - editor.maxY : editor.minY - menu.maxY
+                        let gap = editor.minY - menu.maxY
+                        if welcome {
+                            try check(editor.origin == anchor && !body.cat.isHidden && body.cat.alphaValue == 1 &&
+                                      body.cat.frame.height > 0 && body.cat.frame.minY >= (w < 840 ? 66 : 44) &&
+                                      body.cat.frame.maxY < menu.minY, "menu shifted tray or covered logo \(body.cat.frame) \(menu)")
+                        }
                         try check(!panel.isHidden && menu.minX == editor.minX && menu.maxX == editor.maxX && gap == 6,
                                   "\(symbol) detached from composer \(editor) menu \(menu)")
                         try check(menu.minY >= (w < 840 ? 66 : 44) && menu.maxY <= body.status.frame.minY &&
-                                  panel.list.bounds.height >= 32 && (!welcome || !menu.intersects(logo)),
+                                  panel.list.bounds.height >= 32,
                                   "\(symbol) menu clipped or covers welcome \(menu)")
                         checked += 1
                         try tap(53)
@@ -99,13 +103,18 @@ extension ShellChecks {
             return [checked, sends]
         case "btw-command":
             resize(body, 640, 480)
+            type("/btw")
+            try check(input.chipRanges().isEmpty && !panel.isHidden, "unconfirmed /btw became a tag")
+            type(" 问题")
+            try check(input.chipRanges().isEmpty && panel.isHidden, "typing ordinary text confirmed /btw")
+            body.editor.replace("")
             type("/")
             body.layoutSubtreeIfNeeded()
             guard let row = panel.list.rootView.items.firstIndex(where: { $0.value == "/btw" && $0.detail.contains("侧边聊天") })
             else { throw InspectionFailure("/btw missing from first page") }
             panel.list.rootView.action(row, false)
             body.layoutSubtreeIfNeeded()
-            try check(input.chipRanges() == [NSRange(location: 0, length: 4)] && input.string == "/btw" && body.aside.isHidden, "one click sent a side question")
+            try check(input.chipRanges() == [NSRange(location: 0, length: 5)] && input.string == "/btw " && body.aside.isHidden, "one click sent a side question")
             let tags = input.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
             try check(tags.count == 1 && tags[0].frame.width > 44 && tags[0].rootView.symbol == "bubble.left.and.bubble.right" &&
                       tags[0].rootView.title == "/btw", "side command missing native badge")
@@ -113,7 +122,7 @@ extension ShellChecks {
             type(" ")
             input.deleteBackward(nil)
             body.layoutSubtreeIfNeeded()
-            try check(input.string == "/btw" && input.selectedRange() == NSRange(location: 4, length: 0),
+            try check(input.string == "/btw " && input.selectedRange() == NSRange(location: 5, length: 0),
                       "deleting a space changed the command")
             try checkBadgeCaret(input, after: tags[0])
             try tap(36)
@@ -123,24 +132,34 @@ extension ShellChecks {
             topic.editor.replace("侧边草稿")
             try tap(53)
             try check(body.window?.firstResponder === input, "Esc lost primary input")
-            type("/b")
-            try check(panel.rows.map(\.value) == ["/btw"], "filter omitted side chat")
-            panel.list.rootView.action(0, true)
-            try check(body.aside.topics.count == 1 && body.window?.firstResponder === topic.editor.input,
-                      "reopened an empty side chat")
-            try tap(53)
             for code: UInt16 in [48, 36] {
-                type("/b")
+                type(code == 48 ? "/b" : "/btw")
+                try check(panel.rows.map(\.value) == ["/btw"], "filter omitted side chat")
                 try tap(code)
+                try check(input.chipRanges() == [NSRange(location: 0, length: 5)] && !body.aside.presented &&
+                          panel.isHidden && sends == 0, "sole /btw action skipped confirmation")
+                try tap(36)
                 try check(input.string.isEmpty && body.aside.presented && body.window?.firstResponder === topic.editor.input &&
-                          topic.editor.input.string == "侧边草稿", "sole /btw candidate did not invoke on \(code)")
+                          body.aside.topics.count == 1 && topic.editor.input.string == "侧边草稿", "lost original side topic")
                 try tap(53)
             }
-            type("/btw 具体问题")
-            try check(panel.isHidden && input.string == "/btw 具体问题", "empty command popup covered question")
-            input.setSelectedRange(NSRange(location: 4, length: 0))
+            type("/btw")
+            try tap(48)
+            type("具体问题")
+            body.layoutSubtreeIfNeeded()
+            guard let command = input.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+                throw InspectionFailure("missing command next to question")
+            }
+            try checkBadgeBaseline(command, at: 5)
+            body.editor.recall.prompts = { [.init(text: "/btw 具体问题")] }
+            try tap(126)
+            try check(input.chipRanges().isEmpty, "identical history inherited a command")
+            try tap(125)
+            try check(input.chipRanges().count == 1, "lost command when restoring draft")
+            try check(panel.isHidden && input.string == "/btw 具体问题" && input.chipRanges().count == 1, "invalid command prefix")
+            input.setSelectedRange(NSRange(location: 5, length: 0))
             input.deleteBackward(nil)
-            try check(input.string == " 具体问题", "interactive command was not deleted as one tag")
+            try check(input.string == "具体问题" && input.chipRanges().isEmpty, "delete ate the question")
             body.editor.replace("示例 /btw")
             try check(input.chipRanges().isEmpty, "inline example became a command")
             return [topic.editor.input.string, sends]
@@ -152,8 +171,8 @@ extension ShellChecks {
                 type("/")
                 body.layoutSubtreeIfNeeded()
                 let rows = panel.rows
-                try check(rows.map(\.value) == ["/usage", "/btw", "/prediction", "/model", "/stop"] &&
-                          Set(rows.map(\.icon)).count == 5, "redundant desktop commands or duplicate icons")
+                try check(rows.map(\.value) == ["/usage", "/btw", "/prediction"] &&
+                          Set(rows.map(\.icon)).count == 3, "redundant desktop commands or duplicate icons")
                 try check(rows.allSatisfy { NSImage(systemSymbolName: $0.icon, accessibilityDescription: nil) != nil },
                           "unavailable command symbol")
                 try check(body.bounds.contains(panel.frame) && !panel.isHidden, "offscreen commands")
@@ -169,7 +188,7 @@ extension ShellChecks {
                 try check(input.string == "/" && !body.status.usage.isPresented &&
                           panel.rows.map(\.value) == ["/usage show", "/usage context"], "usage wrote navigation into draft")
                 try tap(123)
-                try check(panel.rows.count == 5 && input.string == "/", "left did not return to list")
+                try check(panel.rows.count == 3 && input.string == "/", "left did not return to list")
                 try tap(124)
                 try check(panel.rows.count == 2 && input.string == "/", "right wrote parent command")
                 try tap(53)
@@ -192,18 +211,12 @@ extension ShellChecks {
                 try tap(code)
                 try check(body.status.usage.isPresented && input.string.isEmpty, "sole /usage did not open")
                 body.status.closeUsage()
-                type("/m")
-                try tap(code)
-                try check(body.shortcuts?.page == .model && input.string.isEmpty, "sole model choice did not open")
-                try tap(53)
             }
-            type("/stop")
-            try tap(48)
-            try check(input.string == "/stop" && !panel.isHidden && sends == 0, "Tab invoked disabled stop")
-            try tap(36)
-            try check(body.editor.send.isEnabled, "send button not tested")
-            body.editor.send.perform?()
-            try check(input.string == "/stop" && !body.status.usage.isPresented && sends == 0, "disabled command sent")
+            for token in ["/model", "/stop", "/prediction on", "/prediction off"] {
+                body.editor.replace("")
+                type(token)
+                try check(panel.rows.isEmpty && sends == 0 && input.chipRanges().isEmpty, "obsolete command advertised")
+            }
             body.editor.replace("")
             type("/usage")
             body.editor.send.perform?()
@@ -214,20 +227,23 @@ extension ShellChecks {
             var observed = [Any]()
             var edits = [String]()
             body.editor.onEdit = { edits.append($0) }
-            for (n, value) in ["/prediction on", "/prediction off", "/usage show", "/usage context"].enumerated() {
+            for (n, value) in ["/prediction", "/prediction", "/usage show", "/usage context"].enumerated() {
                 body.editor.replace("后文")
                 input.setSelectedRange(NSRange(location: 0, length: 0))
                 let prefix = n < 2 ? "/p" : "/u"
                 type(prefix)
                 edits.removeAll()
-                if n.isMultiple(of: 2) { panel.list.rootView.action(0, false) }
-                else { try tap(n == 1 ? 48 : 124) }
-                try check(input.string == prefix + "后文" && edits.isEmpty && input.chipRanges().isEmpty,
-                          "submenu inserted command text: \(edits)")
-                try check(panel.rows.count == 2 && panel.rows[n % 2].value == value, "wrong submenu for \(value)")
-                if n == 1 { try tap(125); try tap(36) }
-                else if n == 2 { try tap(48) }
-                else { panel.list.rootView.action(n % 2, false) }
+                if n < 2 {
+                    try check(panel.rows.count == 1 && panel.rows[0].status == (n == 0 ? "已关" : "已开"),
+                              "prediction is not a single toggle")
+                    if n == 0 { panel.list.rootView.action(0, false) } else { try tap(48) }
+                } else {
+                    if n == 2 { panel.list.rootView.action(0, false) } else { try tap(124) }
+                    try check(input.string == prefix + "后文" && edits.isEmpty && input.chipRanges().isEmpty,
+                              "submenu inserted command text: \(edits)")
+                    try check(panel.rows.count == 2 && panel.rows[n % 2].value == value, "wrong submenu for \(value)")
+                    if n == 2 { try tap(48) } else { panel.list.rootView.action(1, false) }
+                }
                 try check(panel.isHidden && input.string == "后文" && input.selectedRange().location == 0 &&
                           edits == ["后文"] && sends == 0, "action mutated adjacent content or submitted: \(edits)")
                 if n < 2 {
@@ -240,7 +256,7 @@ extension ShellChecks {
                 }
             }
             for code: UInt16 in [48, 36] {
-                for token in ["/prediction on", "/prediction of", "/usage c", "/usage s"] {
+                for token in ["/p", "/prediction", "/usage c", "/usage s"] {
                     body.editor.replace("")
                     type(token)
                     try check(panel.rows.count == 1 && input.chipRanges().isEmpty, "single action tagged")
@@ -251,12 +267,12 @@ extension ShellChecks {
                                   "sole usage action chose wrong tab")
                         body.status.closeUsage()
                     } else {
-                        try check(panel.sentences == token.hasSuffix("on"), "sole prediction action did not run")
+                        try check(panel.sentences == (token == "/p"), "sole prediction action did not run")
                     }
                 }
             }
             body.editor.replace("")
-            type("/prediction on")
+            type("/prediction")
             try check(!panel.sentences && input.chipRanges().isEmpty, "bare filter executed before choice")
             let stale = panel.list.rootView
             try tap(53)
@@ -272,7 +288,7 @@ extension ShellChecks {
             body.editor.replace("")
             var restricted = try state()
             restricted.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(
-                #"{"configured":true,"running":false,"active":0,"stopping":false,"chatOnly":true,"model":"test"}"#.utf8))
+                #"{"configured":false,"running":false,"active":0,"stopping":false,"chatOnly":true,"model":"test"}"#.utf8))
             body.update(restricted)
             type("/p")
             try tap(36)
@@ -301,6 +317,19 @@ extension ShellChecks {
             try await awaitResult()
             try tap(36)
             scopes.append(input.string)
+            body.layoutSubtreeIfNeeded()
+            let selected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
+            try check(input.chipRanges() == [NSRange(location: 3, length: 14)] &&
+                      selected.map(\.title) == ["中文 1.md"] && body.editor.attachments.height == 0,
+                      "selected reference did not become one inline file badge")
+            input.deleteBackward(nil)
+            try check(input.string == "前文  后文" && input.chipRanges().isEmpty, "reference removed its neighbors")
+            body.editor.replace("")
+            type("@s:工作")
+            try tap(36)
+            type("后")
+            try check(input.string == "@s:工作后" && panel.isHidden && input.chipRanges().count == 1,
+                      "accepted reference reopened or split")
             body.editor.replace("")
             type("@")
             body.editor.replace("新草稿")
@@ -345,7 +374,6 @@ extension ShellChecks {
             body.editor.replace("")
             type("/p")
             try tap(36)
-            try tap(36)
             try check(panel.sentences, "sentence opt-in")
             panel.finished("test-turn")
             panel.finished("test-turn")
@@ -355,8 +383,6 @@ extension ShellChecks {
             let reply = input.string
             body.editor.replace("")
             type("/p")
-            try tap(36)
-            try tap(125)
             try tap(36)
             panel.finished("third")
             try await awaitResult()

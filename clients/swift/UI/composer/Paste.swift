@@ -1,4 +1,5 @@
 import AppKit
+import OmpClient
 import UniformTypeIdentifiers
 
 private enum ChosenFile: Sendable {
@@ -20,7 +21,7 @@ private enum ChosenFile: Sendable {
 }
 
 extension Composer {
-    struct PasteLocation {
+    struct PasteLocation: Equatable {
         let version: Int
         let range: NSRange
     }
@@ -33,6 +34,13 @@ extension Composer {
         input.insertText(value, replacementRange: range)
     }
 
+    func insertReference(_ value: String, kind: String, title: String, replacing range: NSRange) {
+        guard let reference = PromptReference.selected(kind: kind, title: title, value: value) else { return }
+        insertingCompletion = true
+        defer { insertingCompletion = false }
+        insertTag(attachments.mention(reference, value: value), replacing: range)
+    }
+
     func startAttachments() {
         recall.shelf = attachments
         input.layoutManager?.delegate = input.badges
@@ -40,8 +48,16 @@ extension Composer {
             guard let self else { return [] }
             let text = input.string
             let files = attachments.items.compactMap { $0.marker(in: text) }
-            guard completionChanged != nil, let command = PromptChips.command(in: text) else { return files }
+            guard completionChanged != nil, let command = PromptChips.command(in: input) else { return files }
             return [command] + files
+        }
+        input.badges.referenceAt = { [weak self] range in
+            self?.attachments.items.first { $0.location == range.location }?.reference
+        }
+        input.badges.open = { [weak self] range in
+            guard let self, !input.hasMarkedText(),
+                  let item = attachments.items.first(where: { $0.marker(in: input.string) == range }) else { return }
+            attachments.open?(item)
         }
         input.onRecall = { [weak self] in
             self?.inputVersion &+= 1
@@ -88,17 +104,26 @@ extension Composer {
         }
     }
 
+    // Consecutive batches at one caret follow only the insertions made by that queue.
+    final class FileAnchor {
+        var expected: PasteLocation
+        init(_ location: PasteLocation) { expected = location }
+    }
+
     func addFiles(_ urls: [URL], at original: PasteLocation? = nil) {
         let before = pendingRead, location = original ?? pasteLocation()
+        guard location == pasteLocation(), input.isEditable, !input.hasMarkedText() else { return }
+        let anchor: FileAnchor
+        if let readAnchor, readAnchor.expected == location { anchor = readAnchor }
+        else { anchor = FileAnchor(location); readAnchor = anchor }
         pendingRead = Task { [weak self] in
             await before?.value
-            guard let self, location.version == inputVersion, location.range == input.selectedRange() else { return }
+            guard let self, readAnchor === anchor, anchor.expected == pasteLocation() else { return }
             let limit = AttachmentShelf.budget
-            var expected = location
             var groups = [URL: UUID]()
             for url in urls.prefix(32) {
                 let file = await Task.detached(priority: .userInitiated) { ChosenFile.read(url, limit: limit) }.value
-                guard expected.version == inputVersion, expected.range == input.selectedRange(),
+                guard readAnchor === anchor, anchor.expected == pasteLocation(),
                       input.isEditable, !input.hasMarkedText(), !Task.isCancelled else { return }
                 let name = url.lastPathComponent
                 switch file {
@@ -117,7 +142,10 @@ extension Composer {
                         insertCapsule(text, local: true, document: SelectedDocument(url, group: group))
                     } else { insertImage(name, data) }
                 }
-                expected = pasteLocation()
+                anchor.expected = pasteLocation()
+            }
+            if urls.count > 32 {
+                attachments.add("超出单批上限", bytes: nil, error: "每批最多 32 项，另有 \(urls.count - 32) 项未添加")
             }
         }
     }
@@ -131,10 +159,13 @@ extension Composer {
             switch protection {
             case .cancel: return
             case .protect(let name):
-                guard name.isEmpty || ProtectedPaste.safeName(name) && !text.contains(name) else { NSSound.beep(); return }
+                guard name.isEmpty || ProtectedPaste.safeName(name, for: text) else {
+                    if window?.isVisible == true { NSSound.beep() }
+                    return
+                }
                 if !name.isEmpty { secretAliases.insert(name) }
                 let alias = name.isEmpty ? "临时-" + UUID().uuidString.prefix(6) : name
-                insertCompletion("@s:" + alias, replacing: position.range)
+                insertReference("@s:" + alias, kind: "s", title: alias, replacing: position.range)
                 return
             case .original: break
             }
@@ -177,8 +208,8 @@ extension Composer {
         insertTag(item)
     }
 
-    private func insertTag(_ attachment: DraftAttachment) {
-        let range = PromptChips.expanded(input.selectedRange(), over: input.chipRanges())
+    private func insertTag(_ attachment: DraftAttachment, replacing selection: NSRange? = nil) {
+        let range = PromptChips.expanded(selection ?? input.selectedRange(), over: input.chipRanges())
         var item = attachment
         item.location = range.location
         item.countPriorCopies(in: input.string)
@@ -203,25 +234,17 @@ extension Composer {
 
     private func openAttachment(_ selection: DraftAttachment) {
         guard let window, let item = attachments.current(selection) else { return }
-        if let text = item.text {
-            let alert = NSAlert(), scroll = NSScrollView(frame: .init(x: 0, y: 0, width: 392, height: 242))
-            let field = NSTextView(frame: scroll.bounds)
-            field.isRichText = false
-            field.string = text
-            scroll.hasVerticalScroller = true
-            scroll.documentView = field
-            alert.messageText = "第 \(item.id) 项 · \(item.caption)"
-            alert.accessoryView = scroll
-            alert.addButton(withTitle: "保存")
-            alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
-            alert.addButton(withTitle: "展开")
+        if let ref = item.reference {
+            input.badges.present(AttachmentPreview(theme, text: "", label: "", reference: ref), window)
+        } else if let text = item.text {
             let version = inputVersion
-            alert.beginSheetModal(for: window) { [weak self] result in
-                guard let self, version == inputVersion,
-                      let i = attachments.items.firstIndex(where: { $0.id == item.id }) else { return }
-                if result == .alertThirdButtonReturn { expand(item, to: field.string) }
-                else if result == .alertFirstButtonReturn { attachments.items[i].text = field.string }
+            let panel = AttachmentPreview(theme, text: text, label: item.token) { [weak self] action, value in
+                guard let self, input.isEditable, version == inputVersion,
+                      let i = attachments.items.firstIndex(where: { $0.id == item.id && $0.text == text }) else { return }
+                if action == .expand { expand(item, to: value) }
+                else { attachments.items[i].text = value }
             }
+            input.badges.present(panel, window)
         } else {
             let photos = attachments.items.filter { $0.image != nil }
             guard let index = photos.firstIndex(where: { $0.id == item.id }) else { return }

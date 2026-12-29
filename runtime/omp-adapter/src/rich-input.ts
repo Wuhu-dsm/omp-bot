@@ -1,7 +1,9 @@
 import type { PromptChip } from "./prompt-chips.ts";
 import type { PromptImage } from "./model.ts";
+import { scan, type Binding } from "./journal.ts";
 
-type Part = string | { type: "image"; n: number; dims?: { w: number; h: number } }
+type Mention = { type: "mention"; category: string; label: string; url: string };
+type Part = string | Mention | { type: "image"; n: number; dims?: { w: number; h: number } }
   | { type: "paste"; n: number; content: string[]; wrapped: true };
 type Block = { type: "text"; text: string } | PromptImage;
 export type User = {
@@ -10,10 +12,12 @@ export type User = {
 };
 type Branch = { getBranch(): unknown[] };
 export type RichSDK = {
+  buildSessionContext(entries: unknown[], leaf?: string | null): { messages: Turn[] };
   SessionAtomRefs: new () => {
     syncFromBranch(entries: unknown[]): void;
     bindSubmission(parts: Part[], images: PromptImage[]): { richText: Part[] };
   };
+  mentionAtomRanges(text: string, host: { sessionTitle(): string }): { atom: Mention }[];
   richTextToPlainCopy(parts: Part[]): string;
   readImageHeaderDimensions(bytes: Uint8Array): { width: number; height: number } | undefined;
   btwPromptMessage(question: string, images: PromptImage[], flags: { inject: true }, timestamp: number): User;
@@ -39,10 +43,18 @@ export function composeTurn(sdk: RichSDK, store: Branch, aside = false) {
     const local = chips.map(chip => {
       // A selected document is ordinary inline text. Only a collapsed paste has ATT semantics.
       const index = chip.imageIndex;
-      if (index === undefined && !chip.label.startsWith("〔粘贴 #")) return chip;
+      const chat = chip.reference?.kind === "chat" ? chip.reference : undefined;
+      if (index === undefined && !chat && !chip.label.startsWith("〔粘贴 #")) return chip;
       literal(gap + text.slice(cursor, chip.offset));
       cursor = chip.offset + chip.length;
       gap = " "; // The TUI composer leaves one separator after an inserted atom.
+      if (chat) {
+        const url = text.slice(chip.offset, cursor);
+        const [match] = sdk.mentionAtomRanges(url, { sessionTitle: () => chat.title });
+        if (match?.atom.category !== "chat" || match.atom.url !== url) throw Error("attachment_unavailable");
+        parts.push(match.atom);
+        return chip;
+      }
       if (index === undefined) {
         parts.push({ type: "paste", n: ++pastes, content: [text.slice(chip.offset, cursor)], wrapped: true });
         return chip;
@@ -71,14 +83,38 @@ export function composeTurn(sdk: RichSDK, store: Branch, aside = false) {
 
 type Turn = { role: string; timestamp: number; content: string | Block[]; ompBotAside?: true; ompBotPromptChips?: unknown };
 
+// Resolve the SDK's active model branch without opening a writer. Only a running
+// parent needs its in-memory branch: its first prompt may still be unflushed.
+type Active = { busy: boolean; invalid: boolean; binding: Binding; store: Branch };
+export async function mainContext(sdk: RichSDK, directory: string, binding: Binding | null, active?: Active) {
+  if (!binding) return [];
+  const entries = active?.busy && !active.invalid && active.binding.sdk === binding.sdk &&
+    active.binding.file === binding.file ? active.store.getBranch() : undefined;
+  const build = async () => {
+    const { bytes, graph, leaf } = await scan(directory, binding);
+    const rows = Array.from(graph.values(), p => JSON.parse(bytes.toString("utf8", p.offset, p.end)));
+    return sdk.buildSessionContext(rows, leaf);
+  };
+  const { messages } = entries ? sdk.buildSessionContext(entries) : await build();
+  const result: Turn[] = [];
+  for (const m of messages) {
+    if ((m.role !== "user" && m.role !== "assistant") || sdk.isDateCwdReminderControl(m)) continue;
+    const content: Block[] = typeof m.content === "string" ? [{ type: "text", text: m.content }]
+      : m.content.filter(b => b.type === "text" && b.text.length > 0);
+    if (content.length) result.push({ role: m.role, timestamp: m.timestamp, content });
+  }
+  return result;
+}
+
 // The SDK has already projected richText via convertToLlm. Never send local display
 // annotations or the SDK's journaled workspace reminder through the provider boundary.
-export function providerProjection(sdk: RichSDK, store: Branch) {
+export type AsideView = { main?: Turn[] };
+export function providerProjection(sdk: RichSDK, store: Branch, view: AsideView) {
   const journal = sdk.createSessionDateCwdReminderJournal(store);
   return (input: unknown) => {
     const context = input as { messages: Turn[] };
     const reminders = new Set(journal.load().map(p => p.reminder));
-    return { ...context, messages: context.messages.filter(m => !sdk.isDateCwdReminderControl(m)).map(m => {
+    const messages = context.messages.filter(m => !sdk.isDateCwdReminderControl(m)).map(m => {
       if (m.role !== "user") return m;
       const { ompBotAside, ompBotPromptChips: _chips, ...turn } = m;
       const blocks: Block[] = typeof turn.content === "string" ? [{ type: "text", text: turn.content }] : turn.content;
@@ -88,6 +124,7 @@ export function providerProjection(sdk: RichSDK, store: Branch) {
       if (!Array.isArray(turn.content) || turn.content[0]?.type !== "text") throw Error("invalid_side_turn");
       const images = turn.content.filter((b): b is PromptImage => b.type === "image");
       return sdk.btwPromptMessage(turn.content[0].text, images, { inject: true }, turn.timestamp);
-    }) };
+    });
+    return view.main ? { ...context, tools: [], messages: [...view.main, ...messages] } : { ...context, messages };
   };
 }

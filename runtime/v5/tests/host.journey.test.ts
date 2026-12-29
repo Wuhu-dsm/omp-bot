@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { acquire, credential, profile, type Options } from "../profile.ts";
+import { acquire, childEnv, credential, profile, type Options } from "../profile.ts";
 import { alive, until } from "./fixture.ts";
 import { attach, errorReply, instance, launch, preloadSdk, redirectSdk, start, streamReply, withModel } from "./host.ts";
 import { sample } from "./loopback.ts";
@@ -638,3 +638,79 @@ test(
     ),
   30000,
 );
+
+test("fetch Kimi quota only for a negotiated dashboard and never redirect credentials", () =>
+  withPrivateProfile(async opts => {
+    const key = crypto.randomUUID(), secret = crypto.randomUUID(), reset = Date.now() + 5_000_000;
+    const received: unknown[] = [];
+    const local = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(request) {
+        received.push(await request.json());
+        if (received.length > 1) return new Response(null, { status: 307, headers: { location: "https://invalid.invalid/" } });
+        return Response.json({
+          usage: { limit: 100, remaining: 81, resetTime: reset },
+          limits: [{ detail: { limit: 200, used: 180, resetTime: reset }, window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" } }],
+          private: secret,
+        });
+      },
+    });
+    try {
+      const sdkRoot = preloadSdk(opts, `
+        const send = globalThis.fetch;
+        globalThis.fetch = (input, init) => {
+          const request = new Request(input, init);
+          const seen = {
+            url: request.url, method: request.method, redirect: request.redirect, noBody: request.body === null,
+            headers: [...request.headers.keys()], digest: Bun.hash(request.headers.get("authorization") ?? "").toString(),
+          };
+          return send("${local.url}", { method: "POST", body: JSON.stringify(seen), redirect: "manual" });
+        };
+      `);
+      const path = join(opts.p.root, "kimi.key");
+      writeFileSync(path, key, { mode: 0o600 });
+      const denied = Bun.spawn([
+        "/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-outbound)",
+        process.execPath, "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
+        join(import.meta.dir, "../runner/main.ts"), "--dashboard", "--kimi",
+      ], { cwd: opts.p.home, env: childEnv({ ...opts, port: 0, sdkRoot }),
+        stdin: new Blob(["[]"]), stdout: "ignore", stderr: "ignore" });
+      expect(await denied.exited).not.toBe(0);
+      const child = launch({ ...opts, port: 0, sdkRoot }, ["--kimi"]);
+      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+      const reader = await attach(opts, undefined, ["desktop", "usageDashboard"]);
+      const legacy = await attach(opts);
+      const load = (refresh: boolean) => reader.rpc("usage.dashboard", { refresh });
+      try {
+        expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
+        expect(received).toHaveLength(0);
+        const view = await load(false);
+        expect(view).toMatchObject({
+          quotaStatus: "available", providers: [{ provider: "kimi-code", windows: [
+            { label: "Weekly limit", fraction: 0.19, resetAt: reset },
+            { label: "5h limit", fraction: 0.9, resetAt: reset },
+          ] }], totalRequests: 0, models: [],
+        });
+        for (const word of [secret, key, opts.p.root]) expect(JSON.stringify(view).includes(word)).toBe(false);
+        await expect(legacy.rpc("usage.dashboard", { refresh: true })).rejects.toThrow("capability_required");
+        expect(await load(false)).toMatchObject({ quotaStatus: "available" });
+        expect(received).toHaveLength(1);
+        expect(existsSync(join(opts.p.agent, "kimi-device-id"))).toBe(false);
+        chmodSync(path, 0o400);
+        expect(await load(false)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
+        expect(received).toHaveLength(1);
+        chmodSync(path, 0o600);
+        expect(await load(true)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
+        expect(received).toHaveLength(2);
+        unlinkSync(path);
+        expect(await load(false)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
+        expect(received).toHaveLength(2);
+        for (const probe of received) expect(probe).toEqual({
+          url: "https://api.kimi.com/coding/v1/usages", method: "GET", redirect: "error", noBody: true,
+          headers: ["authorization"], digest: Bun.hash("Bearer " + key).toString(),
+        });
+        expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
+        expect(await reader.rpc("sessions.list")).toEqual([]);
+      } finally { reader.close(); legacy.close(); }
+    } finally { local.stop(true); }
+  }), 30000);

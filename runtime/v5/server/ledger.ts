@@ -1,40 +1,13 @@
-import { admission, payload, finishDelivery, publicTask } from "./delivery.ts";
+import { admission, payload, finishDelivery, publicTask, type Task } from "./delivery.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import type { Binding, Page } from "@omp-bot/omp-adapter/history";
+import type { Binding } from "@omp-bot/omp-adapter/history";
 import { active, blocker, expireInputs, openStore, retentionMs } from "./migration.ts";
 
-import type { State, Submit, Decision, Resolution } from "../protocol.ts";
+import type { Submit, Decision, Resolution, PromptChip } from "../protocol.ts";
 import type { Key, Result, Prepare } from "../execution.ts";
 
-export type Task = {
-  id: string;
-  conversation: string;
-  state: State;
-  attempt: string | null;
-  worker: string | null;
-  input: string | Uint8Array | null;
-  kind: "prompt" | "checkout";
-  checkpoint: string | null;
-  retryVersion: string | null;
-  receipt: string | null;
-  reason: string | null;
-  seq: number;
-};
-// The same completion test must govern crash recovery and a later manual review.
-export function receiptFor(task: Task, proof: Page["proof"]) {
-  if (
-    !proof ||
-    proof.id !== task.id ||
-    proof.attempt !== task.attempt ||
-    proof.checkout !== (task.kind === "checkout")
-  )
-    return;
-  if (proof.checkout && proof.answer !== JSON.parse(task.input as string).target) return;
-  return proof.receipt;
-}
-
-export { publicTask };
+export { publicTask, type Task, receiptFor } from "./delivery.ts";
 
 /** Sole writer. One DB per trusted local profile, with a single workspace in this slice. */
 export class Ledger {
@@ -43,7 +16,7 @@ export class Ledger {
 
   private expiry?: ReturnType<typeof setTimeout>;
 
-  constructor(file: string) {
+  constructor(file: string, private reference?: (binding: Binding) => string | undefined) {
     const { db, epoch } = openStore(file);
     this.db = db;
     this.epoch = epoch;
@@ -94,6 +67,7 @@ export class Ledger {
           if (existing.digest !== digest) throw Error("request_conflict");
           return { ...publicTask(existing), duplicate: true };
         }
+        if ("text" in intent) this.checkReferences(intent.text, intent.chips);
         // Both directions are fenced. A move cannot overtake admitted work and a stale window
         // cannot submit to the wrong branch, even after a restart or a lost acknowledgement.
         if (
@@ -227,6 +201,21 @@ export class Ledger {
     return this.db
       .query<Binding, [string]>("SELECT sdk,file FROM conversations WHERE id=? AND sdk IS NOT NULL")
       .get(conversation);
+  }
+
+  chatReference(conversation: string) {
+    const binding = this.binding(conversation);
+    return binding && this.reference?.(binding);
+  }
+
+  checkReferences(text: string, chips?: PromptChip[]) {
+    for (const chip of chips ?? []) {
+      if (chip.reference?.kind !== "chat") continue;
+      const url = text.slice(chip.offset, chip.offset + chip.length);
+      const binding = this.db.query<Binding, [string]>("SELECT sdk,file FROM conversations WHERE sdk=?")
+        .get(url.slice("session://".length));
+      if (!binding || this.reference?.(binding) !== url) throw Error("attachment_unavailable");
+    }
   }
 
   sources(conversation?: string) {
@@ -368,10 +357,13 @@ export class Ledger {
           [attempt, worker, task.id],
         );
         if (result.changes !== 1) throw Error("claim_lost");
+        const topic = this.db.query<{ conversation: string }, [string]>(
+          "SELECT conversation FROM aside_topics WHERE id=? AND branch=0",
+        ).get(task.conversation);
         return {
           id: task.id, attempt, conversation: task.conversation,
           ...(task.kind === "checkout" ? { input: "" } : payload(task)),
-          aside: !!this.db.query("SELECT 1 FROM aside_topics WHERE id=? AND branch=0").get(task.conversation),
+          aside: topic ? { ...topic, binding: this.binding(topic.conversation) } : undefined,
           checkout: task.kind === "checkout" ? JSON.parse(task.input as string) : undefined,
           rewind: task.checkpoint ?? undefined,
           retryVersion: task.retryVersion ?? undefined,

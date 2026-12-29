@@ -10,7 +10,7 @@
 | --- | --- |
 | [M0 上游和基础契约](acceptance/m0.md) | ✅ 原 macOS 单域工程候选通过。Windows、跨工作树和 LSP 专项待验。 |
 | [M1 最小客户端与品牌壳层](acceptance/m1.md) | ✅ 原 macOS 工程候选通过。❌ L4 四项待用户确认。 |
-| [M2 完整对话与输入](acceptance/m2.md) | ✅ macOS 同一签名包完成工程复验。❌ 三项 L4 待人工确认。 |
+| [M2 完整对话与输入](acceptance/m2.md) | ✅ 原 M2 工程验收通过。行内标签对齐修订已通过自动化与定向真窗复验。❌ 新包未做整轮 M2 真窗复验。中文输入法、跨屏 DPI 和高刷主观体验待人工确认。 |
 | [M3.0 OMP TUI 与 SDK 对齐](acceptance/m3.0.md) | ❌ 已建立要求和防漏守卫。79 项产品要求待验证。 |
 | [M3 工具与审批](acceptance/m3.md) | ❌ 该阶段待验。 |
 | [M4 会话与工作台](acceptance/m4.md) | ❌ 该阶段待验。 |

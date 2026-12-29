@@ -6,14 +6,14 @@ import type { Page } from "./transcript.ts";
 import type { Lab, Peer } from "./fixture.ts";
 
 // Preseed the test profile before timing or starting the service. Never edit SDK files directly.
-export async function seed(lab: Lab, padded: boolean | "window" = false) {
+export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" = false) {
   const proc = Bun.spawn(
     [
       process.execPath,
       "--no-env-file",
       "--config=" + join(lab.sdkRoot, "bunfig.toml"),
       join(import.meta.dir, "../../omp-adapter/tests/archive.ts"),
-      ...(padded ? [padded === "window" ? "window" : "padded"] : []),
+      ...(padded ? [padded === true ? "padded" : padded] : []),
     ],
     {
       env: childEnv(lab.options),

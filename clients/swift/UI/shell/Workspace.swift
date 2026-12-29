@@ -1,14 +1,6 @@
 import AppKit
 import OmpClient
 
-private final class WorkspaceChrome: Plane {
-    var suspended = false
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        suspended ? nil : super.hitTest(point)
-    }
-}
-
 final class Workspace: Plane {
     let look: DesktopAppearance
     let scenery: SceneryView
@@ -229,6 +221,7 @@ final class Workspace: Plane {
             layer?.add(fade, forKey: "palette")
         }
         appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
+        window?.childWindows?.compactMap { $0 as? GalleryPanel }.forEach { $0.apply(look) }
         layer?.backgroundColor = look.palette.stock.cgColor
         let p = look.palette
         sky.isHidden = !look.hasScenery && (look.reduceTransparency ||
@@ -274,6 +267,7 @@ final class Workspace: Plane {
             closeShortcuts(focus: false)
         }
         if switched || value.approval != nil || value.review != nil {
+            status.closeUsage(restoreFocus: false)
             reading.close(focus: false)
             aside.close(focus: false)
         }
@@ -394,6 +388,11 @@ final class Workspace: Plane {
 
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
+        if status.usage.isPresented {
+            if event.keyCode == 53 { status.closeUsage(); return true }
+            // Leave standard controls and window shortcuts to AppKit, without rerouting them to chat.
+            return false
+        }
         if event.keyCode == 53 && completions.handle(event) { return true }
         if aside.presented {
             if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
@@ -402,7 +401,6 @@ final class Workspace: Plane {
         }
         if let shortcuts { return shortcuts.handle(event) }
         if reading.search != nil { return reading.handle(event) }
-        if event.keyCode == 53 && status.usage.isPresented { status.closeUsage(); return true }
         if backdrop.suspended { return scenery.handleKey(event) }
         if outbox.draft?.input.hasMarkedText() == true { return false }
         return routeKey(event, shielded: shielded, inspector: inspector, showInspector: showInspector)
@@ -468,20 +466,23 @@ final class Workspace: Plane {
         let room = floor - head - notice - 20
         let reserve = completions.isHidden ? 0 : completions.minimumHeight + 6
         let home = WelcomeLayout(height: h, head: head, floor: floor, notice: notice, narrow: narrow,
-                                 scenic: look.hasScenery, shelf: editor.attachments.height,
-                                 clearance: Completions.welcomeClearance, showingMenu: !completions.isHidden)
+                                 scenic: look.hasScenery, shelf: editor.attachments.height)
         editor.limit = state.welcome ? home.limit : max(133, room - max(65, reserve))
         let draft = min(editor.limit, draftHeight)
-        let logoWidth = 2 * (home.logoHeight * 135 / 160).rounded(.down)
-        cat.isHidden = welcome == 0
-        cat.alphaValue = welcome
-        cat.place(origin + (col - logoWidth) / 2, home.logoTop, logoWidth, home.logoHeight)
         let dock = floor - 14 - draft
         let ceiling = head + (state.welcome ? 0 : notice)
         let inputY = max(ceiling + (state.welcome ? 0 : reserve), dock + (home.trayTop - dock) * welcome)
         editor.place(origin, inputY, col, draft)
         completions.alphaValue = suggestions
-        completions.position(ceiling: ceiling, floor: floor)
+        let free = max(0, editor.frame.minY - ceiling - reserve)
+        let logoSpace = state.welcome ? min(84, free) : 0
+        completions.position(ceiling: ceiling + logoSpace)
+        let logoBottom = completions.isHidden ? home.trayTop : completions.frame.minY - 8
+        let logoHeight = min(home.logoHeight, max(0, logoBottom - head))
+        let logoWidth = 2 * (logoHeight * 135 / 160).rounded(.down)
+        cat.isHidden = welcome == 0
+        cat.alphaValue = welcome
+        cat.place(origin + (col - logoWidth) / 2, min(home.logoTop, logoBottom - logoHeight), logoWidth, logoHeight)
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head :
             (completions.isHidden ? inputY : completions.frame.minY) - notice

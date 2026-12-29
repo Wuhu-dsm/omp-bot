@@ -1,3 +1,4 @@
+import type { Binding } from "./journal.ts";
 import type { PromptImage } from "./model.ts";
 import type { PromptChip } from "./prompt-chips.ts";
 import type { composeTurn, User } from "./rich-input.ts";
@@ -20,7 +21,7 @@ export async function prompt(agent: QueueAgent, steering: Steering, text: string
 
 export type DeliveryTask = {
   conversation: string;
-  aside?: boolean;
+  aside?: { conversation: string; binding: Binding | null };
   input: string;
   images?: PromptImage[];
   chips?: PromptChip[];

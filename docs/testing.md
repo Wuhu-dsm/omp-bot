@@ -123,7 +123,7 @@ python3 -B -X utf8 scripts/gate.py --milestone --base "$base" \
 
 1. 从用户发现问题的原始形态出发，先保留失败。流式内容、落定内容和重开后的历史逐个看。至少覆盖含中文注释、渐变和本地静态投影的猫图、带上下标与分数的整块和行内公式、中文表格、代码紧接下一问、主框与侧问、空结果与有结果。检查实际排版边界、像素、点击命中、焦点和复制原文。
 2. 同一可见窗口核对深浅风景与深浅无景。测量候选和输入托盘的左右边及垂直间距，验证用户消息复制前后和链接、侧问抽屉切换。遮挡项目行、黑色硬底、空白预览、隐藏控件截获点击及原文未渲染均记为失败。交付前由开发者逐张复核独立 QA 结果，偏差保留首错与复测。
-3. 将同批图放到 `docs/acceptance-assets/macos/m2/`，在 [M2 验收页](acceptance/m2.md)的 `## M2 真窗复验` 下写受检构建号和独立图片段落。最少包含 `tabs`、`commands`、`command-tag`、`document-clipboard-tags`、`equations`、`diagram`、`rich`、`bubble`、`reference-4`、`drawer-narrow`、`web`、`aside`、`aside-motion`、`rollover`、`package` 各一张 WebP。每张图对应原编号的本次观察，禁止旧图、重复图、注释内图片或只放外链。动态效果另记录起止过程与中途反向。
+3. 将同批图放到 `docs/acceptance-assets/macos/m2/`，在 [M2 验收页](acceptance/m2.md)的 `## M2 真窗复验` 下写受检构建号和独立图片段落。最少包含 `tabs`、`commands`、`command-tag`、`usage`、`context`、`document-clipboard-tags`、`equations`、`diagram`、`rich`、`bubble`、`reference-4`、`drawer-narrow`、`web`、`aside`、`aside-motion`、`rollover`、`package` 各一张 WebP。每张图对应原编号的本次观察，禁止旧图、重复图、注释内图片或只放外链。动态效果另记录起止过程与中途反向。
 4. 获授权的开发者在独立域直接启动上一步核验的签名包。从窗口实际输入并发送合成问题，检查真实模型返回、等待和流式、渲染、切换、附件选择、队列、侧问、重开与退出。只选择合成文件。默认入口走 K3.2 Flash，K3.1 Pro 用同一个包在另一独立 HOME 加 `--kimi-pro` 启动。运行中的域拒绝错预设的接管。核对包指纹、投递与回执，记录实测边界，清理临时凭据和数据。实模图片单列，不得与无认证回环混用。仅有离屏窗口、IPC 代发或模型返回文本时，保留可见正式包待验。
 
 在同一轮生成中记录一段已显示的正文，切到新会话，确认空白草稿没有旧内容。结束前切回，逐字核对原前缀，再观察新文字追加。另查图片、终态和重开记录。若回复太快，只看到完成状态，换长回复重做。缺号、重试和断线的反例见 [M55](manual-acceptance/m55.md)。
