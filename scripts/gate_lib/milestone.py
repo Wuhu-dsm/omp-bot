@@ -9,9 +9,9 @@ import subprocess
 import tempfile
 import uuid
 
-from . import cases, digest, file_hash, macos
+from . import acceptance_report, cases, digest, file_hash, macos
 from .deps_checks import require
-from .docs_checks import rows
+from .docs_checks import rows, visible_markdown
 
 
 def functional(plan):
@@ -77,15 +77,47 @@ def conversation(source: str, plan: dict) -> dict:
             gaps[key] = sorted(missing)
     require(not gaps, f'M2 missing layers: {gaps}')
     for key, ids in {
-        'M2.2-01': {'M63.1-04', 'M63.1-05'},
+        'M2.2-01': {'M63.1-04', 'M63.1-05', 'M63.2-01'},
+        'M2.2-02': {'M63.1-02', 'M63.1-06', 'M68.1-04'},
+        'M2.2-04': {'M63.1-03', 'M63.1-06', 'M63.2-03'},
+        'M2.2-05': {'M63.1-06', 'M63.3-01'},
+        'M2.3-01': {'M64.1-08', 'M64.1-09', 'M64.1-10'},
+        'M2.3-03': {'M64.1-03', 'M64.1-09', 'M64.1-10'},
+        'M2.4-05': {'M61.1-03'},
+        'M2.6-01': {'M67.1-01', 'M67.1-03', 'M67.1-06', 'M66.1-02'},
         'M2.4-01': {'M61.4-04'},
         'M2.4-02': {'M61.3-01', 'M61.3-02', 'M61.4-01', 'M61.4-02', 'M61.4-03', 'M61.4-04'},
         'M2.5-02': {'M61.3-03', 'M65.1-07', 'M65.1-08'},
         'M2.5-03': {'M65.1-08'},
-        'M2.6-06': {'M67.1-03', 'M67.1-04', 'M67.1-05'},
+        'M2.6-06': {'M67.1-03', 'M67.1-04', 'M67.1-05', 'M67.1-06'},
+        'M2.7-02': {'M68.1-05'},
         'M2.7-01': {'M65.1-07', 'M68.1-04'},
     }.items():
         require(ids <= refs[key], f'{key}: missing regression cases {sorted(ids - refs[key])}')
+    # Command effects and actual text badges must run in the native editor.
+    for key, name in {
+        'M63.1-02': 'fit semantic commands and distinguish completion from execution',
+        'M63.1-04': 'anchor slash and reference lists without displacing the welcome tray',
+        'M63.1-06': 'select prediction and usage actions without inserting command text',
+        'M68.1-04': 'discover and resume side chat through slash completion',
+        'M64.1-09': 'render inline attachment badges without splitting or changing draft content',
+        'M61.1-03': 'route the hovered thumbnail without moving adjacent images',
+        'M67.1-01': 'isolate queued edits and run immediate commands during generation',
+    }.items():
+        require(plan[key].layer == 'L2' and plan[key].ref == 'shell.ui.test.ts::' + name,
+                f'{key}: wrong native editor test')
+    for key, binding in {
+        'M64.1-08': 'shell.journey.test.ts::expand pasted and selected text exactly once through the real runner',
+        'M64.1-10': 'shell.journey.test.ts::inspect raw agent messages for inline pictures and pasted content',
+        'M67.1-06': 'delivery.journey.test.ts::project edited follow ups and active steering through SDK rich text',
+        'M68.1-05': 'shell.journey.test.ts::project side question media without leaking into main history',
+    }.items():
+        require(plan[key].layer == 'L2.5' and plan[key].ref == binding, f'{key}: wrong SDK and HTTP test')
+    ipc = plan['M63.2-01']
+    require(ipc.layer == 'L2.5' and ipc.ref == 'completion.journey.test.ts::list only safe workspace references without opening sessions'
+            and {key for key, ids in refs.items() if 'M63.2-01' in ids} == {'M2.2-01', 'M2.2-03'}
+            and not re.search('标签|退格|命令|子菜单', ipc.behavior),
+            'M63.2-01: workspace lookup cannot certify editor actions')
     return manual
 
 
@@ -165,20 +197,18 @@ def review(directory: Path, record: dict, run_id: str, bundle: str, expected: di
             require(output.is_file() and output.stat().st_size > 0, f'undecodable screenshot: {image.name}')
 
 
-def visible_report(root: Path) -> str:
-    report = (root / 'docs/acceptance.md').read_text(encoding='utf-8')
-    hidden = r'<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)'
-    return re.sub(hidden, '…', report, flags=re.S | re.M)
+def visible_report(root: Path, stage: str) -> str:
+    return visible_markdown((root / acceptance_report(stage)).read_text(encoding='utf-8'))
 
 
 def conversation_appendix(root: Path, record: dict):
-    parts = re.split(r'^## M2 真窗复验$', visible_report(root), flags=re.M)
+    parts = re.split(r'^## M2 真窗复验$', visible_report(root, '2'), flags=re.M)
     require(len(parts) == 2, 'missing or repeated M2 appendix')
     section = re.split(r'^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1, flags=re.M)[0]
     require(not re.search(r'<[a-zA-Z!/?]', parts[0] + section), 'use Markdown without raw HTML')
     builds = re.findall(r'^受检构建 .+$', section, re.M)
     require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong M2 build')
-    picture = r'^!\[[^\[\]\\\n]+\]\(acceptance-assets/macos/m2/([\w-]+\.webp)\)$'
+    picture = r'^!\[[^\[\]\\\n]+\]\(\.\./acceptance-assets/macos/m2/([\w-]+\.webp)\)$'
     refs = [m[1] for block in re.split(r'\n[ \t]*\n+', section.strip('\n'))
             if (m := re.fullmatch(picture, block))]
     require(len(refs) == section.count('!['), 'M2 screenshots must each occupy a separate paragraph')
@@ -189,6 +219,7 @@ def conversation_appendix(root: Path, record: dict):
     used = set()
     for layer, case, names in (
         ('L3.5a', 'M2.2-01', ['tabs']), ('L3.5a', 'M2.2-05', ['commands']),
+        ('L3.5a', 'M2.2-02', ['command-tag']), ('L3.5a', 'M2.3-03', ['document-clipboard-tags']),
         ('L3.5a', 'M2.4-02', ['equations', 'diagram', 'rich', 'bubble', 'reference-4']),
         ('L3.5a', 'M2.5-02', ['drawer-narrow']), ('L3.5a', 'M2.5-03', ['web']),
         ('L3.5a', 'M2.6-01', ['rollover']),
@@ -207,7 +238,7 @@ def conversation_appendix(root: Path, record: dict):
 
 
 def appendix(root: Path, record: dict, m30: bool = False):
-    visible = visible_report(root)
+    visible = visible_report(root, '3.0' if m30 else '1')
     heading = '## macOS M3.0 界面校对' if m30 else '## macOS 界面校对'
     parts = re.split('^' + re.escape(heading) + '$', visible, flags=re.M)
     require(len(parts) == 2, 'expected a single visible UI appendix')
@@ -217,7 +248,7 @@ def appendix(root: Path, record: dict, m30: bool = False):
     builds = [block for block in blocks if block.startswith('受检构建 ')]
     require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong or missing reviewed build')
     folder = 'acceptance-assets/macos/m3-0/' if m30 else 'acceptance-assets/macos/'
-    picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(' + re.escape(folder) + r'([\w-]+\.webp)\)')
+    picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(' + re.escape('../' + folder) + r'([\w-]+\.webp)\)')
     refs = [m[2] for block in blocks if (m := picture.fullmatch(block)) and m[1].strip()]
     shots = {
         'prototype.webp': ('L3.5a', 'M3.0.8-07'), 'wide.webp': ('L3.5a', 'M3.0.8-08'),

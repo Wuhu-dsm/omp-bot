@@ -8,7 +8,7 @@ struct ServiceLaunch: Sendable {
     let workspace: URL
     let branch: String
     let defaults: DesktopDefaults
-    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), kimi }
+    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), kimi, kimiPro }
     let mode: Mode
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
@@ -23,6 +23,11 @@ struct ServiceLaunch: Sendable {
         }
         guard let path = env["HOME"] else { throw ClientError.unsafeProfile }
         let home = try directory(path)
+        if args == ["--kimi-pro"] {
+            guard home.path.hasPrefix("/private/tmp/") || home.path.hasPrefix("/private/var/folders/")
+            else { throw ClientError.unsafeProfile }
+            return try local(home: home, project: nil, kimiMode: .kimiPro)
+        }
         let project: URL?
         if args.isEmpty {
             let cwd = try directory(FileManager.default.currentDirectoryPath)
@@ -34,7 +39,7 @@ struct ServiceLaunch: Sendable {
         return try local(home: home, project: project)
     }
 
-    static func local(home: URL, project: URL?) throws -> ServiceLaunch {
+    static func local(home: URL, project: URL?, kimiMode: Mode = .kimi) throws -> ServiceLaunch {
         func location(_ name: String) -> URL {
             let support = home.appendingPathComponent("Library/Application Support/omp-bot")
             return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
@@ -46,8 +51,9 @@ struct ServiceLaunch: Sendable {
             let root = try privateDirectory(base.appendingPathComponent("kimi"))
             guard root.path == personal.path else { throw ClientError.unsafeProfile }
             let space = try privateDirectory(root.appendingPathComponent("workspace"))
-            return try ServiceLaunch(root: root, workspace: space, mode: .kimi)
+            return try ServiceLaunch(root: root, workspace: space, mode: kimiMode)
         }
+        guard kimiMode == .kimi else { throw ClientError.unsafeProfile }
         let standard = try? directory(location("default").appendingPathComponent("default/workspace").path)
         let external = project == standard ? nil : project
         let name = external.map {
@@ -155,9 +161,9 @@ struct ServiceLaunch: Sendable {
         case .loopback(let port):
             arguments.append("--loopback")
             env["V5_MODEL_PORT"] = String(port)
-        case .kimi:
+        case .kimi, .kimiPro:
             guard entry == .main else { throw ClientError.unsafeProfile }
-            arguments.append("--kimi")
+            arguments.append(mode == .kimiPro ? "--kimi-pro" : "--kimi")
         }
         process.environment = env
         process.arguments = arguments

@@ -83,6 +83,7 @@ public struct Entry: Decodable, Sendable {
     public let truncated: Bool?
     public let sha256: String?
     public let parts: [Part]?
+    public let chips: [PromptChip]?
 
     public struct Part: Decodable, Sendable {
         public let type: String

@@ -102,6 +102,10 @@ await Bun.build({
         "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
         "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") +
         "; export {renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
+        "; export {SessionAtomRefs, richTextToPlainCopy} from " + JSON.stringify(source + "atoms/index.ts") +
+        "; export {readImageHeaderDimensions} from " + JSON.stringify(source + "utils/image-resize.ts") +
+        "; export {btwPromptMessage} from " + JSON.stringify(source + "session/btw-turn.ts") +
+        "; export {createSessionDateCwdReminderJournal, isDateCwdReminderControl} from " + JSON.stringify(source + "session/date-cwd-reminder.ts") +
         "; export {TextPredictor} from " + JSON.stringify(source + "../../natives/native/index.js") + ";" },
     target: "bun",
     outdir: process.argv[1],

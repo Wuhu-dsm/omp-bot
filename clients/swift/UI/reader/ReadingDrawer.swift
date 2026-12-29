@@ -71,6 +71,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         scroll.drawsBackground = false
         scroll.documentView = text
         scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         source.perform = { [weak self] in
             guard let self, let current else { return }

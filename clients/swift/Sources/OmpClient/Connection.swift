@@ -205,17 +205,19 @@ public final class Connection {
     }
 
     public func submit(_ text: String, conversation: String, request: String,
-                       version: String? = nil, images: [SelectedImage] = [], model: String? = nil) async throws -> Run {
+                       version: String? = nil, images: [SelectedImage] = [], model: String? = nil,
+                       chips: [PromptChip] = []) async throws -> Run {
         struct Params: Encodable {
             let conversation, request, text: String
             let version: String?
             let images: [String]?
             let model: String?
+            let chips: [PromptChip]?
         }
         let manifest = try await upload(images, conversation: conversation, request: request)
         try Task.checkCancellation()
         let params = Params(conversation: conversation, request: request, text: text, version: version,
-                            images: manifest, model: model)
+                            images: manifest, model: model, chips: chips.isEmpty ? nil : chips)
         return try await call("runs.submit", params)
     }
 

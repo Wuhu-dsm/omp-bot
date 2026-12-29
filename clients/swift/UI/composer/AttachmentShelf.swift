@@ -4,6 +4,11 @@ import ImageIO
 import UniformTypeIdentifiers
 import OmpClient
 
+struct PromptComposition {
+    let text: String
+    var chips: [PromptChip] = []
+}
+
 enum PasteStyle: String {
     case inline, capsule, local
 
@@ -61,8 +66,10 @@ struct DraftAttachment: Identifiable, Sendable {
     var location = 0
     var priorCopies = 0
     var document: SelectedDocument?
+    var pasteURL: URL?
     var failure: String?
-    var previewURL: URL? { document?.url }
+    var queuedImage: Int?
+    var previewURL: URL? { document?.url ?? pasteURL }
 
     func marker(in text: String) -> NSRange? {
         let range = NSRange(location: location, length: token.utf16.count)
@@ -78,6 +85,13 @@ struct DraftAttachment: Identifiable, Sendable {
     var caption: String {
         if let text { return "\(PasteStyle.lines(text)) 行文本" }
         return name
+    }
+}
+
+extension Array where Element == DraftAttachment {
+    /// Names, upload slots and chips must agree even if a later insertion precedes an earlier one.
+    var orderedImages: [DraftAttachment] {
+        filter { $0.image != nil }.sorted { $0.location < $1.location }
     }
 }
 
@@ -103,63 +117,89 @@ final class AttachmentShelf: ObservableObject {
     var preview, revoke: ((URL) -> Void)?
     var remove: ((DraftAttachment) -> Void)?
     private var next = 1
-    var images: [SelectedImage] { items.compactMap(\.image) }
+    var images: [SelectedImage] { items.orderedImages.compactMap(\.image) }
     var blocked: Bool { !vision && items.contains { $0.image != nil } }
     var failed: Bool { items.contains { $0.failure != nil } }
     var height: CGFloat { items.isEmpty ? 0 : (failed || blocked ? 59 : 37) }
 
     func add(_ display: String, bytes: Data?, error: String? = nil) {
+        items.append(imageAttachment(display, bytes: bytes, error: error))
+    }
+
+    func imageAttachment(_ display: String, bytes: Data?, error: String? = nil) -> DraftAttachment {
         let name = ProtectedPaste.matches(display) ? "本地图片" : (display as NSString).lastPathComponent
         var item = DraftAttachment(id: next, name: name)
-        defer { items.append(item) }
-        guard let bytes else { item.failure = error ?? "读取失败"; return }
-        guard bytes.count <= Self.budget else { item.failure = "超过 20 MiB"; return }
-        guard vision else { item.failure = "需要视觉模型"; return }
+        guard let bytes else { item.failure = error ?? "读取失败"; return item }
+        guard bytes.count <= Self.budget else { item.failure = "超过 20 MiB"; return item }
+        guard vision else { item.failure = "需要视觉模型"; return item }
         guard images.count < 16 && images.reduce(bytes.count, { $0 + $1.data.count }) <= Self.budget
-        else { item.failure = "超出发送上限"; return }
+        else { item.failure = "超出发送上限"; return item }
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,
               let mime = UTType(type)?.preferredMIMEType,
               ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(mime)
-        else { item.failure = "图片损坏或格式不支持"; return }
+        else { item.failure = "图片损坏或格式不支持"; return item }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 64]
         guard CGImageSourceGetStatus(source) == .statusComplete,
               CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
-        else { item.failure = "图片解码失败"; return }
+        else { item.failure = "图片解码失败"; return item }
         item.image = SelectedImage(data: bytes, mimeType: mime)
+        return item
     }
 
     func capsule(_ text: String, local: Bool, document: SelectedDocument?, at location: Int) -> DraftAttachment {
-        let token = document != nil ? "〔文档 #\(next)〕" : local ? "local://paste/\(UUID().uuidString)" : "〔粘贴 #\(next)〕"
-        return DraftAttachment(id: next, name: "文本", text: text, token: token, location: location, document: document)
+        let token = document != nil ? "〔文档 #\(next)〕" : "〔粘贴 #\(next)〕"
+        let url = local && document == nil ? URL(string: "local://paste/\(UUID().uuidString)") : nil
+        return DraftAttachment(id: next, name: "文本", text: text, token: token, location: location,
+                               document: document, pasteURL: url)
     }
 
     var pendingEdit: (NSRange, Int)?
+    private var removed = [DraftAttachment]()
 
-    func edited(_ text: String) {
+    func edited(_ text: String, undoing: Bool) {
         guard let (range, delta) = pendingEdit else { return }
         pendingEdit = nil
         let oldEnd = NSMaxRange(range) - delta
-        guard items.contains(where: { !$0.token.isEmpty }) else { return }
         var changed = false
-        let updated = items.compactMap { item -> DraftAttachment? in
+        var updated = items.compactMap { item -> DraftAttachment? in
             guard !item.token.isEmpty else { return item }
             var current = item
             if range.location < item.location + item.token.utf16.count {
                 changed = true
-                guard oldEnd <= item.location else { return nil }
+                if oldEnd > item.location {
+                    removed.append(item)
+                    return nil
+                }
                 current.location += delta
                 guard current.marker(in: text) != nil else { return nil }
                 current.countPriorCopies(in: text)
             }
             return current
         }
+        if undoing && range.length > 0 {
+            removed.removeAll { item in
+                guard let match = text.ranges(of: item.token).dropFirst(item.priorCopies).first else { return false }
+                let target = NSRange(match, in: text)
+                guard NSIntersectionRange(range, target) == target else { return false }
+                var restored = item
+                restored.location = target.location
+                updated.append(restored)
+                changed = true
+                return true
+            }
+            updated.sort { $0.id < $1.id }
+        }
+        while removed.count > 64 || removed.reduce(0, { $0 + ($1.image?.data.count ?? 0) }) > Self.budget {
+            removed.removeFirst()
+        }
         if changed { items = updated }
     }
 
     func restore(in text: String) {
         pendingEdit = nil
+        removed.removeAll()
         guard items.contains(where: { !$0.token.isEmpty }) else { return }
         items = items.compactMap { item in
             guard !item.token.isEmpty else { return item }
@@ -180,19 +220,27 @@ final class AttachmentShelf: ObservableObject {
 
     func removeFailed() { items.removeAll { $0.failure != nil } }
 
-    func composed(_ text: String) -> String {
-        var edits = [(NSRange, String)]()
-        for item in items {
-            guard let source = item.text, let range = item.marker(in: text) else { continue }
-            edits.append((range, source))
+    func reserveNumbers(through number: Int) { next = max(next, number + 1) }
+
+    func composed(_ text: String) -> String { composition(text).text }
+
+    func composition(_ text: String, kept: [Int] = []) -> PromptComposition {
+        let source = text as NSString
+        let body = NSMutableString(string: "")
+        let indices = Dictionary(uniqueKeysWithValues: items.orderedImages.enumerated().map { ($1.id, kept.count + $0) })
+        var chips = [PromptChip]()
+        var offset = 0
+        for item in items.sorted(by: { $0.location < $1.location }) {
+            guard let range = item.marker(in: text), range.location >= offset else { continue }
+            body.append(source.substring(with: NSRange(location: offset, length: range.location - offset)))
+            let content = item.text ?? ""
+            chips.append(.init(range: NSRange(location: body.length, length: content.utf16.count),
+                               label: item.token, imageIndex: item.queuedImage.flatMap { kept.firstIndex(of: $0) } ?? indices[item.id]))
+            body.append(content)
+            offset = NSMaxRange(range)
         }
-        let body = NSMutableString(string: text)
-        for (range, source) in edits.sorted(by: { $0.0.location > $1.0.location }) {
-            body.replaceCharacters(in: range, with: source)
-        }
-        let result = body as String
-        if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !images.isEmpty { return "请查看图片" }
-        return result
+        body.append(source.substring(from: offset))
+        return PromptComposition(text: body as String, chips: chips)
     }
 }
 

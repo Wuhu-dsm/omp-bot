@@ -8,7 +8,7 @@ import { checkWorkspace, instance } from "./endpoint.ts";
 
 type Ready = { version: 1; epoch: number };
 
-async function discover({ p, port, kimi }: Options): Promise<Ready | undefined> {
+async function discover({ p, port, kimi, kimiPro }: Options): Promise<Ready | undefined> {
   const owner = instance(p, "server");
   if (!owner) return;
   // Two first launches can race before the winning server binds its workspace.
@@ -21,7 +21,8 @@ async function discover({ p, port, kimi }: Options): Promise<Ready | undefined> 
     const send = channel(socket, (raw) => {
       const frame = success("hello", raw);
       const ready = frame.result as Ready;
-      if (frame.id !== 1 || ready.version !== owner.version || owner.port !== port || owner.kimi !== kimi)
+      if (frame.id !== 1 || ready.version !== owner.version || owner.port !== port ||
+          owner.kimi !== kimi || owner.kimiPro !== kimiPro)
         reject(Error("incompatible_service"));
       else resolve({ version: ready.version, epoch: ready.epoch });
       socket.destroy();

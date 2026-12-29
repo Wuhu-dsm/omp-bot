@@ -2,7 +2,8 @@ import { dispatch, Steering, type DeliveryTask, type DeliverySession, type Chat 
 import { suggestion } from "./suggestion.ts";
 import { measure, type MeteredSession, type ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
-import { selectModel, type PromptImage, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
+import { composeTurn, providerProjection, type RichSDK } from "./rich-input.ts";
+import { bindProvider, selectModel, type PromptImage, type ModelSource, type ModelTarget, type ProtectedSession } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
@@ -134,12 +135,8 @@ function controlledBash(workspace: string) {
 
 type SDK = ModelSource & {
   SessionManager: {
-    open(
-      file: string,
-      dir: string,
-      unused: undefined,
-      options: { throwIfMissing: true; suppressBreadcrumb: true },
-    ): Promise<Store>;
+    open(file: string, dir: string, unused: undefined,
+      options: { throwIfMissing: true; suppressBreadcrumb: true }): Promise<Store>;
     create(cwd: string, dir: string): Store;
   };
   AgentRegistry: new () => object;
@@ -150,14 +147,11 @@ type SDK = ModelSource & {
   }>;
 };
 type Init = {
-  initializeExtensions(
-    agent: Agent,
-    options: {
-      reportSendError: () => void;
-      reportRuntimeError: () => void;
-      uiContext: UI;
-    },
-  ): Promise<void>;
+  initializeExtensions(agent: Agent, options: {
+    reportSendError: () => void;
+    reportRuntimeError: () => void;
+    uiContext: UI;
+  }): Promise<void>;
 };
 type Config = {
   sdkRoot: string;
@@ -179,9 +173,16 @@ async function initialize(config: Config) {
   const init: Init = await import(pathToFileURL(join(pkg, "src/modes/runtime-init.ts")).href);
   const meter: ContextMeter = sdk.computeSessionContextBreakdown ??
     (await import(pathToFileURL(join(pkg, "src/session/context-usage-runtime.ts")).href)).computeSessionContextBreakdown;
-  return { sdk, init, meter, ...await selectModel(sdk, agent, target) };
+  const rich: RichSDK = "SessionAtomRefs" in sdk && "btwPromptMessage" in sdk ? sdk as SDK & RichSDK : {
+    ...await import(pathToFileURL(join(pkg, "src/atoms/index.ts")).href),
+    ...await import(pathToFileURL(join(pkg, "src/utils/image-resize.ts")).href),
+    ...await import(pathToFileURL(join(pkg, "src/session/btw-turn.ts")).href),
+    ...await import(pathToFileURL(join(pkg, "src/session/date-cwd-reminder.ts")).href),
+  };
+  return { sdk, init, meter, rich, ...await selectModel(sdk, agent, target) };
 }
 type Opened = {
+  rich: RichSDK;
   meter: ContextMeter;
   session: Agent;
   steering?: Steering;
@@ -276,7 +277,7 @@ export class OmpAdapter {
       const verified = await project(dir, prior);
       if (expectedVersion && verified.version !== expectedVersion) throw Error("stale_version");
     }
-    const { sdk, init, meter, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
+    const { sdk, init, rich, meter, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
     const access = chat?.();
     const store = prior
       ? await sdk.SessionManager.open(sessionPath(dir, prior), dir, undefined, {
@@ -328,10 +329,11 @@ export class OmpAdapter {
         restrictToolNames: true,
       });
       session = result.session;
+      const projectRequest = providerProjection(rich, store);
+      if (!access) bindProvider(session, projectRequest);
       const item: Opened = {
-        session,
-        meter,
-        chat: access?.bind(session),
+        session, rich, meter,
+        chat: access?.bind(session, projectRequest),
         store,
         binding,
         busy: false,
@@ -339,9 +341,7 @@ export class OmpAdapter {
         issued: !!prior,
         version: "",
       };
-      const invalidate = () => {
-        item.invalid = true;
-      };
+      const invalidate = () => { item.invalid = true; };
       store.onPersistenceNotice(invalidate);
       store.onPersistenceError(invalidate);
       const ui: UI = {
@@ -395,8 +395,8 @@ export class OmpAdapter {
     return store.getLeafId()!;
   }
 
-  steer(conversation: string, id: string, input: string, images?: PromptImage[]) {
-    return this.sessions.get(conversation)?.steering?.join(id, input, images) ?? false;
+  steer(conversation: string, id: string, input: string, images?: PromptImage[], chips?: DeliveryTask["chips"]) {
+    return this.sessions.get(conversation)?.steering?.join(id, input, images, chips) ?? false;
   }
 
   async execute(
@@ -424,7 +424,7 @@ export class OmpAdapter {
         if (task.checkout) return await this.record(item, task, target, checkoutType);
       }
       const before = store.getBranch().at(-1)?.id;
-      const steering = item.steering = new Steering(session.agent);
+      const steering = item.steering = new Steering(session.agent, composeTurn(item.rich, store, task.aside));
       const state = await dispatch(task, session, item.chat, steering, events.cancelled);
       if (state) return { state };
       await session.waitForRunEnd();

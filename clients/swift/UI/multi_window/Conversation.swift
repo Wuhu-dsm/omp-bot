@@ -10,6 +10,7 @@ final class Conversation {
         var run: String?
         let photos: [Data]
         let names: [String]
+        let chips: [PromptChip]
 
         func storedID(in items: [Message]) -> String? {
             let end = previous.flatMap { id in items.lastIndex { $0.id == id } }
@@ -41,7 +42,7 @@ final class Conversation {
 
     func show(_ intent: Drafts.Pending, after previous: String?) {
         outgoing[intent.conversation] = Preview(request: intent.request, previous: previous, text: intent.text,
-                                                photos: intent.images.map(\.data), names: intent.imageNames)
+                                                photos: intent.images.map(\.data), names: intent.imageNames, chips: intent.chips)
     }
 
     func received(_ intent: Drafts.Pending, run: Run?) {
@@ -89,7 +90,7 @@ final class Conversation {
         let last = lines.last
         let seen = Set(pages.map(\.id))
         lines = tail.items.prefix { !seen.contains($0.id) }.map {
-            TranscriptLine(id: $0.id, role: $0.role, text: $0.text, thinking: $0.thinking)
+            TranscriptLine(id: $0.id, role: $0.role, text: $0.text, thinking: $0.thinking, chips: $0.chips ?? [])
         }
         lines.append(contentsOf: pages)
         let state = session.active?.state
@@ -105,7 +106,7 @@ final class Conversation {
             } else {
                 pending = preview.run == nil || finishing
                 lines.append(TranscriptLine(id: preview.request, role: "user", text: preview.text, thinking: nil,
-                                            images: preview.photos, imageNames: preview.names))
+                                            images: preview.photos, imageNames: preview.names, chips: preview.chips))
             }
         }
         if let name {
@@ -176,20 +177,23 @@ final class Conversation {
             var extra = [TranscriptLine]()
             var expanded = false
             for row in result.items {
-                var body = row.text, summary = row.thinking, parts = row.parts
+                var body = row.text, summary = row.thinking, parts = row.parts, chips = row.chips
                 if row.truncated == true {
                     struct Content: Decodable {
                         let text: String
                         let thinking: String?
                         let parts: [Entry.Part]?
+                        let chips: [PromptChip]?
                     }
                     let resource = try await session.resource(row)
                     let content = try JSONDecoder().decode(Content.self, from: resource.data)
                     body = content.text
                     summary = content.thinking
                     parts = content.parts
+                    chips = content.chips
                 }
                 var images = [Data]()
+                var indices = [Int]()
                 for part in parts ?? [] {
                     if part.type == "toolCall", let tool = part.name {
                         body += (body.isEmpty ? "" : "\n") + "调用工具 · " + tool
@@ -199,6 +203,7 @@ final class Conversation {
                         let image = try await session.resource(row, attachment: index)
                         guard image.data.count <= 20 * 1024 * 1024 else { throw ClientError.invalidFrame }
                         images.append(image.data)
+                        indices.append(index)
                     } catch {
                         try Task.checkCancellation()
                         if case ClientError.staleSelection = error { throw error }
@@ -211,6 +216,8 @@ final class Conversation {
                 var line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
                 line.category = row.category ?? .markdownText
                 line.images = images
+                line.imageIndices = indices
+                line.chips = chips ?? []
                 extra.append(line)
                 if !old.contains(row.id) || tail.items.contains(where: { $0.id == row.id && $0.truncated == true }) {
                     expanded = true

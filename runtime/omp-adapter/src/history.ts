@@ -1,5 +1,6 @@
 import { publicUsage, type Usage } from "./usage.ts";
 import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
+import { displayPrompt, promptChips, type PromptChip } from "./prompt-chips.ts";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync } from "node:fs";
 import { dlopen } from "bun:ffi";
@@ -27,6 +28,7 @@ export type Message = {
   text: string;
   thinking?: string;
   truncated?: true;
+  chips?: PromptChip[];
 };
 export type Marker = { id: string; attempt: string; sdk: string; answer: string; tip?: string; usage?: Usage };
 export const checkoutType = "omp-bot.v5.checkout";
@@ -51,7 +53,7 @@ type Entry = {
   id: string;
   parentId: string | null;
   activeLeafId?: string | null;
-  message?: { role: string; content: unknown; stopReason?: string };
+  message?: { role: string; content: unknown; stopReason?: string; richText?: unknown; ompBotPromptChips?: unknown };
   customType?: string;
   data?: Marker;
 };
@@ -68,8 +70,9 @@ function visible(row: Entry): Message | undefined {
   if (row.type !== "message" || !row.message) return;
   const { role, content } = row.message;
   if (role !== "assistant" && role !== "user") return;
-  const value = text(content);
+  const value = role === "user" ? displayPrompt(text(content), row.message) : text(content);
   const message: Message = { id: row.id, role, text: prefix(value, 16384) };
+  if (role === "user") message.chips = promptChips(row.message.ompBotPromptChips, message.text.length);
   const thinking = role === "assistant" ? publicSummary(content) : undefined;
   if (thinking) message.thinking = prefix(thinking, 4096);
   const rich = Array.isArray(content) && content.some(item => ["image", "video", "toolCall"].includes(item?.type));

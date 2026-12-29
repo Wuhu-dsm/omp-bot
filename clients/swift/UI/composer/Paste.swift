@@ -35,6 +35,14 @@ extension Composer {
 
     func startAttachments() {
         recall.shelf = attachments
+        input.layoutManager?.delegate = input.badges
+        input.chipRanges = { [weak self] in
+            guard let self else { return [] }
+            let text = input.string
+            let files = attachments.items.compactMap { $0.marker(in: text) }
+            guard completionChanged != nil, let command = PromptChips.command(in: text) else { return files }
+            return [command] + files
+        }
         input.onRecall = { [weak self] in
             self?.inputVersion &+= 1
             self?.attachmentsChanged()
@@ -54,14 +62,14 @@ extension Composer {
             let location = pasteLocation()
             if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
                !urls.isEmpty {
-                if inputVersion == location.version { addFiles(urls) }
+                addFiles(urls, at: location)
             } else if let data = board.data(forType: .png) {
-                if inputVersion == location.version { attachments.add("剪贴板.png", bytes: data) }
-            } else if let text = board.string(forType: .string) {
-                pasteText(text, raw: raw, at: location)
+                if inputVersion == location.version { insertImage("剪贴板.png", data) }
             } else if let tiff = board.data(forType: .tiff), inputVersion == location.version {
                 let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-                attachments.add("剪贴板.png", bytes: png)
+                insertImage("剪贴板.png", png)
+            } else if let text = board.string(forType: .string) {
+                pasteText(text, raw: raw, at: location)
             } else { return false }
             return true
         }
@@ -74,23 +82,24 @@ extension Composer {
         picker.canChooseDirectories = false
         picker.resolvesAliases = false
         picker.prompt = "添加到草稿"
-        let version = inputVersion
+        let position = pasteLocation()
         picker.beginSheetModal(for: window) { [weak self] result in
-            if result == .OK && self?.inputVersion == version { self?.addFiles(picker.urls) }
+            if result == .OK { self?.addFiles(picker.urls, at: position) }
         }
     }
 
-    func addFiles(_ urls: [URL]) {
-        let before = pendingRead, version = inputVersion
+    func addFiles(_ urls: [URL], at original: PasteLocation? = nil) {
+        let before = pendingRead, location = original ?? pasteLocation()
         pendingRead = Task { [weak self] in
             await before?.value
-            guard let self, version == inputVersion else { return }
+            guard let self, location.version == inputVersion, location.range == input.selectedRange() else { return }
             let limit = AttachmentShelf.budget
-            var expected = version
+            var expected = location
             var groups = [URL: UUID]()
             for url in urls.prefix(32) {
                 let file = await Task.detached(priority: .userInitiated) { ChosenFile.read(url, limit: limit) }.value
-                guard expected == inputVersion, input.isEditable, !input.hasMarkedText() else { return }
+                guard expected.version == inputVersion, expected.range == input.selectedRange(),
+                      input.isEditable, !input.hasMarkedText(), !Task.isCancelled else { return }
                 let name = url.lastPathComponent
                 switch file {
                 case let .rejected(error): attachments.add(name, bytes: nil, error: error)
@@ -106,9 +115,9 @@ extension Composer {
                         let group = groups[folder] ?? UUID()
                         groups[folder] = group
                         insertCapsule(text, local: true, document: SelectedDocument(url, group: group))
-                        expected = inputVersion
-                    } else { attachments.add(name, bytes: data) }
+                    } else { insertImage(name, data) }
                 }
+                expected = pasteLocation()
             }
         }
     }
@@ -157,8 +166,21 @@ extension Composer {
     }
 
     private func insertCapsule(_ text: String, local: Bool, document: SelectedDocument? = nil) {
-        let range = input.selectedRange()
-        var item = attachments.capsule(text, local: local, document: document, at: range.location)
+        let item = attachments.capsule(text, local: local, document: document, at: input.selectedRange().location)
+        insertTag(item)
+    }
+
+    private func insertImage(_ name: String, _ bytes: Data?) {
+        var item = attachments.imageAttachment(name, bytes: bytes)
+        guard item.image != nil else { attachments.items.append(item); return }
+        item.token = "〔图片 #\(item.id)〕"
+        insertTag(item)
+    }
+
+    private func insertTag(_ attachment: DraftAttachment) {
+        let range = PromptChips.expanded(input.selectedRange(), over: input.chipRanges())
+        var item = attachment
+        item.location = range.location
         item.countPriorCopies(in: input.string)
         input.insertText(item.token, replacementRange: range)
         if item.marker(in: input.string) != nil { attachments.items.append(item) }
@@ -167,13 +189,13 @@ extension Composer {
     func localText(_ url: URL) -> String? {
         guard url.scheme == "local" else { return nil }
         if let selected = attachments.selectedDocument(url) { return selected.text }
-        return attachments.items.first(where: { $0.token == url.absoluteString })?.text
+        return attachments.items.first(where: { $0.previewURL == url })?.text
     }
 
     func expand(_ selection: DraftAttachment, to replacement: String? = nil) {
         guard input.isEditable, !input.hasMarkedText(), let item = attachments.current(selection) else { return }
-        if let text = item.text, let range = item.marker(in: input.string) {
-            input.insertText(replacement ?? text, replacementRange: range)
+        if let range = item.marker(in: input.string) {
+            input.insertText(replacement ?? item.text ?? "", replacementRange: range)
         }
         attachments.items.removeAll { $0.id == item.id }
         window?.makeFirstResponder(input)
@@ -203,12 +225,12 @@ extension Composer {
         } else {
             let photos = attachments.items.filter { $0.image != nil }
             guard let index = photos.firstIndex(where: { $0.id == item.id }) else { return }
-            showImages(photos.compactMap { $0.image?.data }, index: index, names: photos.map(\.name))
+            showImages(photos.compactMap { $0.image?.data }, index: index, names: photos.map(\.name), numbers: photos.map { $0.id })
         }
     }
 
-    func showImages(_ images: [Data], index: Int, names: [String] = []) {
+    func showImages(_ images: [Data], index: Int, names: [String] = [], numbers: [Int?] = []) {
         guard let window, images.indices.contains(index) else { return }
-        ImageGallery(images, index: index, names: names).show(in: window)
+        ImageGallery(images, index: index, names: names, numbers: numbers).show(in: window, theme: theme)
     }
 }

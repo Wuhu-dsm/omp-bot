@@ -12,7 +12,8 @@ final class Completions: Plane {
     private var start = 0
     private var capacity = 10
     private var preview: Bool { references && frame.width > 500 && rows.count > 3 && capacity >= 4 }
-    var search: (() -> Void)?
+    private var submenu: DesktopCommand?
+    private var generation = 0
     private var references: Bool { token.hasPrefix("@") }
     var scope: String { roles[active] }
     private var token = ""
@@ -95,10 +96,13 @@ final class Completions: Plane {
     }
 
     private func content() -> ChoiceList {
-        let offset = start
+        let offset = start, version = generation
         return ChoiceList(items: Array(rows.dropFirst(offset).prefix(capacity)), selected: index - offset,
                           palette: body.look.palette, motion: body.look.animatesControls,
-                          action: { [weak self] in self?.select($0 + offset, execute: $1) },
+                          action: { [weak self] in
+                              guard let self, generation == version else { return }
+                              select($0 + offset, execute: $1)
+                          },
                           feedback: message, preview: preview)
     }
 
@@ -109,14 +113,19 @@ final class Completions: Plane {
 
     var minimumHeight: CGFloat { (references ? 50 : 16) + CommandMenu.rowHeight * (references ? 1 : 2) }
 
-    func position(ceiling: CGFloat) {
+    // One reference row, its tabs, and a gap on either side.
+    static var welcomeClearance: CGFloat { 50 + CommandMenu.rowHeight + 12 }
+
+    func position(ceiling: CGFloat, floor: CGFloat) {
         guard !isHidden else { return }
-        let editor = body.editor.frame, w = editor.width, bottom = editor.minY - 6
+        let editor = body.editor.frame, w = editor.width
+        let below = body.state.welcome
+        let available = below ? floor - editor.maxY - 12 : editor.minY - 6 - ceiling
         let fixed: CGFloat = references ? 50 : 16
         let wasPreview = preview, oldCapacity = capacity
-        capacity = min(10, max(1, Int((bottom - ceiling - fixed) / CommandMenu.rowHeight)))
+        capacity = min(10, max(1, Int((available - fixed) / CommandMenu.rowHeight)))
         let h = fixed + CGFloat(min(capacity, max(1, rows.count))) * CommandMenu.rowHeight
-        place(editor.minX, bottom - h, w, h)
+        place(editor.minX, below ? editor.maxY + 6 : editor.minY - 6 - h, w, h)
         if capacity != oldCapacity || preview != wasPreview { revealSelection() }
         surface.frame = bounds
         tabs.isHidden = !references
@@ -126,6 +135,7 @@ final class Completions: Plane {
     }
 
     private func show(_ items: [CompletionItem], _ empty: String = "没有匹配项") {
+        generation &+= 1
         rows = items
         message = references && items.isEmpty ? empty + "  ·  Esc 收起" : empty
         index = 0
@@ -150,6 +160,7 @@ final class Completions: Plane {
         body.editor.suggesting = false
         if !isHidden { isHidden = true; body.resizeForCompletions() }
         rows = []
+        submenu = nil
     }
 
     private func changed() {
@@ -160,7 +171,8 @@ final class Completions: Plane {
         let source = input.string
         let prefix = source[..<selection.lowerBound]
         let start: String.Index
-        if prefix.hasPrefix("/") && !prefix.contains("\n") && !prefix.hasPrefix("/btw ") {
+        if prefix.hasPrefix("/") && !prefix.contains("\n") &&
+            !(prefix.hasPrefix("/btw") && prefix.dropFirst(4).first?.isWhitespace == true) {
             start = prefix.startIndex
         } else if let i = prefix.lastIndex(where: { $0 == "@" || $0 == "^" }),
                   i == prefix.startIndex || prefix[prefix.index(before: i)].isWhitespace,
@@ -250,29 +262,37 @@ final class Completions: Plane {
               let at = Range(range, in: input.string), input.string[at] == token else { return }
         let value = rows[row].value
         if window?.firstResponder !== input { window?.makeFirstResponder(input) }
+        if token.hasPrefix("/") {
+            guard let command = DesktopCommand(rawValue: value), !catalog.item(command).disabled else { return }
+            if command == .prediction || (command == .usage && !execute) {
+                submenu = command
+                commands()
+            } else if command == .aside && !execute {
+                dismiss()
+                insert(value)
+                changed()
+            } else {
+                dismiss()
+                insert("")
+                perform(command)
+            }
+            return
+        }
         dismiss()
-        if references {
-            insert(value)
-        } else if token.hasPrefix("^") {
+        if token.hasPrefix("^") {
             once = value
             insert("")
             body.editor.showModel(value + " · 本轮")
-        } else if execute {
-            if value == "/prediction" {
-                insert("/prediction ")
-                changed()
-                return
-            }
-            insert("")
-            perform(value)
-        } else {
-            insert(value)
-            changed()
-        }
+        } else { insert(value) }
     }
 
     private func submit() -> Bool {
-        guard !isHidden else { return false }
+        guard !isHidden else {
+            // A dismissed action or restored filter cannot bypass list selection and reach the model.
+            guard DesktopCommand.isAction(input.string) else { return false }
+            changed()
+            return true
+        }
         if rows.isEmpty && !references { dismiss(); return false }
         select(index, execute: true)
         return true
@@ -301,16 +321,21 @@ final class Completions: Plane {
                     rows[index].status = "无其他档位"
                     list.rootView = content()
                 }
-            } else if event.keyCode == 123 && token.hasPrefix("/") && token.contains(" ") {
-                insert(String(token.prefix { $0 != " " }))
-                changed()
-            } else if event.keyCode == 124 && (token == "/usage" || token == "/prediction") {
-                insert(token + " ")
-                changed()
+            } else if event.keyCode == 123, token.hasPrefix("/"),
+                      let parent = submenu ?? rows.first.flatMap({ DesktopCommand(rawValue: $0.value)?.parent }) {
+                submenu = nil
+                let filter = String(token.prefix { $0 != " " })
+                show(catalog.matching(filter))
+                index = rows.firstIndex { $0.value == parent.rawValue } ?? 0
+                revealSelection()
+            } else if event.keyCode == 124, token.hasPrefix("/"), rows.indices.contains(index),
+                      let parent = DesktopCommand(rawValue: rows[index].value), parent.hasChildren {
+                select(index, execute: false)
             } else { return false }
         case 48 where references:
             category((active + (flags == .shift ? roles.count - 1 : 1)) % roles.count)
-        case 48: if !event.isARepeat { select(index, execute: false) }
+        case 48:
+            if !event.isARepeat { select(index, execute: token.hasPrefix("/") && rows.count == 1) }
         case 36, 76: return event.isARepeat || submit()
         default: return false
         }
@@ -354,35 +379,25 @@ final class Completions: Plane {
 }
 
 extension Completions {
-    private func commands() {
+    private var catalog: CommandMenu {
         let service = body.state.service
-        let menu = CommandMenu(hasModel: !models("").isEmpty, searchable: search != nil && !body.state.welcome,
-                               interruptible: body.state.interruptible,
-                               predictable: service?.chatOnly != true && service?.configured == true,
-                               sentences: sentences, canAsk: body.state.connected && body.state.editable)
-        show(menu.matching(token))
+        return CommandMenu(hasModel: !models("").isEmpty, interruptible: body.state.interruptible,
+                           predictable: body.state.connected && service?.chatOnly != true && service?.configured == true,
+                           sentences: sentences, canAsk: body.state.connected && body.state.editable)
     }
 
-    private func perform(_ value: String) {
-        switch value {
-        case "/btw": body.aside.open()
-        case "/usage", "/usage show": body.status.showUsage()
-        case "/usage context": body.status.showUsage(.context)
-        case "/model": pickModel()
-        case "/help": body.openShortcuts(.help)
-        case "/history": body.openShortcuts(.history)
-        case "/session": body.openShortcuts(.sessions)
-        case "/new": body.onHome?()
-        case "/theme": body.look.toggleTheme()
-        case "/appearance": body.toggleInspector(appearance: true)
-        case "/sidebar": body.toggleSidebar()
-        case "/thinking": body.transcript.toggleThinking()
-        case "/service": body.toggleInspector()
-        case "/search": search?()
-        case "/prediction on": sentences = true
-        case "/prediction off": sentences = false
-        case "/stop": if body.state.interruptible { body.editor.onCancel?() }
-        default: break
+    private func commands() { show(catalog.matching(token, parent: submenu)) }
+
+    private func perform(_ command: DesktopCommand) {
+        switch command {
+        case .aside: body.aside.open()
+        case .usage, .overview: body.status.showUsage()
+        case .context: body.status.showUsage(.context)
+        case .model: pickModel()
+        case .enable: sentences = true
+        case .disable: sentences = false
+        case .stop: if body.state.interruptible { body.editor.onCancel?() }
+        case .prediction: break
         }
     }
 

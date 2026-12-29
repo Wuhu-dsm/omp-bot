@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { childEnv } from "../profile.ts";
 import { Ledger } from "../server/ledger.ts";
 import type { Lab, Peer } from "./fixture.ts";
+import type { PromptChip } from "../protocol.ts";
 
 export type Item = {
   id: string;
@@ -14,6 +15,7 @@ export type Item = {
   active?: boolean;
   truncated?: true;
   sha256?: string;
+  chips?: PromptChip[];
   parts?: {
     type: string;
     id?: string;

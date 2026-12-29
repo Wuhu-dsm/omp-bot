@@ -128,8 +128,7 @@ func inspectAsideJourney(_ action: String, _ first: ChatWindow) async throws -> 
         editor.replace("")
         input.insertText("/b", replacementRange: input.selectedRange())
         first.window.sendEvent(key(48, "\t"))
-        try check(input.string == "/btw" && panel.isHidden, "side command not completed in editor")
-        first.window.sendEvent(key(36, "\r"))
+        try check(input.string.isEmpty && panel.presented, "sole side command not invoked by Tab")
         try check(!panel.isHidden && first.window.firstResponder === topic.editor.input && panel.topics.count == 1 &&
                   topic.editor.input.string == "临时想法", "side command did not reopen existing draft")
         first.window.sendEvent(key(53, "\u{1b}"))

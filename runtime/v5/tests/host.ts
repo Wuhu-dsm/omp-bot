@@ -8,9 +8,10 @@ import { Peer, run, until, alive, type Lab } from "./fixture.ts";
 export function launch(options: Options, args: string[] = [], env: Record<string, string> = {}) {
   const localOnly = "(version 1)(allow default)(deny network-outbound (remote ip \"*:*\"))" +
     "(allow network-outbound (remote ip \"localhost:*\"))";
+  const usesKimi = args.includes("--kimi") || args.includes("--kimi-pro");
   return Bun.spawn(
     [
-      ...(args.includes("--kimi") ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
+      ...(usesKimi ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
       process.execPath,
       "--no-env-file",
       join(import.meta.dir, "../host/main.ts"),
@@ -85,13 +86,13 @@ export function preloadSdk(opts: Options, script: string) {
   return sdkRoot;
 }
 
-export function redirectSdk(opts: Options, url: URL) {
+export function redirectSdk(opts: Options, url: URL, pauseRegistration = true) {
   return preloadSdk(opts, `
     import { promises, writeFileSync, existsSync } from "node:fs";
     const write = promises.writeFile;
     const hold = import.meta.dir + "/registration";
     promises.writeFile = async (path, ...rest) => {
-      if (String(path).endsWith("/secret-placeholder.key")) {
+      if (${pauseRegistration} && String(path).endsWith("/secret-placeholder.key")) {
         promises.writeFile = write;
         writeFileSync(hold, "");
         const timeout = AbortSignal.timeout(12000);

@@ -111,6 +111,22 @@ extension NSHostingView {
     }
 }
 
+@MainActor
+func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placeholder: String) {
+    let p = theme.palette
+    field.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+    field.isBezeled = false
+    field.drawsBackground = false
+    field.wantsLayer = true
+    field.layer?.cornerCurve = .continuous
+    field.layer?.cornerRadius = GlassMetrics.controlRadius
+    field.layer?.backgroundColor = p.hover.cgColor
+    field.layer?.borderColor = p.line.cgColor
+    field.layer?.borderWidth = 0.5
+    field.textColor = p.ink
+    field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: p.muted])
+}
+
 /// Only the backing is hosted here. The AppKit text, focus and scroll views stay mounted.
 final class GlassHost: NSHostingView<GlassSurface> {
     convenience init(_ theme: DesktopAppearance, radius: CGFloat) {
@@ -168,21 +184,33 @@ struct GlassInset: View {
     }
 }
 
-/// Read-only model / capability indicator. It must not look like a second glass button.
+/// Inline placeholders use the shared glass surface. Model indicators remain a quiet inset.
 struct GlassBadge: View {
     let title: String
     let symbol: String
     let palette: Palette
+    var inline = false
+    var glass = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: inline ? 4 : 6) {
             Image(systemName: symbol).foregroundStyle(Color(nsColor: palette.accent))
             Text(title).lineLimit(1).truncationMode(.middle)
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(Color(nsColor: palette.ink))
-        .padding(.horizontal, 10).frame(height: 27)
-        .background(InsetFinish(tile: Capsule(), palette: palette, badge: true))
+        .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? 20 : 27)
+        .background {
+            if inline {
+                GlassSurface(glass: glass && !reduceTransparency && contrast != .increased,
+                             dark: scheme == .dark, radius: 10, solid: palette.control, border: palette.border)
+            } else {
+                InsetFinish(tile: Capsule(), palette: palette, badge: true)
+            }
+        }
         .accessibilityElement(children: .combine)
         .help(title)
     }

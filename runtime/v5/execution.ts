@@ -1,5 +1,5 @@
 import type { Binding } from "@omp-bot/omp-adapter/history";
-import type { Decision, End } from "./protocol.ts";
+import type { Decision, End, PromptChip } from "./protocol.ts";
 
 export const parallelism = 4;
 export type Key = { id: string; attempt: string };
@@ -8,10 +8,12 @@ export type Result = { state: End; joined?: string[]; receipt?: string; reason?:
 export type PromptImage = { type: "image"; data: string; mimeType: string };
 export type Prepare = Key & {
   parent?: Key;
+  aside?: boolean;
   mode?: "steer" | "followUp";
   conversation: string;
   input: string;
   images?: PromptImage[];
+  chips?: PromptChip[];
   binding: Binding | null;
   checkout?: { target: string; version: string };
   rewind?: string;

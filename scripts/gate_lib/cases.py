@@ -165,19 +165,32 @@ def bun_results(path: Path) -> tuple[list[str], int]:
         xml = ElementTree.parse(path)
     except ElementTree.ParseError as exc:
         raise ValueError(f'invalid Bun JUnit: {exc}') from exc
+    root = xml.getroot()
+    require(root.tag in ('testsuites', 'testsuite'), 'unexpected Bun JUnit root')
+    failures = ('error', 'failure', 'skipped')
+
+    def totals(node, tests, assertions):
+        for key, expected in (('tests', tests), ('assertions', assertions), ('skipped', 0),
+                              ('errors', 0), ('failures', 0)):
+            require(int(node.get(key, expected)) == expected, f'inconsistent Bun JUnit {key}')
+        require(not any(node.find(tag) is not None for tag in failures), 'failed Bun JUnit suite')
+
     passed = []
     assertions = 0
-    for node in xml.iter('testcase'):
-        count = int(node.get('assertions', '0'))
-        require(count > 0 and not any(node.find(x) is not None for x in ('error', 'failure', 'skipped')),
-                f"failed, skipped or empty test: {node.get('name')}")
-        passed.append(f"{Path(node.attrib['file']).name}::{node.attrib['name']}")
+    for suite in root.findall('testsuite') if root.tag == 'testsuites' else [root]:
+        tests = suite.findall('testcase')
+        count = 0
+        for node in tests:
+            observed = int(node.get('assertions', '0'))
+            require(observed > 0 and not any(node.find(tag) is not None for tag in failures),
+                    f"failed, skipped or empty test: {node.get('name')}")
+            require(not suite.get('file') or suite.get('file') == node.get('file'), 'wrong Bun JUnit test file')
+            passed.append(f"{Path(node.attrib['file']).name}::{node.attrib['name']}")
+            count += observed
+        totals(suite, len(tests), count)
         assertions += count
-    require(passed, 'no test results in Bun JUnit')
-    root = xml.getroot()
-    for key, expected in (('tests', len(passed)), ('assertions', assertions), ('skipped', 0),
-                          ('errors', 0), ('failures', 0)):
-        require(int(root.get(key, expected)) == expected, f'inconsistent Bun JUnit {key}')
+    require(passed and len(passed) == sum(1 for _ in root.iter('testcase')), 'missing or misplaced Bun JUnit tests')
+    totals(root, len(passed), assertions)
     return passed, assertions
 
 

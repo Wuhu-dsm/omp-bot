@@ -135,6 +135,7 @@ final class SideQuestions {
     }
 
     private func attach(_ topic: AsideDetail) {
+        client.prepareLocalLabels(topic.conversation)
         let session = topic.session
         topic.save.perform = { [weak self, weak topic] in
             if let topic { self?.act(topic) { try await $0.persist($1, saveNote: true) } }
@@ -212,11 +213,11 @@ final class SideQuestions {
     private func send(_ topic: AsideDetail, _ text: String, retry: Bool = false) {
         guard permitted(topic), !topic.promoted, topic.session.canSend, !topic.sending else { return }
         let shelf = topic.editor.attachments
-        let message = retry ? text : shelf.composed(text)
-        let items = retry ? [] : shelf.items
-        let images = items.compactMap(\.image)
-        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard !shelf.blocked, message.utf16.count <= 32768 else {
+        let content = retry ? PromptComposition(text: text, chips: topic.submittedChips) : shelf.composition(text)
+        let items = retry ? topic.submittedItems : shelf.items
+        let intent = Drafts.Pending(conversation: topic.id, text: content.text, original: text, items: items, chips: content.chips)
+        guard !intent.images.isEmpty || !intent.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard topic.editor.attachments.vision || intent.images.isEmpty, intent.text.utf16.count <= 32768 else {
             topic.inform("请检查附件或缩短消息后再发送。")
             return
         }
@@ -228,8 +229,18 @@ final class SideQuestions {
             defer { item.sending = false; item.render() }
             try await owner.persist(item)
             guard owner.permitted(item), item.session.selection == item.id else { throw ClientError.staleSelection }
-            item.submitted = images.isEmpty ? message : ""
-            try await item.session.submit(message, images: images)
+            item.conversation.show(intent, after: item.session.snapshot.items.last?.id)
+            do {
+                let run = try await item.session.submit(intent.text, request: intent.request, images: intent.images,
+                                                        chips: intent.chips)
+                item.conversation.received(intent, run: run)
+            } catch {
+                item.conversation.received(intent, run: nil)
+                throw error
+            }
+            item.submitted = intent.text
+            item.submittedItems = items.filter { $0.image != nil }
+            item.submittedChips = intent.chips
             if !retry && item.editor.input.string == text {
                 item.editor.replace("")
                 item.editor.attachments.items = []

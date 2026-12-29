@@ -11,7 +11,8 @@
 | 关注点 | 当前实现与边界 |
 | --- | --- |
 | 启动与工作区 | [ServiceLaunch](../clients/swift/UI/shell/ServiceLaunch.swift) 对工作区取规范路径并选择私有目录。默认位置为用户的 `Library/Application Support/omp-bot`。套接字路径过长时使用 `.omp-bot`。同一目录复用服务。[宿主](../runtime/v5/host/main.ts)核对版本、身份和就绪回执。无登录常驻项。 |
-| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)在无外部工作区且已配置时选择 `kimi` 域。服务核对文件属性，独立 Runner 在发放执行许可前校验并在提交时按令牌读取。[适配器](../runtime/omp-adapter/src/model.ts)固定 `kimi-code/k3.2-flash`，仅允许 Kimi 的 Messages 端点。M2 支持主动选择并发送文本和图片，使用会话临时脱敏和内存认证。当前固定 low，显式传空系统提示，工具、引用展开、重定向、自动重发与换模均关闭。 |
+| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)在无外部工作区且已配置时选择 `kimi` 域。服务核对文件属性，独立 Runner 在发放执行许可前校验并在提交时按令牌读取。[适配器](../runtime/omp-adapter/src/model.ts)默认用 `kimi-code/k3.2-flash`，独立验收启动可指定 `kimi-code/k3.1-pro`，两者只访问 Kimi 的 Messages 端点。M2 支持主动选择并发送文本和图片，使用会话临时脱敏和内存认证。当前固定 low，显式传空系统提示，工具、引用展开、重定向、自动重发与换模均关闭。 |
+| 图文输入 | 原生编辑器保留标签样式和位置。Server 验证范围与附件索引。[适配器](../runtime/omp-adapter/src/rich-input.ts)把原子交给 SDK 绑定引用、生成用户原文和模型提示。侧问复用上游问题包装。界面位置、来源路径和工作区提醒不进入请求。 |
 | 双工 IPC | [Connection](../clients/swift/Sources/OmpClient/Connection.swift) 让响应、推送与反向请求共用一个读循环。[Server](../runtime/v5/server/main.ts) 用 Bun 的 `node:net`、[分帧](../runtime/v5/channel.ts)和 [Zod 校验](../runtime/v5/protocol.ts)处理请求。执行消息与验证方法不属于[桌面契约](proposals/5.0/contracts.md)。产品服务没有 HTTP 端口。 |
 | 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。审批写入仅支持规定的受控操作，通用工具集另排。 |
 | 故障恢复 | 关窗不撤单。已获执行许可的 Runner 可在 Server 重启期间继续。双进程丢失后，按任务、尝试、操作和父链核对 SDK 完成证明。缺证则 `uncertain` 冻结同会话。[人工核对](../runtime/v5/server/review.ts)可确认、放弃或在条件允许时明确承担风险重试。禁止根据文本或旧审批自动重放。 |

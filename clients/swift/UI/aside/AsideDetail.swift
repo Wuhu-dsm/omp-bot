@@ -30,6 +30,8 @@ final class AsideDetail: Plane {
     var sending = false
     var pending: String?
     var submitted = ""
+    var submittedItems: [DraftAttachment] = []
+    var submittedChips: [PromptChip] = []
     var injected: String? { didSet { if prepared { render() } } }
     var request: String? { session.active.map { "carry-" + $0.id } }
     var writable = false { didSet { if oldValue != writable && prepared { render() } } }
@@ -62,10 +64,8 @@ final class AsideDetail: Plane {
         prepared = true
         install(overview, heading, retry, copyReply, transfer, branch, transcript, note, save, editor, status,
                 preview, confirm, dismiss)
-        note.placeholderString = "本地便笺 · 不会发给模型"
         note.setAccessibilityLabel("本地便笺")
         note.stringValue = savedNote
-        note.bezelStyle = .roundedBezel
         original.isEditable = false
         original.drawsBackground = false
         original.textContainerInset = .init(width: 8, height: 8)
@@ -75,12 +75,14 @@ final class AsideDetail: Plane {
         original.textContainer?.widthTracksTextView = true
         preview.documentView = original
         preview.hasVerticalScroller = true
+        preview.scrollerStyle = .overlay
         preview.drawsBackground = false
         editor.onHeight = { [weak self] in self?.needsLayout = true }
         editor.input.setAccessibilityLabel("侧问输入")
         transcript.onImage = { [weak self] items, number in
             guard let self else { return }
-            editor.showImages(items, index: number, names: transcript.selectedImageNames)
+            editor.showImages(items, index: number, names: transcript.selectedImageNames,
+                              numbers: transcript.selectedImageNumbers)
         }
         copyReply.perform = { [weak self] in
             guard let self, let answer else { return }
@@ -112,6 +114,7 @@ final class AsideDetail: Plane {
         status.font = look.font(12)
         heading.font = look.font(14, weight: .medium)
         heading.textColor = look.palette.ink
+        styleInsetField(note, in: look, placeholder: "本地便笺 · 不会发给模型")
         for control in subviews where control is Action { control.needsDisplay = true }
         original.textColor = look.palette.ink
     }
@@ -145,7 +148,7 @@ final class AsideDetail: Plane {
         transfer.title = injected == nil ? "转交主线" : "已转交"
         copyReply.isEnabled = ok
         branch.isEnabled = writable && (promoted || ok && allowed)
-        retry.isEnabled = allowed && session.canSend && !submitted.isEmpty
+        retry.isEnabled = allowed && session.canSend && (!submitted.isEmpty || !submittedItems.isEmpty)
         retry.isHidden = ![.cancelled, .failed].contains(session.active?.state)
         for item: NSView in [dismiss, confirm, preview] { item.isHidden = !checking }
         for item: NSView in [transcript, editor, note, save, transfer, copyReply, branch] { item.isHidden = checking }

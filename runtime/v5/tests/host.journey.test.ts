@@ -22,6 +22,38 @@ import { alive, until } from "./fixture.ts";
 import { attach, errorReply, instance, launch, preloadSdk, redirectSdk, start, streamReply, withModel } from "./host.ts";
 import { sample } from "./loopback.ts";
 
+test("select the allowed Pro preset without reusing a Flash service", () =>
+  withPrivateProfile(async opts => {
+    const key = crypto.randomUUID(), answer = "PRO_" + crypto.randomUUID();
+    const requests: { model: string; source: string | null }[] = [];
+    const local = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const body = await request.json() as { model: string };
+        requests.push({ model: body.model, source: request.headers.get("source") });
+        return streamReply(answer);
+      },
+    });
+    try {
+      const sdkRoot = redirectSdk(opts, local.url, false);
+      writeFileSync(join(opts.p.root, "kimi.key"), key, { mode: 0o600 });
+      const enabled = { ...opts, port: 0, sdkRoot };
+      const child = launch(enabled, ["--kimi-pro"]);
+      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+      const peer = await attach(opts, "a");
+      expect(await peer.rpc("service.info")).toMatchObject({ model: "Kimi K3.1 Pro", chatOnly: true });
+      expect(await launch(enabled, ["--kimi"]).exited).not.toBe(0);
+      const task = await peer.submit("核对 Kimi 联调模型");
+      await peer.wait(task.id);
+      expect(requests).toEqual([{ model: "k3.1-pro", source: "https://api.kimi.com/coding/v1/messages" }]);
+      expect((await peer.page()).items.at(-1)?.text).toBe(answer);
+      peer.close();
+    } finally {
+      local.stop(true);
+    }
+  }), 30000);
+
 async function withPrivateProfile(testBody: (opts: Options & { port: number }) => Promise<void>) {
   const p = profile(mkdtempSync("/private/tmp/ob-host-"));
   const options = { p, sdkRoot: process.env.V5_SDK_ROOT!, port: 17238, approvalMs: 5000, idleMs: 1000 };
@@ -210,14 +242,16 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       expect(requests.at(-1)?.body).toContain(answer);
       const selected = await attach(opts, "photo");
       const part = upload(photo(32), "photo");
-      const send = { conversation: "photo", request: part.request, text: "只识别选择的图片", images: [part.sha256] };
+      const send = { conversation: "photo", request: part.request, text: "只识别选择的图片", images: [part.sha256],
+        chips: [{ offset: 8, length: 0, label: "〔图片 #7〕", imageIndex: 0 }] };
       await selected.rpc("attachments.put", part);
       expect(requests).toHaveLength(7);
       const imageRun = await selected.rpc<{ id: string }>("runs.submit", send);
       await selected.wait(imageRun.id);
       const last = requests.at(-1)!.body;
       expect(last.includes(part.data)).toBe(true);
-      expect(last).toContain(send.text);
+      expect(JSON.parse(last).messages.at(-1).content[0].text).toBe(send.text + '<IMG id="1" size="32x32"/> ');
+      expect(last.includes("〔图片") || last.includes("ompBotPromptChips") || last.includes("file://")).toBe(false);
       expect(last.includes(p.root.split("/").at(-1)!) || last.includes(prompt)).toBe(false);
       await selected.rpc("attachments.put", part);
       expect(await selected.rpc("runs.submit", send)).toMatchObject({ duplicate: true, id: imageRun.id });

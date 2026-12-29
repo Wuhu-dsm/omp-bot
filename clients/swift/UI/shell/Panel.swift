@@ -97,13 +97,13 @@ final class Panel: Plane {
         }
         if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
         let gradient = shade.gradient
-        let fill = rail || kind == .tray ? p.chrome : theme.hasScenery ? p.stock : p.control
+        let fill = rail || kind == .tray ? p.chrome : kind == .editor && theme.hasScenery ? p.stock : p.control
         let tint: CGFloat
         switch kind {
         case .right: tint = theme.isDark ? 0.31 : 0.165
         case .tray: tint = theme.isDark ? 0.26 : 0.14
         case .editor: tint = theme.isDark ? 0.41 : 0.29
-        case .notice: tint = theme.isDark ? 0.82 : 0.72
+        case .notice: tint = theme.isDark ? 0.34 : 0.20
         }
         // Keep the backing fully opaque without scenery or when transparency is reduced.
         gradient.backgroundColor = (glass ? fill.withAlphaComponent(tint) : fill).cgColor

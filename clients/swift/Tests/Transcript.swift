@@ -207,10 +207,12 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
 }
 
 @MainActor
-func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
+func inspectScrolling(_ theme: DesktopAppearance) async throws -> [String: Any] {
     let reader = try Reader(theme)
     defer { reader.copyboard.releaseGlobally() }
     var earlier = 0
+    // Settle the offscreen window before measuring document and window coordinates.
+    try await Task.sleep(for: .milliseconds(20))
     reader.view.onEarlier = { earlier += 1 }
     reader.view.hasEarlier = true
     let doc = reader.document
@@ -236,6 +238,17 @@ func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
           let thumb = rail.subviews.first, !rail.isHidden, thumb.frame.width > 0, thumb.frame.width <= 8,
           abs(thumb.frame.maxY - rail.bounds.maxY) <= 1 else { throw ReadingFailure("missing thin scrollbar") }
     let grab = NSPoint(x: thumb.frame.midX, y: thumb.frame.midY)
+    try check(rail.alphaValue == 0 && reader.view.hitTest(rail.convert(grab, to: reader.view.superview)) !== rail,
+              "idle scrollbar visible or intercepting input")
+    guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                              wheel1: 35, wheel2: 0, wheel3: 0), let event = NSEvent(cgEvent: wheel) else {
+        throw ReadingFailure("cannot create native scroll wheel event")
+    }
+    let wheelStart = pane.contentView.bounds.minY
+    pane.scrollWheel(with: event)
+    try check(rail.alphaValue == 1, "native wheel did not reveal the scrollbar")
+    try await wait { pane.contentView.bounds.minY <= wheelStart - abs(event.scrollingDeltaY) + 1 }
+    try check(rail.accessibilityPerformIncrement() && rail.alphaValue == 1 && atTail(), "scrollbar did not appear")
     let resting = thumb.alphaValue, frame = thumb.frame
     let location = rail.convert(grab, to: nil)
     for type in [NSEvent.EventType.mouseEntered, .mouseExited] {
@@ -250,15 +263,23 @@ func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
     let up = NSPoint(x: grab.x, y: thumb.frame.height / 2 + 32)
     rail.mouseDown(with: reader.event(.leftMouseDown, rail.convert(grab, to: nil)))
     rail.mouseDragged(with: reader.event(.leftMouseDragged, rail.convert(up, to: nil)))
+    rail.mouseUp(with: reader.event(.leftMouseUp, rail.convert(up, to: nil)))
     let anchor = try reader.point("消息 5", atEnd: false).y
+    let offset = pane.contentView.bounds.minY, anchorID = reader.view.readingID
     guard !atTail(), anchor > 0, anchor < reader.view.frame.height, !rail.isHidden
     else { throw ReadingFailure("scrollbar failed to reveal the anchor") }
+    try await Task.sleep(for: .milliseconds(900))
+    try check(rail.alphaValue == 0, "idle scrollbar remained visible at \(rail.alphaValue)")
+    let settled = pane.contentView.bounds.minY
+    try check(reader.view.readingID == anchorID && abs(settled - offset) <= 1,
+              "idle scrollbar moved document from \(anchorID ?? "-") at \(offset) to \(reader.view.readingID ?? "-") at \(settled)")
+    let settledY = try reader.point("消息 5", atEnd: false).y
     reader.view.render(lines, conversation: "a", streamingID: nil, awaiting: true)
     reader.view.layoutSubtreeIfNeeded()
-    try check(try reader.point("消息 5", atEnd: false).y == anchor && !jump.isHidden, "waiting moved reader")
+    try check(try reader.point("消息 5", atEnd: false).y == settledY && !jump.isHidden, "waiting moved reader")
     lines.append(.init(id: "later", role: "assistant", text: "下一轮回答", thinking: nil))
     reader.show(lines)
-    let anchored = try reader.point("消息 5", atEnd: false).y == anchor && !jump.isHidden
+    let anchored = try reader.point("消息 5", atEnd: false).y == settledY && !jump.isHidden
     guard anchored else { throw ReadingFailure("stream moved reader") }
     pane.contentView.scroll(to: .zero)
     pane.reflectScrolledClipView(pane.contentView)
@@ -499,7 +520,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             try check(!jump.isHidden && !rail.isHidden && abs(rect.midY - jump.frame.midY) <= 1,
                       "missing scroll fixture at width \(width)")
             let railPoint = reader.view.convert(NSPoint(x: rail.frame.midX, y: rect.midY), to: reader.view.superview)
-            try check(hit(button) === button && hit(jump) === jump && reader.view.hitTest(railPoint) === rail,
+            try check(hit(button) === button && hit(jump) === jump && reader.view.hitTest(railPoint) !== rail,
                       "blocked root hit at width \(width), copy \(rect), jump \(jump.frame)")
             try check(!rect.intersects(jump.frame) && !rect.intersects(rail.frame) && !jump.frame.intersects(rail.frame),
                       "overlapping transcript actions")

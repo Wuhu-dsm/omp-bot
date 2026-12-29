@@ -1,31 +1,29 @@
 import type { PromptImage } from "./model.ts";
-
-type User = { role: "user"; timestamp: number; content: ({ type: "text"; text: string } | PromptImage)[] };
+import type { PromptChip } from "./prompt-chips.ts";
+import type { composeTurn, User } from "./rich-input.ts";
 export type QueueAgent = {
   state: { isStreaming: boolean; messages: { role: string; timestamp?: number }[] };
   steer(message: User): void;
   followUp(message: User): void;
   continue(signal: undefined, options: { queuedOnly: true }): Promise<void>;
-  prompt(text: string, images?: PromptImage[]): Promise<void>;
+  prompt(text: string | User, images?: PromptImage[]): Promise<void>;
 };
 export type Mode = "steer" | "followUp";
 
-function user(text: string, images?: PromptImage[]): User {
-  return { role: "user", content: [{ type: "text", text }, ...(images ?? [])], timestamp: Date.now() };
-}
-
 // A follow-up remains editable on the server until it holds the conversation lease.
 // queuedOnly prevents an empty queue from starting an unrelated continuation.
-export async function prompt(agent: QueueAgent, text: string, images?: PromptImage[], mode?: Mode) {
-  if (!mode) return agent.prompt(text, images);
-  agent[mode](user(text, images));
+export async function prompt(agent: QueueAgent, steering: Steering, text: string, images?: PromptImage[], mode?: Mode, chips?: PromptChip[]) {
+  if (!mode) return agent.prompt(steering.user(text, images, chips));
+  agent[mode](steering.user(text, images, chips));
   await agent.continue(undefined, { queuedOnly: true });
 }
 
 export type DeliveryTask = {
   conversation: string;
+  aside?: boolean;
   input: string;
   images?: PromptImage[];
+  chips?: PromptChip[];
   mode?: Mode;
   id: string;
   attempt: string;
@@ -38,24 +36,24 @@ export type DeliverySession = {
   prompt(text: string, options: { runCommands: false; expandPromptTemplates: false; throwOnDrop: true }): Promise<void>;
 };
 export type Chat = (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[],
-  mode?: Mode) => Promise<"cancelled" | undefined>;
+  mode?: Mode, chips?: PromptChip[]) => Promise<"cancelled" | undefined>;
 
 export async function dispatch(task: DeliveryTask, session: DeliverySession, chat: Chat | undefined,
   steering: Steering, cancelled: () => boolean) {
-  if (chat) return chat(task.input, cancelled, steering, task.images, task.mode);
+  if (chat) return chat(task.input, cancelled, steering, task.images, task.mode, task.chips);
   if (cancelled()) return "cancelled" as const;
-  if (task.images || task.mode) await prompt(session.agent, task.input, task.images, task.mode);
+  if (task.images || task.mode || task.chips || task.aside) await prompt(session.agent, steering, task.input, task.images, task.mode, task.chips);
   else await session.prompt(task.input, { throwOnDrop: true, runCommands: false, expandPromptTemplates: false });
 }
 
 export class Steering {
   private pending = new Map<string, User>();
   private permits = new Set<User>();
-  constructor(private agent: QueueAgent) {}
+  constructor(private agent: QueueAgent, readonly user: ReturnType<typeof composeTurn>) {}
 
-  join(id: string, input: string, images?: PromptImage[]) {
+  join(id: string, input: string, images?: PromptImage[], chips?: PromptChip[]) {
     if (!this.agent.state.isStreaming || this.pending.has(id)) return false;
-    const message = user(input, images);
+    const message = this.user(input, images, chips);
     const previous = this.agent.state.messages.at(-1)?.timestamp ?? 0;
     message.timestamp = Math.max(message.timestamp, previous + 1, ...Array.from(this.pending.values(), m => m.timestamp + 1));
     this.pending.set(id, message);

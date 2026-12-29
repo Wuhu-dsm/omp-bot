@@ -9,11 +9,13 @@ struct TranscriptLine: Equatable {
     var category: BlockCategory = .markdownText
     var images: [Data] = []
     var imageNames: [String] = []
+    var imageIndices: [Int] = []
+    var chips: [PromptChip] = []
 }
 
 final class TranscriptDocument: NSTextView {
     struct Block {
-        enum Kind { case body, summary, disclosure, earlier }
+        enum Kind { case body, media, summary, disclosure, earlier }
         let id: String
         let kind: Kind
         let range: NSRange
@@ -21,6 +23,8 @@ final class TranscriptDocument: NSTextView {
         var frame: NSRect = .zero
         var rich: RichControls?
         var control: NSView?
+        var source: String?
+        var chips: [NSRange] = []
         var isText: Bool { kind == .body || kind == .summary }
     }
 
@@ -44,9 +48,10 @@ final class TranscriptDocument: NSTextView {
     private let theme: DesktopAppearance
     private let clipboard: NSPasteboard
     private let contents = NSTextStorage()
+    private let badges = InlineBadges()
     private(set) var blocks: [Block] = []
     private var lineEnds: [Int] = []
-    private var arrivals: [(range: NSRange, start: TimeInterval)] = []
+    private var reveal = StreamReveal()
     private var turns = [String: Turn]()
     private var lastFrame: TimeInterval = 0
     private let tick = WindowFrameClock()
@@ -59,6 +64,7 @@ final class TranscriptDocument: NSTextView {
 
     var onLink: ((URL) -> Void)?
     var selectedImageNames = [String]()
+    var selectedImageNumbers = [Int?]()
     var onImage: (([Data], Int) -> Void)?
     var onReflow: (() -> Void)?
     var sources: Set<String> = []
@@ -86,6 +92,7 @@ final class TranscriptDocument: NSTextView {
         contents.addLayoutManager(manager)
         manager.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
+        manager.delegate = badges
         isEditable = false
         isSelectable = true
         drawsBackground = false
@@ -144,10 +151,9 @@ final class TranscriptDocument: NSTextView {
         let selected = selection.length > 0 ? (string as NSString).substring(with: selection) : nil
         let previous = blocks.last
         let wasOpen = Set(blocks[kept...].compactMap { $0.kind == .summary ? $0.id : nil })
-        var retained = 0
         var previousVisible = ""
         if let previous, previous.kind == .body {
-            if !arrivals.isEmpty {
+            if reveal.isActive {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: previous.range)
             }
             if previous.id == streamingID { previousVisible = (string as NSString).substring(with: previous.range) }
@@ -160,30 +166,33 @@ final class TranscriptDocument: NSTextView {
         blocks.removeSubrange(kept...)
         lineEnds.removeSubrange(prefix...)
 
-        func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false) {
+        func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false, chips: [PromptChip] = []) {
             let style = NSMutableParagraphStyle()
             let control = kind == .disclosure || kind == .earlier
             let lineHeight: CGFloat = control ? 34 : (scenic && kind == .body ? 25 : 22)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
+            let body = control ? "\u{200b}" : item
+            let span = PromptChips.presentation(PromptComposition(text: body, chips: chips))
             if user {
                 let limit = width * (narrow ? 0.92 : scenic ? 0.87 : 0.8)
-                let measured = (item as NSString).boundingRect(
+                let measured = (span.string as NSString).boundingRect(
                     with: NSSize(width: max(1, limit - pad * 2), height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-                bubble = min(limit, max(44, ceil(measured.width) + pad * 2 + 2))
+                let actual = chips.isEmpty ? measured.width : InlineBadges.width(of: span, font: font, theme: theme)
+                bubble = min(limit, max(44, ceil(actual) + pad * 2 + 2))
                 style.headIndent = max(0, width - bubble + pad)
                 style.tailIndent = -pad
             } else if kind == .summary {
                 style.headIndent = 16
             }
             style.firstLineHeadIndent = style.headIndent
-            let body = control ? "\u{200b}" : item
-            let span = NSMutableAttributedString(string: body + "\n", attributes: [
+            span.append(NSAttributedString(string: "\n"))
+            span.addAttributes([
                 .font: kind == .summary ? theme.font(13.5) : font,
                 .foregroundColor: kind == .summary ? p.secondary : p.ink, .paragraphStyle: style
-            ])
+            ], range: NSRange(location: 0, length: span.length))
             if scenic && !user && !control {
                 span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length))
             }
@@ -200,8 +209,12 @@ final class TranscriptDocument: NSTextView {
             edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
             span.addAttribute(.paragraphStyle, value: edge, range: last)
             doc.append(span)
-            blocks.append(Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1),
-                                bubbleWidth: bubble))
+            var row = Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1), bubbleWidth: bubble)
+            if user {
+                row.source = item
+                row.chips = PromptChips.ranges(span).map { NSRange(location: start + $0.location, length: $0.length) }
+            }
+            blocks.append(row)
         }
 
         if earlier && prefix == 0 { append("", "", .earlier) }
@@ -211,16 +224,20 @@ final class TranscriptDocument: NSTextView {
                 if open.contains(line.id) { append(thinking, line.id, .summary) }
             }
             let user = line.role == "user"
-            if user && !line.text.isEmpty { append(line.text, line.id, .body, user: true) }
             if !user && !line.text.isEmpty || !line.images.isEmpty {
-                let input = user ? TranscriptLine(id: line.id, role: "user", text: "", thinking: nil, images: line.images, imageNames: line.imageNames) : line
-                let rich = ReadingMarkup(input, theme: theme, width: width, sources: sources)
+                let input = user ? TranscriptLine(id: line.id, role: "user", text: "", thinking: nil,
+                                                  images: line.images, imageNames: line.imageNames,
+                                                  imageIndices: line.imageIndices, chips: line.chips) : line
+                let rich = ReadingMarkup(input, theme: theme, width: width, sources: sources, streaming: line.id == streamingID)
                 let span = rich.text
                 if scenic { span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length)) }
                 if !rich.parts.isEmpty { richBlocks[blocks.count] = rich }
                 let range = NSRange(location: startAt + doc.length, length: span.length - 1)
-                blocks.append(Block(id: line.id, kind: .body, range: range, bubbleWidth: 0))
+                blocks.append(Block(id: line.id, kind: user ? .media : .body, range: range, bubbleWidth: 0))
                 doc.append(span)
+            }
+            if user && (!line.text.isEmpty || !line.chips.isEmpty) {
+                append(line.text, line.id, .body, user: true, chips: line.chips)
             }
             lineEnds.append(blocks.count)
         }
@@ -229,7 +246,9 @@ final class TranscriptDocument: NSTextView {
            (string as NSString).substring(with: selection) == selected {
             setSelectedRange(selection)
         }
+        badges.update(in: self, ranges: blocks.flatMap(\.chips), theme: theme, layout: layout)
         layout.ensureLayout(for: container)
+        badges.position(in: self, layout: layout, container: container)
         for i in kept..<blocks.count {
             let row = blocks[i]
             let glyphs = layout.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
@@ -242,10 +261,10 @@ final class TranscriptDocument: NSTextView {
                 frame.origin.x = frame.maxX - row.bubbleWidth
                 frame.size.width = row.bubbleWidth
                 frame = frame.insetBy(dx: 0, dy: -vertical)
-                let actions = BubbleActions(theme, bubble: frame, source: (storage.string as NSString).substring(with: row.range), board: clipboard)
+                let actions = BubbleActions(theme, bubble: frame, source: row.source ?? "", board: clipboard)
                 blocks[i].control = actions
                 addSubview(actions)
-            } else if !row.isText {
+            } else if row.kind == .earlier || row.kind == .disclosure {
                 let button: Action
                 if row.kind == .earlier {
                     button = Action(theme, "加载更早消息", icon: "arrow.up", text: "加载更早消息", style: .line)
@@ -290,22 +309,17 @@ final class TranscriptDocument: NSTextView {
         if kept == 0 { needsDisplay = true }
         if animate, let row = blocks.last, row.kind == .body, row.id == streamingID,
            lines.last?.role == "assistant" {
-            if !previousVisible.isEmpty, previous?.range.location == row.range.location {
-                let current = (string as NSString).substring(with: row.range)
-                if current.hasPrefix(previousVisible) { retained = previousVisible.utf16.count }
-            }
-            if retained == 0 { arrivals.removeAll() }
-            if row.range.length > retained {
-                let suffix = NSRange(location: row.range.location + retained, length: row.range.length - retained)
-                arrivals.append((suffix, CACurrentMediaTime()))
-            }
+            let same = previous?.range.location == row.range.location && previous?.id == row.id
+            if !same { reveal.reset() }
+            reveal.update((string as NSString).substring(with: row.range), replacing: same ? previousVisible : "",
+                          at: row.range.location, time: CACurrentMediaTime())
         } else {
-            arrivals.removeAll()
+            reveal.reset()
         }
-        reveal(at: CACurrentMediaTime())
-        if !arrivals.isEmpty || !turns.isEmpty || entrance != nil {
+        animateInk(at: CACurrentMediaTime())
+        if reveal.isActive || !turns.isEmpty || entrance != nil {
             tick.start(in: window) { [weak self] now, interval in
-                self?.reveal(at: now, interval: interval)
+                self?.animateInk(at: now, interval: interval)
             }
         }
     }
@@ -341,39 +355,30 @@ final class TranscriptDocument: NSTextView {
         return image
     }
 
-    private func reveal(at now: TimeInterval, interval: TimeInterval? = nil) {
+    private func animateInk(at now: TimeInterval, interval: TimeInterval? = nil) {
         lastFrame = now
         if var entry = entrance, let row = moving, let interval {
             let start = entry.start ?? (now - interval)
             entry.start = start
             entry.remaining = pow(max(0, 1 - (now - start) / 0.22), 3)
             entrance = entry.remaining == 0 ? nil : entry
+            if !row.chips.isEmpty {
+                badges.animate(row.range, in: self, dy: 9 * entry.remaining, alpha: 1 - 0.48 * entry.remaining)
+            }
             let dirty = row.frame.insetBy(dx: -8, dy: -18)
             if dirty.intersects(visibleRect) {
                 setNeedsDisplay(dirty)
                 onBubbleMoved?()
             }
         }
-        let ink = theme.palette.ink
-        let layout = layoutManager
-        arrivals.removeAll { part in
-            let progress = (now - part.start) / 0.24
-            if progress >= 1 {
-                layout?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: part.range)
-                return true
-            }
-            let alpha = 1 - 0.92 * pow(1 - progress, 3)
-            layout?.addTemporaryAttribute(.foregroundColor, value: ink.withAlphaComponent(alpha),
-                                          forCharacterRange: part.range)
-            return false
-        }
+        if let layout = layoutManager { reveal.draw(at: now, storage: contents, layout: layout) }
         turns = turns.filter { _, turn in
             guard turn.button.superview != nil else { return false }
             let angle = turn.angle(at: now)
             turn.button.image = chevron(angle)
             return angle != turn.to
         }
-        if arrivals.isEmpty && turns.isEmpty && entrance == nil { tick.stop() }
+        if !reveal.isActive && turns.isEmpty && entrance == nil { tick.stop() }
     }
 
     func bubbleFrame(_ row: Block) -> NSRect {
@@ -409,14 +414,14 @@ final class TranscriptDocument: NSTextView {
         let p = theme.palette
         let solid = theme.hasScenery ? !theme.usesGlass :
             theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let bubble = p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.78 : 0.73)
+        let bubble = p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.54 : 0.73)
         for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
             let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 21, yRadius: 21)
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowBlurRadius = 6
             shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowColor = NSColor.black.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
+            shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
             shadow.set()
             bubble.setFill()
             shape.fill()

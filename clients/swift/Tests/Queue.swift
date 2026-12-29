@@ -1,5 +1,6 @@
 import AppKit
 import OmpClient
+import SwiftUI
 
 @MainActor
 func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
@@ -43,12 +44,79 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
         return ids + [editor.input.string]
     }
 
+    let tagged = try JSONDecoder().decode([QueueItem].self, from: Data(
+        #"[{"id":"tag","text":"前内容后","images":1,"mode":"followUp","chips":[{"offset":1,"length":0,"label":"〔图片 #9〕","imageIndex":0},{"offset":1,"length":2,"label":"〔文档 #8〕"}]}]"#.utf8))
+    view.show(tagged)
+    body.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(90))
+    func badges(_ node: NSView) -> [NSHostingView<GlassBadge>] {
+        if let badge = node as? NSHostingView<GlassBadge> { return [badge] }
+        return node.subviews.flatMap { badges($0) }
+    }
+    let tags = badges(view)
+    try check(tags.map { $0.rootView.title } == ["图片 9", "文档 8"] &&
+              tags.allSatisfy { $0.rootView.inline && $0.rootView.glass == body.look.usesGlass &&
+                  $0.frame.width > 50 && !$0.isHiddenOrHasHiddenAncestor }, "queue flattened inline labels")
+    view.edit("tag")
+    body.layoutSubtreeIfNeeded()
+    guard let editing = view.draft else { throw InspectionFailure("missing tagged editor") }
+    let field = editing.input
+    try check(field.string == "前〔图片 #9〕〔文档 #8〕后" && badges(field).count == 2, "edit lost existing chips")
+    field.setSelectedRange(NSRange(location: 0, length: 0))
+    field.insertText("改", replacementRange: field.selectedRange())
+    let edited = editing.attachments.composition(field.string, kept: [0])
+    try check(edited.text == "改前内容后" && edited.chips.map(\.offset) == [2, 2] &&
+              edited.chips.first?.imageIndex == 0 &&
+              edited.chips.map(\.label) == ["〔图片 #9〕", "〔文档 #8〕"], "queue lost source or chip positions")
+    guard let firstTag = field.chipRanges().first else { throw InspectionFailure("missing editable image") }
+    field.setSelectedRange(NSRange(location: NSMaxRange(firstTag), length: 0))
+    field.deleteBackward(nil)
+    try check(field.string == "改前〔文档 #8〕后" && editing.attachments.composed(field.string) == "改前内容后",
+              "queue backspace removed a neighbor")
+    view.endEdit()
+    let pure = try JSONDecoder().decode([QueueItem].self, from: Data(
+        #"[{"id":"pure","text":"","images":1,"mode":"followUp","chips":[{"offset":0,"length":0,"label":"〔图片 #9〕","imageIndex":0}]}]"#.utf8))
+    view.show(pure)
+    body.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(90))
+    try check(badges(view).filter { !$0.isHiddenOrHasHiddenAncestor }.map { $0.rootView.title } == ["图片 9"],
+              "pure image missing queue badge")
+    view.edit("pure")
+    body.layoutSubtreeIfNeeded()
+    try check(view.draft?.input.string == "〔图片 #9〕" && view.draft?.input.chipRanges().count == 1,
+              "pure image missing queue editor badge")
+    view.endEdit()
     let rows = try JSONDecoder().decode([QueueItem].self, from: Data(
         #"[{"id":"a","text":"相同","images":0,"mode":"followUp"},{"id":"b","text":"相同","images":1,"mode":"followUp"}]"#.utf8))
     view.show(rows)
     body.layoutSubtreeIfNeeded()
     try check(!view.isHidden && view.frame.height >= 92 && view.frame.maxY <= editor.frame.minY &&
               body.bounds.contains(view.frame), "outbox geometry")
+    let original = body.look.isDark
+    defer { if body.look.isDark != original { body.look.toggleTheme() } }
+    for _ in 0..<2 {
+        body.look.toggleTheme()
+        body.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        guard let panel = view.subviews.compactMap({ $0 as? Panel }).first,
+              let host = panel.subviews.compactMap({ $0 as? NSHostingView<QueueCard> }).first,
+              let pixels = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            throw InspectionFailure("missing queue appearance")
+        }
+        host.cacheDisplay(in: host.bounds, to: pixels)
+        let expected = body.look.palette.ink.rgba
+        let scale = CGFloat(pixels.pixelsWide) / host.bounds.width
+        var matching = 0
+        for x in 12..<85 {
+            for y in 4..<min(85, Int(host.bounds.height) - 1) {
+                guard let color = pixels.colorAt(x: Int(CGFloat(x) * scale), y: Int(CGFloat(y) * scale)),
+                      color.alphaComponent > 0.8 else { continue }
+                let difference = color.rgba - expected
+                if (difference * difference).sum() < 0.08 { matching += 1 }
+            }
+        }
+        try check(matching > 20, "queue text kept its old color after theme change: \(matching)")
+    }
     view.toggle()
     body.layoutSubtreeIfNeeded()
     try check(view.frame.height < 60 && view.items.count == 2, "collapsed queue")
@@ -67,6 +135,26 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(body.handle(key(36, "\r")) && body.status.usage.isPresented && ids.isEmpty,
               "command queued during generation")
     body.status.closeUsage()
+    try check(stops == 0 && editor.input.string == "主草稿", "usage interrupted or replaced the draft")
+    editor.replace("")
+    editor.input.insertText("/", replacementRange: editor.input.selectedRange())
+    try check(body.handle(key(124, "")) && body.handle(key(36, "\r", .option)) &&
+              !view.busy && editor.input.string == "/", "steered the menu filter")
+    editor.replace("")
+    editor.input.insertText("/usage context", replacementRange: editor.input.selectedRange())
+    try check(body.handle(key(53, "")) && body.handle(key(36, "\r", .option)) &&
+              !view.busy && editor.input.string == "/usage context", "steered a cancelled action")
+    editor.replace("主草稿")
+    for (n, code) in [UInt16(48), 36].enumerated() {
+        editor.input.setSelectedRange(.init(location: 0, length: 0))
+        editor.input.insertText("/s", replacementRange: editor.input.selectedRange())
+        try check(body.completions.rows.map(\.value) == ["/stop"] && body.completions.rows.first?.disabled == false,
+                  "did not filter the running command at the caret")
+        let handled = body.handle(key(code, ""))
+        try check(handled && stops == n + 1 && ids.isEmpty && editor.input.string == "主草稿",
+                  "sole stop failed: key \(code), handled \(handled), stops \(stops), draft \(editor.input.string)")
+    }
+    let explicitStops = stops
     view.change(.advance, id: "b")
     try await wait { !view.busy }
     try check(ids.count == 1, "unexpected calls")
@@ -77,7 +165,7 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try await wait { !view.busy }
     try check(modes == [.steer] && changed == editor.input.string && kept != changed, "late ack erased draft")
     try check(requests.count == 2 && ids == ["b", "new"], "advance or steer duplicated")
-    return [ids.first ?? "", kept, stops]
+    return [ids.first ?? "", kept, explicitStops, stops - explicitStops]
 }
 
 @MainActor
@@ -140,10 +228,20 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     view.edit(ids[1])
     guard let draft = view.draft else { throw InspectionFailure("missing queue draft") }
     draft.replace("V5_HOLDFOLLOW67")
-    draft.addFiles([root.appendingPathComponent("append.png")])
+    draft.addFiles([prior])
     try await wait { draft.attachments.images.count == 1 }
     draft.input.keyDown(with: key(36, "\r"))
     try await wait { !view.busy && view.items.last?.images == 1 && view.items.last?.text == "V5_HOLDFOLLOW67" }
+    view.edit(ids[1])
+    guard let reopened = view.draft else { throw InspectionFailure("missing reopened draft") }
+    try check(reopened.input.string == "V5_HOLDFOLLOW67〔图片 #1〕", "existing picture lost after reopening queue")
+    reopened.input.deleteBackward(nil)
+    reopened.addFiles([root.appendingPathComponent("append.png")])
+    try await wait { reopened.attachments.images.count == 1 }
+    reopened.input.keyDown(with: key(36, "\r"))
+    try await wait { !view.busy && view.draft == nil }
+    try check(view.items.last?.images == 1 && view.items.last?.chips?.first?.label == "〔图片 #2〕" &&
+              view.items.last?.chips?.first?.imageIndex == 0, "old photo retained or new marker renumbered")
     try check(view.items.first?.text == "撤回文字", "neighbor changed")
     view.change(.remove, id: ids[0])
     try await wait { !view.busy && view.items.map(\.id) == [ids[1]] }

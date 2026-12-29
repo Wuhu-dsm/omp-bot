@@ -22,7 +22,7 @@ final class ReadingMarkup {
     enum Part {
         case code(language: String, source: String, preview: NSImage?, key: String?)
         case table([Int])
-        case gallery([Data], Range<Int>, CGFloat, [String])
+        case gallery([Data], Range<Int>, CGSize, [String], [Int?], alignedRight: Bool)
     }
     let text = NSMutableAttributedString()
     private(set) var parts: [(NSRange, Part)] = []
@@ -32,7 +32,8 @@ final class ReadingMarkup {
     private var palette: Palette { theme.palette }
     private var lineHeight: CGFloat { theme.hasScenery ? 25 : 22 }
 
-    init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>, relativeTo: URL? = nil) {
+    init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>,
+         relativeTo: URL? = nil, streaming: Bool = false) {
         self.theme = theme
         self.relativeTo = relativeTo
         self.width = width
@@ -43,13 +44,13 @@ final class ReadingMarkup {
         }
         if !line.text.isEmpty {
             if line.role == "assistant" && line.category == .markdownText {
-                parse(line.text, id: line.id, sources: sources)
+                parse(line.text, id: line.id, sources: sources, streaming: streaming)
             } else {
                 let language = line.category == .fileEdit ? "diff" : "text"
                 append(CodeStyle.attributed(line.text, language: language, theme: theme), height: lineHeight)
             }
         }
-        if !line.images.isEmpty { gallery(line.images, names: line.imageNames) }
+        if !line.images.isEmpty { gallery(line) }
         if text.length == 0 { reserved(lineHeight) }
         let last = text.length - 1
         let end = (text.string as NSString).paragraphRange(for: NSRange(location: last, length: 0))
@@ -79,20 +80,25 @@ final class ReadingMarkup {
         append(NSAttributedString(string: "\u{200b}", attributes: [.font: theme.font(10)]), height: height, gap: gap)
     }
 
-    private func gallery(_ images: [Data], names: [String]) {
+    private func gallery(_ line: TranscriptLine) {
+        let images = line.images, user = line.role == "user"
+        let indices = line.imageIndices.isEmpty ? Array(images.indices) : line.imageIndices
+        let names = indices.map { line.imageNames.indices.contains($0) ? line.imageNames[$0] : "" }
+        let numbers = indices.map { index in line.chips.first { $0.imageIndex == index }?.attachmentNumber }
         let columns = min(images.count, 5)
-        let side = min(168, max(1, (width - CGFloat(columns - 1) * 3) / CGFloat(columns)))
+        let side = min(user ? 80 : 168, max(1, (width - CGFloat(columns - 1) * 3) / CGFloat(columns)))
+        let size = CGSize(width: side, height: user && images.count == 1 ? side : side * 4 / 3)
         for i in stride(from: 0, to: images.count, by: columns) {
             let start = text.length
-            reserved(side * 4 / 3, gap: 3)
+            reserved(size.height, gap: user ? 8 : 3)
             parts.append((NSRange(location: start, length: 1),
-                          .gallery(images, i..<min(images.count, i + columns), side, names)))
+                          .gallery(images, i..<min(images.count, i + columns), size, names, numbers, alignedRight: user)))
         }
     }
 
-    private func fence(_ source: String, language: String, key: String, sources: Set<String>) {
+    private func fence(_ source: String, language: String, key: String, sources: Set<String>, incomplete: Bool = false) {
         let start = text.length
-        let graphic = Diagram.preview(language, source, theme: theme)
+        let graphic = incomplete ? nil : Diagram.preview(language, source, theme: theme)
         let preview = sources.contains(key) ? nil : graphic
         if relativeTo != nil {
             if let preview {
@@ -135,7 +141,7 @@ final class ReadingMarkup {
         return nil
     }
 
-    private func parse(_ source: String, id: String, sources: Set<String>) {
+    private func parse(_ source: String, id: String, sources: Set<String>, streaming: Bool) {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var i = 0
         while i < lines.count {
@@ -157,16 +163,17 @@ final class ReadingMarkup {
                 let language = String(trimmed.dropFirst(marker.count).split(whereSeparator: \.isWhitespace).first ?? "").lowercased()
                 let start = i
                 while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != marker { i += 1 }
+                let incomplete = streaming && i == lines.count
                 let literal = lines[start..<i].joined(separator: "\n")
                 let opening = literal.drop(while: \.isWhitespace)
                 if ["", "svg", "xml", "image/svg+xml"].contains(language),
                    opening.hasPrefix("<svg") ||
                     ((opening.hasPrefix("<?xml ") || opening.hasPrefix("<!--")) && opening.contains("<svg")) {
-                    fence(literal, language: "svg", key: "\(id):\(start)", sources: sources)
-                } else if ["math", "latex", "tex"].contains(language) {
+                    fence(literal, language: "svg", key: "\(id):\(start)", sources: sources, incomplete: incomplete)
+                } else if !incomplete, ["math", "latex", "tex"].contains(language) {
                     append(formula(literal), height: 32, indent: 12)
                 } else {
-                    fence(literal, language: language, key: "\(id):\(start)", sources: sources)
+                    fence(literal, language: language, key: "\(id):\(start)", sources: sources, incomplete: incomplete)
                 }
                 i += 1
                 continue

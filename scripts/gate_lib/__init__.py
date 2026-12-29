@@ -10,11 +10,17 @@ SDK = 'vendor/oh-my-pi'
 REVISION = '3766207235cff9469925705895436938820722e6'
 VERSION = '19.8.14'
 BUN = '1.5.0'
+MILESTONES = ('0', '1', '2', '3.0', '3', '4', '5', '6', '7', '8', '9')
 SAFE_KEYS = (
     'PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'SystemDrive',
     'ProgramFiles', 'ProgramFiles(x86)', 'DEVELOPER_DIR', 'SDKROOT',
     'VCToolsInstallDir', 'WindowsSdkDir', 'WindowsSDKVersion', 'INCLUDE', 'LIB', 'LIBPATH',
 )
+
+def acceptance_report(milestone: str) -> str:
+    if milestone not in MILESTONES:
+        raise ValueError(f'unknown acceptance milestone: {milestone}')
+    return f'docs/acceptance/m{milestone}.md'
 
 
 def isolated_environment(root: Path) -> dict[str, str]:
@@ -81,7 +87,8 @@ def digest(root: Path, files: set[str]) -> str:
 def candidate(root: Path) -> dict:
     files = paths(root) - {SDK}
     specs = {p for p in files if p.startswith('docs/manual-acceptance/')}
-    report = {p for p in files if p == 'docs/acceptance.md' or p.startswith('docs/acceptance-assets/')}
+    reports = {'docs/acceptance.md', *(acceptance_report(m) for m in MILESTONES)}
+    report = {p for p in files if p in reports or p.startswith('docs/acceptance-assets/')}
     sources = {p for p in files if p.startswith(('clients/', 'runtime/', 'scripts/', 'assets/'))
                or p in ('package.json', 'bun.lock', '.gitmodules', 'bunfig.toml')}
     return {

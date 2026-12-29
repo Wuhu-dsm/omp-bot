@@ -1,15 +1,16 @@
 import OmpClient
 import SwiftUI
 
-private struct ShortcutRows: View {
+struct ShortcutRows: View {
     var items: [String]
     var start: Int
     var selected: Int?
-    let theme: DesktopAppearance
+    let palette: Palette
+    let isDark, motion: Bool
     let pick: (Int) -> Void
 
     var body: some View {
-        let p = theme.palette
+        let p = palette
         VStack(spacing: 2) {
             if items.isEmpty {
                 Text("没有匹配项").foregroundStyle(Color(nsColor: p.muted)).frame(height: 32)
@@ -33,7 +34,7 @@ private struct ShortcutRows: View {
                             }
                         }
                     }
-                    .buttonStyle(GlassPress(motion: theme.animatesControls))
+                    .buttonStyle(GlassPress(motion: motion))
                     .accessibilityAddTraits(focused ? [.isSelected] : [])
                 } else {
                     let pair = item.components(separatedBy: "\t")
@@ -47,7 +48,7 @@ private struct ShortcutRows: View {
             Spacer(minLength: 0)
         }
         .font(.system(size: 13)).foregroundStyle(Color(nsColor: p.ink))
-        .environment(\.colorScheme, theme.isDark ? .dark : .light)
+        .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }
 
@@ -67,6 +68,13 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
     private var loading: Task<Void, Never>?
     private lazy var rows = NSHostingView(rootView: content())
     private var top: CGFloat { page == .help ? 46 : 84 }
+    private var placeholder: String {
+        switch page {
+        case .model: "搜索供应商或模型"
+        case .sessions: "输入标题或会话编号"
+        case .history, .help: "输入曾经发送的内容"
+        }
+    }
     private var count: Int { min(8, max(1, Int((bounds.height - top - 54) / 34))) }
 
     init(_ page: Page, theme: DesktopAppearance, rows: [Row], choose: @escaping (String?) -> Void) {
@@ -78,18 +86,16 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
         close = Action(theme, "关闭", icon: "xmark")
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = theme.palette.scrim.cgColor
         heading.stringValue = page.rawValue
         heading.font = theme.font(14, weight: .semibold)
-        heading.textColor = theme.palette.ink
         search.delegate = self
-        search.placeholderString = page == .model ? "搜索供应商或模型" : page == .sessions ? "输入标题或会话编号" : "输入曾经发送的内容"
         search.setAccessibilityLabel(page.rawValue)
         search.isHidden = page == .help
         close.perform = { [weak self] in self?.choose(nil) }
         self.rows.matchContainer()
         install(surface)
         surface.install(heading, close, search, self.rows)
+        apply()
         setAccessibilityLabel(page.rawValue)
         filter()
         if theme.animatesControls {
@@ -102,6 +108,15 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func apply() {
+        surface.apply()
+        layer?.backgroundColor = theme.palette.scrim.cgColor
+        heading.textColor = theme.palette.ink
+        styleInsetField(search, in: theme, placeholder: placeholder)
+        close.needsDisplay = true
+        rows.rootView = content()
+    }
 
     override func layout() {
         super.layout()
@@ -155,7 +170,8 @@ final class ShortcutPanel: Plane, NSSearchFieldDelegate {
         let start = max(0, selected - count + 1)
         let labels = results.dropFirst(start).prefix(count).map(\.label)
         return ShortcutRows(items: labels, start: start, selected: page == .help ? nil : selected,
-                            theme: theme, pick: { [weak self] in self?.pick($0) })
+                            palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls,
+                            pick: { [weak self] in self?.pick($0) })
     }
 
     private func pick(_ index: Int) {

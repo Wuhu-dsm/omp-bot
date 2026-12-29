@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { current, stamp } from "./journal.ts";
+import { displayPrompt, promptChips } from "./prompt-chips.ts";
 
 /** Keep bounded previews decodable by Swift when the cut crosses a surrogate pair. */
 export function prefix(value: string, limit: number) {
@@ -23,6 +24,7 @@ export type Row = {
     role: string;
     content?: unknown;
     stopReason?: string;
+    richText?: unknown; ompBotPromptChips?: unknown;
     toolName?: string;
     toolCallId?: string;
     isError?: boolean;
@@ -136,7 +138,9 @@ export function display(row: Row) {
     role = "reset";
   } else return;
 
-  const addText = (text: string) => parts.push({ type: "text", text });
+  const addText = (text: string) => parts.push({
+    type: "text", text: role === "user" && !parts.length ? displayPrompt(text, msg) : text,
+  });
   const attach = (type: Attachment["type"], mimeType: string, data: string) => {
     parts.push({ type: "attachment", index: attachments.length, media: type, mimeType });
     attachments.push({ type, data, mimeType });
@@ -171,6 +175,7 @@ export function display(row: Row) {
   const detail = {
     category: thinking && !text && !call ? "Thinking" : category(role, call?.name ?? msg?.toolName, call?.arguments),
     ...(thinking && { thinking }),
+    ...(role === "user" ? { chips: promptChips(msg?.ompBotPromptChips, text.length) } : {}),
     id: row.id,
     role,
     text,

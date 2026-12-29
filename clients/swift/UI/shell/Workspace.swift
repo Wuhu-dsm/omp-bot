@@ -255,6 +255,7 @@ final class Workspace: Plane {
         aside.apply()
         reading.drawer.apply()
         reading.search?.apply()
+        shortcuts?.apply()
         error.apply()
         card.apply()
         needsLayout = true
@@ -459,33 +460,28 @@ final class Workspace: Plane {
         let origin = left + (area - col) / 2
         let collapsedTitle = leading + compact + 16
         let titleLeft = narrow ? padding : (collapsedTitle + (rail + padding - collapsedTitle) * side).rounded()
-        let extraRow: CGFloat = narrow ? 22 : 0
-        let top = 44 + extraRow
+        let top: CGFloat = narrow ? 66 : 44
         strip.position(width: w - right, height: top, leading: titleLeft, covered: shielded)
         let head = top + (error.isHidden ? 0 : 48)
         error.place(left + 16, top, area - 32, 38)
         let notice = card.height > 0 ? card.height + 8 : 0
         let room = floor - head - notice - 20
         let reserve = completions.isHidden ? 0 : completions.minimumHeight + 6
-        editor.limit = max(133, room - max(state.welcome ? 100 : 65, reserve))
+        let home = WelcomeLayout(height: h, head: head, floor: floor, notice: notice, narrow: narrow,
+                                 scenic: look.hasScenery, shelf: editor.attachments.height,
+                                 clearance: Completions.welcomeClearance, showingMenu: !completions.isHidden)
+        editor.limit = state.welcome ? home.limit : max(133, room - max(65, reserve))
         let draft = min(editor.limit, draftHeight)
-        let gap: CGFloat = h <= 570 ? 8 : 14
-        let tray = draft + (1 - welcome) * editor.welcomeInset
-        let logoHeight = max(0, min(h <= 570 ? 120 : narrow ? 134 : 160, room - tray - gap))
-        let logoWidth = (logoHeight * 270 / 160).rounded(.down)
-        let lift = look.hasScenery ? min(0.13 * h, max(0, 0.32 * h - 152)) : min(136, 0.15 * h) + 6
-        let block = tray + gap + logoHeight + notice
-        let logoTop = max(head + 2, (floor + head - extraRow - block - lift) / 2)
+        let logoWidth = 2 * (home.logoHeight * 135 / 160).rounded(.down)
         cat.isHidden = welcome == 0
-        cat.alphaValue = welcome * (1 - suggestions)
-        cat.place(origin + (col - logoWidth) / 2, logoTop, logoWidth, logoHeight)
-        let dock = floor - 14 - notice * welcome * suggestions
-        let centered = logoTop + logoHeight + gap + tray
+        cat.alphaValue = welcome
+        cat.place(origin + (col - logoWidth) / 2, home.logoTop, logoWidth, home.logoHeight)
+        let dock = floor - 14 - draft
         let ceiling = head + (state.welcome ? 0 : notice)
-        let inputY = max(ceiling + reserve, dock + (centered - dock) * welcome * (1 - suggestions) - draft)
+        let inputY = max(ceiling + (state.welcome ? 0 : reserve), dock + (home.trayTop - dock) * welcome)
         editor.place(origin, inputY, col, draft)
         completions.alphaValue = suggestions
-        completions.position(ceiling: ceiling)
+        completions.position(ceiling: ceiling, floor: floor)
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head :
             (completions.isHidden ? inputY : completions.frame.minY) - notice

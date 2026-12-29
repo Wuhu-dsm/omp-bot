@@ -7,6 +7,7 @@
 ## 实施与复核
 
 - 以最新确认的目标、允许范围和停止条件为准。讨论只交方案。先读[架构核查](docs/architecture.md)、[技术方案](docs/proposals/5.0/architecture.md)、[任务表](docs/proposals/5.0/backlog.md)。需求沿用[原编号](docs/proposals/5.0/reuse.md)，原程序通过记录不得挪用。
+- **每个功能点先判断 SDK 能否复用，再开发。** 新增、修改或修复功能时，逐点查[锁定版本](docs/fork-ledger.md)的 SDK 入口和实现，涉及 TUI 行为时核对其实际调用。在对应任务或验收规格中简记复用入口和范围，已有[职责核查](docs/manual-acceptance/m3.0/ownership.md)可直接引用。部分可复用时只补缺口，无法复用时先写明依据和原因。未完成判断前不得开始实现。
 - **目标是让门禁自动拦住同类问题。** 先判断能否把预期行为写成自动执行、自动判定结果的回归测试。能自动化的，优先复用或补齐测试夹具和断言，接入现有门禁。文档可补充说明约束和仍需人工判断的部分，不能代替可执行检查。
 - 改行为前建立或复用[可执行规格](docs/manual-acceptance/README.md)，写清动作、预期、层级和可独立失败的断言。修缺陷保留修前失败与修后通过。跨层用真实 IPC、Server、Runner、锁定 SDK 与隔离回环。失败保留首错，同因两次失败停该路径并查因，继续独立事项。
 - [唯一门禁](scripts/gate.py) 用 Python 3.9+。日常 `--fast` 与定向测试，合入前 `--pr`。传 `--base`，复用未改规格用 `--cases`。删减与纯重构分别说明。命令与里程碑缺项见[测试规格](docs/testing.md)。性能延期到 T30，未授权前不启动。不得把单平台或静态结果记为双端通过。
@@ -15,6 +16,7 @@
 ## 边界
 
 - **分层**　Swift 原生桌面仅用公开双工 IPC。TypeScript Server 使用 Bun、Zod 和产品 SQLite，独占业务写。独立 Runner 经 `runtime/omp-adapter` 调用 OMP SDK。冷读只用适配包的只读入口，不改业务状态、锁或执行租约，不唤醒 Runner。按[存储与恢复约定](docs/proposals/5.0/ownership.md)保持受理先提交、同会话串行、执行代次隔离、未知结果禁止自动重发。审批归原尝试与调用，切回重新计满 500 ms。首版不接 Bot 或外部网关。
+- **SDK 职责**　已有的解析、编号、转换和模型语义直接复用，禁止在客户端或中间层另写一套。适配层只做必要的类型、权限与隐私边界转换。用实际输入和下游结果验证。
 - **上游只读**　版本与构建以[上游台账](docs/fork-ledger.md)为准。禁改 `vendor/oh-my-pi`、做补丁或私有上游提交、使用 `runRpcMode` 或改 `gen:rpc`。在独立导出目录用上游 `build:native`，通过 `PI_NATIVES_DIR` 加载。
 - **环境**　新增或下载软件先列名称与来源并等批准。进程启动前使用环境白名单，隔离 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP/TMP` 和缓存。不得触碰真实 `~/.omp/`，不得自动加载环境文件。仅按[本轮授权](docs/decisions.md#当前交付范围)在本机独立验收域配置 Kimi 和调试合成问答。只交给 Runner 指定的单个凭据，禁止整份导入、记录、提交或打包。门禁和真窗 QA 使用无认证回环。
 - **可见界面**　当前只交付 macOS。先看[现行 UI 规格](docs/ui-spec.md#macos-校对顺序)、[组件](docs/macos-components.md)和最近验收真窗，优先复用已签收的 SwiftUI 组件与原生交互。新反馈更新规格和对应反例。旧 HTML 只补充场景与行为，不能覆盖现行组件。仍按[矩阵](docs/ui-spec.md)核对 `Signed` 或 `TextDecisionOnly`。复核明暗、透色、景深、弧边、焦点、悬停移出、选中平移、输入光标、折展中段和快速反向。按[复验流程](docs/testing.md#macos-应用与真窗复验)把同批 WebP 附到验收总表。保全既有 `ui-reference/`，禁止将新增草稿入库或由产品引用原型。简体中文、统一动效，复合组件不降级为文字。仅隔离预览抽屉可用系统 WebView，禁止宿主桥与凭据暴露。

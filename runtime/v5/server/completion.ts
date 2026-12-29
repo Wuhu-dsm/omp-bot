@@ -37,7 +37,7 @@ function worker(options: Options, reply: (data: { id: string; value?: string }) 
   return Bun.spawn([
     process.execPath, "--no-env-file", "--no-install",
     join(import.meta.dir, "../runner/main.ts"), "--predict",
-  ], { env: childEnv({ ...options, port: 0, kimi: undefined }), cwd: options.p.home,
+  ], { env: childEnv({ ...options, port: 0 }), cwd: options.p.home,
     stdin: "ignore", stdout: "ignore", stderr: "ignore", ipc: reply });
 }
 

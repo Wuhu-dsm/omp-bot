@@ -67,20 +67,23 @@ export function credential(p: Profile, role: Role, create = true) {
   return key;
 }
 
-export type Target = { port: number; kimi?: never } | { kimi: true; port?: never };
+export type Target =
+  { port: number; kimi?: never; kimiPro?: never } | { kimi: true; port?: never; kimiPro?: true };
 export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
 function target(args: string[], portValue?: string): Target {
   if (!args.length) return { port: 0 };
   if (args.length === 1) {
     if (args[0] === "--kimi" && portValue === undefined) return { kimi: true };
+    if (args[0] === "--kimi-pro" && portValue === undefined) return { kimi: true, kimiPro: true };
     const port = Number(portValue);
     if (args[0] === "--loopback" && Number.isInteger(port) && port >= 1 && port <= 65535) return { port };
   }
   throw Error("invalid_options");
 }
 
-export function modelArgs({ port, kimi }: Target) {
+export function modelArgs({ port, kimi, kimiPro }: Target) {
+  if (kimiPro) return ["--kimi-pro"];
   return kimi ? ["--kimi"] : port ? ["--loopback"] : [];
 }
 
@@ -89,10 +92,11 @@ export function privateKeyFile(st: Stats | undefined) {
     st.nlink === 1 && st.size >= 16 && st.size <= 513;
 }
 
-export function configuredModel({ p, kimi, port }: Options) {
+export function configuredModel({ p, kimi, port, kimiPro }: Options) {
   if (!kimi) return port ? "loopback" : undefined;
   const st = lstatSync(join(p.root, "kimi.key"), { throwIfNoEntry: false });
-  return privateKeyFile(st) ? "Kimi K3.2 Flash" : undefined;
+  if (!privateKeyFile(st)) return;
+  return kimiPro ? "Kimi K3.1 Pro" : "Kimi K3.2 Flash";
 }
 
 export function loadOptions(args: string[] = []): Options {
@@ -108,7 +112,8 @@ export function loadOptions(args: string[] = []): Options {
   return { p, sdkRoot, ...target(args, env.V5_MODEL_PORT), approvalMs, idleMs };
 }
 
-export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }: Options): Record<string, string> {
+export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }:
+  Pick<Options, "p" | "sdkRoot" | "port" | "approvalMs" | "idleMs">): Record<string, string> {
   const os: Record<string, string> = {};
   for (const key of ["PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "PATHEXT", "WINDIR", "SHELL"]) {
     if (process.env[key]) os[key] = process.env[key]!;

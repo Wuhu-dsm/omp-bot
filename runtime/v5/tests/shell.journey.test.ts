@@ -1,3 +1,4 @@
+import { hash, rawTurns, richTurn } from "./rich-input.ts";
 import { photo } from "./photo.ts";
 import { createHash } from "node:crypto";
 import { history, readAll } from "./transcript.ts";
@@ -125,13 +126,82 @@ test("expand pasted and selected text exactly once through the real runner", () 
     const user = lab.model.posts[0]?.messages.filter(message => message.role === "user");
     expect(user).toHaveLength(1);
     const parts = user?.[0]?.content;
-    expect(Array.isArray(parts) && parts.at(-1)).toEqual({ type: "text", text: prompt });
+    const pasted = "甲\n".repeat(100);
+    richTurn(rawTurns(lab, id!)[0]!, lab.model.posts[0]!, "前" + pasted + " V5_NOTE\n乙\n后",
+      ["前", { type: "paste", n: 1, ref: 1, content: [pasted], wrapped: true }, " V5_NOTE\n乙\n后"],
+      '前<ATT id="1">\n' + pasted + '\n</ATT> V5_NOTE\n乙\n后', []);
     const wire = JSON.stringify(parts);
     expect(wire.split("V5_NOTE")).toHaveLength(2);
     for (const word of [dir, "private note.txt", "local://", "〔粘贴", "〔文档"]) expect(wire.includes(word)).toBe(false);
     const rows = await history(await lab.connect(), id);
-    expect(rows.filter(r => r.role === "user").map(r => r.text)).toEqual([prompt]);
+    const saved = rows.filter(r => r.role === "user");
+    expect(saved.map(r => r.text)).toEqual([prompt]);
+    expect(saved[0]?.chips).toEqual([
+      { offset: 1, length: 200, label: "〔粘贴 #1〕" },
+      { offset: 201, length: "V5_NOTE\n乙\n".length, label: "〔文档 #2〕" },
+    ]);
   }));
+
+function mixedExample(root: string) {
+  const a = photo(32), b = photo(40);
+  writeFileSync(join(root, "sample.png"), a);
+  writeFileSync(join(root, "other.png"), b);
+  return {
+    images: [a, b],
+    rich: ["前", { type: "image", n: 1, ref: 1, dims: { w: 32, h: 32 } }, " 中",
+      { type: "image", n: 2, ref: 2, dims: { w: 40, h: 40 } }, " 后"],
+    prompt: '前<IMG id="1" size="32x32"/> 中<IMG id="2" size="40x40"/> 后',
+  };
+}
+
+test("inspect raw agent messages for inline pictures and pasted content", () =>
+  withModel(async lab => {
+    const { images, rich, prompt } = mixedExample(lab.p.root);
+    const lines = Array.from({ length: 100 }, (_, i) => "片段-" + i).join("\n");
+    const doc = "仅作校对的文档。";
+    writeFileSync(join(lab.p.root, "lines.txt"), lines);
+    writeFileSync(join(lab.p.root, "doc.txt"), doc);
+    const [id] = await windowCase<[string]>("raw-chips", lab.p.root);
+    const users = rawTurns(lab, id);
+    expect(users).toHaveLength(4);
+    const posts = lab.model.posts;
+    expect(posts).toHaveLength(4);
+    richTurn(users[0]!, posts[0]!, "前 中 后", rich, prompt, images);
+    richTurn(users[1]!, posts[1]!, " ", [{ type: "image", n: 1, ref: 3, dims: { w: 32, h: 32 } }, " "],
+      '<IMG id="3" size="32x32"/> ', [images[0]!]);
+    richTurn(users[2]!, posts[2]!, "前" + lines + " 后",
+      ["前", { type: "paste", n: 1, content: [lines], wrapped: true, ref: 1 }, " 后"],
+      '前<ATT id="1">\n' + lines + '\n</ATT> 后', []);
+    expect(users[3]!.content).toEqual([{ type: "text", text: "前" + doc + "后" }]);
+    const final = posts[3]!.messages;
+    expect(JSON.stringify(final.at(-1))).toContain("前" + doc + "后");
+    expect(JSON.stringify(final)).not.toContain("doc.txt");
+    expect(JSON.stringify(final).split(JSON.stringify(prompt).slice(1, -1))).toHaveLength(2);
+    const reader = await lab.connect();
+    const rows = (await history(reader, id)).filter(m => m.role === "user");
+    expect(rows.map(m => m.text)).toEqual(["前中后", "", "前" + lines + "后", "前" + doc + "后"]);
+    expect(rows[0]?.chips?.map(p => [p.offset, p.length, p.imageIndex])).toEqual([[1, 0, 0], [2, 0, 1]]);
+    expect(rows[2]?.chips?.map(p => [p.offset, p.length])).toEqual([[1, lines.length]]);
+    for (const [index, bytes] of images.entries()) expect((await readAll(reader, rows[0]!, index)).sha256).toBe(hash(bytes));
+    expect((await readAll(reader, rows[1]!, 0)).sha256).toBe(hash(images[0]!));
+  }), 30000);
+
+test("project side question media without leaking into main history", () =>
+  withModel(async lab => {
+    const { images, rich, prompt } = mixedExample(lab.p.root);
+    const [main, side] = await windowCase<[string, string]>("side-chips", lab.p.root);
+    const users = rawTurns(lab, side);
+    expect(users).toHaveLength(1);
+    expect(rawTurns(lab, main).map(m => m.content[0]?.text)).toEqual(["主线 V5_MAIN", "只问主线 V5_FOLLOW"]);
+    expect(lab.model.posts).toHaveLength(3);
+    richTurn(users[0]!, lab.model.posts[1]!, "前 中 后", rich, prompt, images, true);
+    // The SDK system manual mentions IMG syntax even in a text-only chat.
+    const parent = lab.model.posts[2]!;
+    const mainRequest = JSON.stringify(parent.messages.filter(m => m.role === "user"));
+    for (const secret of ["<IMG", "<btw>", "仅本地便笺", "image_url"]) expect(mainRequest).not.toContain(secret);
+    for (const img of images) expect(JSON.stringify(parent).includes(img.toString("base64"))).toBe(false);
+    expect(JSON.stringify(lab.model.posts)).not.toContain("仅本地便笺");
+  }, lab => { lab.options.idleMs = 60_000; }), 30000);
 
 test("send selected media once and recover bytes from cold SDK history", () =>
   run(async (lab) => {
@@ -149,8 +219,10 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     expect(wire.includes("V5_IMAGE @s:sample")).toBe(true);
     expect(wire.includes("sk-syntheticPrivateValue0123456789")).toBe(false);
     expect(wire.includes(raw.toString("base64"))).toBe(true);
-    // The tool-enabled loopback injects its own workspace reminder. No selected name or directory is sent.
-    for (const word of [chosen, "private selection", "private sample.png"]) expect(wire.includes(word)).toBe(false);
+    // Check both SDK workspace metadata and selected file identity.
+    for (const word of [chosen, "private selection", "private sample.png", "〔图片", "ompBotPromptChips"]) {
+      expect(wire.includes(word)).toBe(false);
+    }
     const first = await lab.connect(), pid = await lab.runnerPid(first);
     await first.rpc("runner.release");
     await until(() => !alive(pid));
@@ -160,6 +232,7 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const cold = await lab.connect();
     const user = (await history(cold, conversation)).find(item => item.role === "user")!;
     expect(user.text).toBe("V5_IMAGE @s:sample");
+    expect(user.chips).toEqual([{ offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0 }]);
     const sessions = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(sessions.length).toBeGreaterThan(0);
     for (const path of [...sessions.map(name => join(lab.p.sessions, name)), join(lab.p.bot, "runner.log")]) {
@@ -203,6 +276,7 @@ test("edit one same-title queued message through the window and dispatch its ima
       const wire = JSON.stringify(lab.model.posts[3]?.messages.at(-1));
       expect(wire).toContain("V5_HOLDFOLLOW67");
       expect(wire).toContain(raw.toString("base64"));
+      expect(wire).not.toContain(prior.toString("base64"));
       expect(wire).not.toContain("撤回文字");
       expect(wire).not.toContain("主草稿");
       await observer.rpc("service.stop");
@@ -283,8 +357,8 @@ test("restore side question notes without disclosing them to the model", () =>
     expect(lab.model.posts).toHaveLength(3);
     expect(JSON.stringify(lab.model.posts)).not.toContain("便笺绝密");
     const sent = lab.model.posts.map(post => JSON.stringify(post.messages.filter(m => m.role === "user")));
-    expect(sent[1]).toContain("第一问 V5_ASIDE");
-    for (const value of ["/btw", "/stop", "临时想法"]) expect(sent.join("")).not.toContain(value);
+    expect(sent[1]).toContain("Question:\\n第一问 V5_ASIDE");
+    for (const value of ["/btw 第一问", "/stop", "临时想法"]) expect(sent.join("")).not.toContain(value);
     expect(lab.sql("SELECT conversation FROM runs ORDER BY seq")).toEqual([
       { conversation: result.main }, { conversation: result.side }, { conversation: result.side },
     ]);

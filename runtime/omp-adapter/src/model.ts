@@ -1,7 +1,8 @@
 import { prompt, type Mode, type QueueAgent, type Steering } from "./delivery.ts";
+import type { PromptChip } from "./prompt-chips.ts";
 import { join } from "node:path";
 
-export type ModelTarget = { port: number } | { kimiKey: () => string };
+export type ModelTarget = { port: number } | { kimiKey: () => string; kimiPro?: true };
 export type PromptImage = { type: "image"; data: string; mimeType: string };
 type Model = { input?: string[]; provider: string; id: string; baseUrl: string };
 type StreamOptions = {
@@ -24,6 +25,13 @@ export type ProtectedSession = {
   registerNamedSecret(id: string, value: string, options: { ephemeral: true }): Promise<unknown>;
 };
 
+export function bindProvider(session: ProtectedSession, project: (context: unknown) => unknown,
+  secure?: (dispatch: ProtectedSession["agent"]["streamFn"]) => ProtectedSession["agent"]["streamFn"]) {
+  const { agent } = session;
+  const dispatch = secure ? secure(agent.streamFn) : agent.streamFn;
+  agent.streamFn = (model, context, options) => dispatch(model, project(context), options);
+}
+
 export async function selectModel(sdk: ModelSource, agent: string, target: ModelTarget) {
   const file = join(agent, "models.yml");
   if ("port" in target) {
@@ -37,9 +45,10 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
   const baseUrl = "https://api.kimi.com/coding/v1";
   const auth = await sdk.AuthStorage.create(":memory:");
   const modelRegistry = new sdk.ModelRegistry(auth, file, { ignoreLocalModelConfig: true, cacheDbPath: ":memory:" });
-  const model = modelRegistry.find("kimi-code", "k3.2-flash");
+  const id = target.kimiPro ? "k3.1-pro" : "k3.2-flash";
+  const model = modelRegistry.find("kimi-code", id);
   function assertDispatchModel(request?: Model): asserts request is Model {
-    if (request?.provider !== "kimi-code" || request.id !== "k3.2-flash" ||
+    if (request?.provider !== "kimi-code" || request.id !== id ||
         request.baseUrl !== baseUrl) throw Error("unexpected_model");
   }
   assertDispatchModel(model);
@@ -48,12 +57,11 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
     let key: string | undefined;
     let rearm: ((context?: unknown) => string | undefined) | undefined;
     return {
-      bind(session: ProtectedSession) {
+      bind(session: ProtectedSession, project: (context: unknown) => unknown) {
         const { agent } = session;
-        const dispatch = agent.streamFn;
         // Kimi's Anthropic transport retries independently of the session's retry setting.
         const gate = new AbortController();
-        agent.streamFn = (model, context, options) => dispatch(model, context, {
+        bindProvider(session, project, dispatch => (model, context, options) => dispatch(model, context, {
           ...options,
           signal: options?.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal,
           onProviderRetry(retry) {
@@ -70,8 +78,9 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
             key = undefined;
             return (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
           },
-        });
-        return async (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[], mode?: Mode) => {
+        }));
+        return async (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[], mode?: Mode,
+          chips?: PromptChip[]) => {
           if (images && !model.input?.includes("image")) throw Error("expected_vision_model");
           const token = target.kimiKey();
           await session.registerNamedSecret("provider-key", token, { ephemeral: true });
@@ -81,7 +90,7 @@ export async function selectModel(sdk: ModelSource, agent: string, target: Model
             (context ? steering.consume(context) : steering.authorized) ? token : undefined;
           try {
             // AgentSession.prompt expands @files and @s: references even with all tools and commands off.
-            await prompt(agent, text, images, mode);
+            await prompt(agent, steering, text, images, mode, chips);
             if (gate.signal.aborted) throw Error("unexpected_dispatch");
           } finally {
             rearm = undefined;

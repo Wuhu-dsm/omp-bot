@@ -7,6 +7,7 @@ public struct QueueItem: Decodable, Identifiable, Equatable, Sendable {
     public let text: String
     public let images: Int
     public let mode: Delivery
+    public let chips: [PromptChip]?
 }
 
 public struct QueuePage: Decodable, Sendable {
@@ -21,31 +22,35 @@ extension Connection {
     }
 
     public func enqueue(_ text: String, conversation: String, request: String, images: [SelectedImage],
-                        mode: Delivery, model: String?, version: String?) async throws -> QueuePage {
+                        mode: Delivery, model: String?, version: String?, chips: [PromptChip] = []) async throws -> QueuePage {
         struct Params: Encodable {
             let conversation, request, text: String
             let images: [String]?
             let mode: Delivery
             let model, version: String?
+            let chips: [PromptChip]?
         }
         guard supportsQueue else { throw ClientError.incompatible }
         let manifest = try await upload(images, conversation: conversation, request: request)
         try Task.checkCancellation()
         return try await call("queue.add", Params(conversation: conversation, request: request, text: text,
-                                                  images: manifest, mode: mode, model: model, version: version))
+                                                  images: manifest, mode: mode, model: model, version: version,
+                                                  chips: chips.isEmpty ? nil : chips))
     }
 
     public func editQueued(_ id: String, conversation: String, request: String, text: String,
-                           adding images: [SelectedImage]) async throws -> QueuePage {
+                           adding images: [SelectedImage], chips: [PromptChip] = [], keepImages: [Int]? = nil) async throws -> QueuePage {
         struct Params: Encodable {
             let conversation, id, request, text: String
+            let keepImages: [Int]?
             let images: [String]?
+            let chips: [PromptChip]?
         }
         guard supportsQueue else { throw ClientError.incompatible }
         let manifest = try await upload(images, conversation: conversation, request: request)
         try Task.checkCancellation()
         return try await call("queue.edit", Params(conversation: conversation, id: id, request: request,
-                                                   text: text, images: manifest))
+                                                   text: text, keepImages: keepImages, images: manifest, chips: chips.isEmpty ? nil : chips))
     }
 
     public func changeQueued(_ id: String, conversation: String, advance: Bool) async throws -> QueuePage {

@@ -257,8 +257,8 @@ public final class DesktopSession {
 
     @discardableResult
     public func submit(_ text: String, request: String = UUID().uuidString,
-                       images: [SelectedImage] = [], model: String? = nil) async throws -> Run {
-        guard !text.isEmpty, text.utf16.count <= 32768 else { throw ClientError.invalidFrame }
+                       images: [SelectedImage] = [], model: String? = nil, chips: [PromptChip] = []) async throws -> Run {
+        guard !text.isEmpty || !images.isEmpty, text.utf16.count <= 32768 else { throw ClientError.invalidFrame }
         guard let connection else { throw ClientError.disconnected }
         if selection == nil {
             let fresh = UUID().uuidString
@@ -272,7 +272,7 @@ public final class DesktopSession {
         onChange?()
         do {
             let accepted = try await connection.submit(text, conversation: name, request: request, version: version,
-                                                       images: images, model: model)
+                                                       images: images, model: model, chips: chips)
             pending[name] = nil
             if self.connection === connection, !conversations.contains(where: { $0.id == accepted.id }) {
                 record(accepted)

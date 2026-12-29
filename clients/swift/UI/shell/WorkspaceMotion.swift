@@ -49,7 +49,12 @@ final class WorkspaceMotion {
         for (axis, slide) in slides {
             let start = slide.start ?? (now - interval)
             if slide.start == nil { slides[axis]?.start = start }
-            let value = slide.value(after: now - start)
+            // A late display callback can otherwise skip most of a spring in one layout.
+            // Keep the original clock so subsequent frames catch up without restarting it.
+            let proposed = slide.value(after: now - start)
+            let current = workspace[keyPath: axis]
+            let limit = max(abs(slide.to - slide.from) / 3, slide.from.ulp, slide.to.ulp)
+            let value = min(current + limit, max(current - limit, proposed))
             if value == slide.to { slides[axis] = nil }
             workspace[keyPath: axis] = value
         }

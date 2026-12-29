@@ -1,4 +1,4 @@
-import type { PromptImage } from "../execution.ts";
+import type { Prepare, PromptImage } from "../execution.ts";
 import type { Request } from "../protocol.ts";
 
 type Chunk = Extract<Request, { method: "attachments.put" }>["params"];
@@ -71,6 +71,8 @@ export class Uploads {
   }
 }
 
-export function unpack(raw: string | Uint8Array): { input: string; images?: PromptImage[]; sourceVersion?: string } {
+export function unpack(raw: string | Uint8Array): {
+  input: string; images?: PromptImage[]; sourceVersion?: string; chips?: Prepare["chips"];
+} {
   return typeof raw === "string" ? { input: raw } : JSON.parse(Buffer.from(raw).toString());
 }

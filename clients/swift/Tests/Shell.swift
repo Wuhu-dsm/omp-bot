@@ -39,7 +39,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -52,19 +52,26 @@ struct ShellChecks {
         }
     }
 
+    // AppKit installs the real insertion indicator only in a key window.
+    final class FocusedWindow: NSWindow { override var isKeyWindow: Bool { true } }
+
     static func inspect(_ action: String, root: URL, assets: URL) async throws -> Any {
         let defaults = DesktopDefaults(root: root)
         let theme = try DesktopAppearance(directory: assets, defaults: defaults)
         let path = root.appendingPathComponent(String(repeating: "项目与目录", count: 23))
         let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
-        let window = AppWindow(contentRect: .init(x: 0, y: 0, width: 1100, height: 680),
-                               styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let rect = NSRect(x: 0, y: 0, width: 1100, height: 680)
+        let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
+        let window: NSWindow = ["btw-command", "badges"].contains(action)
+            ? FocusedWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+            : AppWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.contentView = body
         body.layoutSubtreeIfNeeded()
         switch action {
         case "queue-ui", "queue-retry": return try await queueChecks(body, action)
-        case "commands", "references", "predictions", "completion-placement", "completion-theme", "btw-command":
+        case "commands", "list-actions", "references", "predictions", "completion-placement", "completion-theme", "btw-command":
             return try await completionChecks(body, action)
+        case "badges": return try await badgeChecks(body, root: root)
         case "paste", "protect", "media": return try attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
@@ -82,7 +89,7 @@ struct ShellChecks {
         case "aside-ui": return try inspectAside(body)
         case "reader-files": return try await inspectSelectedFiles(body, root: root)
         case "disclosure": return try inspectDisclosure(theme)
-        case "scroll": return try inspectScrolling(theme)
+        case "scroll": return try await inspectScrolling(theme)
         case "code-cards", "table-cells", "rich-spacing", "bubble-copy": return try inspectCards(action, theme)
         case "markdown", "diagrams", "thumbnails", "categories": return try inspectRich(action, theme)
         case "artwork", "equations", "local-vector": return try inspectRich(action, theme)
@@ -469,8 +476,6 @@ struct ShellChecks {
 
     @available(macOS 14.0, *)
     static func checkCaret(_ look: DesktopAppearance) throws {
-        // AppKit only installs its own insertion indicator in a key window.
-        final class FocusedWindow: NSWindow { override var isKeyWindow: Bool { true } }
         let host = FocusedWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 133),
                                  styleMask: .titled, backing: .buffered, defer: false)
         let editor = Composer(look, workspace: URL(fileURLWithPath: "/"), branch: "")
@@ -864,7 +869,7 @@ struct ShellChecks {
         try await view.scenery.ready()
         view.update(live)
         let editor = view.editor
-        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 244, 202)] {
+        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 186, 188)] {
             resize(view, w, h)
             try check(editor.frame == NSRect(x: x, y: y, width: w == 1280 ? 746 : 600, height: 133)
                       && Int(view.cat.frame.width) == logo,
@@ -886,6 +891,18 @@ struct ShellChecks {
         }
         try await frame(view, "multiline editor did not settle") { editor.frame.height == target }
         let welcome = editor.frame
+        let logo = view.cat.frame
+        editor.replace("")
+        try await frame(view, "draft did not shrink") { editor.frame.height == single }
+        try check(editor.frame.origin == welcome.origin && view.cat.frame == logo && view.cat.alphaValue == 1,
+                  "line growth shifted the welcome tray before send")
+        editor.pasteText(String(repeating: "样例\n", count: 100))
+        try await frame(view, "attachment shelf never appeared") { editor.frame.height > single }
+        try check(!editor.attachments.items.isEmpty && editor.frame.origin == welcome.origin &&
+                  view.cat.frame == logo && view.cat.alphaValue == 1, "attachment shifted the welcome tray")
+        editor.attachments.items = []
+        editor.replace("首行\n次行")
+        try await frame(view, "welcome draft did not return") { editor.frame.height == target }
         var chat = live
         chat.selected = "A"
         chat.rights = .edit

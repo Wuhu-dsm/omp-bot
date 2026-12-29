@@ -6,14 +6,16 @@ final class ImageGallery: ObservableObject {
     static let steps: [CGFloat] = [0.5, 0.75, 1, 1.5, 2]
     let images: [Data]
     let names: [String]
+    let numbers: [Int?]
     @Published var index: Int
     @Published var zoom: CGFloat = 1
     var close: (() -> Void)?
 
-    init(_ images: [Data], index: Int, names: [String] = []) {
+    init(_ images: [Data], index: Int, names: [String] = [], numbers: [Int?] = []) {
         self.images = images
         self.index = index
         self.names = names
+        self.numbers = numbers
     }
 
     func step(_ delta: Int) {
@@ -21,16 +23,17 @@ final class ImageGallery: ObservableObject {
         index = (index + delta + images.count) % images.count
     }
 
-    func show(in parent: NSWindow) {
+    func show(in parent: NSWindow, theme: DesktopAppearance) {
         let width = max(460, min(1000, parent.frame.width - 48))
         let height = max(340, min(720, parent.frame.height - 48))
         let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: width, height: height),
                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        panel.backgroundColor = theme.palette.chrome
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.minSize = NSSize(width: 430, height: 280)
-        panel.contentView = NSHostingView(rootView: GalleryView(gallery: self))
+        panel.contentView = NSHostingView(rootView: GalleryView(gallery: self, theme: theme))
         close = { [weak parent, weak panel] in if let panel { parent?.endSheet(panel) } }
         let initial = parent.firstResponder
         parent.beginSheet(panel) { [weak parent, weak initial] _ in
@@ -38,7 +41,13 @@ final class ImageGallery: ObservableObject {
         }
     }
 
-    var name: String { names.indices.contains(index) ? names[index] : "图片 \(index + 1)" }
+    var name: String {
+        let file = names.indices.contains(index) ? names[index] : ""
+        if numbers.indices.contains(index), let number = numbers[index] {
+            return file.isEmpty ? "图片 #\(number)" : "#\(number)  " + file
+        }
+        return file.isEmpty ? "图片 \(index + 1)" : file
+    }
 
     var picture: NSImage? {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -53,6 +62,7 @@ final class ImageGallery: ObservableObject {
 
 private struct GalleryView: View {
     @ObservedObject var gallery: ImageGallery
+    let theme: DesktopAppearance
     @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
         VStack(spacing: 0) {
@@ -85,19 +95,21 @@ private struct GalleryView: View {
                             step(1).keyboardShortcut(.rightArrow, modifiers: [])
                         }.padding(14)
                     }
-                }.background(Color.black)
+                }.background(Color(nsColor: theme.palette.stock))
             }
             Text("\(gallery.index + 1) / \(gallery.images.count)").monospacedDigit().frame(height: 30)
         }
-        .buttonStyle(GlassPress(motion: !reduce, radius: 16))
-        .foregroundStyle(.white).background(.ultraThinMaterial)
-        .preferredColorScheme(.dark).ignoresSafeArea()
+        .buttonStyle(GlassPress(motion: theme.motion && !reduce, radius: 16))
+        .foregroundStyle(Color(nsColor: theme.palette.ink))
+        .background(Color(nsColor: theme.palette.chrome))
+        .environment(\.colorScheme, theme.isDark ? .dark : .light).ignoresSafeArea()
     }
 
     private func step(_ value: Int) -> some View {
         Button { gallery.step(value) } label: {
             Image(systemName: value < 0 ? "chevron.left" : "chevron.right")
-                .frame(width: 36, height: 36).background(.regularMaterial, in: Circle())
+                .frame(width: 36, height: 36)
+                .background(Color(nsColor: theme.palette.control), in: Circle())
         }.help(value < 0 ? "上一张" : "下一张")
     }
 }

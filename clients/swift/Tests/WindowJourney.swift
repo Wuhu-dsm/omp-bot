@@ -76,6 +76,74 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     if action == "queue-window" { return try await queueJourney(first, root: root) }
     if action == "queue-reopen" { return try await queueReopen(first, root: root) }
     if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
+    if action == "raw-chips" || action == "side-chips" {
+        let editor = first.body.editor, input = editor.input
+        let side = action == "side-chips"
+        let image = root.appendingPathComponent("sample.png")
+        func send() async throws {
+            let last = first.session.active?.id
+            try check(editor.send.isEnabled, "inactive send")
+            input.keyDown(with: key(36, "\r"))
+            try await wait { first.session.active?.id != last && first.session.active?.state == .completed &&
+                first.session.canSend && input.string.isEmpty && editor.attachments.items.isEmpty }
+        }
+        try await wait { first.session.canSend }
+        if side {
+            editor.replace("主线 V5_MAIN")
+            try await send()
+            try await wait { first.sideQuestions.loaded == first.session.selection }
+        }
+        // Attach B first, then insert A before it. Shelf order must not decide provider order.
+        let prefix = side ? "/btw 前" : "前"
+        editor.replace(prefix + "中")
+        editor.addFiles([root.appendingPathComponent("other.png")])
+        await editor.pendingRead?.value
+        input.insertText("后", replacementRange: input.selectedRange())
+        input.setSelectedRange(.init(location: prefix.utf16.count, length: 0))
+        editor.addFiles([image])
+        await editor.pendingRead?.value
+        try check(input.chipRanges().count == (side ? 3 : 2), "missing inline tags")
+        if side {
+            first.window.makeFirstResponder(input)
+            input.keyDown(with: key(36, "\r"))
+            try await wait { first.body.aside.topics.first?.session.active?.state == .completed }
+            guard let topic = first.body.aside.topics.first, let parent = first.session.selection else {
+                throw InspectionFailure("missing side topic")
+            }
+            topic.note.stringValue = "仅本地便笺"
+            first.body.aside.close()
+            first.window.makeFirstResponder(input)
+            editor.replace("只问主线 V5_FOLLOW")
+            try await send()
+            return [parent, topic.id]
+        }
+        try await send()
+        try await wait { first.transcript.lines.first?.images.count == 2 }
+        try check(first.transcript.lines.first?.imageNames == ["sample.png", "other.png"], "misbound image titles")
+        editor.addFiles([image])
+        await editor.pendingRead?.value
+        try await send()
+        try await wait { first.transcript.lines.filter { $0.role == "user" }.last?.images.count == 1 }
+        guard let scroll = first.body.transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let document = scroll.documentView as? TranscriptDocument,
+              let pureID = first.transcript.lines.last(where: { $0.role == "user" })?.id,
+              let bubble = document.blocks.first(where: { $0.id == pureID && $0.bubbleWidth > 0 }) else {
+            throw InspectionFailure("pure image missing native bubble")
+        }
+        try check(bubble.chips.count == 1 && bubble.source == "", "pure image missing label or invented text")
+        editor.replace("前")
+        let lines = try String(contentsOf: root.appendingPathComponent("lines.txt"), encoding: .utf8)
+        editor.pasteText(lines)
+        input.insertText("后", replacementRange: input.selectedRange())
+        try await send()
+        editor.replace("前")
+        editor.addFiles([root.appendingPathComponent("doc.txt")])
+        await editor.pendingRead?.value
+        input.insertText("后", replacementRange: input.selectedRange())
+        try await send()
+        guard let name = first.session.selection else { throw InspectionFailure("missing raw conversation") }
+        return [name]
+    }
     if action == "text-files" {
         let editor = first.body.editor, input = editor.input
         try await wait { first.session.canSend }

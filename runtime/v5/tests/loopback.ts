@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 export const sentinel = "printf 'OMP_APPROVED\\n' >> approval-sentinel.txt";
 export const sample = "ONLY_ISOLATED_NOTE_3b07";
+export const longDelta = "x".repeat(16_383) + "🐈" + "快".repeat(19_000) + "【首段结束】";
 type Message = { role: string; content: unknown };
 type Post = { messages: Message[]; model: string; tools?: { function: { name: string } }[] };
 
@@ -78,7 +79,7 @@ export class Loopback {
                   },
                 ],
               });
-            else if (!deferText) emit({ role: "assistant", content: reply });
+            else if (!deferText) emit({ role: "assistant", content: tag === "V5_HOLDBURST" ? longDelta : reply });
             if (hold) this.held.set(tag, finish);
             else finish();
           },

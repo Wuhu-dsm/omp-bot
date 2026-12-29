@@ -1,6 +1,171 @@
 import AppKit
 import OmpClient
 
+final class InputText: NSTextView {
+    var receivePaste: ((NSPasteboard, Bool) -> Bool)?
+    var chipRanges: () -> [NSRange] = { [] }
+    let badges = InlineBadges()
+
+    override func paste(_ sender: Any?) {
+        if receivePaste == nil { super.paste(sender) }
+        else { _ = receivePaste?(.general, false) }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if receivePaste != nil && sender.draggingPasteboard.availableType(from: [.fileURL, .png, .tiff]) != nil {
+            return isEditable ? .copy : []
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let receivePaste, isEditable, !hasMarkedText(), let layout = layoutManager, let container = textContainer {
+            let point = convert(sender.draggingLocation, from: nil)
+            let origin = textContainerOrigin
+            let drop = layout.characterIndex(for: NSPoint(x: point.x - origin.x, y: point.y - origin.y),
+                                             in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+            let range = PromptChips.expanded(NSRange(location: min(drop, string.utf16.count), length: 0), over: chipRanges())
+            setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+            return receivePaste(sender.draggingPasteboard, false)
+        }
+        return super.performDragOperation(sender)
+    }
+
+    var onSubmit: (() -> Void)?
+    let recall = Recall()
+    var onRecall: (() -> Void)?
+    var onFocus: ((Bool) -> Void)?
+    private var displaced = ""
+    var animateCaret = false { didSet { if !animateCaret { stopCaret() } } }
+
+    private var caret: NSView? {
+        if #available(macOS 14.0, *) { return subviews.first { $0 is NSTextInsertionIndicator } }
+        return nil
+    }
+
+    private func stopCaret() {
+        caret?.layer?.removeAnimation(forKey: "catboy.caret")
+    }
+
+    // Only move AppKit's indicator. Text, selection, blink and IME geometry stay native.
+    private func edit(_ change: () -> Void) {
+        guard animateCaret, window?.isKeyWindow == true, window?.firstResponder === self, !hasMarkedText(),
+              selectedRanges.count == 1, selectedRange().length == 0,
+              let point = caret, let layer = point.layer else { change(); return }
+        let before = point.frame.origin
+        var x = before.x
+        if let move = layer.animation(forKey: "catboy.caret") as? CABasicAnimation {
+            if let live = layer.presentation() { x = live.frame.minX }
+            else { x += (move.fromValue as? NSNumber)?.doubleValue ?? 0 }
+            stopCaret()
+        }
+        change()
+        guard point === caret, before.y == point.frame.minY, before.x != point.frame.minX, !hasMarkedText(),
+              abs(before.x - point.frame.minX) < 28, abs(x - point.frame.minX) > 0.25 else { return }
+        let motion = CABasicAnimation(keyPath: "transform.translation.x")
+        motion.fromValue = x - point.frame.minX
+        motion.toValue = 0
+        motion.duration = 0.08
+        motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(motion, forKey: "catboy.caret")
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string
+        if let text, !hasMarkedText(), recall.jump(self, to: text) { return }
+        let selection = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let expanded = hasMarkedText() ? selection : PromptChips.expanded(selection, over: chipRanges())
+        let replacementRange = expanded == selection ? replacementRange : expanded
+        guard replacementRange.length == 0, text?.prefix(2).count == 1 else {
+            stopCaret()
+            super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        edit { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if deleteChip(backward: true) { return }
+        edit { super.deleteBackward(sender) }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if !deleteChip(backward: false) { super.deleteForward(sender) }
+    }
+
+    private func deleteChip(backward: Bool) -> Bool {
+        guard isEditable, !hasMarkedText() else { return false }
+        let selection = selectedRange()
+        let cursor = selection.location - (backward ? 1 : 0)
+        let span = selection.length > 0 ? selection : NSRange(location: max(0, cursor), length: cursor < 0 ? 0 : 1)
+        let range = PromptChips.expanded(span, over: chipRanges())
+        guard range != span || chipRanges().contains(range) else { return false }
+        insertText("", replacementRange: range)
+        return true
+    }
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        stopCaret()
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocus?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        stopCaret()
+        let ok = super.resignFirstResponder()
+        if ok { onFocus?(false) }
+        return ok
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 9, !hasMarkedText(), let receivePaste,
+           !event.modifierFlags.intersection([.control, .command]).isEmpty {
+            _ = receivePaste(.general, event.modifierFlags.contains(.shift))
+            return
+        }
+        if !hasMarkedText(), [36, 76].contains(event.keyCode) {
+            if event.modifierFlags.contains(.shift) {
+                if isEditable { insertNewline(nil) }
+            } else if event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
+                if !event.isARepeat { onSubmit?() }
+            } else {
+                super.keyDown(with: event)
+            }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        stopCaret()
+        if !hasMarkedText() {
+            let range = replacementRange.location == NSNotFound ? self.selectedRange() : replacementRange
+            displaced = Range(range, in: self.string).map { String(self.string[$0]) } ?? ""
+        }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        displaced = ""
+    }
+
+    func endComposition() {
+        if hasMarkedText() {
+            let range = markedRange(), original = displaced
+            inputContext?.discardMarkedText()
+            if range.location != NSNotFound && NSMaxRange(range) <= (string as NSString).length {
+                insertText(original, replacementRange: range)
+            }
+            unmarkText()
+        }
+    }
+}
+
 /// Transient editing state belongs to the current window and draft.
 @MainActor
 final class Recall {

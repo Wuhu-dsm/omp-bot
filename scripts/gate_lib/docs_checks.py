@@ -9,10 +9,16 @@ import re
 import unicodedata
 from urllib.parse import unquote
 
+from . import MILESTONES, acceptance_report
 from .deps_checks import require
 
 PLAN = 'docs/proposals/5.0/'
 SPECS = 'docs/manual-acceptance/'
+
+
+def visible_markdown(text: str) -> str:
+    hidden = r'<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)'
+    return re.sub(hidden, '…', text, flags=re.S | re.M)
 
 
 def rows(text: str, prefix=''):
@@ -101,11 +107,23 @@ def tasks(value: str) -> list[str]:
 
 
 def inventory(docs: dict[str, str]) -> dict:
-    acceptance = docs['docs/acceptance.md']
+    index = visible_markdown(docs['docs/acceptance.md'])
+    require(re.findall(r'\]\((acceptance/m[\d.]+\.md)\) \|', index)
+            == [acceptance_report(m).removeprefix('docs/') for m in MILESTONES], 'incomplete acceptance index')
     reuse = docs[PLAN + 'reuse.md']
     slices = [f'M{n}.{i}' for n, N in enumerate((2, 4, 7, 5, 6, 5, 5, 5, 6, 3))
               for i in range(0 if n == 3 else 1, N+1)]
-    require(re.findall(r'^\| (M\d\.\d+) \|', acceptance, re.M) == slices, 'product slice inventory changed')
+    cross_feature = (1, 4, 3, 2, 2, 2, 2, 4, 6, 4, 1, 6, 3, 7, 5, 8, 9)
+    for group in MILESTONES:
+        report = visible_markdown(docs[acceptance_report(group)])
+        expected = [key for key in slices if key.startswith(f'M{group}.') and key != 'M3.0']
+        if group == '3.0':
+            expected = ['M3.0']
+        require(re.findall(r'^\| (M\d\.\d+) \|', report, re.M) == expected, f'M{group}: product slice inventory')
+        require(re.findall(r'^\| (F\d\d) \|', report, re.M) ==
+                [f'F{n:02}' for n, owner in enumerate(cross_feature, 1) if str(owner) == group],
+                f'M{group}: incomplete or misplaced cross-feature scenarios')
+        require('## 用户决策\n' in report and '## Case 和真机检查\n' in report, f'M{group}: missing acceptance section')
     mapped = []
     for r in rows(section(reuse, '## 路线图保留哪些', '## UI'), 'M'):
         if r[0] == 'M3.0':
@@ -115,9 +133,8 @@ def inventory(docs: dict[str, str]) -> dict:
         require(a[:3] == b[:3], 'invalid migration range')
         mapped.extend(a[:3] + str(i) for i in range(int(a[-1]), int(b[-1])+1))
     require(mapped == slices, 'unmapped product slices')
-    for text in (acceptance, reuse):
-        require(re.findall(r'^\| (F\d\d) \|', text, re.M) == [f'F{n:02}' for n in range(1, 18)],
-                'incomplete cross-feature scenarios')
+    require(re.findall(r'^\| (F\d\d) \|', reuse, re.M) == [f'F{n:02}' for n in range(1, 18)],
+            'incomplete cross-feature scenarios')
     retained = []
     for n, size in enumerate((34, 44, 5, 6), 1):
         specs = rows(docs[SPECS + f'm{n}.md'], 'M')
@@ -149,6 +166,22 @@ def inventory(docs: dict[str, str]) -> dict:
     return dict(tasks=len(deps), retained=len(retained), slices=len(slices), cross_feature=17)
 
 
+def acceptance_cases(docs: dict[str, str]):
+    visual = {'L3.5a', 'L3.5b', 'L4-ONLY'}
+    for group in ('1', '2', '3', '3.0', '4'):
+        source = SPECS + ('m3.0/cases.md' if group == '3.0' else f'm{group}.md')
+        wanted = {row[0]: set(re.split(r'\s*\+\s*', row[-2 if group == '3.0' else -1]))
+                  for row in rows(docs[source], f'M{group}.')}
+        report = rows(visible_markdown(docs[acceptance_report(group)]), f'`M{group}.')
+        require([row[0].strip('`') for row in report] == list(wanted), f'M{group}: missing or out-of-order case status')
+        for key, *status in report:
+            layers = wanted[key.strip('`')]
+            required = (bool(layers - visual), 'L3.5a' in layers, 'L3.5b' in layers, 'L4-ONLY' in layers)
+            require(len(status) == len(required) and all(
+                bool(re.fullmatch(r'[✅❌] \S.*', value)) if needed else value == '—'
+                for value, needed in zip(status, required)), f'{key}: status missing or layer does not apply')
+
+
 def check(root: Path, files: set[str]) -> dict:
     docs = {p: (root / p).read_text(encoding='utf-8') for p in files
             if p.endswith('.md') and not p.startswith('ui-reference/')}
@@ -157,4 +190,5 @@ def check(root: Path, files: set[str]) -> dict:
     api = contracts((root / 'runtime/v5/protocol.ts').read_text(encoding='utf-8'),
                     (root / 'runtime/v5/server/main.ts').read_text(encoding='utf-8'),
                     docs[PLAN + 'contracts.md'])
+    acceptance_cases(docs)
     return dict(links=links(docs, files), ui=matrix, api=api, **inventory(docs))

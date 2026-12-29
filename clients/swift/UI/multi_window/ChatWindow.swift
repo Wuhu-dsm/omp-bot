@@ -63,7 +63,6 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     private func bind() {
         queueBridge = QueueBridge(session, body.outbox)
         body.completions.bind(session)
-        body.completions.search = { [weak body] in body?.openReadingSearch() }
         transcript.restoreTitles(defaults)
         session.onChange = { [weak self] in self?.render() }
         session.onActivityChange = { [weak self] in
@@ -77,7 +76,8 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.card.visible = { [weak session] token in session?.approvalVisible(token) }
         body.transcript.onImage = { [weak body] images, index in
             guard let body else { return }
-            body.editor.showImages(images, index: index, names: body.transcript.selectedImageNames)
+            body.editor.showImages(images, index: index, names: body.transcript.selectedImageNames,
+                                   numbers: body.transcript.selectedImageNumbers)
         }
         body.editor.onEdit = { [weak self] text in
             guard let self else { return }
@@ -236,17 +236,19 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         } else { defaults.removeObject(forKey: Self.recent) }
     }
 
+    func prepareLocalLabels(_ conversation: Conversation) { conversation.restoreTitles(defaults) }
+
     private func send(_ text: String) {
         if sideQuestions.route(text) { return }
         if body.outbox.route(text) { return }
         guard session.canSend, !opening, session.selection == displayed else { return }
         let shelf = body.editor.attachments
         guard !shelf.blocked else { return }
-        let content = shelf.composed(text)
-        guard content.utf16.count <= 32768 else { body.error.present("消息太长，请分段发送。"); return }
+        let content = shelf.composition(text)
+        guard content.text.utf16.count <= 32768 else { body.error.present("消息太长，请分段发送。"); return }
         drafts[displayed] = text
         let model = body.completions.once ?? body.completions.sessionModel
-        guard let intent = drafts.begin(displayed, content: content, items: shelf.items) else { return }
+        guard let intent = drafts.begin(displayed, content: content.text, items: shelf.items, chips: content.chips) else { return }
         shelf.items = []
         transcript.show(intent, after: session.snapshot.items.last?.id)
         body.editor.replace("")
@@ -257,7 +259,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                 if client.session.selection == nil { try await client.session.select(intent.conversation) }
                 guard client.session.selection == intent.conversation else { throw ClientError.staleSelection }
                 let run = try await client.session.submit(intent.text, request: intent.request,
-                                                          images: intent.images, model: model)
+                                                          images: intent.images, model: model, chips: intent.chips)
                 client.settle(intent, run: run)
             } catch {
                 if client.session.connected { client.settle(intent, run: nil) }

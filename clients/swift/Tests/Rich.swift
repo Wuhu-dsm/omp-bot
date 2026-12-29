@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import OmpClient
 
 @MainActor
@@ -46,10 +47,27 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     case "markdown":
         let question = TranscriptLine(id: "q", role: "user", text: "**原文**", thinking: nil)
         let start = "# 标题\n**加粗**与[链接](https://example.org/path)\n|甲|乙|\n|---|---|\n|A|B|\n```python\n"
+        show([question, answer(start)], live: true)
+        try check(doc.subviews.contains { ($0 as? NSTextField)?.stringValue == "python" },
+                  "missing code card before any fenced text")
         show([question, answer(start + "pri")], live: true)
         let selection = NSRange(location: try offset("加粗"), length: 2)
         doc.setSelectedRange(selection)
         let body = start + "print(\"**x**\")\n```\n尾段"
+        show([question, answer(start + "return 1234567890")], live: true)
+        if theme.animatesControls {
+            let first = try offset("return"), last = try offset("90") + 1
+            let colors = try [first, last].map { index in
+                guard let color = doc.layoutManager?.temporaryAttribute(.foregroundColor,
+                        atCharacterIndex: index, effectiveRange: nil) as? NSColor else {
+                    throw InspectionFailure("missing streamed appearance")
+                }
+                return color
+            }
+            try check(colors[0].alphaComponent > colors[1].alphaComponent, "entire SSE fragment faded together")
+            let expected = store.attribute(.foregroundColor, at: first, effectiveRange: nil) as? NSColor
+            try check(colors[0].withAlphaComponent(1) == expected, "stream lost syntax color")
+        }
         show([question, answer(body)], live: true)
         show([question, answer(body)])
         try check(doc.selectedRange() == selection, "stream cleared selection")
@@ -335,6 +353,61 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                       cells[2].imageScale == (type == .mouseEntered ? 1.075 : 1), "incorrect zoom")
         }
         cells[2].performClick(nil)
+        var question = TranscriptLine(id: "picture", role: "user", text: "前后", thinking: nil,
+                                      images: [item.images[0]])
+        question.imageNames = ["原图.png"]
+        question.chips = [PromptChip(range: NSRange(location: 1, length: 0), label: "〔图片 #9〕", imageIndex: 0)]
+        show([question])
+        let userCells = doc.subviews.compactMap { $0 as? TranscriptThumbnail }
+        let bubble = doc.blocks.first { $0.bubbleWidth > 0 }
+        try check(userCells.count == 1 && bubble != nil && userCells[0].frame.maxY <= bubble!.frame.minY &&
+                  abs(userCells[0].frame.maxX - bubble!.frame.maxX) <= 1 &&
+                  doc.string.contains("前〔图片 #9〕后"), "sent photo or chip misplaced")
+        let markers = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+        try check(markers.count == 1 && markers[0].rootView.title == "图片 9" && markers[0].rootView.symbol == "photo"
+                  && markers[0].rootView.inline && markers[0].rootView.glass == theme.usesGlass
+                  && markers[0].frame.width > 50 && bubble!.frame.contains(markers[0].frame)
+                  && markers[0].hitTest(.zero) == nil, "bubble used literal label or misplaced the glass badge")
+        let photo = userCells[0]
+        try check(photo.toolTip == "#9  原图.png" && photo.accessibilityLabel() == photo.toolTip,
+                  "thumbnail lost its local name or tag number")
+        try check(photo.title.isEmpty && !photo.subviews.contains(where: { $0 is NSTextField }),
+                  "filename painted over the photo")
+        let later = (1...7).map { index in
+            TranscriptLine(id: "later-\(index)", role: "assistant",
+                           text: String(repeating: "后续段落\n", count: 8), thinking: nil)
+        }
+        show([answer("前一轮回复"), question] + later)
+        view.reveal(question.id)
+        guard let historicPhoto = doc.subviews.compactMap({ $0 as? TranscriptThumbnail }).first else {
+            throw InspectionFailure("missing historic thumbnail")
+        }
+        try check(pane.documentVisibleRect.contains(NSPoint(x: historicPhoto.frame.midX, y: historicPhoto.frame.midY)),
+                  "jump to historic photo hid its thumbnail")
+        var openedPhoto = false
+        view.onImage = { images, index in openedPhoto = images == question.images && index == 0 }
+        historicPhoto.performClick(nil)
+        try check(openedPhoto && view.selectedImageNumbers == [9], "historic preview lost the original image or tag number")
+        view.reveal(question.id, matching: "后")
+        try check((doc.string as NSString).substring(with: doc.selectedRange()) == "后",
+                  "search did not select the matching prompt text")
+        var pure = TranscriptLine(id: "pure", role: "user", text: "", thinking: nil,
+                                  images: Array(item.images.prefix(2)))
+        pure.chips = [0, 1].map { index in
+            PromptChip(range: NSRange(location: 0, length: 0), label: "〔图片 #\(index + 1)〕", imageIndex: index)
+        }
+        show([pure])
+        guard let pureBubble = doc.blocks.first(where: { $0.bubbleWidth > 0 }) else {
+            throw InspectionFailure("pure images lost their badge bubble")
+        }
+        let pureTags = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.sorted { $0.frame.minX < $1.frame.minX }
+        let purePhotos = doc.subviews.compactMap { $0 as? TranscriptThumbnail }
+        try check(pureBubble.source == "" && pureBubble.chips.count == 2 && purePhotos.count == 2 &&
+                  purePhotos.allSatisfy { $0.frame.maxY <= pureBubble.frame.minY } &&
+                  pureTags.map { $0.rootView.title } == ["图片 1", "图片 2"] &&
+                  pureTags.allSatisfy { $0.rootView.symbol == "photo" && !$0.isHiddenOrHasHiddenAncestor &&
+                      $0.frame.width > 50 && pureBubble.frame.contains($0.frame) } &&
+                  pureTags[0].frame.maxX <= pureTags[1].frame.minX, "pure image badges clipped, replaced or overlapped")
         show([], name: "two")
         try check(cells.allSatisfy { $0.superview == nil }, "stale thumbnails")
         return result

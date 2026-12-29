@@ -369,10 +369,9 @@ export class Ledger {
         );
         if (result.changes !== 1) throw Error("claim_lost");
         return {
-          id: task.id,
-          attempt,
-          conversation: task.conversation,
+          id: task.id, attempt, conversation: task.conversation,
           ...(task.kind === "checkout" ? { input: "" } : payload(task)),
+          aside: !!this.db.query("SELECT 1 FROM aside_topics WHERE id=? AND branch=0").get(task.conversation),
           checkout: task.kind === "checkout" ? JSON.parse(task.input as string) : undefined,
           rewind: task.checkpoint ?? undefined,
           retryVersion: task.retryVersion ?? undefined,

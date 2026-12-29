@@ -62,14 +62,15 @@ final class QueueBridge {
                 }
                 page = try await link.enqueue(intent.text, conversation: name, request: intent.request,
                                               images: intent.images, mode: intent.mode, model: intent.model,
-                                              version: version)
+                                              version: version, chips: intent.chips)
             case .advance, .remove:
                 guard let id = intent.id else { throw ClientError.invalidFrame }
                 page = try await link.changeQueued(id, conversation: name, advance: intent.kind == .advance)
             case .edit:
                 guard let id = intent.id else { throw ClientError.invalidFrame }
                 page = try await link.editQueued(id, conversation: name, request: intent.request,
-                                                 text: intent.text, adding: intent.images)
+                                                 text: intent.text, adding: intent.images, chips: intent.chips,
+                                                 keepImages: intent.keepImages)
             case .retry:
                 guard let id = intent.id, session.active?.id == id, session.active?.state == .failed else {
                     throw ClientError.staleSelection

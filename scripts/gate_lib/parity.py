@@ -5,9 +5,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import re
 
-from . import omp_inventory
+from . import MILESTONES, acceptance_report, omp_inventory
 from .deps_checks import require, upstream_source
-from .docs_checks import SPECS, rows
+from .docs_checks import SPECS, rows, visible_markdown
 
 DIRECTORY = SPECS + 'm3.0/'
 AUTO = {'L1', 'L2', 'L2.5'}
@@ -119,6 +119,8 @@ BUDGETS = (
      ['skills:[]', 'contextFiles:[]', 'promptTemplates:[]', 'slashCommands:[]']),
     ('B09', r"""\bagent\s*(?:\.\s*(?:prompt|steer|followUp|continue)|\[\s*(?:mode|["']\w+["'])\s*\])\s*\(""",
      ADAPTER + 'delivery.ts', ['agent.prompt(', 'agent[mode](', 'agent.continue(', 'agent.steer(']),
+    # Only the locked SDK renders submission atoms and side-question envelopes.
+    ('B09', r'<(?:IMG|ATT)(?=[\s/>])|<btw>', '', []),
     ('B11', r'\bmessage\s*\.\s*timestamp\s*=\s*Math\s*\.\s*max\s*\(',
      ADAPTER + 'delivery.ts', ['message.timestamp=Math.max(']),
     ('B11', r"""\bmessages\s*\.\s*filter\s*\(\s*\w+\s*=>\s*\w+\s*\.\s*message\?\.\s*role\s*===\s*["']user["']\s*\)\s*\.\s*length""",
@@ -164,7 +166,7 @@ def inspect(root: Path, plan: dict, sources: dict) -> dict:
     def read(path):
         return (root / path).read_text(encoding='utf-8')
 
-    acceptance = read('docs/acceptance.md')
+    acceptance = '\n'.join(visible_markdown(read(acceptance_report(stage))) for stage in MILESTONES)
     slices = set(re.findall(r'^\| (M\d\.\d+) \|', acceptance, re.M))
     scenarios = set(re.findall(r'^\| (F\d+) \|', acceptance, re.M))
     items = specs(read(DIRECTORY + 'cases.md'), slices | scenarios, plan)

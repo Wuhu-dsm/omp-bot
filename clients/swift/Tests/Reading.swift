@@ -1,6 +1,7 @@
 import OmpClient
 import AppKit
 import WebKit
+import SwiftUI
 
 @MainActor
 func inspectSelectedFiles(_ view: Workspace, root: URL) async throws -> [String] {
@@ -211,6 +212,26 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             try await Task.sleep(for: .milliseconds(15))
         }
     }
+    func checkResultInk(_ host: NSView) async throws {
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+        guard let pixels = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            throw InspectionFailure("missing result text pixels")
+        }
+        host.cacheDisplay(in: host.bounds, to: pixels)
+        let scale = CGFloat(pixels.pixelsWide) / host.bounds.width
+        let expected = view.look.palette.ink.rgba
+        var matches = 0
+        for x in 10..<min(Int(host.bounds.width), 155) {
+            for y in 0..<Int(host.bounds.height) {
+                guard let color = pixels.colorAt(x: Int(CGFloat(x) * scale), y: Int(CGFloat(y) * scale)),
+                      color.alphaComponent > 0.8 else { continue }
+                let difference = color.rgba - expected
+                if (difference * difference).sum() < 0.08 { matches += 1 }
+            }
+        }
+        try check(matches > 24, "results kept their old text color: \(matches)")
+    }
     func fallback() throws {
         try check(window.firstResponder === input && input.string == "保留我的草稿" &&
                   input.selectedRange() == selection, "reading focus changed the draft")
@@ -325,8 +346,22 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             try await ShellChecks.frame(view, "interrupted drawer did not settle") {
                 reader.drawer.isHidden && view.aside.alphaValue == 1
             }
+            let target = view.aside.frame.minX
             view.aside.closeButton.performClick(nil)
             try await ShellChecks.frame(view, "closing drawer remained visible") { view.aside.isHidden }
+            try fallback()
+
+            view.aside.show(topic)
+            try await ShellChecks.frame(view, "side drawer failed to start") { view.aside.alphaValue > 0 }
+            let first = view.aside.alphaValue
+            usleep(100_000) // A late display callback after the first visible layout.
+            try await ShellChecks.frame(view, "side drawer never advanced") { view.aside.alphaValue > first }
+            let next = view.aside.alphaValue
+            try check(next > 0.08 && next < 0.75 && !view.aside.isHidden &&
+                      abs(view.aside.frame.minX - target - 32 * (1 - next)) <= 1,
+                      "side drawer skipped middle after missed frames: \(first) to \(next)")
+            view.aside.closeButton.performClick(nil)
+            try await ShellChecks.frame(view, "side drawer reversal never closed") { view.aside.isHidden }
             try fallback()
         }
         return [topic.editor.input.string, input.string]
@@ -377,6 +412,19 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         try check(view.handle(key(44, "/", .option)), "search shortcut")
         guard let search = reader.search else { throw InspectionFailure("missing reader search") }
         try check(search.scopes.segmentCount == 7, "search scopes")
+        search.query("测试线条")
+        try await until { !search.busy && search.results.count == 1 }
+        guard let resultPanel = search.subviews.compactMap({ $0 as? Panel }).first,
+              let resultHost = resultPanel.subviews.compactMap({ $0 as? NSHostingView<SearchRows> }).first else {
+            throw InspectionFailure("missing result list")
+        }
+        try await checkResultInk(resultHost)
+        let firstInk = search.field.textColor
+        view.look.toggleTheme()
+        try check(reader.search === search && search.field.textColor == view.look.palette.ink &&
+                  search.field.textColor != firstInk && search.results.count == 1, "open search did not adopt its new theme")
+        try await checkResultInk(resultHost)
+        view.look.toggleTheme()
         search.query("x²")
         try await until { !search.busy }
         let math = search.results.map(\.text)
@@ -405,6 +453,23 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         show(items, live: true)
         try await until { reader.search?.results.count == 1 }
         try check(view.handle(key(36, "\r", .control)) && reader.search == nil, "failed to accept result")
+        try fallback()
+        let completed = try JSONDecoder().decode(Run.self, from: Data(
+            #"{"id":"visible","conversation":"test","seq":1,"state":"completed"}"#.utf8))
+        view.list([completed], titles: ["test": "湖畔剪影"])
+        view.openShortcuts(.sessions)
+        guard let picker = view.shortcuts,
+              let panel = picker.subviews.compactMap({ $0 as? Panel }).first,
+              let sessionHost = panel.subviews.compactMap({ $0 as? NSHostingView<ShortcutRows> }).first else {
+            throw InspectionFailure("missing session results")
+        }
+        try await checkResultInk(sessionHost)
+        view.look.toggleTheme()
+        try await checkResultInk(sessionHost)
+        try check(view.shortcuts === picker && picker.search.textColor == view.look.palette.ink,
+                  "switching theme replaced the session picker or kept old search ink")
+        view.look.toggleTheme()
+        view.closeShortcuts()
         try fallback()
         return matches
     case "reader-links":

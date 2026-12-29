@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Request, Submit } from "../protocol.ts";
+import type { PromptChip, Request, Submit } from "../protocol.ts";
 import type { Uploads } from "./uploads.ts";
 import type { Prepare, Result, Key, PromptImage } from "../execution.ts";
 import type { Ledger, Task } from "./ledger.ts";
@@ -7,12 +7,32 @@ import { unpack } from "./uploads.ts";
 import { active } from "./migration.ts";
 
 type Target = { conversation: string; id: string };
-type Change = Target & { request: string; text: string };
+type Change = Target & { request: string; text: string; chips?: PromptChip[]; keepImages?: number[] };
 type Mode = "steer" | "followUp";
 type Row = Task & { reason: Mode };
 type Edit = { request: string; digest: string };
 const queued = "state='queued' AND reason IN ('steer','followUp') AND worker IS NULL";
 export const publicTask = ({ id, conversation, seq, reason, state }: Task) => ({ id, conversation, seq, reason, state });
+
+function layout(text: string, imageCount: number, chips?: PromptChip[]) {
+  if (!text && !imageCount) throw Error("invalid_request");
+  let end = 0;
+  const usedImages = new Set<number>();
+  for (const part of chips ?? []) {
+    if (part.offset < end || part.offset + part.length > text.length) throw Error("invalid_request");
+    end = part.offset + part.length;
+    const index = part.imageIndex;
+    if (/[\uDC00-\uDFFF]/.test(text.charAt(part.offset)) || /[\uDC00-\uDFFF]/.test(text.charAt(end)) ||
+        (index === undefined && part.label.startsWith("〔图片 #")) ||
+        (!part.length && part.label.startsWith("〔粘贴 #"))) throw Error("attachment_unavailable");
+    if (index !== undefined) {
+      if (index >= imageCount || usedImages.has(index) || part.length !== 0 || !part.label.startsWith("〔图片 #"))
+        throw Error("attachment_unavailable");
+      usedImages.add(index);
+    }
+  }
+  return chips;
+}
 
 export function admission(intent: Submit, images?: PromptImage[]) {
   const { conversation, version } = intent;
@@ -20,20 +40,22 @@ export function admission(intent: Submit, images?: PromptImage[]) {
   const kind = checkout ? "checkout" : "prompt";
   const text = checkout ? JSON.stringify({ target: intent.target, version }) : intent.text;
   const mode = checkout ? undefined : intent.mode;
-  const pending = !checkout && (images || version)
-    ? Buffer.from(JSON.stringify({ input: text, images, sourceVersion: version })) : text;
+  const chips = checkout ? undefined : layout(text, images?.length ?? 0, intent.chips);
+  const pending = !checkout && (images || version || chips)
+    ? Buffer.from(JSON.stringify({ input: text, images, sourceVersion: version, chips })) : text;
   const digest = createHash("sha256")
     .update(JSON.stringify(version ? [conversation, kind, text, version] : [conversation, text]))
     .update(images ? JSON.stringify(images) : "")
     .update(checkout ? "" : mode ?? intent.retryOf ?? "")
+    .update(chips ? JSON.stringify(chips) : "")
     .digest("hex");
   return { checkout, kind, mode, pending, digest };
 }
 
-export function payload(task: Task): Pick<Prepare, "input" | "images" | "mode"> {
-  const { input, images } = unpack(task.input!);
+export function payload(task: Task): Pick<Prepare, "input" | "images" | "mode" | "chips"> {
+  const { input, images, chips } = unpack(task.input!);
   const mode = task.reason === "steer" || task.reason === "followUp" ? task.reason : undefined;
-  return { input, images, mode };
+  return { input, images, mode, chips };
 }
 
 export class Delivery {
@@ -45,13 +67,13 @@ export class Delivery {
     const items = [];
     for (const row of db.query<Row, [string]>(`SELECT id,reason,input FROM runs WHERE conversation=? AND ${queued} ORDER BY seq`).iterate(conversation)) {
       const value = unpack(row.input!);
-      items.push({ id: row.id, mode: row.reason, text: value.input, images: value.images?.length ?? 0 });
+      items.push({ id: row.id, mode: row.reason, text: value.input, images: value.images?.length ?? 0, chips: value.chips });
     }
     if (items.length > 32 || Buffer.byteLength(JSON.stringify(items)) > 420 * 1024) throw Error("busy");
     return { items, active: parent ? publicTask(parent) : undefined };
   }
 
-  add(intent: { conversation: string; request: string; text: string; mode: Mode; version?: string },
+  add(intent: { conversation: string; request: string; text: string; mode: Mode; version?: string; chips?: PromptChip[] },
       validate: (version: string) => void, images?: PromptImage[]) {
     return this.ledger.db.transaction(() => {
       const result = this.ledger.submit(intent, version => {
@@ -79,16 +101,23 @@ export class Delivery {
     const db = this.ledger.db;
     db.transaction(() => {
       const prior = unpack(this.find(change).input!) as ReturnType<typeof unpack> & { edits?: Edit[] };
-      const digest = new Bun.SHA256().update(JSON.stringify([text, append])).digest("hex");
+      const { chips, keepImages } = change;
+      const payload = keepImages ? [text, append, chips, keepImages] : chips ? [text, append, chips] : [text, append];
+      const digest = new Bun.SHA256().update(JSON.stringify(payload)).digest("hex");
       const edits = prior.edits ?? [], match = edits.find(e => e.request === request);
       if (match && match.digest !== digest) throw Error("request_conflict");
       if (match) return;
-      const images = [...(prior.images ?? []), ...append];
+      const existing = prior.images ?? [];
+      if (keepImages?.some((index, i) => index >= existing.length || (i > 0 && index <= keepImages[i - 1]!)))
+        throw Error("attachment_unavailable");
+      const images = [...(keepImages?.map(index => existing[index]!) ?? existing), ...append];
+      layout(text, images.length, chips);
       if (images.length > 16 || images.reduce((n, image) => n + Buffer.byteLength(image.data, "base64"), 0) > 20 * 1024 * 1024)
         throw Error("attachment_unavailable");
       if (edits.length >= 128) throw Error("busy");
       edits.push({ request, digest });
-      const input = Buffer.from(JSON.stringify({ input: text, images: images.length ? images : undefined, edits, sourceVersion: prior.sourceVersion }));
+      const input = Buffer.from(JSON.stringify({ input: text, images: images.length ? images : undefined,
+        edits, sourceVersion: prior.sourceVersion, chips }));
       db.run("UPDATE runs SET input=? WHERE id=?", [input, id]);
       this.list(conversation);
     }).immediate();
@@ -112,8 +141,8 @@ export class Delivery {
       `SELECT 1 FROM runs WHERE conversation=? AND seq>? AND
        NOT (state='queued' AND coalesce(reason,'') IN ('steer','followUp') AND worker IS NULL) LIMIT 1`,
     ).get(conversation, row.seq)) throw Error("unsafe_retry");
-    const { input, images } = unpack(row.input);
-    return this.ledger.submit({ conversation, request, version, text: input, retryOf: id }, validate, images);
+    const { input, images, chips } = unpack(row.input);
+    return this.ledger.submit({ conversation, request, version, text: input, retryOf: id, chips }, validate, images);
   }
 
   // A steer joins an executing attempt. The pending row is fenced *before* writing to the
@@ -128,9 +157,9 @@ export class Delivery {
       ).get(target.conversation, worker);
       if (!parent) return;
       const attempt = crypto.randomUUID();
-      const { input, images } = unpack(row.input!);
+      const { input, images, chips } = unpack(row.input!);
       db.run("UPDATE runs SET worker=?,attempt=? WHERE id=?", [parent.attempt, attempt, target.id]);
-      return { ...target, attempt, parent, input, images, binding: null };
+      return { ...target, attempt, parent, input, images, chips, binding: null };
     }).immediate();
   }
 }

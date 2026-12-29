@@ -145,25 +145,19 @@ final class RichControls {
             switch part {
             case let .table(rows):
                 installTable(rows, in: doc, start: start, width: width)
-            case let .gallery(images, indices, side, names):
+            case let .gallery(images, indices, size, names, numbers, alignedRight):
+                let leading = alignedRight ? x + width - (size.width + 3) * CGFloat(indices.count) + 3 : x
                 for (j, index) in indices.enumerated() {
                     let button = TranscriptThumbnail(theme, data: images[index], index: index) { [weak doc] in
                         doc?.selectedImageNames = names
+                        doc?.selectedImageNumbers = numbers
                         doc?.onImage?(images, index)
                     }
-                    let frame = NSRect(x: x + (side + 3) * CGFloat(j), y: y, width: side, height: side * 4 / 3)
-                    if names.indices.contains(index) {
-                        let label = caption("#\(index + 1)  " + names[index])
-                        label.font = theme.font(11)
-                        label.textColor = .white
-                        label.lineBreakMode = .byTruncatingMiddle
-                        label.alignment = .center
-                        label.drawsBackground = true
-                        label.backgroundColor = .black.withAlphaComponent(0.56)
-                        label.frame = .init(x: 4, y: 6, width: max(1, side - 8), height: 17)
-                        button.addSubview(label)
-                        button.toolTip = label.stringValue
-                        button.setAccessibilityLabel(label.stringValue)
+                    let frame = NSRect(x: leading + (size.width + 3) * CGFloat(j), y: y, width: size.width, height: size.height)
+                    if let number = numbers[index] ?? (names[index].isEmpty ? nil : index + 1) {
+                        let description = names[index].isEmpty ? "#\(number)" : "#\(number)  " + names[index]
+                        button.toolTip = description
+                        button.setAccessibilityLabel(description)
                     }
                     add(button, frame)
                 }

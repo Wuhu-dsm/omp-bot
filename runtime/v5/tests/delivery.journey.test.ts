@@ -1,3 +1,4 @@
+import { rawTurns, richTurn } from "./rich-input.ts";
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -6,8 +7,9 @@ import { Peer, run, until, type Lab } from "./fixture.ts";
 import { history, readAll, type Page } from "./transcript.ts";
 import { photo, upload } from "./photo.ts";
 import { Ledger } from "../server/ledger.ts";
+import type { PromptChip } from "../protocol.ts";
 
-type Item = { id: string; text: string; mode: "steer" | "followUp"; images: number };
+type Item = { id: string; text: string; mode: "steer" | "followUp"; images: number; chips?: PromptChip[] };
 type List = { items: Item[]; active?: { id: string } };
 const conversation = "a";
 async function open(lab: Lab, edit = true) {
@@ -32,11 +34,13 @@ test("edit a selected follow up with images after reconnect and remove only its 
     const before = await add(first, "one", "同名");
     const raw = photo(32), part = upload(raw, "a", "two");
     await first.rpc("attachments.put", part);
-    const batch = await add(first, "two", "同名", "followUp", [part.sha256]);
+    const spare = photo(30), dropped = { ...upload(spare, "a", "two"), index: 1 };
+    await first.rpc("attachments.put", dropped);
+    const batch = await add(first, "two", "同名", "followUp", [part.sha256, dropped.sha256]);
     const id = batch.items[1]!.id, other = before.items[0]!.id;
     expect(id).not.toBe(other);
     expect(batch.active?.id).toBe(active.id);
-    expect(batch.items[1]!.images).toBe(1);
+    expect(batch.items[1]!.images).toBe(2);
     first.close();
     await lab.stopServer();
     await lab.start();
@@ -46,14 +50,19 @@ test("edit a selected follow up with images after reconnect and remove only its 
     await expect(observer.rpc("queue.remove", { conversation, id })).rejects.toThrow("read_only");
     observer.close();
     const image = photo(), p = upload(image, "a", "edit");
-    const update = { conversation, request: p.request, text: "V5_ALTER", id, images: [p.sha256] };
+    const chips = [{ offset: 3, length: 0, label: "〔图片 #2〕", imageIndex: 1 }];
+    for (const keepImages of [[0], [0, 0], [2], [1, 0]]) {
+      await expect(peer.rpc("queue.edit", { conversation, request: "wrong-photo", text: "V5_ALTER", id, chips, keepImages }))
+        .rejects.toThrow("attachment_unavailable");
+    }
+    const update = { conversation, request: p.request, text: "V5_ALTER", id, keepImages: [0], images: [p.sha256], chips };
     for (let pass = 0; pass < 2; pass++) {
       for (let offset = 0; offset < image.length; offset += 128 * 1024) {
         const data = image.subarray(offset, offset + 128 * 1024).toString("base64");
         await peer.rpc("attachments.put", { ...p, offset, data });
       }
       const changed = await peer.rpc<List>("queue.edit", update);
-      expect(changed.items).toEqual([before.items[0]!, { id, text: "V5_ALTER", mode: "followUp", images: 2 }]);
+      expect(changed.items).toEqual([before.items[0]!, { id, text: "V5_ALTER", mode: "followUp", images: 2, chips }]);
     }
     await peer.rpc("queue.remove", { conversation, id: other });
     expect((await peer.get(other)).state).toBe("cancelled");
@@ -64,14 +73,16 @@ test("edit a selected follow up with images after reconnect and remove only its 
     expect(lab.model.posts).toHaveLength(2);
     const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
     for (const bytes of [raw, image]) expect(wire.split(bytes.toString("base64")).length).toBe(2);
-    for (const omitted of ["同名", id, other]) expect(wire.includes(omitted)).toBe(false);
-    expect(wire.includes("V5_ALTER")).toBe(true);
+    for (const omitted of ["同名", id, other, chips[0]!.label, "ompBotPromptChips", spare.toString("base64")]) expect(wire.includes(omitted)).toBe(false);
+    expect(JSON.parse(wire).content.filter((x: { type: string }) => x.type === "text").map((x: { text: string }) => x.text))
+      .toEqual(['V5_<IMG id="1" size="470x470"/> ALTER']);
     expect((await list(peer)).items).toHaveLength(0);
     const control = await lab.connect();
     await control.rpc("runner.release");
     await until(async () => !(await control.status()).runnerPid);
     const rows = (await history(peer, conversation)).filter(x => x.role === "user");
     expect(rows.map(x => x.text)).toEqual(["V5_HOLD61", "V5_ALTER"]);
+    expect(rows.map(x => x.chips)).toEqual([undefined, chips]);
     expect((await readAll(peer, rows[1]!, 0)).sha256).toBe(part.sha256);
     expect((await readAll(peer, rows[1]!, 1)).sha256).toBe(p.sha256);
     peer.close();
@@ -251,6 +262,9 @@ async function deliveryWindow(lab: Lab, mode: "beforeDelta" | "afterDelta" | "ad
     expect(parent.state).toBe("running");
     expect(parent.attempt).toBeTruthy();
     expect(row(child.id).worker).toBe(mode === "followUp" ? null : parent.attempt);
+    if (mode !== "followUp") {
+      await peer.event("run.changed", frame => frame.params?.id === child.id && frame.params.reason === "steer_queued");
+    }
     expect(hasDelta()).toBe(mode !== "beforeDelta");
     expect(lab.model.posts).toHaveLength(1);
     lab.model.release(tag);
@@ -338,5 +352,60 @@ test("retry a retained failure once and refuse an uncertain result", () =>
     await peer.wait(hold.id, "uncertain");
     await expect(peer.rpc("runs.retry", { conversation, id: hold.id, request: "unsafe" })).rejects.toThrow("unsafe_retry");
     expect(lab.model.posts).toHaveLength(2);
+    peer.close();
+  }), 30000);
+
+test("project edited follow ups and active steering through SDK rich text", () =>
+  run(async lab => {
+    await lab.start();
+    const peer = await open(lab), control = await lab.connect();
+    const active = await peer.submit("V5_HOLD609");
+    await until(() => lab.model.posts.length === 1);
+    const old = photo(27), a = photo(32), b = photo(40);
+    async function stage(request: string, bytes: Buffer, index = 0) {
+      const part = { ...upload(bytes, conversation, request), index };
+      await peer.rpc("attachments.put", part);
+      return part.sha256;
+    }
+    const draft = await add(peer, "pending-media", "撤去", "followUp", [await stage("pending-media", old)]);
+    const id = draft.items[0]!.id;
+    for (const chip of [{ offset: 0, length: 0, label: "〔图片 #1〕" },
+      { offset: 0, length: 0, label: "〔粘贴 #2〕" }, { offset: 1, length: 0, label: "〔图片 #1〕", imageIndex: 0 }]) {
+      await expect(peer.rpc("queue.edit", { conversation, request: crypto.randomUUID(), id,
+        text: "🐾", chips: [chip] })).rejects.toThrow("attachment_unavailable");
+    }
+    expect((await list(peer)).items).toEqual(draft.items);
+    const chips = [{ offset: 1, length: 0, imageIndex: 1, label: "〔图片 #8〕" },
+      { offset: 2, length: 0, imageIndex: 0, label: "〔图片 #7〕" }];
+    await peer.rpc("queue.edit", { conversation, request: "revise", id, text: "前中后修订",
+      keepImages: [], images: [await stage("revise", b), await stage("revise", a, 1)], chips });
+    try {
+      await peer.rpc("queue.add", { conversation, request: "now", text: "插话", mode: "steer",
+        images: [await stage("now", b)], chips: [{ offset: 1, length: 0, imageIndex: 0, label: "〔图片 #7〕" }] });
+      await peer.event("run.changed", f => f.params?.reason === "steer_queued");
+      expect(lab.model.posts).toHaveLength(1);
+    } finally { lab.model.release("V5_HOLD609"); }
+    await peer.wait(active.id);
+    await peer.wait(id);
+    expect(lab.model.posts).toHaveLength(3);
+    const users = rawTurns(lab, conversation);
+    expect(users).toHaveLength(3);
+    richTurn(users[1]!, lab.model.posts[1]!, "插 话",
+      ["插", { type: "image", n: 1, ref: 1, dims: { w: 40, h: 40 } }, " 话"],
+      '插<IMG id="1" size="40x40"/> 话', [b]);
+    richTurn(users[2]!, lab.model.posts[2]!, "前 中 后修订",
+      ["前", { type: "image", n: 1, ref: 2, dims: { w: 32, h: 32 } }, " 中",
+        { type: "image", n: 2, ref: 3, dims: { w: 40, h: 40 } }, " 后修订"],
+      '前<IMG id="2" size="32x32"/> 中<IMG id="3" size="40x40"/> 后修订', [a, b]);
+    for (const secret of ["撤去", old.toString("base64"), "=> "]) expect(JSON.stringify(lab.model.posts)).not.toContain(secret);
+    await control.rpc("runner.release");
+    await until(async () => !(await control.status()).runnerPid);
+    await peer.rpc("queue.add", { conversation, request: "again", text: "新", mode: "followUp",
+      images: [await stage("again", a)], chips: [{ offset: 1, length: 0, imageIndex: 0, label: "〔图片 #9〕" }] });
+    await peer.wait((await peer.rpc<{id: string}>("runs.lookup", { request: "again" })).id);
+    expect(lab.model.posts).toHaveLength(4);
+    richTurn(rawTurns(lab, conversation)[3]!, lab.model.posts[3]!, "新 ",
+      ["新", { type: "image", n: 1, ref: 4, dims: { w: 32, h: 32 } }, " "],
+      '新<IMG id="4" size="32x32"/> ', [a]);
     peer.close();
   }), 30000);

@@ -3,6 +3,7 @@ import AppKit
 private final class ReadingPane: NSScrollView {
     var onScroll: (() -> Void)?
     var onReachTop: (() -> Void)?
+    var onUserScroll: (() -> Void)?
 
     override func reflectScrolledClipView(_ cView: NSClipView) {
         super.reflectScrolledClipView(cView)
@@ -12,6 +13,7 @@ private final class ReadingPane: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         let previous = contentView.bounds.minY
         super.scrollWheel(with: event)
+        if event.scrollingDeltaY != 0 { onUserScroll?() }
         if previous > 0, contentView.bounds.minY <= 0 { onReachTop?() }
     }
 }
@@ -23,6 +25,9 @@ private final class ScrollRail: Plane {
     var onPosition: ((CGFloat) -> Void)?
     var onWheel: ((NSEvent) -> Void)?
     private var grab: CGFloat = 0
+    private var dragging = false
+    private var visible = false
+    private var idle: Timer?
     private var travel: CGFloat { max(1, bounds.height - thumb.frame.height) }
     private var fraction: CGFloat { thumb.frame.minY / travel }
 
@@ -41,6 +46,7 @@ private final class ScrollRail: Plane {
         thumb.wantsLayer = true
         thumb.alphaValue = Self.restingAlpha
         thumb.layer?.cornerRadius = 2.5
+        alphaValue = 0
         addSubview(thumb)
     }
 
@@ -51,7 +57,46 @@ private final class ScrollRail: Plane {
 
     override func viewDidHide() {
         super.viewDidHide()
+        rest()
         thumb.alphaValue = Self.restingAlpha
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        visible ? super.hitTest(point) : nil
+    }
+
+    func rest() {
+        dragging = false
+        idle?.invalidate()
+        idle = nil
+        visible = false
+        alphaValue = 0
+    }
+
+    func activity() {
+        guard !isHidden else { return }
+        visible = true
+        alphaValue = 1
+        idle?.invalidate()
+        idle = nil
+        if !dragging {
+            let timer = Timer(timeInterval: 0.65, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.hideThumb() }
+            }
+            idle = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    private func hideThumb() {
+        idle = nil
+        visible = false
+        if theme.animatesControls, window?.isKeyWindow == true {
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = GlassMotion.hoverDuration
+                animator().alphaValue = 0
+            }
+        } else { alphaValue = 0 }
     }
 
     private func highlight(_ active: Bool) {
@@ -70,17 +115,20 @@ private final class ScrollRail: Plane {
 
     override func accessibilityPerformIncrement() -> Bool {
         onPosition?(min(1, fraction + 0.1))
+        activity()
         return true
     }
 
     override func accessibilityPerformDecrement() -> Bool {
         onPosition?(max(0, fraction - 0.1))
+        activity()
         return true
     }
 
     override func scrollWheel(with event: NSEvent) { onWheel?(event) }
 
     override func mouseDown(with event: NSEvent) {
+        dragging = true
         let y = convert(event.locationInWindow, from: nil).y
         grab = y >= thumb.frame.minY && y <= thumb.frame.maxY ? y - thumb.frame.minY : thumb.frame.height / 2
         mouseDragged(with: event)
@@ -89,6 +137,12 @@ private final class ScrollRail: Plane {
     override func mouseDragged(with event: NSEvent) {
         let y = convert(event.locationInWindow, from: nil).y - grab
         onPosition?(min(1, max(0, y / travel)))
+        activity()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragging = false
+        activity()
     }
 }
 
@@ -121,6 +175,7 @@ final class TranscriptView: Plane {
     private var dirty = true
     var onLink: ((URL) -> Void)? { didSet { document.onLink = onLink } }
     var selectedImageNames: [String] { document.selectedImageNames }
+    var selectedImageNumbers: [Int?] { document.selectedImageNumbers }
     var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
     var onEarlier: (() -> Void)?
     var onBackdrop: ((NSPoint) -> Void)?
@@ -157,6 +212,7 @@ final class TranscriptView: Plane {
         pane.automaticallyAdjustsContentInsets = false
         pane.documentView = document
         pane.onScroll = { [weak self] in self?.positionChanged() }
+        pane.onUserScroll = { [weak self] in self?.rail.activity() }
         pane.onReachTop = { [weak self] in
             if self?.hasEarlier == true, self?.visibleRows.lowerBound == 0 { self?.onEarlier?() }
         }
@@ -189,9 +245,13 @@ final class TranscriptView: Plane {
         guard self.conversation != conversation || lines != items || self.streamingID != streamingID
                 || self.awaiting != awaiting || submitted != nil else { return }
         if self.conversation != conversation {
+            rail.rest()
             document.sources.removeAll()
             document.setSelectedRange(NSRange(location: 0, length: 0))
             rendered = []
+        }
+        if let previous = self.streamingID, previous != streamingID, rendered.last?.id == previous {
+            rendered.removeLast()
         }
         if self.conversation != conversation || submitted != nil { document.beginEntrance(submitted) }
         self.conversation = conversation
@@ -310,8 +370,9 @@ final class TranscriptView: Plane {
     }
 
     func reveal(_ id: String, matching query: String = "", occurrence: Int = 0) {
-        guard let conversation, lines.contains(where: { $0.id == id }) else { return }
-        reading[conversation] = Anchor(id: id, kind: .body, offset: 0)
+        guard let conversation, let line = lines.first(where: { $0.id == id }) else { return }
+        let kind: TranscriptDocument.Block.Kind = query.isEmpty && line.role == "user" && !line.images.isEmpty ? .media : .body
+        reading[conversation] = Anchor(id: id, kind: kind, offset: 0)
         dirty = true
         needsLayout = true
         layoutSubtreeIfNeeded()

@@ -44,6 +44,25 @@ public struct Message: Decodable, Equatable, Sendable {
     public let text: String
     public let truncated: Bool?
     public let thinking: String?
+    public let chips: [PromptChip]?
+}
+
+public struct PromptChip: Codable, Equatable, Sendable {
+    public let offset, length: Int
+    public let label: String
+    public let imageIndex: Int?
+    public var range: NSRange { NSRange(location: offset, length: length) }
+    public var attachmentNumber: Int? {
+        guard let hash = label.lastIndex(of: "#"), label.hasSuffix("〕") else { return nil }
+        return Int(label[label.index(after: hash)..<label.index(before: label.endIndex)])
+    }
+
+    public init(range: NSRange, label: String, imageIndex: Int? = nil) {
+        offset = range.location
+        length = range.length
+        self.label = label
+        self.imageIndex = imageIndex
+    }
 }
 
 public struct UsageReport: Decodable, Equatable, Sendable {

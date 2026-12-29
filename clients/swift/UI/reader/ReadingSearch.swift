@@ -10,15 +10,16 @@ struct ReadingHit {
     let action: Destination
 }
 
-private struct SearchRows: View {
+struct SearchRows: View {
     let hits: [ReadingHit]
     let selected: Int
     let message: String
-    let theme: DesktopAppearance
+    let palette: Palette
+    let isDark, motion: Bool
     let choose: (Int) -> Void
 
     var body: some View {
-        let p = theme.palette
+        let p = palette
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
@@ -42,7 +43,7 @@ private struct SearchRows: View {
                                 }
                             }
                         }
-                        .buttonStyle(GlassPress(motion: theme.animatesControls))
+                        .buttonStyle(GlassPress(motion: motion))
                         .accessibilityAddTraits(i == selected ? [.isSelected] : [])
                         .id(i)
                     }
@@ -53,8 +54,8 @@ private struct SearchRows: View {
             }
         }
         .font(.system(size: 13))
-        .foregroundStyle(Color(nsColor: theme.palette.ink))
-        .environment(\.colorScheme, theme.isDark ? .dark : .light)
+        .foregroundStyle(Color(nsColor: p.ink))
+        .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }
 
@@ -86,7 +87,6 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = theme.palette.scrim.cgColor
-        field.placeholderString = links ? "按字母打开链接" : "在会话中搜索"
         heading.stringValue = links ? "历史链接" : "搜索会话内容"
         heading.textColor = theme.palette.ink
         heading.font = theme.font(14, weight: .semibold)
@@ -101,6 +101,7 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
         list.matchContainer()
         addSubview(panel)
         panel.install(heading, field, scopes, close, list)
+        apply()
         if theme.animatesControls {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
@@ -114,8 +115,10 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
 
     func apply() {
         panel.apply()
+        styleInsetField(field, in: theme, placeholder: linksOnly ? "按字母打开链接" : "在会话中搜索")
         layer?.backgroundColor = theme.palette.scrim.cgColor
         heading.textColor = theme.palette.ink
+        close.needsDisplay = true
         list.rootView = rows()
     }
 
@@ -143,7 +146,8 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
     @objc func changeScope() { query(field.stringValue) }
 
     private func rows() -> SearchRows {
-        SearchRows(hits: results, selected: selected, message: busy ? "正在查找…" : "没有匹配项", theme: theme) {
+        SearchRows(hits: results, selected: selected, message: busy ? "正在查找…" : "没有匹配项",
+                   palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls) {
             [weak self] i in
             guard let self, results.indices.contains(i) else { return }
             choose(results[i], false)
@@ -230,7 +234,9 @@ final class ReadingSearch: Plane, NSSearchFieldDelegate {
             if !links && scope == 1 && !["assistant", "user"].contains(line.role) { continue }
             if !links && scope == 6 && line.role != "user" { continue }
             let raw: NSAttributedString
-            if line.role == "user" || !line.text.contains(where: { "#*_`~[|:<>$\\".contains($0) }) {
+            if line.role == "user" {
+                raw = PromptChips.presentation(PromptComposition(text: line.text, chips: line.chips))
+            } else if !line.text.contains(where: { "#*_`~[|:<>$\\".contains($0) }) {
                 raw = NSAttributedString(string: line.text)
             } else {
                 raw = ReadingMarkup(line, theme: theme, width: 520, sources: sources).text.withTableTabs

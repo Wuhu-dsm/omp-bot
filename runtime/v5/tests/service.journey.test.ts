@@ -3,7 +3,24 @@ import { connect } from "node:net";
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, run, until } from "./fixture.ts";
-import { sample } from "./loopback.ts";
+import { longDelta, sample } from "./loopback.ts";
+
+test("forward an oversized SSE delta before the model finishes", () =>
+  run(async lab => {
+    await lab.start();
+    const peer = await lab.connect();
+    const task = await peer.submit("V5_HOLDBURST");
+    const fragments = () => peer.frames.filter(frame => frame.method === "message.delta" && frame.params?.id === task.id);
+    await peer.event("message.delta", frame => String(frame.params?.text).includes("【首段结束】"));
+    expect(fragments().map(frame => frame.params?.text).join("")).toBe(longDelta);
+    expect(fragments().map(frame => frame.params?.seq)).toEqual(fragments().map((_, index) => index + 1));
+    expect((await peer.get(task.id)).state).toBe("running");
+    lab.model.release("V5_HOLDBURST");
+    await peer.wait(task.id);
+    expect(fragments().map(frame => frame.params?.text).join("")).toBe(longDelta + " FINISH_V5_HOLDBURST");
+    expect(lab.model.posts).toHaveLength(1);
+    peer.close();
+  }), 30000);
 
 test(
   "protect the local control endpoint",

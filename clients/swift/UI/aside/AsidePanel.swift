@@ -30,6 +30,7 @@ final class AsidePanel: ContentDrawer {
         scroll.drawsBackground = false
         scroll.documentView = rows
         scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         home.perform = { [weak self] in self?.close() }
         back.perform = { [weak self] in if let topic = self?.last { self?.show(topic) } }

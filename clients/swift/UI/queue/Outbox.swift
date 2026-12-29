@@ -11,6 +11,8 @@ struct QueueIntent {
     var images: [SelectedImage] = []
     var mode = Delivery.followUp
     var model: String?
+    var chips: [PromptChip] = []
+    var keepImages: [Int]?
 }
 
 final class Outbox: Plane {
@@ -46,8 +48,8 @@ final class Outbox: Plane {
     required init?(coder: NSCoder) { nil }
 
     private func card() -> QueueCard {
-        QueueCard(rows: items, collapsed: collapsed, busy: busy, editing: editing, theme: body.look,
-                  retry: retry != nil) { [weak self] op, id in
+        QueueCard(rows: items, collapsed: collapsed, busy: busy, editing: editing, palette: body.look.palette, theme: body.look,
+                  isDark: body.look.isDark, motion: motion, retry: retry != nil) { [weak self] op, id in
             guard let self else { return }
             switch op {
             case .toggle: toggle()
@@ -66,6 +68,7 @@ final class Outbox: Plane {
         if !isHidden {
             surface.apply()
             host.rootView = card()
+            draft?.apply()
             if wasHidden && motion {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.duration = GlassMotion.hoverDuration
@@ -122,9 +125,22 @@ final class Outbox: Plane {
         field.attachments.vision = body.state.service?.vision == true
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
                      chatOnly: body.state.service?.chatOnly == true, model: "保存到待发消息", placeholder: "编辑消息…")
+        field.useParentSurface()
         field.send.identify("保存修改")
         field.send.image = symbol("checkmark")
-        field.replace(item.text)
+        field.attachments.reserveNumbers(through: item.chips?.compactMap(\.attachmentNumber).max() ?? 0)
+        let display = PromptChips.presentation(PromptComposition(text: item.text, chips: item.chips ?? []))
+        field.replace(display.string)
+        let source = item.text as NSString
+        for range in PromptChips.ranges(display) {
+            guard let index = display.attribute(PromptChips.attribute, at: range.location, effectiveRange: nil) as? Int,
+                  let chip = item.chips?[index], let number = chip.attachmentNumber else { continue }
+            let text = chip.imageIndex == nil ? source.substring(with: chip.range) : nil
+            var saved = DraftAttachment(id: number, name: chip.imageIndex == nil ? "文本" : "图片", text: text,
+                                        token: chip.label, location: range.location, queuedImage: chip.imageIndex)
+            saved.countPriorCopies(in: display.string)
+            field.attachments.items.append(saved)
+        }
         field.onSubmit = { [weak self] _ in self?.change(.edit, id: id) }
         field.onHeight = { [weak self] in self?.body.needsLayout = true }
         draft = field
@@ -191,18 +207,15 @@ final class Outbox: Plane {
     func route(_ text: String) -> Bool {
         guard body.state.interruptible else { return false }
         guard text == body.editor.input.string else { return true }
-        if text == "/usage" {
-            body.editor.replace("")
-            body.editor.onEdit?("")
-            body.completions.dismiss()
-            body.status.showUsage()
-        } else { change(.add) }
+        change(.add)
         return true
     }
 
     func change(_ kind: QueueIntent.Kind, id: String? = nil, mode: Delivery = .followUp) {
         guard let conversation = selection, conversation == body.state.selected, !busy, let commit,
               body.editor.input.isEditable, !body.editor.input.hasMarkedText() else { return }
+        if kind == .add && (DesktopCommand.isAction(body.editor.input.string) ||
+            (!body.completions.isHidden && body.editor.input.string.hasPrefix("/"))) { return }
         var intent = QueueIntent(kind: kind, conversation: conversation, id: id, mode: mode)
         let editor = kind == .edit ? draft : body.editor
         let version = editor?.inputVersion
@@ -211,9 +224,19 @@ final class Outbox: Plane {
         case .add, .edit:
             guard let editor, !editor.input.hasMarkedText(), !editor.attachments.blocked,
                   kind == .edit ? editing?.id == id : body.state.interruptible else { return }
-            intent.text = editor.attachments.composed(editor.input.string)
+            var kept = [Int]()
+            if kind == .edit, let editing {
+                // Only tagged images can be removed from the editor. Legacy untagged images must survive.
+                let tagged = Set(editing.chips?.compactMap(\.imageIndex) ?? [])
+                let visible = Set(editor.attachments.items.compactMap(\.queuedImage))
+                kept = (0..<editing.images).filter { !tagged.contains($0) || visible.contains($0) }
+                if kept.count != editing.images { intent.keepImages = kept }
+            }
+            let content = editor.attachments.composition(editor.input.string, kept: kept)
+            intent.text = content.text
+            intent.chips = content.chips
             intent.images = editor.attachments.images
-            guard !intent.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard !kept.isEmpty || !intent.images.isEmpty || !intent.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             guard intent.text.utf16.count <= 32768 else {
                 body.error.present("消息太长，请分段发送。")
                 return

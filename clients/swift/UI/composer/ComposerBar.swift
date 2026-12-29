@@ -82,6 +82,8 @@ struct ComposerBar: View {
 struct AttachmentStrip: View {
     @ObservedObject var shelf: AttachmentShelf
     let motion: Bool
+    let palette: Palette
+    let dark: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if shelf.failed || shelf.blocked {
@@ -103,12 +105,12 @@ struct AttachmentStrip: View {
                                         Image(nsImage: thumbnail).resizable().scaledToFill()
                                             .frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 6))
                                     } else {
-                                        Image(systemName: item.failure == nil ? "doc.text" : "exclamationmark.circle")
+                                        Image(systemName: item.queuedImage != nil ? "photo" : item.failure == nil ? "doc.text" : "exclamationmark.circle")
                                     }
                                     Text("#\(item.id)  \(item.caption)").lineLimit(1).truncationMode(.middle).frame(maxWidth: 154)
                                     if let reason = item.failure { Text(reason).foregroundStyle(.secondary) }
                                 }.padding(.leading, 6).padding(.trailing, 3).frame(height: 30)
-                            }.disabled(item.failure != nil)
+                            }.disabled(item.failure != nil || item.queuedImage != nil)
                             .contextMenu {
                                 if item.previewURL != nil {
                                     Button("编辑文本…") { shelf.edit?(item) }
@@ -121,10 +123,12 @@ struct AttachmentStrip: View {
                         }
                         .font(.system(size: 12, weight: .medium))
                         .buttonStyle(GlassPress(motion: motion, radius: 10))
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 11))
+                        .background { GlassInset(palette: palette) }
                     }
                 }
             }.frame(height: 32)
         }.frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Color(nsColor: palette.ink))
+            .environment(\.colorScheme, dark ? .dark : .light)
     }
 }

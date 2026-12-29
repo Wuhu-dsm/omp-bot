@@ -48,7 +48,7 @@ const secret = credential(p, "runner");
 const adapter = new OmpAdapter({
   ...p,
   sdkRoot: options.sdkRoot,
-  model: options.kimi ? { kimiKey } : { port: options.port },
+  model: options.kimi ? { kimiKey, kimiPro: options.kimiPro } : { port: options.port },
   offsets: (sdk, hint) => {
     // The controller may be disconnected at completion. Keep at most one bounded
     // offset list on the job until ACK. A later disposal may refresh it separately.
@@ -107,6 +107,7 @@ function complete(job: Job, result: Result) {
   job.view.result = result;
   job.input.input = "";
   delete job.input.images;
+  delete job.input.chips;
   // Prefer live redelivery. Without a controller only a durable successful
   // outcome can be handed off to a later scan of the SDK journal.
   publish(job);
@@ -118,7 +119,7 @@ async function prepare(input: Prepare) {
     const { parent, id, attempt, conversation } = input;
     const owner = jobs.get(parent.id);
     if (owner && !owner.abort && owner.view.phase === "executing" && owner.view.attempt === parent.attempt &&
-        owner.input.conversation === conversation && adapter.steer(conversation, id, input.input, input.images))
+        owner.input.conversation === conversation && adapter.steer(conversation, id, input.input, input.images, input.chips))
       current?.send({ op: "steer_queued", id, attempt, parent });
     return;
   }
@@ -194,15 +195,22 @@ async function execute(job: Job) {
   try {
     const result = await adapter.execute(job.input, {
       delta: (text) => {
-        const seq = ++job.seq;
-        if (Buffer.byteLength(text) < 64 * 1024)
-          current?.send({
-            op: "delta",
-            id: job.view.id,
-            attempt: job.view.attempt,
-            text,
-            seq,
-          });
+        const send = (part: string) => {
+          const seq = ++job.seq;
+          current?.send({ op: "delta", id: job.view.id, attempt: job.view.attempt, text: part, seq });
+        };
+        if (Buffer.byteLength(text) < 64 * 1024) {
+          send(text);
+          return;
+        }
+        // Split an oversized delta immediately, keeping UTF-16 surrogate pairs intact.
+        for (let start = 0; start < text.length;) {
+          let end = Math.min(start + 16 * 1024, text.length);
+          const last = text.charCodeAt(end - 1);
+          if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
+          send(text.slice(start, end));
+          start = end;
+        }
       },
       approve: (description) => ask(job, description),
       cancelled: () => job.abort,

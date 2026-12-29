@@ -182,6 +182,20 @@ class GateChecksTest(unittest.TestCase):
                     'M67.1-03', 'M67.1-04', 'M67.1-05'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 milestone.conversation(source, {k: c for k, c in plan.items() if k != key})
+        # A valid L2 entry can still be the wrong one. Swap two actual bindings.
+        other = 'M63.1-01'
+        for key in ('M63.1-02', 'M63.1-04', 'M63.1-06', 'M68.1-04', 'M64.1-09', 'M61.1-03', 'M67.1-01'):
+            swapped = {key: plan[key]._replace(ref=plan[other].ref), other: plan[other]._replace(ref=plan[key].ref)}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                milestone.conversation(source, {**plan, **swapped})
+        for key in ('M64.1-08', 'M64.1-10', 'M67.1-06', 'M68.1-05'):
+            bad = plan[key]._replace(ref=plan['M64.1-04'].ref)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                milestone.conversation(source, {**plan, key: bad})
+        ipc = plan['M63.2-01']
+        for extra in (' M2.2-02。', ' 交互命令在候选补全后显示整块标签，删除保持相邻文字。'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                milestone.conversation(source, {**plan, 'M63.2-01': ipc._replace(behavior=ipc.behavior + extra)})
         with self.assertRaises(ValueError):
             milestone.conversation(source.replace('| M2.2-04 |', '| M2.2-03 |'), plan)
         with self.assertRaises(ValueError):
@@ -194,7 +208,8 @@ class GateChecksTest(unittest.TestCase):
         files = {}
         content = '## M2 真窗复验\n\n受检构建 `current`\n'
         for case, names in {
-            'M2.2-01': ['tabs'], 'M2.2-05': ['commands'],
+            'M2.2-01': ['tabs'], 'M2.2-02': ['command-tag'], 'M2.2-05': ['commands'],
+            'M2.3-03': ['document-clipboard-tags'],
             'M2.4-02': ['equations', 'diagram', 'rich', 'bubble', 'reference-4'],
             'M2.5-02': ['drawer-narrow'], 'M2.5-03': ['web'],
             'M2.6-01': ['rollover'],
@@ -206,21 +221,23 @@ class GateChecksTest(unittest.TestCase):
             for name in refs:
                 self.write('docs/acceptance-assets/macos/m2/' + name, name)
                 files[name] = hashlib.sha256(name.encode()).hexdigest()
-                content += f'\n![实拍](acceptance-assets/macos/m2/{name})\n'
+                content += f'\n![实拍](../acceptance-assets/macos/m2/{name})\n'
         record = dict(run_id='current', evidence=files, **entries)
         self.write('docs/acceptance-assets/macos/m2/unbound.webp', 'unbound')
         files['unbound.webp'] = hashlib.sha256(b'unbound').hexdigest()
         for bad in (content.replace('current', 'other'), content.replace('![实拍]', '[图片]'),
-                    content + '\n![未绑定](acceptance-assets/macos/m2/unbound.webp)\n',
-                    content + '\n旁注 ![旧图](acceptance-assets/macos/m2/stale.webp)\n',
-                    content + '\n![未审图](acceptance-assets/macos/m2/extra.webp) 补充\n',
+                    content + '\n![未绑定](../acceptance-assets/macos/m2/unbound.webp)\n',
+                    content + '\n旁注 ![旧图](../acceptance-assets/macos/m2/stale.webp)\n',
+                    content + '\n![未审图](../acceptance-assets/macos/m2/extra.webp) 补充\n',
                     content.replace('tabs.webp', 'commands.webp'), '<!--' + content + '-->',
-                    content.replace('![实拍](acceptance-assets/macos/m2/rollover.webp)', ''),
-                    content.replace('![实拍](acceptance-assets/macos/m2/web.webp)', '')):
-            self.write('docs/acceptance.md', bad)
+                    content.replace('![实拍](../acceptance-assets/macos/m2/command-tag.webp)', ''),
+                    content.replace('![实拍](../acceptance-assets/macos/m2/document-clipboard-tags.webp)', ''),
+                    content.replace('![实拍](../acceptance-assets/macos/m2/rollover.webp)', ''),
+                    content.replace('![实拍](../acceptance-assets/macos/m2/web.webp)', '')):
+            self.write('docs/acceptance/m2.md', bad)
             with self.assertRaises(ValueError):
                 milestone.conversation_appendix(self.root, record)
-        self.write('docs/acceptance.md', content)
+        self.write('docs/acceptance/m2.md', content)
         milestone.conversation_appendix(self.root, record)
         with self.assertRaises(ValueError):
             milestone.conversation_appendix(self.root, {**record, 'L3.5b': {}})
@@ -268,9 +285,9 @@ class GateChecksTest(unittest.TestCase):
             'L3.5b': {'M1.1-06b': {'evidence': [names[4]]}},
         }
         text = '# 验收总表\n\n## macOS 界面校对\n\n受检构建 `build-one`\n' + ''.join(
-            f'\n![{name}](acceptance-assets/macos/{name})\n' for name in names)
-        report = self.write('docs/acceptance.md', text)
-        shot = '![motion.webp](acceptance-assets/macos/motion.webp)'
+            f'\n![{name}](../acceptance-assets/macos/{name})\n' for name in names)
+        report = self.write('docs/acceptance/m1.md', text)
+        shot = '![motion.webp](../acceptance-assets/macos/motion.webp)'
         for hidden in (f'<!-- {shot} -->', f'<!--\n\n{shot}\n\n-->', f'```md\n\n{shot}\n\n```',
                        f'~~~\n\n{shot}\n\n~~~', f'`{shot}`', f'`\n{shot}\n`', f'\\{shot}', f'    {shot}',
                        f'<div hidden>\n\n{shot}\n\n</div>', f'{shot} 说明', f'{shot}\n\n{shot}'):
@@ -291,6 +308,7 @@ class GateChecksTest(unittest.TestCase):
         milestone.appendix(self.root, record)
         with self.assertRaises(ValueError):
             milestone.appendix(self.root, {**record, 'L3.5b': {'M1.1-06b': {'evidence': ['wide.webp']}}})
+        m30_report = self.write('docs/acceptance/m3.0.md', text)
         with self.assertRaises(ValueError):
             milestone.appendix(self.root, record, m30=True)
         m30 = folder / 'm3-0'
@@ -302,7 +320,7 @@ class GateChecksTest(unittest.TestCase):
                              'M3.0.8-08': {'evidence': [names[1]]}, 'M3.0.4-03': {'evidence': [names[3]]}},
                    'L3.5b': {'M3.0.8-08': {'evidence': [names[4]]}}}
         extra = text.replace('macOS 界面校对', 'macOS M3.0 界面校对').replace('macos/', 'macos/m3-0/')
-        report.write_text(text + '\n' + extra, encoding='utf-8')
+        m30_report.write_text(extra, encoding='utf-8')
         milestone.appendix(self.root, current, m30=True)
         with self.assertRaises(ValueError):
             milestone.appendix(self.root, dict(current, run_id='different'), m30=True)
@@ -486,14 +504,21 @@ class GateChecksTest(unittest.TestCase):
                    for p in (gate.ROOT / 'docs').rglob('*.md')}
         self.assertEqual(docs.inventory(content)['retained'], 89)
         for path, before, after in (
-                ('docs/acceptance.md', '| F17 |', '| F16 |'),
-                ('docs/acceptance.md', '| M1.1 |', '| M1.2 |'),
+                ('docs/acceptance/m9.md', '| F17 |', '| F16 |'),
+                ('docs/acceptance/m1.md', '| M1.1 |', '| M1.2 |'),
                 (docs.PLAN + 'reuse.md', '06a, 06b', '06a, 06a'),
                 (docs.PLAN + 'backlog.md', 'T01 | 无', 'T01 | T04'),
                 (docs.SPECS + 'm1.md', 'L4-ONLY', 'L1')):
             bad = {**content, path: content[path].replace(before, after, 1)}
             with self.subTest(path=path), self.assertRaises(ValueError):
                 docs.inventory(bad)
+        docs.acceptance_cases(content)
+        report = 'docs/acceptance/m2.md'
+        row = next(line for line in content[report].splitlines() if line.startswith('| `M2.1-04` |'))
+        for broken in ('', f'<!--\n{row}\n-->', row.replace('❌ 待验', '—'),
+                       row.replace('| — |', '| ✅ 越层 |', 1)):
+            with self.assertRaises(ValueError):
+                docs.acceptance_cases({**content, report: content[report].replace(row, broken)})
         for ref in ('missing.md', 'a.md#missing'):
             with self.assertRaises(ValueError):
                 docs.links({'a.md': f'# Hello\n[link]({ref})'}, {'a.md'})
@@ -595,6 +620,7 @@ class GateChecksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parity.boundaries(owners.replace('| B12 |', '| B11 |'), items, examples)
         for line in ('agent["prompt"](text)', 'this.agent.steer(message)', 'agent[mode](user)',
+                     'render("<IMG id=")', 'return "<ATT id="', 'let wrapped = "<btw>"',
                      'agent.streamFn = custom', 'vision: model ? true : undefined', 'thinkingLevel: "low"',
                      'Bun.YAML.parse(text)', 'function controlledBash(root) {}', 'systemPrompt: []',
                      'message.timestamp = Math.max(now, previous + 1)',
@@ -783,6 +809,10 @@ class GateChecksTest(unittest.TestCase):
         inconsistent = '<testsuites failures="1">' + row.format('') + '</testsuites>'
         with self.assertRaises(ValueError):
             cases.bun_results(self.write('inconsistent.xml', inconsistent))
+        for attributes in ('skipped="1"', 'assertions="3"', 'file="other.test.ts"'):
+            child = f'<testsuite {attributes}>{row.format("")}</testsuite>'
+            with self.assertRaises(ValueError):
+                cases.bun_results(self.write('inconsistent.xml', f'<testsuites>{child}</testsuites>'))
         for actual in ([], entries*2, entries + ['extra']):
             with self.assertRaises(ValueError):
                 cases.verify(plan, actual)
@@ -832,7 +862,7 @@ class GateChecksTest(unittest.TestCase):
                 candidate(self.root)
             subprocess.run(['git', 'reset', '-q', '--', name], check=True, cwd=self.root)
         from gate_lib import milestone
-        self.write('docs/acceptance.md', 'report')
+        self.write('docs/acceptance/m2.md', 'report')
         report = candidate(self.root)
         self.assertNotEqual(before, report)
         self.assertEqual(milestone.build_inputs(before), milestone.build_inputs(report))

@@ -2,8 +2,10 @@ import { z } from "zod";
 
 export type End = "completed" | "failed" | "cancelled" | "uncertain";
 export type State = z.infer<typeof state>;
+export type PromptChip = z.infer<typeof promptChip>;
 export type Submit = { conversation: string; request: string } & (
-  { text: string; version?: string; images?: string[]; mode?: "steer" | "followUp"; retryOf?: string } | { target: string; version: string }
+  { text: string; version?: string; images?: string[]; mode?: "steer" | "followUp"; retryOf?: string; chips?: PromptChip[] }
+  | { target: string; version: string }
 );
 export type Resolution = {
   id: string;
@@ -35,14 +37,22 @@ function request<T extends string, U extends z.ZodRawShape>(method: T, params: U
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const promptChip = z.strictObject({
+  offset: z.number().int().min(0).max(32768),
+  length: z.number().int().min(0).max(32768),
+  label: z.string().regex(/^〔(?:图片|文档|粘贴) #[1-9][0-9]{0,8}〕$/u),
+  imageIndex: z.number().int().min(0).max(15).optional(),
+});
+const chips = z.array(promptChip).min(1).max(64).optional();
 const deliveryMode = z.enum(["steer", "followUp"]);
 const submitParams = {
     images: z.array(sha256).min(1).max(16).optional(),
     request: name,
     conversation: name,
-    text: z.string().min(1).max(32768),
+    text: z.string().max(32768),
     model: z.string().min(1).max(128).optional(),
     version: version.optional(),
+    chips,
 };
 const topic = {
   conversation: name, id: z.string().regex(/^side-[a-fA-F0-9-]{36}$/),
@@ -69,7 +79,8 @@ const methods = z.discriminatedUnion("method", [
   request("queue.list", { conversation: name }),
   request("queue.add", { ...submitParams, mode: deliveryMode }),
   request("queue.edit", {
-    conversation: name, id: name, request: name, text: submitParams.text, images: submitParams.images,
+    conversation: name, id: name, request: name, text: submitParams.text, images: submitParams.images, chips,
+    keepImages: z.array(z.number().int().min(0).max(15)).max(16).optional(),
   }),
   request("queue.remove", { conversation: name, id: name }),
   request("queue.advance", { conversation: name, id: name }),
@@ -116,7 +127,12 @@ const methods = z.discriminatedUnion("method", [
   request("service.stop", {}),
   request("service.status", {}),
   request("runner.release", {}),
-]);
+]).refine(req => {
+  if (req.method !== "queue.edit" && req.method !== "queue.add" && req.method !== "runs.submit") return true;
+  const { text, images } = req.params;
+  return text.length > 0 || !!images?.length ||
+    (req.method === "queue.edit" && req.params.chips?.some(c => c.imageIndex !== undefined) === true);
+});
 export const api = z.union([
   methods,
   z.strictObject({
@@ -184,6 +200,7 @@ const message = z.strictObject({
   role: z.enum(["user", "assistant"]),
   text: z.string(),
   truncated: z.literal(true).optional(),
+  chips,
 });
 
 const chunk = z.strictObject({
@@ -205,6 +222,7 @@ const history = z.strictObject({
       canSelect: z.boolean(),
       active: z.boolean().optional(),
       parts: z.array(publicPart).optional(),
+      chips,
       category,
       thinking: z.string().optional(),
       truncated: z.literal(true).optional(),
@@ -279,7 +297,7 @@ const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
 export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue"] as const;
 const queue = z.strictObject({
-  items: z.array(z.strictObject({ id: name, text: submitParams.text, images: count, mode: deliveryMode })).max(32),
+  items: z.array(z.strictObject({ id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
   active: task.optional(),
 });
 const results = {

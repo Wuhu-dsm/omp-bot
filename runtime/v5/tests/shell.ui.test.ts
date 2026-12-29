@@ -255,14 +255,22 @@ test("cycle reference scopes and insert only at the original selection", async (
 
 test("fit semantic commands and distinguish completion from execution", async () => {
   const [wide, narrow, sends] = await windowCase<[number, number, number]>("commands");
-  expect(wide).toBe(10);
+  expect(wide).toBe(5);
   expect(narrow).toBeGreaterThanOrEqual(3);
-  expect(narrow).toBeLessThan(10);
+  expect(narrow).toBeLessThanOrEqual(5);
   expect(sends).toBe(0);
 });
 
-test("anchor slash and reference lists above the full composer", async () => {
-  expect(await windowCase("completion-placement")).toEqual([12, 0]);
+test("select prediction and usage actions without inserting command text", async () => {
+  expect(await windowCase("list-actions")).toEqual([true, false, "概览", "上下文", 0]);
+});
+
+test("render inline attachment badges without splitting or changing draft content", async () => {
+  expect(await windowCase("badges")).toEqual(["图片 1", "文档 2", "粘贴 3"]);
+});
+
+test("anchor slash and reference lists without displacing the welcome tray", async () => {
+  expect(await windowCase("completion-placement")).toEqual([18, 0]);
 });
 
 test("update open completion surfaces across glass and solid themes", async () => {
@@ -294,7 +302,7 @@ test("retain valid uploads around rejected media and preview at scale", async ()
 });
 
 test("isolate queued edits and run immediate commands during generation", async () => {
-  expect(await windowCase("queue-ui")).toEqual(["b", "主草稿", 0]);
+  expect(await windowCase("queue-ui")).toEqual(["b", "主草稿", 2, 0]);
 });
 
 test("fence retry by failed turn and preserve the unrelated draft", async () => {

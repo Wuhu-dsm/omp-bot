@@ -5,7 +5,9 @@ struct QueueCard: View {
     let rows: [QueueItem]
     let collapsed, busy: Bool
     let editing: QueueItem?
+    let palette: Palette
     let theme: DesktopAppearance
+    let isDark, motion: Bool
     let retry: Bool
     let act: (Operation, String?) -> Void
 
@@ -17,7 +19,7 @@ struct QueueCard: View {
                 .frame(width: 28, height: 28)
         }
         .help(title).accessibilityLabel(title)
-        .buttonStyle(GlassPress(motion: theme.animatesControls))
+        .buttonStyle(GlassPress(motion: motion))
         .disabled(busy)
     }
 
@@ -31,9 +33,9 @@ struct QueueCard: View {
             } else {
                 Text(String(rows.count)).font(.caption.weight(.medium))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color(nsColor: theme.palette.picked), in: Capsule())
+                    .background(Color(nsColor: palette.picked), in: Capsule())
                 Text(rows.first?.mode == .steer ? "本轮插话" : "当前轮次结束后发送")
-                    .foregroundStyle(Color(nsColor: theme.palette.secondary))
+                    .foregroundStyle(Color(nsColor: palette.secondary))
                 Spacer()
                 button(collapsed ? "展开待发消息" : "折叠待发消息", collapsed ? "chevron.up" : "chevron.down", .toggle, nil)
             }
@@ -42,8 +44,15 @@ struct QueueCard: View {
 
     private func row(_ item: QueueItem) -> some View {
         HStack(spacing: 4) {
-            Text(ProtectedPaste.matches(item.text) ? "含敏感内容" : item.text)
-                .lineLimit(1).truncationMode(.tail)
+            if ProtectedPaste.matches(item.text) {
+                Text("含敏感内容").lineLimit(1)
+            } else if let chips = item.chips, !chips.isEmpty {
+                QueuePrompt(content: PromptComposition(text: item.text, chips: chips), theme: theme,
+                            ink: palette.ink, glass: theme.usesGlass)
+                    .frame(maxWidth: .infinity).frame(height: 24)
+            } else {
+                Text(item.text).lineLimit(1).truncationMode(.tail)
+            }
             Spacer(minLength: 2)
             if item.images > 0 {
                 Label(String(item.images), systemImage: "photo").font(.caption).foregroundStyle(.secondary)
@@ -65,7 +74,7 @@ struct QueueCard: View {
                         .padding(.horizontal, 10).frame(height: 30)
                 }
                 .disabled(busy)
-                .buttonStyle(GlassPress(motion: theme.animatesControls))
+                .buttonStyle(GlassPress(motion: motion))
                 .help("重新发送失败的消息（F5 或 ⌥ R）")
             }
             if !rows.isEmpty {
@@ -82,7 +91,62 @@ struct QueueCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 12)
         .font(.system(size: 13))
-        .foregroundStyle(Color(nsColor: theme.palette.ink))
-        .environment(\.colorScheme, theme.isDark ? .dark : .light)
+        .foregroundStyle(Color(nsColor: palette.ink))
+        .environment(\.colorScheme, isDark ? .dark : .light)
+    }
+}
+
+/// Keep the same TextKit placeholders as the editable draft, within a single queue row.
+private struct QueuePrompt: NSViewRepresentable {
+    let content: PromptComposition
+    let theme: DesktopAppearance
+    let ink: NSColor
+    let glass: Bool
+
+    final class Line: NSTextView {
+        let badges = InlineBadges()
+        override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 24) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            guard let layoutManager, let textContainer, bounds.width > 1 else { return }
+            textContainer.containerSize = NSSize(width: bounds.width, height: 24)
+            layoutManager.ensureLayout(for: textContainer)
+            badges.position(in: self, layout: layoutManager, container: textContainer, clipped: true)
+        }
+    }
+
+    func makeNSView(context: Context) -> Line {
+        let container = NSTextContainer()
+        let layout = NSLayoutManager()
+        let storage = NSTextStorage()
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = 1
+        container.lineBreakMode = .byTruncatingTail
+        let line = Line(frame: .zero, textContainer: container)
+        line.isEditable = false
+        line.isSelectable = false
+        line.isVerticallyResizable = false
+        line.drawsBackground = false
+        line.textContainerInset = NSSize(width: 0, height: 1)
+        layout.delegate = line.badges
+        return line
+    }
+
+    func updateNSView(_ view: Line, context: Context) {
+        guard let layout = view.layoutManager else { return }
+        let span = PromptChips.presentation(content)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 22
+        paragraph.maximumLineHeight = 22
+        paragraph.lineBreakMode = .byTruncatingTail
+        span.addAttributes([.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink, .paragraphStyle: paragraph],
+                           range: NSRange(location: 0, length: span.length))
+        view.textStorage?.setAttributedString(span)
+        view.badges.update(in: view, ranges: PromptChips.ranges(span), theme: theme, layout: layout)
+        view.needsLayout = true
     }
 }
