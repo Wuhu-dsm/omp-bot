@@ -44,10 +44,12 @@ struct WorkspaceState {
 /// The welcome tray grows down from its empty-draft origin. Reserve a row of
 /// attachments and room for the menu even before the first slash is typed.
 struct WelcomeLayout {
+    static let minimumArtwork: CGFloat = 44
+    static let popupGap: CGFloat = 8
     let trayTop, logoHeight, logoTop, limit: CGFloat
 
     init(height: CGFloat, head: CGFloat, floor: CGFloat, notice: CGFloat, narrow: Bool,
-         scenic: Bool, shelf: CGFloat) {
+         scenic: Bool, shelf: CGFloat, minimumPickerBottom: CGFloat) {
         let gap: CGFloat = height <= 570 ? 8 : 14
         let logo: CGFloat = height <= 570 ? 120 : narrow ? 134 : 160
         let lift = scenic ? min(0.13 * height, max(0, 0.32 * height - 152)) : min(136, 0.15 * height) + 6
@@ -56,8 +58,12 @@ struct WelcomeLayout {
         let preferred = (floor + head - (narrow ? 22 : 0) - block - lift) / 2 + logo + gap
         let bottom = floor - max(14, notice + 6)
         let minimum = single + max(37, shelf)
-        // Keep the signed welcome position regardless of which completion list is open.
-        trayTop = min(preferred.rounded(), floor - max(94, notice + 6) - minimum)
+        let normalTop = min(preferred.rounded(), floor - max(94, notice + 6) - minimum)
+        // Keep the tray anchored from the empty draft. Short windows can use
+        // some of the bottom whitespace to keep a readable brand above the picker.
+        // Error notices do not move this anchor or reduce the long-draft viewport.
+        let brandAndPicker = minimumPickerBottom + Self.minimumArtwork + Self.popupGap
+        trayTop = max(normalTop, min(brandAndPicker, bottom - minimum))
         logoHeight = min(logo, max(0, trayTop - gap - head))
         logoTop = trayTop - gap - logoHeight
         limit = bottom - trayTop

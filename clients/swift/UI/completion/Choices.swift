@@ -76,36 +76,87 @@ struct ReferenceTabs: View {
     static let keys = SDKEditor.scopes
     static let labels = ["文件", "模型", "会话", "Git", "集成", "SSH", "密钥"]
     static let icons = ["doc", "shippingbox", "bubble.left", "arrow.triangle.branch", "puzzlepiece", "terminal", "key"]
+    static let height: CGFloat = 34
     let palette: Palette
     let motion: Bool
+    let glass: Bool
+    let dark: Bool
     let selected: Int
+    let highlighted: CompletionItem?
     let pick: (Int) -> Void
+    let confirm: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var indicator
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Self.keys.indices, id: \.self) { i in
-                Button { pick(i) } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label(Self.labels[i], systemImage: Self.icons[i]).fixedSize()
-                        Image(systemName: Self.icons[i])
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .foregroundStyle(Color(nsColor: i == selected ? palette.accent : palette.secondary))
-                    .background {
-                        if i == selected {
-                            Capsule().fill(Color(nsColor: palette.picked))
-                                .matchedGeometryEffect(id: "scope", in: indicator)
-                        }
+    private func shape(_ diameter: CGFloat, active: Bool) -> some View {
+        let rim = Color(nsColor: active ? palette.accent : palette.line)
+        return GlassSurface(glass: glass, dark: dark, radius: diameter / 2,
+                            solid: palette.control, border: palette.border)
+            .overlay {
+                Capsule().strokeBorder(rim.opacity(contrast == .increased ? 1 : active ? 0.82 : 0.65),
+                                       lineWidth: contrast == .increased || active ? 1.5 : 0.5)
+            }
+            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.24 : 0.15), radius: 4, y: 2)
+            .allowsHitTesting(false)
+    }
+
+    private func rail(diameter: CGFloat, spacing: CGFloat) -> some View {
+        let title = highlighted?.title ?? Self.labels[selected]
+        return HStack(spacing: spacing) {
+            Button { if highlighted != nil { confirm() } else { pick(selected) } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: Self.icons[selected])
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if let price = highlighted?.status, !price.isEmpty {
+                        Text(price).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(Color(nsColor: palette.accent))
                     }
                 }
-                .buttonStyle(GlassPress(motion: motion))
-                .accessibilityAddTraits(i == selected ? .isSelected : [])
-                .help(Self.labels[i]).accessibilityLabel(Self.labels[i])
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color(nsColor: palette.ink))
+                .padding(.horizontal, 10)
+                .frame(minWidth: diameter * 2.6, maxWidth: .infinity)
+                .frame(height: diameter)
+                .background { shape(diameter, active: true) }
+            }
+            .buttonStyle(GlassPress(motion: motion, radius: diameter / 2))
+            .accessibilityLabel(Self.labels[selected])
+            .accessibilityValue(highlighted?.title ?? "")
+            .accessibilityHint(highlighted == nil ? "锁定当前分类" : "插入所选引用")
+            .accessibilityAddTraits(.isSelected)
+            .help(title)
+            ForEach((1..<Self.keys.count).map { (selected + $0) % Self.keys.count }, id: \.self) { index in
+                Button { pick(index) } label: {
+                    Image(systemName: Self.icons[index])
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color(nsColor: palette.ink))
+                        .frame(width: diameter, height: diameter)
+                        .background { shape(diameter, active: false) }
+                }
+                .buttonStyle(GlassPress(motion: motion, radius: diameter / 2))
+                .accessibilityLabel(Self.labels[index])
+                .help(Self.labels[index])
             }
         }
+    }
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            rail(diameter: Self.height, spacing: 6)
+            rail(diameter: 29, spacing: 4)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if #available(macOS 26, *), glass {
+                GlassEffectContainer(spacing: 0) { controls }
+            } else {
+                controls
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .animation(motion && !reduceMotion ? GlassMotion.selection : nil, value: selected)
     }
 }

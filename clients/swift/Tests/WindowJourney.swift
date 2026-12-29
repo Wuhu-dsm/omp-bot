@@ -228,8 +228,22 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         try enter(first, "合成标题 V5_SOURCE")
         try await wait { first.session.active?.state == .completed }
         guard let source = first.session.selection else { throw InspectionFailure("missing source session") }
+        first.window.setContentSize(NSSize(width: 640, height: 480))
         try await first.session.select(nil)
         try await wait { first.session.canSend && first.body.sidebar.host.rootView.names[source] != nil }
+        first.body.layoutSubtreeIfNeeded()
+        first.window.makeFirstResponder(input)
+        first.body.toggleSidebar()
+        try await wait {
+            first.body.layoutSubtreeIfNeeded()
+            return !first.body.sidebar.isHidden && first.body.sidebar.frame.minX == 0
+        }
+        try check(first.body.editor.covered && !input.isEditable, "narrow sidebar did not cover the editor")
+        first.body.sidebar.onSelect?(source)
+        try await wait { first.session.selection == source && first.session.canSend && !first.body.editor.covered }
+        try check(first.window.firstResponder === input, "narrow sidebar history did not restore draft focus")
+        try await first.session.select(nil)
+        try await wait { first.session.canSend }
         first.window.makeFirstResponder(input)
         func type(_ s: String) { input.insertText(s, replacementRange: input.selectedRange()) }
         func select(_ token: String, _ raw: String?, _ index: Int) async throws {

@@ -869,7 +869,7 @@ struct ShellChecks {
         try await view.scenery.ready()
         view.update(live)
         let editor = view.editor
-        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 186, 188)] {
+        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 212, 202)] {
             resize(view, w, h)
             try check(editor.frame == NSRect(x: x, y: y, width: w == 1280 ? 746 : 600, height: 133)
                       && Int(view.cat.frame.width) == logo,

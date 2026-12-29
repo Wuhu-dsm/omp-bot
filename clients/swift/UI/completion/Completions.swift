@@ -43,8 +43,8 @@ final class Completions: Plane {
         isHidden = true
         list.matchContainer()
         tabs.matchContainer()
-        install(surface)
-        surface.install(tabs, list)
+        install(surface, tabs)
+        surface.install(list)
         ghost.isHidden = true
         input.addSubview(ghost)
         body.editor.completionChanged = { [weak self] in self?.changed() }
@@ -93,6 +93,7 @@ final class Completions: Plane {
         guard rows.count > capacity, event.scrollingDeltaY != 0 else { return }
         start = min(rows.count - capacity, max(0, start + (event.scrollingDeltaY < 0 ? 1 : -1)))
         index = min(start + capacity - 1, max(index, start))
+        tabs.rootView = categories()
         list.rootView = content()
     }
 
@@ -106,9 +107,16 @@ final class Completions: Plane {
     }
 
     private func categories() -> ReferenceTabs {
-        ReferenceTabs(palette: body.look.palette, motion: body.look.animatesControls, selected: active) {
-            [weak self] in self?.category($0)
-        }
+        let theme = body.look
+        let highlighted = candidates.indices.contains(index) && rows.indices.contains(index) &&
+            candidates[index].kind == scope ? rows[index] : nil
+        return ReferenceTabs(palette: theme.palette, motion: theme.animatesControls,
+                             glass: theme.usesGlass, dark: theme.isDark, selected: active, highlighted: highlighted,
+                             pick: { [weak self] in self?.category($0) },
+                             confirm: { [weak self, generation] in
+                                 guard let self, self.generation == generation else { return }
+                                 self.select(self.index, execute: true)
+                             })
     }
 
     private func content() -> ChoiceList {
@@ -124,26 +132,42 @@ final class Completions: Plane {
 
     private func revealSelection() {
         start = min(max(0, rows.count - capacity), min(index, max(start, index - capacity + 1)))
+        tabs.rootView = categories()
         list.rootView = content()
     }
 
-    var minimumHeight: CGFloat { (references ? 50 : 16) + CommandMenu.rowHeight * (references ? 1 : min(2, CGFloat(max(1, rows.count)))) }
+    private static let listInset: CGFloat = 8
+    private static let barGap: CGFloat = 6
+    static let editorGap: CGFloat = 6
+
+    private static var referenceControlsHeight: CGFloat { ReferenceTabs.height + barGap }
+    static var referenceReserve: CGFloat {
+        2 * listInset + referenceControlsHeight + CommandMenu.rowHeight + editorGap
+    }
+    private var controlsHeight: CGFloat { references ? Self.referenceControlsHeight : 0 }
+
+    var minimumHeight: CGFloat {
+        if references { return Self.referenceReserve - Self.editorGap }
+        let visible = min(2, CGFloat(max(1, rows.count)))
+        return 2 * Self.listInset + CommandMenu.rowHeight * visible
+    }
 
     func position(ceiling: CGFloat) {
         guard !isHidden else { return }
         let editor = body.editor.frame, w = editor.width
-        let available = editor.minY - 6 - ceiling
-        let fixed: CGFloat = references ? 50 : 16
+        let available = editor.minY - Self.editorGap - ceiling
+        let padding = 2 * Self.listInset
         let oldCapacity = capacity
-        capacity = min(10, max(1, Int((available - fixed) / CommandMenu.rowHeight)))
-        let h = fixed + CGFloat(min(capacity, max(1, rows.count))) * CommandMenu.rowHeight
-        place(editor.minX, editor.minY - 6 - h, w, h)
+        capacity = min(10, max(1, Int((available - padding - controlsHeight) / CommandMenu.rowHeight)))
+        let content = CommandMenu.rowHeight * CGFloat(min(capacity, max(1, rows.count)))
+        let panelHeight = content + padding
+        let total = panelHeight + controlsHeight
+        place(editor.minX, editor.minY - Self.editorGap - total, w, total)
         if capacity != oldCapacity { revealSelection() }
-        surface.frame = bounds
+        surface.place(0, 0, w, panelHeight)
+        list.place(Self.listInset, Self.listInset, w - padding, content)
         tabs.isHidden = !references
-        tabs.place(8, 8, w - 16, 28)
-        let head: CGFloat = references ? 42 : 8
-        list.place(8, head, w - 16, h - head - 8)
+        if references { tabs.place(0, panelHeight + Self.barGap, w, ReferenceTabs.height) }
     }
 
     private func show(_ items: [CompletionItem], _ empty: String = "没有匹配项") {

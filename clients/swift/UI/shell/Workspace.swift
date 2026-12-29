@@ -372,6 +372,18 @@ final class Workspace: Plane {
         revealPanels()
     }
 
+    func focusSelectedEditor() {
+        let input = editor.input
+        guard state.editable else { return }
+        if input.isEditable {
+            window?.makeFirstResponder(input)
+        } else if shielded && !overlay && !backdrop.suspended &&
+                    visibility == 1 && content?.coversInput != true {
+            // The selected draft is ready before the narrow sidebar finishes sliding away.
+            resumeInput = input.selectedRange()
+        }
+    }
+
     @objc func dismissOverlay() {
         guard overlay else { return }
         overlay = false
@@ -464,9 +476,10 @@ final class Workspace: Plane {
         error.place(left + 16, top, area - 32, 38)
         let notice = card.height > 0 ? card.height + 8 : 0
         let room = floor - head - notice - 20
-        let reserve = completions.isHidden ? 0 : completions.minimumHeight + 6
+        let reserve = completions.isHidden ? 0 : completions.minimumHeight + Completions.editorGap
         let home = WelcomeLayout(height: h, head: head, floor: floor, notice: notice, narrow: narrow,
-                                 scenic: look.hasScenery, shelf: editor.attachments.height)
+                                 scenic: look.hasScenery, shelf: editor.attachments.height,
+                                 minimumPickerBottom: top + Completions.referenceReserve)
         editor.limit = state.welcome ? home.limit : max(133, room - max(65, reserve))
         let draft = min(editor.limit, draftHeight)
         let dock = floor - 14 - draft
@@ -477,7 +490,7 @@ final class Workspace: Plane {
         let free = max(0, editor.frame.minY - ceiling - reserve)
         let logoSpace = state.welcome ? min(84, free) : 0
         completions.position(ceiling: ceiling + logoSpace)
-        let logoBottom = completions.isHidden ? home.trayTop : completions.frame.minY - 8
+        let logoBottom = completions.isHidden ? home.trayTop : completions.frame.minY - WelcomeLayout.popupGap
         let logoHeight = min(home.logoHeight, max(0, logoBottom - head))
         let logoWidth = 2 * (logoHeight * 135 / 160).rounded(.down)
         cat.isHidden = welcome == 0

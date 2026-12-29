@@ -73,6 +73,26 @@ extension ShellChecks {
                         try check(menu.minY >= (w < 840 ? 66 : 44) && menu.maxY <= body.status.frame.minY &&
                                   panel.list.bounds.height >= 32,
                                   "\(symbol) menu clipped or covers welcome \(menu)")
+                        if symbol == "@" {
+                            if welcome {
+                                try check(body.cat.frame.height >= 44 && body.cat.frame.maxY + 8 <= menu.minY,
+                                          "welcome cat became illegible with reference controls at \(w) × \(h): \(body.cat.frame)")
+                            }
+                            guard let bar = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
+                                throw InspectionFailure("references need a separate control bar below the list")
+                            }
+                            let list = panel.list.convert(panel.list.bounds, to: panel)
+                            try check(list.maxY < bar.frame.minY && bar.frame.maxY <= panel.bounds.maxY &&
+                                      bar.frame.width == menu.width && bar.frame.height >= 30,
+                                      "reference controls overlap the list or collapse at width \(w)")
+                            let initialHeight = bar.frame.height
+                            try tap(48, .shift)
+                            try check(bar.rootView.selected == 6 && panel.scope == "s" &&
+                                      body.window?.firstResponder === input, "scope button and keyboard focus diverged")
+                            body.layoutSubtreeIfNeeded()
+                            try check(bar.frame.height == initialHeight &&
+                                      panel.convert(bar.frame, to: body).maxY == menu.maxY, "scope bar moved during loading")
+                        }
                         checked += 1
                         try tap(53)
                         body.layoutSubtreeIfNeeded()
@@ -368,8 +388,13 @@ extension ShellChecks {
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try check(!panel.isHidden && panel.rows.first?.title == "中文 1.md" &&
                       panel.rows.first?.detail == "子目录", "quoted search lost its directory")
-            panel.list.rootView.action(0, false)
-            try check(input.string == "@\"子目录/中文 1.md\" " && input.chipRanges().count == 1, "quoted selection")
+            guard let bar = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
+                throw InspectionFailure("missing separate reference controls")
+            }
+            try check(bar.rootView.highlighted?.title == "中文 1.md", "active capsule lost the selected candidate")
+            bar.rootView.confirm()
+            try check(input.string == "@\"子目录/中文 1.md\" " && input.chipRanges().count == 1,
+                      "active capsule did not insert the selected SDK replacement")
             input.deleteBackward(nil)
             type("@int:browser")
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }

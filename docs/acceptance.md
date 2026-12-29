@@ -79,6 +79,18 @@ Tern 选取后首次退格只删空格，第二次删标签，文件则只删右
 
 同批截图包括[模型名称、标识、上下文与价格](acceptance-assets/macos/m2/mentions-models.webp)、[同名 Git 分支与标签](acceptance-assets/macos/m2/mentions-tabs.webp)、[发送前的行内标签](acceptance-assets/macos/m2/mentions-draft.webp)、[同条消息气泡](acceptance-assets/macos/m2/mentions-bubble.webp)、[深色候选](acceptance-assets/macos/m2/mentions-dark.webp)、[风景背景与追问](acceptance-assets/macos/m2/mentions-rain.webp)、[会话和密钥回显](acceptance-assets/macos/m2/mentions-light-sessions.webp)。
 
+### 按补图调整候选布局
+
+签名候选 `20261230-043033-5d0dba238b`。源码 `bbc9c8509d4e`，包 `5f53b7dd0085`。候选在上方圆角玻璃内，下方独立控制区由长胶囊和六枚圆按钮组成。长胶囊随高亮项显示图标、名称和适用的 SDK 价格。点胶囊或按回车使用同一替换值，Tab 和 Shift+Tab 沿 SDK 分类顺序导航。弧边、图标、字色和间距沿用 catboy 组件。
+
+修前断言复现没有下方独立控制区、640 × 480 pt 首问字标过小和窄窗侧栏重开失焦。错误横幅与长草稿同时出现的反例保留原输入高度断言。最终包的 PR 阶段通过 25 项 Python、233 项 Bun 和 2723 条断言，外部工作区自检通过。包内经公开 IPC 核对七类引用，客户端提交文本、SDK 日志和回环正文逐字一致。将真实绑定的测试会话 ID 对齐后，与原 Tern SDK 日志逐字一致。供应商正文的行为差异见上节。
+
+最终包独立真窗复验使用无认证回环。640 × 480 pt 下托盘从空稿到打开、换类、关闭候选的顶边恒为 212 pt，正常首问为猫咪字标保留 44 pt。鼠标和无障碍按压两次从窄窗侧栏重开历史，收起后都可直接键入 @。气泡标签打开原生只读文件引用预览，Esc 和关闭按钮均归还焦点。SDK 和唯一回环请求正文均为 `请查看 @"中文 样例.md" 内容。`，会话完成，文件内容未发送。采集后停止服务并清理隔离域。整轮 M2 的其他真窗及发包项沿用待验状态。
+
+- [模型候选与圆形分类按钮](acceptance-assets/macos/m2/mentions-rail-models.webp)和[追问中的多行候选及高亮联动](acceptance-assets/macos/m2/mentions-rail-follow.webp)采用 1160 × 760 pt 浅色窗口。价格为回环合成值。
+- [窄窗欢迎页](acceptance-assets/macos/m2/mentions-rail-welcome.webp)和[从侧栏重开的窄窗追问](acceptance-assets/macos/m2/mentions-rail-narrow.webp)采用 640 × 480 pt 深色窗口。
+- [气泡的原生只读文件引用预览](acceptance-assets/macos/m2/mentions-rail-preview.webp)。
+
 ## 跨功能回归用例（F01–F17）
 
 - F01、F11 · [M1](acceptance/m1.md#跨功能-case)

@@ -232,7 +232,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             try await client.session.select(name)
             guard client.session.selection == name else { return }
             client.remember()
-            if client.body.editor.input.isEditable { client.window.makeFirstResponder(client.body.editor.input) }
+            client.body.focusSelectedEditor()
         }
     }
 
