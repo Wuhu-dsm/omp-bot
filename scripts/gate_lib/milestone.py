@@ -206,18 +206,24 @@ def conversation_appendix(root: Path, record: dict):
         used.add(checksum)
 
 
-def appendix(root: Path, record: dict):
+def appendix(root: Path, record: dict, m30: bool = False):
     visible = visible_report(root)
-    parts = re.split(r'^## macOS 界面校对$', visible, flags=re.M)
+    heading = '## macOS M3.0 界面校对' if m30 else '## macOS 界面校对'
+    parts = re.split('^' + re.escape(heading) + '$', visible, flags=re.M)
     require(len(parts) == 2, 'expected a single visible UI appendix')
     section = re.split(r'(?m)^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1)[0]
     require(not re.search(r'<[a-zA-Z!/?]', parts[0] + section), 'use Markdown without raw HTML')
     blocks = re.split(r'\n[ \t]*\n+', section.strip('\n'))
     builds = [block for block in blocks if block.startswith('受检构建 ')]
     require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong or missing reviewed build')
-    picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(acceptance-assets/macos/([\w-]+\.webp)\)')
+    folder = 'acceptance-assets/macos/m3-0/' if m30 else 'acceptance-assets/macos/'
+    picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(' + re.escape(folder) + r'([\w-]+\.webp)\)')
     refs = [m[2] for block in blocks if (m := picture.fullmatch(block)) and m[1].strip()]
     shots = {
+        'prototype.webp': ('L3.5a', 'M3.0.8-07'), 'wide.webp': ('L3.5a', 'M3.0.8-08'),
+        'motion.webp': ('L3.5a', 'M3.0.8-07'), 'narrow.webp': ('L3.5a', 'M3.0.4-03'),
+        'package.webp': ('L3.5b', 'M3.0.8-08'),
+    } if m30 else {
         'prototype.webp': ('L3.5a', 'M1.1-06b'), 'wide.webp': ('L3.5a', 'M1.1-06b'),
         'motion.webp': ('L3.5a', 'M1.1-07'), 'narrow.webp': ('L3.5a', 'M1.1-08'),
         'package.webp': ('L3.5b', 'M1.1-06b'),
@@ -225,7 +231,7 @@ def appendix(root: Path, record: dict):
     require(sorted(refs) == sorted(shots), 'expected five distinct visible UI pictures')
     seen = set()
     for name, (layer, case) in shots.items():
-        path = root / 'docs/acceptance-assets/macos' / name
+        path = root / 'docs' / folder / name
         require(name in record[layer][case]['evidence']
                 and path.resolve() == path and path.is_file(), f'{case}: missing UI screenshot: {name}')
         checksum = file_hash(path)
@@ -252,9 +258,9 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
             require(isinstance(previous, dict), 'invalid QA build record')
             require(previous.get('skip_bench') is False, 'cannot review a --skip-bench build')
             require(previous.get('case_scope') == run.data['case_scope'], 'case scope differs from QA build')
+            require(previous.get('target', 'm1') == run.data['target']
+                    and previous.get('review_plan') == run.data['review_plan'], 'wrong milestone or review plan')
             require(previous['mode'] == 'milestone' and previous['result'] == 'incomplete'
-                    and previous.get('target', 'm1') == run.data['target']
-                    and previous['review_plan'] == run.data['review_plan']
                     and previous['run_id'] == directory.name
                     and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
@@ -280,7 +286,7 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
             if run.data['target'] == 'm2':
                 conversation_appendix(run.root, record)
             else:
-                appendix(run.root, record)
+                appendix(run.root, record, m30=run.data['target'] == 'M3.0')
             require(record['challenge'] == previous['self_test']['challenge']
                     and record['challenge'] != run.data['self_test']['challenge'], 'reused or mismatched self-test')
             run.data['review'] = {'path': str(review_path), 'sha256': file_hash(review_path),

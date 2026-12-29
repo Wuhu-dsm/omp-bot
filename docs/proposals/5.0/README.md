@@ -9,7 +9,8 @@
 | 要确认的事项 | 依据 |
 | --- | --- |
 | 进程怎样分工、谁持有 SDK、关窗和重启怎么处理 | [技术架构](architecture.md) · [数据归属](ownership.md) |
-| 先做什么、怎样拆改动、何时可以交付 | [阶段路线图](roadmap.md) · [T01–T31 任务与验收条件](backlog.md) |
+| 先做什么、怎样拆改动、何时可以交付 | [阶段路线图](roadmap.md) · [T01–T32 任务与验收条件](backlog.md) |
+| M2 后如何核对上游交互和实际结果 | [M3.0 阶段与门禁](../../manual-acceptance/m3.0/README.md) · [逐项回查](../../manual-acceptance/m3.0/review.md) |
 | 当前客户端可以调用什么 | [现行接口和恢复约定](contracts.md) · [协议源码](../../../runtime/v5/protocol.ts) |
 | 旧功能、旧验收与原型如何复用 | [迁移对照](reuse.md) · [原型矩阵](../../ui-spec.md) |
 | 哪些有证据、哪些待验证 | [开发准备](readiness.md) · [M50 用例](../../manual-acceptance/m50.md) · [验收总表](../../acceptance.md) |

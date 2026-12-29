@@ -1,0 +1,60 @@
+# M3.0 SDK 职责核查
+
+[阶段范围](README.md) · [验收标准](cases.md) · [清单](catalog.md) · [存储与恢复约定](../../proposals/5.0/ownership.md)
+
+## 先分清四种责任
+
+1. **SDK** 决定有效设置、模型与推理档位、指令组装、输入展开、工具声明与执行循环、采纳、分支与压缩。SDK 文件是可续聊内容的唯一依据。优先使用锁定版本的会话级 API。
+2. **OMP 交互层** 还做启动编排、内置命令、输入解释、侧问和 UI 回调。检查入口为 `main.ts`、`modes/controllers/input-controller.ts`、`slash-commands/builtin-registry.ts`、`modes/controllers/btw-controller.ts`。TUI 有这个动作不保证顶层 SDK 导出了同名函数。先查 `src/index.ts` 与实际包，再查可独立复用的上游模块。仅适配包封装版本差异，并保留源树和分发包对照。无可用接口时登记能力缺失，给出可见降级，不能在客户端另写一套模型语义。
+3. **Server 与 Runner** 保留受理事务、会话串行、持久队列、编辑权、审批时限、隔离、执行租约、回执和不确定结果。Runner 独占执行，通过适配包接 SDK。Server 可从指定只读入口取得投影，禁止导入运行时或借冷读启动会话。预检、回调和终态都需关联原尝试。
+4. **Swift** 负责原生控件、快捷键、草稿、焦点、可见 500 ms、预览与用户确认。通过公开双工 IPC 取得当前会话的能力、状态和实际结果。区分「选择」「受理」「交给会话」「模型或工具实际执行」「最终落盘」。
+
+以下核查针对 `766d8b1`。上游相对路径默认从锁定版 `packages/coding-agent/src` 起算。**偏离**为产品层或适配器已替代上游语义。**受限**为当前模式明确缩减，进入项目模式需解除或解释。**待证**为切换到完整路径时需要防止的新风险。**保留**标记正确的职责。先处理 B02–B12，再开放工具与侧问，B01 贯穿全部步骤。
+
+## 交付风险顺序
+
+以下优先级针对打开项目执行能力时的风险，当前纯对话的安全限制继续保留。
+
+| 优先级 | 先验条件 | 最短复验 |
+| --- | --- | --- |
+| P0 | B01、B02、B09、B11、B12、B14、B19、B24 涉及根、凭据、采纳、授权与不确定结果 | 两个工作区放同名文件，纯对话发字面引用，项目内同路径两次调用只允许一次。工具生效后断开，重连不重做，旧许可失效 |
+| P1 | B03–B08、B10、B13、B15–B18、B20–B23、B25 影响完整任务、能力声明或恢复 | 同模型发一轮带技能的图文任务，工具结果回传后追问，核对请求、公开事件、真实文件与重开历史。复测侧问转交和打包 |
+| 后续 | 仅完整高级界面、跨平台及产品已定延期项 | 对应阶段验功能，本期先验禁用时无误导和无副作用。不得用延期隐藏前两类缺口 |
+
+## 逐项去向
+
+| 编号 | M3.0 主项 | 判断 | 本仓落点及观察 | 上游依据或归属 | 修正方向与失败信号 |
+| --- | --- | --- | --- | --- | --- |
+| B01 | M3.0.2-01 | 受限 | [启动](../../../clients/swift/UI/shell/ServiceLaunch.swift#L37)默认 Kimi 独立工作区，外部项目进入浏览。[执行进程](../../../runtime/v5/server/coordinator.ts#L148)的进程目录还可能不同于 SDK 根 | `main.ts` 和 `sdk.ts` 中的 cwd、agentDir、additionalDirectories | 新项目域显式绑定授权根。核对项目文件、子进程实际目录、SDK 根和回环输入，不能靠窗口标题推断。禁止把真实个人配置引入外部项目 |
+| B02 | M3.0.2-02 | 偏离 | [适配器](../../../runtime/omp-adapter/src/index.ts#L309)使用内存 Settings.isolated。[Server](../../../runtime/v5/server/asides.ts#L7)另读首份 YAML 推导侧问分流 | `config/settings.ts` 的 loadIsolated、loadReadOnly、isolated 和 `modes/settings.ts` 的 steeringTarget | 在授权配置域交由 SDK 合并，统一投影有效值和来源。冷读只用经验证无写入的入口或标明未知。覆盖项撤销后界面与执行一致 |
+| B03 | M3.0.2-03 | 受限 | [模型](../../../runtime/omp-adapter/src/model.ts#L27)确实使用 ModelRegistry，但固定两条路径，Kimi 忽略本地模型文件。[服务](../../../runtime/v5/profile.ts#L92)给出单个名称 | `config/model-registry.ts`、`sdk.ts` 的模型解析与启动后发现 | 授权过滤由宿主保留。可用列表、模型角色、预设、实际选择和失败原因从同一 SDK 会话取得。禁用模型不可被兜底选中 |
+| B04 | M3.0.2-04 | 偏离 | [Kimi 参数](../../../runtime/omp-adapter/src/model.ts#L103)固定 low。[补全](../../../clients/swift/UI/completion/Completions.swift#L168)显示固定低档，Shift 左右无其他档位，[/thinking](../../../clients/swift/UI/completion/Completions.swift#L384)仅折展 | `packages/catalog/src/compat/rules/classes/kimi.kdl` 的 K3.2 默认 high 与 low/high/max，`thinking/levels.ts`、`AgentSession.setThinkingLevel` | 无覆盖先跑 TUI 默认，再测角色、自动档、会话恢复和本轮覆盖。以最终请求为准。low 仍是一个推理档位，公开摘要缺失不能证明推理关闭 |
+| B05 | M3.0.2-08 | 偏离 | [服务状态](../../../runtime/v5/server/main.ts#L132)有模型即报视觉可用。[模型检查](../../../runtime/omp-adapter/src/model.ts#L74)在 Kimi 发送时才看 input | SDK 模型输入类型、上下文窗口与工具支持 | 投影区分支持、未知和不支持，受理前及派发前重验。仅文本模型不得先收图再静默丢弃 |
+| B06 | M3.0.2-06 | 待证 | [提交](../../../runtime/v5/server/main.ts#L275)和[队列](../../../runtime/v5/server/delivery.ts#L159)校验固定模型，[受理摘要与负载](../../../runtime/v5/server/delivery.ts#L17)未携带本轮模型或档位 | `session/model-mentions.ts`、`session/agent-session.ts`，产品持久化已受理意图 | 当前单模型不能证明切换。让有效选择随同一请求持久化并纳入冲突检查，排队时改默认值不能改变已受理消息，执行后恢复下一轮默认 |
+| B07 | M3.0.3-01 | 受限 | [Kimi 覆盖](../../../runtime/omp-adapter/src/model.ts#L104)显式传空 systemPrompt。[初始化](../../../runtime/omp-adapter/src/index.ts#L315)清空上下文文件、技能、模板、命令并关扩展发现等 | `sdk.ts` 系统构造、`system-prompt.ts`、各 capability 提供者 | 纯对话保留字面输入。项目模式区分省略、空集合和指定覆盖，核对最终分段、顺序、AGENTS、规则及工作树。不能据空数组断言所有提供方最终报文必为空 |
+| B08 | M3.0.2-10 | 受限 | [启动](../../../runtime/omp-adapter/src/index.ts#L299)创建会话并初始化扩展，未见接回延迟交互工作、模型缓存补全与后台发现的调用 | `sdk.ts` 的 CreateAgentSessionResult 和 `main.ts` 的实际启动顺序 | 逐项明确启动、延后或禁用。不能盲调全部回调。对照启动前后注册表、首次提交竞态、卸载和取消，零未授权流量 |
+| B09 | M3.0.4-02 | 偏离 | [适配投递](../../../runtime/omp-adapter/src/delivery.ts#L19)在 Kimi、有图或指定模式时直调底层 Agent。仅普通无图回环使用受限 session.prompt | `AgentSession.prompt`、PromptOptions、`session/agent-session.ts` 的输入原子、预检和钩子，以及 `session/magic-keywords.ts`、`modes/turn-budget.ts` | 项目入口统一走会话语义。纯对话仍须防止 @ 文件、密钥和命令意外展开。用有图、无图同文测试指令、模板、权限和历史，并补测 M3.0.2-12、M3.0.2-13 的关键词和当轮预算。禁止只修一条支路 |
+| B10 | M3.0.4-15 | 待证 | [局部接口](../../../runtime/omp-adapter/src/delivery.ts#L35)将 prompt 声明为 Promise&lt;void&gt;。[收尾](../../../runtime/omp-adapter/src/index.ts#L430)统一等运行结束和终止回答 | `AgentSession.prompt` 返回布尔值，本地消费返回 false，丢弃需 throwOnDrop，显式继续另有 resume | 按真实结果区分本地消费、已排队、已开始、丢弃和失败。开启命令后不能等待永远不会出现的回答，也不能把上次回答当本次成功 |
+| B11 | M3.0.4-09 | 偏离 | [Steering](../../../runtime/omp-adapter/src/delivery.ts#L51)自造 User 消息、递增时间戳，用末条时间和用户条数推断采纳 | `AgentSession.steer/followUp`、`getQueuedMessages`、queue_update 与 onPromptQueued、onPromptReachedAgent 等 | Server 持有未交付队列，SDK 持有运行中采纳事实。按实际可得回调与条目标识关联，缺证冻结。测试同文、同毫秒、丢弃、撤回、插话被接管和重连 |
+| B12 | M3.0.5-03 | 受限 | [传输包装](../../../runtime/omp-adapter/src/model.ts#L51)改写 agent.streamFn，请求消耗首个授权，只有显式插话可续，提供方重试触发中止 | `AgentSession.prompt` 用 registry.getApiKey 预检，`packages/agent/src/agent-loop.ts` 负责工具轮与续跑 | 保留域、凭据、重定向、预算、重试和中止边界。用无外发的 Kimi 协议截获首轮、工具结果轮及失败分支。验证内存凭据在预检也可用。仅打开工具可能卡在后续请求，尚未实跑 |
+| B13 | M3.0.5-01 | 受限 | [工具选择](../../../runtime/omp-adapter/src/index.ts#L321)对话无工具，回环仅开放 read 与[验证用 bash](../../../runtime/omp-adapter/src/index.ts#L58)，后者是指定哨兵 | `tools/builtin-names.ts`、`tools/special-tools.ts`、`sdk.ts`。restrictToolNames 还影响 MCP、记忆等 | 保留窄验证场景。完整项目使用真实 SDK 工具注册与策略，核对延迟发现、模型声明、命令挂载、执行结果及拒绝零副作用。不可简单放开全部 |
+| B14 | M3.0.5-04 | 受限 | [工具 UI](../../../runtime/omp-adapter/src/index.ts#L347)只有简化 approve 和空 notify。[Runner](../../../runtime/v5/runner/main.ts#L172)生成随机应答号，同一任务已有等待时直接拒绝第二个 | `ExtensionUIContext`、SDK 工具事件中的 toolCallId、宿主审批租约 | 应答号保留，同时与任务、尝试、工具调用及真实活回调关联。不能用描述或路径猜对应关系。若公开回调缺 ID，先证明可无歧义关联，否则受限并明确拒绝。重连和 500 ms 由宿主保证 |
+| B15 | M3.0.5-06 | 受限 | [订阅](../../../runtime/omp-adapter/src/index.ts#L413)检测 agent_end，仅向上转 text_delta。[公开摘要](../../../runtime/omp-adapter/src/entry.ts#L79)在历史投影中处理 | AgentSessionEvent、AgentEvent、AssistantMessageEvent。agent_pause 尚可能续跑 | 分开参数流、工具开始、进度、结果、重试、压缩、暂歇和结束。按调用与消息 ID 去重、重连校正，思考仅允许提供方明确可公开的摘要。无摘要时只报状态 |
+| B16 | M3.0.4-03 | 偏离 | [本地命令](../../../clients/swift/UI/completion/Completions.swift#L339)为固定菜单，部分是桌面自有动作，无法反映上游动态注册 | `slash-commands/builtin-registry.ts` 属交互层，文件命令、扩展、技能和模板另有发现入口 | 区分桌面本地动作、上游内置动作和会话命令。支持列表按能力生成，逐项比对参数、别名、内联、禁用和忙态。未知命令不能误发。不要把所有斜杠都扔给 prompt |
+| B17 | M3.0.4-04 | 偏离 | [文件候选](../../../runtime/v5/server/completion.ts#L7)手扫有限目录和 .git/refs。[七类页签](../../../clients/swift/UI/completion/Completions.swift#L182)依赖当前模型、会话和别名，集成及 SSH 空态 | `autocomplete`、`modes/controllers/input-controller.ts`、SDK 会话引用解析及项目授权 | 候选检索可用只读索引。有效引用、权限、解析及最终模型内容回到上游能力，不能把文件名扫描当作解析。显式测试 worktree、打包引用、中文空格路径与未配置来源 |
+| B18 | M3.0.4-06 | 偏离 | [文本胶囊](../../../clients/swift/UI/composer/AttachmentShelf.swift#L86)按占位符全局替换，local:// 也是客户端记号 | `PromptOptions.richText/typedText` 与会话原子绑定 | 保留可编辑胶囊和原生图片预览。按原子位置而非全局同文替换传递，区分引用、粘贴与键入。相同占位字面量、嵌套命令、侧问和重开须可复验 |
+| B19 | M3.0.4-05 | 受限 | [敏感粘贴](../../../clients/swift/UI/composer/Paste.swift#L94)仅生成 @s: 别名，不保留原值。[模型路径](../../../runtime/omp-adapter/src/model.ts#L76)注册的是供应商凭据 | `AgentSession.registerNamedSecret` 等上游秘密管理能力，需独立授权 | 纯对话保留当前保护语义，不宣称别名已可用。授权合成夹具验证失效、隔离、掩码与撤销。禁止误解析到别的同名引用，禁止把供应商密钥当作用户可选秘密 |
+| B20 | M3.0.4-12 | 偏离 | [侧问](../../../clients/swift/UI/aside/SideQuestions.swift#L211)启动独立普通会话。[入口](../../../clients/swift/UI/aside/SideQuestions.swift#L23)遇到首个问号即分流，上游另排除双问号。图片场景不保留 submitted 文本重试 | `session/btw-turn.ts` 的 runBtwTurn 基于 runEphemeralTurn，使用主题键、历史、图像及受限读工具 | 对照父会话可见前缀、同主题多轮、工具子集与取消。允许独立展示、便笺与恢复，不能以两边同时能回复证明语义一致。图片重试需可恢复或明确不可重试 |
+| B21 | M3.0.4-13 | 偏离 | [转交](../../../clients/swift/UI/aside/AsideDetail.swift#L93)默认拼接整段回答。[提升](../../../runtime/v5/server/asides.ts#L21)更新话题标记 | `session/btw-inject.ts` 的 splitBtwInject、`modes/controllers/btw-controller.ts` 和会话 fork、navigateTree | 对照最后有效闭合块、空块、原文与未闭合块。始终预览并确认，转交按同一意图仅一次。独立话题提升与真实父链分叉分别命名、取证 |
+| B22 | M3.0.6-06 | 保留 | [历史](../../../runtime/omp-adapter/src/history.ts)、[全文](../../../runtime/omp-adapter/src/transcript.ts)和[内容分类](../../../runtime/omp-adapter/src/entry.ts#L86)为受限冷读。[切换](../../../runtime/omp-adapter/src/index.ts#L421)使用 navigateTree | SessionManager、session-entries 与会话级压缩、分支、续聊 | 允许只读投影、位置索引和渲染分类。核对新增日志类型、当前父链、外置结果与热冷差异，不能用渲染文本或索引重组模型历史 |
+| B23 | M3.0.3-07 | 保留 | [用量](../../../runtime/omp-adapter/src/usage.ts#L44)读取 SDK 统计和上下文分解。[整句预测](../../../runtime/omp-adapter/src/suggestion.ts)及[本地预测](../../../runtime/v5/runner/prediction.ts)已有上游入口 | computeSessionContextBreakdown、临时轮和 TextPredictor | 复用原算法。注意固定六类投影和缺类补零。用未知分类、无报告、换模和重启验证，预测不入主历史，不在真实模型自动开启 |
+| B24 | M3.0.5-11 | 保留 | [调度](../../../runtime/v5/server/coordinator.ts)、[投递](../../../runtime/v5/server/delivery.ts)、[任务库](../../../runtime/v5/server/ledger.ts)与[收尾](../../../runtime/omp-adapter/src/index.ts#L428)处理受理、租约、落盘和回执 | 产品持久状态与 SDK 会话事实分别负责 | 保留先提交后派发、按尝试核对、等待运行结束和 flush。已产生副作用但失联时不得自动再做。SDK 内部可控恢复与产品层整次重发分开 |
+| B25 | M3.0.8-05 | 待证 | [打包](../../../scripts/gate_lib/macos.py#L94)显式列出上游导出，有独立的预测、扩展初始化和用量入口 | 上游版本、包内模块单例、模板、原生库、工作目录和资源路径 | 接入新模块要同时核对源码与包内行为、资产和清理。源码目录可用不代表正式包可用。禁止修改上游或依赖开发机路径 |
+
+## 复核约束
+
+[门禁](../../../scripts/gate_lib/parity.py)限制已登记的高风险写法继续扩散，按文件、具体写法与出现次数检查，报告位置。自动扫描涵盖 B02、B04、B05、B07、B09、B11、B12、B13 的特定写法，其他项仍须按表复核。移除旧路径允许通过，扩大范围或移入新位置须复核。它只能识别指定的源代码形式。改名、动态派发、默认值漂移和行为等价性仍需对照与人工复核。新增绕行先给出不可复用的上游依据、适用模式、禁用边界、替代计划及正反例，不得靠扩大允许次数消除失败。
+
+每个 B 号对应独立的 M3.0 主项。该项 L2.5 规格的行为列同时写明本项 B 号、三段编号、正例和反例。在同一候选上核对调用层与最终效果。B02 的 Server 另读配置、B04 的固定思考档位、B05 的无条件视觉能力和 B11 的时间戳及计数推断仍命中时，M3.0 收尾阻断。受限路径必须说明模式，并实测其无法进入项目执行路径。必要的权限约束继续保留。禁止单纯改名绕过检查。
+
+复核时沿每条路径检查「用户动作 → Swift → IPC → Server → Runner → 适配 → SDK → 模型或工具 → 事件 → 落盘 → 再次使用」。只跨过其中一段的证据不能关闭其余段。先比较同权限的行为。产品额外的确认、只读、权限或恢复约束按单独旅程验收，禁止为了匹配 TUI 降低保护。

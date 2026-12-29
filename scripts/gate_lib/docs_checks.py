@@ -103,10 +103,14 @@ def tasks(value: str) -> list[str]:
 def inventory(docs: dict[str, str]) -> dict:
     acceptance = docs['docs/acceptance.md']
     reuse = docs[PLAN + 'reuse.md']
-    slices = [f'M{n}.{i}' for n, N in enumerate((2, 4, 7, 5, 6, 5, 5, 5, 6, 3)) for i in range(1, N+1)]
+    slices = [f'M{n}.{i}' for n, N in enumerate((2, 4, 7, 5, 6, 5, 5, 5, 6, 3))
+              for i in range(0 if n == 3 else 1, N+1)]
     require(re.findall(r'^\| (M\d\.\d+) \|', acceptance, re.M) == slices, 'product slice inventory changed')
     mapped = []
     for r in rows(section(reuse, '## 路线图保留哪些', '## UI'), 'M'):
+        if r[0] == 'M3.0':
+            mapped.append(r[0])
+            continue
         a, b = re.findall(r'M\d\.\d', r[0])
         require(a[:3] == b[:3], 'invalid migration range')
         mapped.extend(a[:3] + str(i) for i in range(int(a[-1]), int(b[-1])+1))
@@ -127,8 +131,14 @@ def inventory(docs: dict[str, str]) -> dict:
     backlog = rows(docs[PLAN + 'backlog.md'], 'T')
     deps = {row[0]: tasks(row[1]) for row in backlog}
     stages = rows(section(docs[PLAN + 'roadmap.md'], '## 从路线到任务', '依赖关系'))[2:]
-    require([r[0] for r in backlog] == [f'T{n:02}' for n in range(1, 32)]
+    order = [f'T{n:02}' for n in range(1, 32)]
+    order.insert(order.index('T19'), 'T32')
+    require([r[0] for r in backlog] == order
             == [t for row in stages for t in tasks(row[1])], 'task inventory differs')
+    require([r[1] for r in stages if 'M3.0' in r[0]] == ['T32']
+            and [r[2] for r in backlog if r[0] == 'T32'] == ['M3.0']
+            and {'T12', 'T15', 'T16', 'T17', 'T18'} <= set(deps['T32'])
+            and all('T32' in deps[k] for k in ('T19', 'T20')), 'missing M3.0 task or dependency')
     require(set(TopologicalSorter(deps).static_order()) == set(deps), 'unknown task dependency')
     require([k for k, v in deps.items() if not v] == ['T01', 'T02', 'T03'] and
             [k for k, v in deps.items() if 'T30' in v] == ['T31'], 'unexpected initial tasks or performance gate')

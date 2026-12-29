@@ -11,13 +11,15 @@
 | 关注点 | 当前实现与边界 |
 | --- | --- |
 | 启动与工作区 | [ServiceLaunch](../clients/swift/UI/shell/ServiceLaunch.swift) 对工作区取规范路径并选择私有目录。默认位置为用户的 `Library/Application Support/omp-bot`。套接字路径过长时使用 `.omp-bot`。同一目录复用服务。[宿主](../runtime/v5/host/main.ts)核对版本、身份和就绪回执。无登录常驻项。 |
-| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)在无外部工作区且已配置时选择 `kimi` 域。服务核对文件属性，独立 Runner 在发放执行许可前校验并在提交时按令牌读取。[适配器](../runtime/omp-adapter/src/model.ts)固定 `kimi-code/k3.2-flash`，仅允许 Kimi 的 Messages 端点。使用公开的纯文本接口、会话临时脱敏和内存认证。工具、引用展开、重定向、自动重发与换模均关闭。 |
+| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)在无外部工作区且已配置时选择 `kimi` 域。服务核对文件属性，独立 Runner 在发放执行许可前校验并在提交时按令牌读取。[适配器](../runtime/omp-adapter/src/model.ts)固定 `kimi-code/k3.2-flash`，仅允许 Kimi 的 Messages 端点。M2 支持主动选择并发送文本和图片，使用会话临时脱敏和内存认证。当前固定 low，显式传空系统提示，工具、引用展开、重定向、自动重发与换模均关闭。 |
 | 双工 IPC | [Connection](../clients/swift/Sources/OmpClient/Connection.swift) 让响应、推送与反向请求共用一个读循环。[Server](../runtime/v5/server/main.ts) 用 Bun 的 `node:net`、[分帧](../runtime/v5/channel.ts)和 [Zod 校验](../runtime/v5/protocol.ts)处理请求。执行消息与验证方法不属于[桌面契约](proposals/5.0/contracts.md)。产品服务没有 HTTP 端口。 |
 | 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。审批写入仅支持规定的受控操作，通用工具集另排。 |
 | 故障恢复 | 关窗不撤单。已获执行许可的 Runner 可在 Server 重启期间继续。双进程丢失后，按任务、尝试、操作和父链核对 SDK 完成证明。缺证则 `uncertain` 冻结同会话。[人工核对](../runtime/v5/server/review.ts)可确认、放弃或在条件允许时明确承担风险重试。禁止根据文本或旧审批自动重放。 |
 | 按需浏览 | [历史](../runtime/omp-adapter/src/history.ts)与[正文](../runtime/omp-adapter/src/transcript.ts)直接从 SDK 读取，首屏取有限尾页，再按需向前分页。会话列表按修订上界翻页。冷读不写业务状态、不唤醒 Runner，显式切换分支独立处理。 |
 | 服务寿命 | [生命周期](../runtime/v5/server/lifetime.ts)区分关闭窗口、无工作时回收、显式停止。停止前提示在途风险。系统休眠或关机时可离线。 |
 | 分发 | [打包入口](../scripts/gate_lib/macos.py)组装本机架构的应用，含 Bun、服务、锁定 SDK、原生扩展和桌面资源。本地 ad hoc 签名。开发者证书、公证和安装升级不在 M1 范围。 |
+
+[M3.0 职责核查](manual-acceptance/m3.0/ownership.md)记录当前受限入口与上游语义偏差。普通项目能力要单独验证有效设置、会话级输入、多步工具、分流、压缩、分支和公开投影。Server 继续独占业务写入，Runner 经适配包执行，桌面不导入 SDK。
 
 ## macOS 界面选型
 

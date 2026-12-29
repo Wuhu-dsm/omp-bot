@@ -7,6 +7,7 @@
 ## 实施与复核
 
 - 以最新确认的目标、允许范围和停止条件为准。讨论只交方案。先读[架构核查](docs/architecture.md)、[技术方案](docs/proposals/5.0/architecture.md)、[任务表](docs/proposals/5.0/backlog.md)。需求沿用[原编号](docs/proposals/5.0/reuse.md)，原程序通过记录不得挪用。
+- **目标是让门禁自动拦住同类问题。** 先判断能否把预期行为写成自动执行、自动判定结果的回归测试。能自动化的，优先复用或补齐测试夹具和断言，接入现有门禁。文档可补充说明约束和仍需人工判断的部分，不能代替可执行检查。
 - 改行为前建立或复用[可执行规格](docs/manual-acceptance/README.md)，写清动作、预期、层级和可独立失败的断言。修缺陷保留修前失败与修后通过。跨层用真实 IPC、Server、Runner、锁定 SDK 与隔离回环。失败保留首错，同因两次失败停该路径并查因，继续独立事项。
 - [唯一门禁](scripts/gate.py) 用 Python 3.9+。日常 `--fast` 与定向测试，合入前 `--pr`。传 `--base`，复用未改规格用 `--cases`。删减与纯重构分别说明。命令与里程碑缺项见[测试规格](docs/testing.md)。性能延期到 T30，未授权前不启动。不得把单平台或静态结果记为双端通过。
 - 交付前检查 `git status --short`、`git diff --name-status <base>`、`git diff --check <base>`、未跟踪文件、对应候选结果与[项目 CR](.agents/skills/omp-bot-cr/SKILL.md)。正式结论只记入[验收总表](docs/acceptance.md)。仅按明确授权提交、合入或推送。

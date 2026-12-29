@@ -291,6 +291,22 @@ class GateChecksTest(unittest.TestCase):
         milestone.appendix(self.root, record)
         with self.assertRaises(ValueError):
             milestone.appendix(self.root, {**record, 'L3.5b': {'M1.1-06b': {'evidence': ['wide.webp']}}})
+        with self.assertRaises(ValueError):
+            milestone.appendix(self.root, record, m30=True)
+        m30 = folder / 'm3-0'
+        m30.mkdir()
+        for name in names:
+            shutil.copyfile(folder / name, m30 / name)
+        current = {**record,
+                   'L3.5a': {'M3.0.8-07': {'evidence': [names[0], names[2]]},
+                             'M3.0.8-08': {'evidence': [names[1]]}, 'M3.0.4-03': {'evidence': [names[3]]}},
+                   'L3.5b': {'M3.0.8-08': {'evidence': [names[4]]}}}
+        extra = text.replace('macOS 界面校对', 'macOS M3.0 界面校对').replace('macos/', 'macos/m3-0/')
+        report.write_text(text + '\n' + extra, encoding='utf-8')
+        milestone.appendix(self.root, current, m30=True)
+        with self.assertRaises(ValueError):
+            milestone.appendix(self.root, dict(current, run_id='different'), m30=True)
+        report.write_text(text, encoding='utf-8')
         shutil.copyfile(folder / 'wide.webp', folder / 'motion.webp')
         with self.assertRaises(ValueError):
             milestone.appendix(self.root, record)
@@ -312,8 +328,9 @@ class GateChecksTest(unittest.TestCase):
         for prior, error in [(dict(skip_bench=True), 'skip-bench'), ({}, 'case scope'),
                              (dict(case_scope=dict(scope, base='b' * 40)), 'case scope'),
                              (dict(case_scope=dict(scope, ids=[])), 'case scope'),
-                             (dict(case_scope=scope, target='m1'), 'candidate differs'),
-                             (dict(case_scope=scope, review_plan={}), 'candidate differs'),
+                             (dict(case_scope=scope, target='m1'), 'wrong milestone'),
+                             (dict(case_scope=scope, review_plan={}), 'wrong milestone'),
+                             (dict(case_scope=scope, target='M3.0'), 'wrong milestone'),
                              (dict(case_scope=scope), 'package changed')]:
             self.write('first/result.json', json.dumps({**previous, **prior}))
             with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, error):
@@ -481,6 +498,242 @@ class GateChecksTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 docs.links({'a.md': f'# Hello\n[link]({ref})'}, {'a.md'})
 
+    def test_omp_inventory(self):
+        from gate_lib import omp_inventory as inventory
+
+        declared = {'tool': ['read', 'edit'], 'alias': ['q→quit']}
+        header = f'`{VERSION}` `{REVISION}`\n'
+        text = (header + '| tool | a | M3.0 | read edit | 调用 |\n'
+                '| alias | a | M7.1 | q→quit | 退出 |')
+
+        def compare(body, actual=declared):
+            return inventory.compare(body, {'a'}, {'M3.0', 'M7.1'}, actual)
+
+        self.assertEqual(compare(text)['counts'], {'tool': 2, 'alias': 1})
+        self.assertEqual(compare(text, None)['comparison'], 'not initialized')
+        for before, after in ((REVISION, 'old'), (VERSION, '0.0.0'), ('edit', 'write'), ('edit', 'read'),
+                              ('q→quit', 'q→new'), ('M7.1', ''), ('| alias', '| unknown'), ('| a |', '| z |')):
+            with self.subTest(drift=before), self.assertRaises(ValueError):
+                compare(text.replace(before, after))
+        for actual in ({'tool': ['read', 'edit']}, dict(declared, tool=['read', 'edit', 'read'])):
+            with self.assertRaises(ValueError):
+                compare(text, actual)
+        # Real module declarations, never execute the TUI or edit the pinned checkout.
+        checkout = deps.upstream_source(gate.ROOT)
+        if checkout:
+            result = inventory.extract(checkout)
+            self.assertIn('q→quit', result['alias'])
+            self.assertIn('memory.mm.show', result['subcommand'])
+            self.assertIn('effort.auto', result['subcommand'])
+            self.assertIn('onPromptQueued', result['FollowUpOptions'])
+            self.assertIn('startDeferredInteractiveWork', result['result'])
+            self.assertIn('agent_pause', result['sessionEvent'])
+            self.assertIn('queue_update', result['sessionEvent'])
+            self.assertEqual(len(result['setting']), 728)
+            for setting in ('retry.fallbackRevertPolicy', 'magicKeywords.workflow', 'claudeResets.autoRedeemFable',
+                            'defaultThinkingLevel', 'steeringTarget', 'skills.enableAgentsProject'):
+                self.assertIn(setting, result['setting'])
+            self.assertIn('workflowz→workflow@task+eval', result['keyword'])
+            self.assertIn('ultrathink→ultrathink', result['keyword'])
+        keys = ['defaultThinkingLevel', 'retry.enabled']
+        self.assertEqual(inventory.registered(keys, json.dumps(keys[::-1]))['count'], 2)
+        for invalid in (keys[:1], keys * 2, [keys[1], 'new'], {}, [1, 2]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                inventory.registered(keys, json.dumps(invalid))
+
+    def test_omp_lookback(self):
+        from gate_lib import parity, paths
+
+        content = {p.relative_to(gate.ROOT).as_posix(): p.read_text(encoding='utf-8')
+                   for p in (gate.ROOT / 'docs').rglob('*.md')}
+        plan = cases.plan(gate.ROOT, paths(gate.ROOT))
+        originals = {k: set(layers.split(' + ')) for n in range(1, 5)
+                     for k, _, layers in docs.rows(content[docs.SPECS + f'm{n}.md'], 'M')}
+        items = {r[0] for r in docs.rows(content[parity.DIRECTORY + 'cases.md'], 'M3.0.')}
+        text = content[parity.DIRECTORY + 'review.md']
+        result = parity.lookback(text, originals, plan, items)
+        self.assertEqual((result['tasks'], result['rows']), (18, 108))
+        self.assertEqual(len(result['reviews']['L4-ONLY']), 7)
+        self.assertIn('M2.6-03', result['reviews']['L3.5b'])
+        # Remove an actual source annotation to expose a hidden missing layer.
+        partial = {k: v for k, v in plan.items() if 'M2.2-02' not in v.behavior}
+        with self.assertRaises(ValueError):
+            parity.lookback(text, originals, partial, items)
+        original = docs.rows(text, 'M2.1-01')[0]
+        wrong = original.copy()
+        wrong[2] = '-' if original[2] != '-' else 'L1'
+        with self.assertRaisesRegex(ValueError, 'missing layers'):
+            parity.lookback(text.replace(' | '.join(original), ' | '.join(wrong)), originals, plan, items)
+        for before, after in (('| F17 |', '| F16 |'), ('| T06 |', '| T05 |'), ('| M0.1 |', '| M0.2 |'),
+                              ('| 人工 |', '| 复验 |'), ('M60.1-01', 'M51.1-01')):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                parity.lookback(text.replace(before, after), originals, plan, items)
+        for path, before, after in (('backlog', 'T14、T18、T32', 'T14、T18'),
+                                    ('roadmap', '| T32 |', '| T19 |')):
+            key = docs.PLAN + path + '.md'
+            with self.assertRaises(ValueError):
+                docs.inventory({**content, key: content[key].replace(before, after)})
+
+    def test_omp_boundaries(self):
+        from gate_lib import parity
+
+        def read(name):
+            return (gate.ROOT / parity.DIRECTORY / name).read_text(encoding='utf-8')
+
+        owners = read('ownership.md')
+        items = {r[0] for r in docs.rows(read('cases.md'), 'M3.0.')}
+        path = parity.ADAPTER + 'delivery.ts'
+        examples = {path: 'await session.prompt(text, options)\nagent.prompt(text)'}
+        self.assertEqual(parity.boundaries(owners, items, examples)[0]['lines'], [2])
+        self.assertEqual(parity.boundaries(owners, items, {path: 'session.prompt(text); history.page()'}), [])
+        with self.assertRaises(ValueError):
+            parity.boundaries(owners, items, {path: 'agent.steer(text)\n' * 5})
+        for name, line in ((path, 'agent.followUp(message)'),
+                           (parity.ADAPTER + 'model.ts', 'thinkingLevel: "max"')):
+            with self.assertRaisesRegex(ValueError, 'unreviewed SDK override'):
+                parity.boundaries(owners, items, {name: line})
+        with self.assertRaises(ValueError):
+            parity.boundaries(owners.replace('| B12 |', '| B11 |'), items, examples)
+        for line in ('agent["prompt"](text)', 'this.agent.steer(message)', 'agent[mode](user)',
+                     'agent.streamFn = custom', 'vision: model ? true : undefined', 'thinkingLevel: "low"',
+                     'Bun.YAML.parse(text)', 'function controlledBash(root) {}', 'systemPrompt: []',
+                     'message.timestamp = Math.max(now, previous + 1)',
+                     'messages.filter(row => row.message?.role === "user").length'):
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'unreviewed SDK override'):
+                parity.boundaries(owners, items, {'runtime/v5/server/other.ts': line})
+        trial = {'M3.0.2-02': {'bindings': {'L2.5': 'M71.1-02'}}}
+        test = cases.Case('M3.0.2-02 B02。撤销配置后读取会话有效值', 'L2.5', 'a::b')
+        owner = '| B02 | M3.0.2-02 | 偏离 | local | sdk | effect |'
+        self.assertEqual(parity.handoffs(owner, trial, {'M71.1-02': test}), {'B02': 'M71.1-02'})
+        self.assertEqual(parity.handoffs(owner, {'M3.0.2-02': {'bindings': {}}}, {}), {'B02': None})
+        with self.assertRaisesRegex(ValueError, 'B02'):
+            parity.handoffs(owner, trial, {'M71.1-02': test._replace(behavior='M3.0.2-02 B020')})
+
+    def test_omp_evidence(self):
+        from gate_lib import parity, paths
+
+        plan = cases.plan(gate.ROOT, paths(gate.ROOT))
+        report = parity.inspect(gate.ROOT, plan, {})
+        self.assertEqual(report['requirements'], 84)
+        self.assertEqual(report['executed'], {})
+        self.assertIn('M3.0.8-08', report['reviews']['L3.5b'])
+        self.assertIn('M3.0.8-08', report['reviews']['L3.5a'])
+        with self.assertRaises(ValueError):
+            parity.review_plan(dict(report, pending={'M3.0.1-05': ['L2.5']}))
+        full = dict(report, pending={}, pairs=[f'M3.0.{k}' for k in parity.PAIRS], inventory={'comparison': 'matched'},
+                    lookback=dict(report['lookback'], missing={}),
+                    handoffs={k: f'M70.1-{k[1:]}' for k in report['handoffs']})
+        self.assertEqual(len(full['handoffs']), 25)
+        with self.assertRaisesRegex(ValueError, 'B11'):
+            parity.review_plan(dict(full, overrides=[{'id': 'B11'}]))
+        with self.assertRaisesRegex(ValueError, 'B02'):
+            parity.review_plan(dict(full, handoffs={**full['handoffs'], 'B02': None}))
+        # A scoped pure-chat path can remain alongside a tested full project path.
+        parity.review_plan(dict(full, overrides=[{'id': 'B07'}]))
+        self.assertIn('M2.6-03', parity.review_plan(full)['L3.5b'])
+        with self.assertRaises(ValueError):
+            parity.review_plan(dict(full, lookback=dict(full['lookback'], missing={'M2.2-02': ['L2.5']})))
+        with self.assertRaises(ValueError):
+            parity.review_plan(dict(full, inventory={'comparison': 'not initialized'}))
+        with self.assertRaises(ValueError):
+            parity.review_plan(dict(full, pairs=full['pairs'][1:] + ['M3.0.1-01']))
+        text = (gate.ROOT / parity.DIRECTORY / 'cases.md').read_text(encoding='utf-8')
+        table = docs.rows(text, 'M3.0.')
+        targets = {target for r in table for target in r[1].split()}
+        key = 'M3.0.1-05'
+        row = next(r for r in table if r[0] == key)
+        for column, value in ((5, ''), (6, '待补'), (7, 'L1'), (8, 'M50.2-01'), (8, 'M69.1-01'),
+                              (2, 'unknown'), (3, '旅程'), (1, 'F99')):
+            bad = row.copy()
+            bad[column] = value
+            altered = text.replace(' | '.join(row), ' | '.join(bad))
+            with self.subTest(column=column), self.assertRaises(ValueError):
+                parity.specs(altered, targets, plan)
+        ref = 'M69.1-01'
+        test = plan[ref]
+        report.update(pairs=[key], bindings={'M3.0.1-01': {'L1': ref}})
+        passed = {ref: {'layer': test.layer, 'passed': test.ref}}
+        for evidence, pairs in ((passed, {}), ({}, {key: {}}), ({ref: {'layer': 'L2', 'passed': test.ref}}, {key: {}})):
+            with self.assertRaises(ValueError):
+                parity.execution(report, plan, evidence, pairs)
+        self.assertEqual(report['executed'], {})
+        parity.execution(report, plan, passed, {key: {'requests': 1}})
+        self.assertEqual(report['executed'], report['bindings'])
+
+    def test_omp_comparison(self):
+        from copy import deepcopy
+        from gate_lib import observations
+
+        a, b = 'a' * 64, 'b' * 64
+        request = {**dict.fromkeys(observations.SCALARS, a), **{k: [a] for k in observations.BLOCKS}}
+        key = 'M3.0.5-02'
+        left = dict(case=key, run='run', nonce='once', lane='tui', pid=10, revision=REVISION,
+                    fixture=a, input=b, requests=[request, deepcopy(request)], events=[a, b],
+                    effects=[b], history=a, terminal='completed')
+        left['requests'][0]['results'] = []
+        left['requests'][1]['calls'] = []
+        right = dict(deepcopy(left), lane='desktop', pid=11)
+
+        def compare(other):
+            return observations.compare(key, left, other, 'run', 'once')
+
+        self.assertEqual(compare(right)['requests'], 2)
+        for name in observations.SCALARS + observations.BLOCKS:
+            other = deepcopy(right)
+            other['requests'][1][name] = b if name in observations.SCALARS else [b]
+            with self.subTest(field=name), self.assertRaises(ValueError) as error:
+                compare(other)
+            self.assertIn(f'requests[1].{name}', str(error.exception))
+            self.assertNotIn(b, str(error.exception))
+        for name, value in (('fixture', b), ('input', a), ('history', b), ('events', [b, a]),
+                            ('requests', []), ('requests', [request]), ('terminal', 'failed'), ('effects', []),
+                            ('lane', 'tui'), ('pid', 10), ('nonce', 'old'), ('revision', 'other'), ('raw', 'private')):
+            with self.subTest(field=name), self.assertRaises(ValueError):
+                compare({**right, name: value})
+        with self.assertRaises(ValueError):
+            observations.compare(key, dict(left, effects=[]), dict(right, effects=[]), 'run', 'once')
+
+        # Even two equal observations can miss the capability under test.
+        def paired(case, requests, **extra):
+            return observations.compare(case, dict(left, case=case, requests=requests),
+                                        dict(right, case=case, requests=requests, **extra), 'run', 'once')
+
+        efforts = [dict(request, effort=c * 64) for c in 'abaca']
+        paired('M3.0.2-04', efforts)
+        for case, trace in (
+            ('2-04', [request] * 5), ('2-04', efforts[:-1]), ('2-04', efforts[:-1] + efforts[1:2]),
+            ('3-01', [dict(request, system=[])] * 2), ('3-04', [dict(request, tools=[])] * 2),
+            ('4-07', [dict(request, attachments=[])]), ('5-02', [request, dict(request, tools=[])]),
+            ('5-02', [dict(request, results=[]), dict(request, calls=[], results=[]),
+                      dict(request, calls=[])]), ('7-01', [dict(request, tools=[])]),
+            ('8-06', [dict(r, attachments=[]) for r in left['requests']]),
+        ):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                paired('M3.0.' + case, trace)
+
+        queue = 'M3.0.4-09'
+        samples = {mode: dict(at=2 * i + 1, delta=i > 0, parent='completed' if i == 3 else 'running',
+                              original=c * 64, receipt=('e' if i == 3 else c) * 64)
+                   for i, (mode, c) in enumerate(zip(('beforeDelta', 'afterDelta', 'advance', 'followUp'), 'abcd'))}
+        trace = left['requests'] * 4
+        paired(queue, trace, delivery=samples)
+        with self.assertRaises(ValueError):
+            paired(queue, trace)
+        for mode, changes in (('beforeDelta', {'parent': 'completed', 'receipt': 'e' * 64}),
+                              ('beforeDelta', {'delta': True}), ('afterDelta', {'receipt': a}),
+                              ('advance', {'at': 3}), ('advance', {'parent': 'completed'}),
+                              ('followUp', {'receipt': 'd' * 64}), ('followUp', {'parent': 'running'})):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, mode):
+                paired(queue, trace, delivery={**samples, mode: {**samples[mode], **changes}})
+        self.write(f'{key}.tui.json', json.dumps(left))
+        with self.assertRaises(ValueError):
+            observations.collect(self.root, [key], 'run', 'once')
+        self.write(f'{key}.desktop.json', json.dumps(right))
+        result = observations.collect(self.root, [key], 'run', 'once')
+        self.assertEqual(len(result[key]['sha256']), 2)
+        with self.assertRaises(ValueError):
+            observations.collect(self.root, [key], 'rerun', 'different')
+
     def test_contract_drift(self):
         src = 'request("hello", schema)\nexport const errors = ["busy"] as const;'
         route = 'case "hello": return;'
@@ -594,6 +847,20 @@ class GateChecksTest(unittest.TestCase):
             gate.result_scope('pr', before, updated, verified=True)
 
     def test_run_scope(self):
+        manifest = 'packages/coding-agent/src/export/html/viewer.generated.json'
+        for value in (None, '{}'):
+            if value:
+                self.write(manifest, value)
+            with self.assertRaisesRegex(ValueError, 'viewer.generated.json'):
+                deps.viewer_manifest(self.root)
+        from gate_lib import file_hash
+        asset = self.write('packages/coding-agent/export-assets/viewer.js', 'fixture')
+        name = f'export-viewer-{file_hash(asset)}.js'
+        self.write(manifest, json.dumps(dict(file=name, size=asset.stat().st_size)))
+        with self.assertRaisesRegex(ValueError, 'viewer asset'):
+            deps.viewer_manifest(self.root)
+        asset.rename(asset.with_name(name))
+        self.assertEqual(deps.viewer_manifest(self.root), file_hash(self.root / manifest))
         with patch('shutil.which', return_value=None), self.assertRaisesRegex(ValueError, 'bun'):
             gate.validate_dependencies(self.root, '')
         with patch('shutil.which', return_value='bin'), self.assertRaisesRegex(ValueError, 'V5_SDK_ROOT'):

@@ -164,18 +164,40 @@ def check_pin(gitlink: str, ledger: str, config: str):
     require('url = https://github.com/can1357/oh-my-pi.git' in config, 'upstream URL changed')
 
 
+def upstream_source(root: Path) -> Path | None:
+    source = root / SDK
+    if not (source / '.git').exists():
+        # A linked worktree need not duplicate or initialize the registered submodule.
+        source = (root / git(root, 'rev-parse', '--git-common-dir')).resolve().parent / SDK
+    return source if (source / '.git').exists() else None
+
+
+def viewer_manifest(export: Path) -> str:
+    # The SDK imports this generated JSON eagerly, even for a plain text message.
+    package = export.resolve() / 'packages/coding-agent'
+    path = package / 'src/export/html/viewer.generated.json'
+    error = 'missing or invalid viewer.generated.json: run the pinned SDK prepare step in its export'
+    require(path.is_file() and path.resolve() == path, error)
+    try:
+        data = load(path)
+    except ValueError as exc:
+        raise ValueError(error) from exc
+    require(isinstance(data, dict) and isinstance(data.get('file'), str)
+            and re.fullmatch(r'export-viewer-[a-f0-9]{64}\.js', data['file']), error)
+    asset = package / 'export-assets' / data['file']
+    require(asset.is_file() and asset.resolve() == asset and asset.stat().st_size == data.get('size')
+            and data['file'] == f'export-viewer-{file_hash(asset)}.js', 'missing or changed SDK viewer asset')
+    return file_hash(path)
+
+
 def upstream(root: Path, export: Path | None = None) -> dict:
     check_pin(git(root, 'ls-files', '--stage', '--', SDK),
               (root / 'docs/fork-ledger.md').read_text(encoding='utf-8'),
               (root / '.gitmodules').read_text(encoding='utf-8'))
-    source = root / SDK
-    if not (source / '.git').exists():
-        # A linked worktree need not duplicate or initialize the registered submodule.
-        shared = (root / git(root, 'rev-parse', '--git-common-dir')).resolve().parent / SDK
-        if not (shared / '.git').exists():
-            require(export is None, 'PR requires the pinned local submodule')
-            return {'revision': REVISION, 'checkout': 'not initialized'}
-        source = shared
+    source = upstream_source(root)
+    if source is None:
+        require(export is None, 'PR requires the pinned local submodule')
+        return {'revision': REVISION, 'checkout': 'not initialized'}
     require(git(source, 'rev-parse', 'HEAD') == REVISION and not git(source, 'status', '--porcelain'),
             'upstream must be clean at pinned revision')
     require(load(source / 'packages/coding-agent/package.json')['version'] == VERSION, 'SDK version differs')
@@ -188,5 +210,5 @@ def upstream(root: Path, export: Path | None = None) -> dict:
         native = export / 'packages/natives/native'
         addons = {p.name: file_hash(p) for p in native.glob('pi_natives.*.node')}
         require(addons and (export / 'node_modules').is_dir(), 'build pinned SDK first in V5_SDK_ROOT')
-        result.update(native=addons)
+        result.update(native=addons, viewer_sha256=viewer_manifest(export))
     return result

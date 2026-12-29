@@ -22,9 +22,42 @@ Windows 用 `$base = git rev-parse HEAD` 和 `py -3 -B -X utf8 scripts/gate.py -
 | --- | --- | --- |
 | `--fast` | 上游锁、工作区和版本、模块边界、原型、断链、功能清单、任务依赖、协议对照、规格和静态断言绑定、差异检查 | `static-only`。不代表行为已执行 |
 | `--pr` | 上述检查、Python 门禁自测、TypeScript、Swift 6 编译、真实进程和 Bun 功能用例。按文件分至三个隔离进程，逐一核对 JUnit 与本次 Python 成功项 | `pr-passed` 只属于当前 macOS 候选，离屏通过不替代真窗 |
-| `--milestone` | 运行 PR，构建并核查 macOS 包，在外部目录执行一次 L3 | 首轮待独立复验，`incomplete` 退出 2。带 `--review` 复用受检包并重跑 PR 和 L3。证据一致才给出对应的 `macos-m1-engineering-passed` 或 `macos-m2-engineering-passed` |
+| `--milestone` | 默认 M1，指定 `--target m2` 时采用对话复验计划，附加 `--m3-0` 时先检查 M3.0 前置条件。运行 PR，构建并核查 macOS 包，在外部目录执行一次 L3 | 首轮待独立复验，`incomplete` 退出 2。带 `--review` 复用受检包并重跑 PR 和 L3。证据一致才给出对应的 `macos-m1-engineering-passed`、`macos-m2-engineering-passed` 或 `macos-m3.0-engineering-passed`。`--target` 与 `--m3-0` 互斥 |
 
 失败退出码 1。每轮独立输出 `out/gate/<运行号>/result.json`，PR 另有 `run.log` 和 `bun.xml`。可用 `OMP_GATE_OUTPUT` 指向本轮独立目录。记录首个失败阶段、平台、版本、源码与规格指纹、对应执行断言。运行前后核对候选。合入前核对未跟踪、暂存与未暂存差异。自动结果不改写验收总表。
+
+## M3.0 对齐门禁
+
+[M3.0 复盘与验收顺序](manual-acceptance/m3.0/README.md) · [M69 门禁自测与桌面回查](manual-acceptance/m69.md) · [职责核查](manual-acceptance/m3.0/ownership.md)
+
+- 日常仍跑 `--fast --base "$base"`。结果的 `m3_0` 分列声明清单、历史缺层、受限入口位置、待建层、绑定、已执行、已比较、独立复验。上游未初始化会明确显示未对照，不得签收。`handoffs` 显示每个 B 号对应的 L2.5 绑定，`overrides` 标出命中位置。原需求检查 M2 等显式引用，M1 复用既有映射。不得删除原号、改成人工或用不相关测试填层。
+- 按[验收表](manual-acceptance/m3.0/cases.md)每个自动层分别建立两段执行编号，在行为列引用准确的三段编号，修前序缺口同时列原号。绑定列按空格列出执行编号。可以分批绑定，剩余层自动保留。一个执行入口只认领一个 M3.0 要求的一个层级。[职责表](manual-acceptance/m3.0/ownership.md)所列各主项的 L2.5 行还需写明相应 B 号并验证该项。门禁自测只认领五项守卫。M69.2 的 4 条 L2.5 测试独立回查 M2.6-06，不能替代 M3.0.4-09 的 TUI 对照。
+- `--pr` 对照当次 Python 和 Bun 结果。用隔离导出的 `orderedSettings()` 枚举注册键，与静态清单逐名核对。`registered_settings` 只保留数量与键名集合摘要。已绑定的双路径 L2.5 项还须有本轮成对观测。双路径本身尚待建设，清单中的「待建」不当作跳过通过。普通 PR 可以在开发期间提交不完整的阶段结果，不能据此签收 M3.0。
+- 单独执行 `python3 -B -X utf8 scripts/gate.py --milestone --m3-0 --base "$base"`。缺少任一自动层、M2 自动缺层尚在、缺上游或命中职责表规定的阻断项时，在构建前报错。满足前置后按下方流程跑 PR、签名包、自检和独立复验。沿用 `--m3-0` 再带 `--review`。M1 入口保持原样，跨阶段复用旧包或复验计划失败。
+- M3.0 的 `review_plan` 分别合并 M2 与 M3.0 各自所需的 L3.5a 与 L3.5b，当前共 38 项 L3.5a 与 4 项 L3.5b。原 L4 仍分列。同一次操作可提供多个独立观察。附录在总表使用二级标题「macOS M3.0 界面校对」，目录为 `docs/acceptance-assets/macos/m3-0/`。按下方五张 WebP 规范，原型和动效归 M3.0.8-07，宽窗归 M3.0.8-08，窄窗归 M3.0.4-03，包图归 M3.0.8-08 的 L3.5b。保持 M1 原附录。通过后结果为 `macos-m3.0-engineering-passed`，另核对实际断言与全部差异后才在总表登记。
+- 门禁只核对可机检结构、受限写法与观测一致性。实际调用了哪个入口、断言能否独立失败、权限是否正确与交互手感由[项目复核](../.agents/skills/omp-bot-cr/SKILL.md)和独立 QA 逐项确认。
+
+### 配对观测格式
+
+[比较器](../scripts/gate_lib/observations.py)只接收本轮测试生成的脱敏数据。存在已绑定对照项时，门禁仅给测试进程设置空目录 `OMP_M30_DIR`、本轮号 `OMP_M30_RUN` 与随机挑战 `OMP_M30_NONCE`。不要转发到模型、产品进程、截图或真实配置。测试驱动器在两侧嵌入当次随机合成输入并独立核验。原始观测仅在隔离域内处理，用完清理。
+
+每条绑定对照在该目录写 `<三段编号>.tui.json` 和 `<三段编号>.desktop.json` 各一份，禁止链接。字段如下。
+
+| 字段 | 约束 |
+| --- | --- |
+| `case run nonce revision lane pid` | 本项编号、当次运行号与挑战、上游完整提交、tui 或 desktop、各自入口进程号。两个真实进程互异 |
+| `fixture input` | 合成配置及应答脚本摘要、规范化输入摘要。两侧同一夹具、同一输入 |
+| `requests` | 非空有序数组。每轮有 provider、model、effort、parameters 四个值的各自摘要，另有 system、tools、context、attachments、calls、results 六个有序摘要数组。空集合保留，context 非空。calls 为该轮返回的调用，results 为本轮请求携带的工具结果，包含规范化调用标识 |
+| `events effects history terminal` | 公开语义事件摘要数组、实际副作用摘要数组、SDK 可见历史摘要及终态。每组包含完成的正例，拒绝和中止的反例由对应测试独立断言。工具组合任务必须跨轮且观察到副作用 |
+| `delivery` | 仅 M3.0.4-09 的桌面记录必填。四个独立任务 beforeDelta、afterDelta、advance、followUp。每项有后一次请求下标 at（从 0 起，前一项为主请求）、动作时已收到首条文字增量的布尔值 delta、后一次请求到达时的主任务状态 parent、完成后主任务和投递项的回执摘要 original 与 receipt。四对请求不得重叠 |
+
+对照前先跑各自的正反例。两端相同的错误也要拦住。比较器额外检查以下正例形态。
+
+- M3.0.2-04 固定同一候选和模型，按默认、low、high、max、恢复默认各发一条。三档实际 effort 摘要不同，前后默认与 high 一致。用例还须逐项核对具体档位，不能只报三个不同的值。
+- M3.0.3-01 改变系统块，M3.0.3-04、M3.0.5-01 改变工具声明。M3.0.4-02、M3.0.4-07、M3.0.8-06 必须观察到附件。M3.0.7-01、M3.0.8-06 同轮具备系统块与工具。M3.0.5-02、M3.0.8-06 要有实际副作用，每个调用轮有工具声明，紧接的请求有返回。调用 ID、数量、真实内容与效果仍由用例分别验证。
+- M3.0.4-09 的首条增量前后插话及提前发送均要求主任务仍在运行且最终同回执。普通续发要求主任务已结束且回执不同。四个主任务不得复用回执，提前发送和续发在首条增量后触发。TUI 侧只取上游可观察的采纳事件与实际请求，产品回执留在桌面侧。
+
+摘要为按[比较规则](manual-acceptance/m3.0/README.md#两条路径如何比较)规范化后，以 UTF-8、递归排序对象键、数组保序和紧凑 JSON 计算的 SHA-256 小写十六进制。字段缺失、同路自比、错候选或首个不一致均阻断。报告仅保留差异位置、数量与两份观测文件摘要，不能从两份相同的合成回执推断执行真实性。
 
 ## 准备 PR
 
@@ -47,7 +80,7 @@ git -C vendor/oh-my-pi archive 3766207235cff9469925705895436938820722e6 | tar -x
 bun --no-env-file install --frozen-lockfile --ignore-scripts
 ```
 
-4. 运行前限制测试网络到本机回环，禁止访问真实用户目录。门禁检查本机上游提交、导出目录的两个锁文件、SDK 清单、两个源码入口与原生模块指纹。检查范围不等于对导出目录每个文件做了完整性证明。门禁进程对子进程使用[环境白名单](../scripts/gate_lib/__init__.py)。真实 SDK 仅在测试域内运行，模型由[回环服务](../runtime/v5/tests/loopback.ts)提供。
+4. 运行前限制测试网络到本机回环，禁止访问真实用户目录。门禁检查本机上游提交、导出目录的两个锁文件、SDK 清单、两个源码入口、启动必需的 `viewer.generated.json`、匹配的前端资产和原生模块指纹。检查范围不等于对导出目录每个文件做了完整性证明。门禁进程对子进程使用[环境白名单](../scripts/gate_lib/__init__.py)。真实 SDK 仅在测试域内运行，模型由[回环服务](../runtime/v5/tests/loopback.ts)提供。
 5. 独立运行 `python3 -B -X utf8 scripts/test_gate.py` 可复核门禁本身。定向复现使用 `bun --no-env-file run check:types` 或 `bun --no-env-file run test ./tests/ledger.test.ts`。这些命令也要在隔离域中执行。结束后核对本轮进程和私有目录，保存脱敏证据，清理本次导出和缓存。
 
 后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。普通服务默认只浏览。显式传 `--loopback` 使用隔离域的本机模型端口。`--kimi` 仅供本机验收域。门禁以合成凭据和隔离回环验证 Kimi 协议，阻断公网，另查成功、取消、失败和重试实际请求次数。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，只共享本轮系统模块缓存。

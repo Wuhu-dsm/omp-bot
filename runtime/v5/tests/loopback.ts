@@ -31,6 +31,7 @@ export class Loopback {
       const useTool = (shell || /^V5_READ[0-9]+$/.test(tag)) && body.messages.at(-1)?.role !== "tool";
       const incomplete = tag === "V5_CUTOFF" && this.posts.length === 1;
       const hold = tag.startsWith("V5_HOLD");
+      const deferText = tag.startsWith("V5_HOLDPRE");
       const run = this.posts.length;
       return new Response(
         new ReadableStream<Uint8Array>({
@@ -48,6 +49,7 @@ export class Loopback {
               });
             const finish = () => {
               try {
+                if (deferText) emit({ role: "assistant", content: reply });
                 if (!useTool) emit({ content: incomplete ? " PARTIAL_ATTEMPT" : " FINISH_" + tag });
                 emit({}, incomplete ? "length" : useTool ? "tool_calls" : "stop");
                 sink.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
@@ -76,7 +78,7 @@ export class Loopback {
                   },
                 ],
               });
-            else emit({ role: "assistant", content: reply });
+            else if (!deferText) emit({ role: "assistant", content: reply });
             if (hold) this.held.set(tag, finish);
             else finish();
           },

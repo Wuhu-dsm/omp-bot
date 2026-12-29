@@ -225,6 +225,98 @@ test("publish the joined steer outcome when a follow up was queued first", () =>
     }
   }), 30000);
 
+// Separate what the server claimed, what the running session adopted and what survived a cold read.
+async function deliveryWindow(lab: Lab, mode: "beforeDelta" | "afterDelta" | "advance" | "followUp") {
+  await lab.start();
+  const peer = await open(lab);
+  const row = (id: string) => lab.sql<{
+    id: string; attempt: string | null; worker: string | null; state: string; receipt: string | null;
+  }>("SELECT id,attempt,worker,state,receipt FROM runs").find(r => r.id === id)!;
+  const tag = mode === "beforeDelta" ? "V5_HOLDPRE" : "V5_HOLDMAIN";
+  const next = "V5_HOLD" + crypto.randomUUID().replaceAll("-", "").toUpperCase();
+  const request = crypto.randomUUID();
+  try {
+    const active = await peer.submit(tag);
+    await until(() => lab.model.posts.length === 1);
+    const hasDelta = () => peer.frames.some(f => f.method === "message.delta" && f.params?.id === active.id);
+    if (mode !== "beforeDelta") await until(hasDelta);
+    const batch = await add(peer, request, next, mode === "advance" || mode === "followUp" ? "followUp" : "steer");
+    const child = await peer.rpc<{ id: string }>("runs.lookup", { request });
+    if (mode === "advance") {
+      expect(batch.items[0]?.id).toBe(child.id);
+      expect(row(child.id).worker).toBeNull();
+      await peer.rpc("queue.advance", { conversation, id: child.id });
+    }
+    const parent = row(active.id);
+    expect(parent.state).toBe("running");
+    expect(parent.attempt).toBeTruthy();
+    expect(row(child.id).worker).toBe(mode === "followUp" ? null : parent.attempt);
+    expect(hasDelta()).toBe(mode !== "beforeDelta");
+    expect(lab.model.posts).toHaveLength(1);
+    lab.model.release(tag);
+    await until(() => lab.model.posts.length === 2);
+    const atSecond = await peer.get(active.id);
+    const last = JSON.stringify(lab.model.posts[1]!.messages.at(-1));
+    expect(last.split(next)).toHaveLength(2);
+    expect(last).not.toContain(child.id);
+    lab.model.release(next);
+    await peer.wait(active.id);
+    await peer.wait(child.id);
+    expect(lab.model.posts).toHaveLength(2);
+    const original = row(active.id), delivered = row(child.id);
+    expect(original.receipt).toBeTruthy();
+    expect(delivered.receipt).toBeTruthy();
+    const control = await lab.connect();
+    await control.rpc("runner.release");
+    await until(async () => !(await control.status()).runnerPid);
+    const rows = await history(peer, conversation);
+    expect(rows.filter(m => m.role === "user").map(m => m.text)).toEqual([tag, next]);
+    const answers = rows.filter(m => m.role === "assistant");
+    expect(answers).toHaveLength(2);
+    const answer = answers.at(-1)!.text;
+    const owner = mode === "followUp" ? child.id : active.id;
+    const deltas = peer.frames.filter(f => f.method === "message.delta" && f.params?.id === owner)
+      .map(f => f.params?.text).join("");
+    expect(answer.split("FINISH_" + next)).toHaveLength(2);
+    expect(peer.frames.filter(f => f.method === "message.delta" && f.params?.id !== owner)
+      .some(f => String(f.params?.text).includes(next))).toBe(false);
+    expect((await control.status()).runnerPid).toBeNull();
+    return { parent: atSecond.state, shared: original.receipt === delivered.receipt,
+      sameAttempt: delivered.worker === parent.attempt,
+      finalDelta: deltas.endsWith(answer) && deltas.split("FINISH_" + next).length === 2 };
+  } finally {
+    peer.close();
+  }
+}
+
+test("keep steering before the first delta within the original run", () =>
+  run(async lab => {
+    expect(await deliveryWindow(lab, "beforeDelta")).toEqual({
+      parent: "running", shared: true, sameAttempt: true, finalDelta: true,
+    });
+  }), 30000);
+
+test("keep steering after the first delta within the original run", () =>
+  run(async lab => {
+    expect(await deliveryWindow(lab, "afterDelta")).toEqual({
+      parent: "running", shared: true, sameAttempt: true, finalDelta: true,
+    });
+  }), 30000);
+
+test("adopt an advanced follow up into the active run", () =>
+  run(async lab => {
+    expect(await deliveryWindow(lab, "advance")).toEqual({
+      parent: "running", shared: true, sameAttempt: true, finalDelta: true,
+    });
+  }), 30000);
+
+test("start a normal follow up only after the original receipt", () =>
+  run(async lab => {
+    expect(await deliveryWindow(lab, "followUp")).toEqual({
+      parent: "completed", shared: false, sameAttempt: false, finalDelta: true,
+    });
+  }), 30000);
+
 test("retry a retained failure once and refuse an uncertain result", () =>
   run(async lab => {
     const db = new Ledger(lab.p.db);
