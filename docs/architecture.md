@@ -20,7 +20,7 @@
 | 服务寿命 | [生命周期](../runtime/v5/server/lifetime.ts)区分关闭窗口、无工作时回收、显式停止。停止前提示在途风险。系统休眠或关机时可离线。 |
 | 分发 | [打包入口](../scripts/gate_lib/macos.py)组装本机架构的应用，含 Bun、服务、锁定 SDK、原生扩展和桌面资源。本地 ad hoc 签名。开发者证书、公证和安装升级不在 M1 范围。 |
 
-[M3.0 职责核查](manual-acceptance/m3.0/ownership.md)记录当前受限入口与上游语义偏差。普通项目能力要单独验证有效设置、会话级输入、多步工具、分流、压缩、分支和公开投影。Server 继续独占业务写入，Runner 经适配包执行，桌面不导入 SDK。
+[M3.0 职责核查](manual-acceptance/m3.0/ownership.md)记录当前受限入口与上游语义偏差。M3.0.1 建立基线后统一完成 [M5 模型与运行配置（T24、T25）](proposals/5.0/model-runtime.md)，再验证项目中的有效设置、会话级输入、多步工具、分流、压缩、分支和公开投影。[收尾复核](manual-acceptance/m3.0/README.md#收尾复核)逐层检查重复实现和必要差异。Server 继续独占业务写入，Runner 经适配包执行，桌面不导入 SDK。
 
 ## macOS 界面选型
 

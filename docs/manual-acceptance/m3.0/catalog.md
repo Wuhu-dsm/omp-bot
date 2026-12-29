@@ -94,8 +94,8 @@
 | command | M3.0.6-01 | M4.2 | session delete pin unpin rename | 元数据和生命周期 |
 | command | M3.0.2-01 | M4.1 | git move wt add-dir remove-dir dirs | 仓库、附加目录与工作树隔离 |
 | command | M3.0.7-03 | M4.6 | memory export share | 记忆、导出、分享需要核对边界 |
-| command | M3.0.2-09 | M5.1 | setup login logout | 账号管理保持草案 |
-| command | M3.0.2-02 | M5.3 | settings | 设置面板另验 |
+| command | M3.0.2-09 | M5.1 | setup login logout | M5.1 核对登录、取消、切换与退出 |
+| command | M3.0.2-02 | M5.3 | settings | M5.3 完成设置面板，M3.0.2 复核生效值 |
 | command | M3.0.4-05 | M5.4 | secrets | 管理权限独立于保护粘贴 |
 | command | M3.0.7-05 | M6.1 | agents hub tan | 代理、聚合与后台委派 |
 | command | M3.0.7-05 | M6.2 | jobs todo | 作业与清单 |
@@ -173,7 +173,7 @@
 | subcommand | M3.0.6-05 | M4.5 | shake.elide shake.images shake.thinking | 裁剪重内容 |
 | subcommand | M3.0.6-01 | M4.2 | session.info session.delete session.pin session.unpin | 元数据和生命周期 |
 | subcommand | M3.0.7-03 | M4.6 | memory.view memory.stats memory.diagnose memory.queue memory.sync memory.clear memory.reset memory.enqueue memory.rebuild memory.mm.list memory.mm.show memory.mm.refresh memory.mm.history memory.mm.seed memory.mm.delete memory.mm.reload | 记忆、导出、分享需要核对边界 |
-| subcommand | M3.0.2-09 | M5.1 | setup.providers | 账号管理保持草案 |
+| subcommand | M3.0.2-09 | M5.1 | setup.providers | M5.1 核对有效供应商和端点 |
 | subcommand | M3.0.4-05 | M5.4 | secrets.list secrets.add secrets.rm | 管理权限独立于保护粘贴 |
 | subcommand | M3.0.7-05 | M6.2 | todo.edit todo.copy todo.expand todo.collapse todo.export todo.import todo.append todo.start todo.done todo.drop todo.rm jobs.full jobs.kill | 作业与清单 |
 | subcommand | M3.0.7-05 | M6.3 | goal.set goal.show goal.pause goal.resume goal.drop goal.budget prewalk.restart prewalk.off schedule.list schedule.cancel | 区分代理暂停和已排除的队列暂停按钮 |
@@ -266,7 +266,7 @@
 
 以下按上游注册的键名回查。`keyword` 的箭头左边为触发词，右边为设置后缀，`@` 后列出所需工具。工作流触发词和设置名拼法不同。按 `modes/magic-keywords.ts`、`session/magic-keywords.ts`、`session/agent-session.ts` 查正文边界、依赖工具和采纳时机。关键词与本轮 `+Nk` 预算分别测试。
 
-每个 `setting` 先走 M3.0.2-14 核对设置来源、消费者和不同模式的有效性，再按行核对具体行为。表中只记录键名。后续功能在本阶段验授权和禁用边界，完整界面按落点排期。只读盘点不加载用户配置或未受信任的扩展。
+M5 交付时按原号核对设置与实际消费者。M3.0.2-14 再逐个核对 `setting` 的来源和不同模式的有效性。表中只记录键名。后续功能在本阶段验授权和禁用边界，完整界面按落点排期。只读盘点不加载用户配置或未受信任的扩展。
 
 | 类别 | M3.0 复验 | 落点 | 上游名称 | 观察或限制 |
 | --- | --- | --- | --- | --- |
