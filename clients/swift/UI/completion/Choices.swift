@@ -88,13 +88,35 @@ struct ReferenceTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private var selectionFinish: some View {
+        let capsule = Capsule()
+        let light = Color(nsColor: palette.shine)
+        let tint = Color(nsColor: palette.accent)
+        let edge = Color(nsColor: palette.line)
+        return capsule.fill(
+            LinearGradient(colors: [light.opacity(dark ? 0.09 : 0.30), tint.opacity(dark ? 0.06 : 0.025)],
+                           startPoint: .top, endPoint: .bottom)
+        )
+        .overlay {
+            capsule.strokeBorder(
+                LinearGradient(colors: [light.opacity(dark ? 0.32 : 0.85), edge.opacity(dark ? 0.45 : 0.65)],
+                               startPoint: .top, endPoint: .bottom),
+                lineWidth: 0.75
+            )
+        }
+    }
+
     private func shape(_ diameter: CGFloat, active: Bool) -> some View {
-        let rim = Color(nsColor: active ? palette.accent : palette.line)
-        return GlassSurface(glass: glass, dark: dark, radius: diameter / 2,
-                            solid: palette.control, border: palette.border)
+        GlassSurface(glass: glass, dark: dark, radius: diameter / 2,
+                     solid: palette.control, border: active ? .clear : palette.border)
             .overlay {
-                Capsule().strokeBorder(rim.opacity(contrast == .increased ? 1 : active ? 0.82 : 0.65),
-                                       lineWidth: contrast == .increased || active ? 1.5 : 0.5)
+                if active && contrast != .increased {
+                    selectionFinish
+                } else if contrast == .increased {
+                    Capsule().strokeBorder(Color(nsColor: palette.ink), lineWidth: 1.5)
+                } else {
+                    Capsule().strokeBorder(Color(nsColor: palette.line).opacity(0.65), lineWidth: 0.5)
+                }
             }
             .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.24 : 0.15), radius: 4, y: 2)
             .allowsHitTesting(false)
@@ -106,6 +128,7 @@ struct ReferenceTabs: View {
             Button { if highlighted != nil { confirm() } else { pick(selected) } } label: {
                 HStack(spacing: 7) {
                     Image(systemName: Self.icons[selected])
+                        .foregroundStyle(Color(nsColor: palette.accent))
                     Text(title).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                     if let price = highlighted?.status, !price.isEmpty {

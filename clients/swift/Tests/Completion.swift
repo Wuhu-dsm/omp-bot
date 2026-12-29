@@ -122,6 +122,16 @@ extension ShellChecks {
                         try check(glass == body.look.usesGlass && (glass ? (0.1...0.45).contains(actual.w) : actual.w == 1),
                                   "popup material or tint \(actual) inconsistent")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")
+                        if symbol == "@" {
+                            guard let host = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
+                                throw InspectionFailure("reference controls are missing")
+                            }
+                            let bar = host.rootView
+                            try check(!host.isHidden && host.bounds.height == ReferenceTabs.height &&
+                                      bar.dark == body.look.isDark && bar.glass == glass &&
+                                      bar.palette.accent.rgba == body.look.palette.accent.rgba,
+                                      "selection capsule did not follow the open panel theme")
+                        }
                         checked += 1
                         body.look.toggleTransparency()
                     }
