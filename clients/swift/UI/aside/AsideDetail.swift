@@ -79,6 +79,7 @@ final class AsideDetail: Plane {
         preview.drawsBackground = false
         editor.onHeight = { [weak self] in self?.needsLayout = true }
         editor.input.setAccessibilityLabel("侧问输入")
+        editor.bindAliases(session) { [weak self] in self?.inform($0) }
         transcript.onImage = { [weak self] items, number in
             guard let self else { return }
             editor.showImages(items, index: number, names: transcript.selectedImageNames,

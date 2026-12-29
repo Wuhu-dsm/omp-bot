@@ -12,6 +12,22 @@ import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts
 
 import { predict } from "./prediction.ts";
 
+if (process.argv[2] === "--mentions") {
+  const { p, sdkRoot } = loadOptions();
+  const isolated = process.env.PI_CODING_AGENT_DIR;
+  if (!process.send || !process.connected || !isolated || dirname(isolated) !== p.temp ||
+      !basename(isolated).startsWith("mentions-")) throw Error("invalid_completion_profile");
+  const provider = OmpAdapter.mentionProvider(sdkRoot, p.workspace, p.agent);
+  const closed = new Promise<void>(resolve => process.once("disconnect", resolve));
+  process.on("message", async job => {
+    const input = job as Parameters<Awaited<typeof provider>>[0] & { id: string };
+    const value = await provider.then(run => run(input)).catch(() => undefined);
+    if (process.connected) process.send?.({ id: input.id, value });
+  });
+  await closed;
+  process.exit(0);
+}
+
 if (process.argv[2] === "--predict") {
   await predict(loadOptions(), OmpAdapter.predictor);
   process.exit(0);

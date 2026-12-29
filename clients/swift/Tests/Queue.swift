@@ -142,10 +142,12 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.layoutSubtreeIfNeeded()
     try check(view.frame.height < 60 && view.items.count == 2, "collapsed queue")
     view.toggle()
+    editor.resolveAlias = { name in try aliasPage(name, raw: "@s:demo") }
     view.edit("b")
     guard let draft = view.draft else { throw InspectionFailure("editor not opened") }
     try checkComposerBar(draft, main: false)
     draft.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("demo"))
+    await draft.pendingAlias?.value
     try check(draft.input.string == "相同@s:demo", "unsafe paste or wrong target")
     view.endEdit()
     try check(editor.input.string == "主草稿", "cancel changed draft")

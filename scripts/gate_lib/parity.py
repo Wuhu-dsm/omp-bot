@@ -120,7 +120,9 @@ BUDGETS = (
     ('B09', r"""\bagent\s*(?:\.\s*(?:prompt|steer|followUp|continue)|\[\s*(?:mode|["']\w+["'])\s*\])\s*\(""",
      ADAPTER + 'delivery.ts', ['agent.prompt(', 'agent[mode](', 'agent.continue(', 'agent.steer(']),
     # Only the locked SDK renders submission atoms and side-question envelopes.
-    ('B09', r'<(?:IMG|ATT)(?=[\s/>])|<btw>', '', []),
+    ('B09', r'<(?:IMG|ATT|MDL|SEC)(?=[\s/>])|<btw>', '', []),
+    ('B17', r"""["'\x60](?:@(?:m|git|s|int|chat|ssh):|(?:git|help|session|ssh)://)[^"'\x60\r\n]*?(?:\$\{|\\\(|["'\x60]\s*\+)""", '', []),
+    ('B17', r"""["'\x60]@(?:\\\(|\$\{)(?:scope|kind|namespace)\b""", '', []),
     ('B11', r'\bmessage\s*\.\s*timestamp\s*=\s*Math\s*\.\s*max\s*\(',
      ADAPTER + 'delivery.ts', ['message.timestamp=Math.max(']),
     ('B11', r"""\bmessages\s*\.\s*filter\s*\(\s*\w+\s*=>\s*\w+\s*\.\s*message\?\.\s*role\s*===\s*["']user["']\s*\)\s*\.\s*length""",

@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import OmpClient
 
@@ -221,6 +222,74 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         guard let name = first.session.selection else { throw InspectionFailure("no conversation") }
         return [name]
     }
+    if action == "mentions" {
+        let editor = first.body.editor, panel = first.body.completions, input = editor.input
+        try await first.session.focus(true)
+        try enter(first, "合成标题 V5_SOURCE")
+        try await wait { first.session.active?.state == .completed }
+        guard let source = first.session.selection else { throw InspectionFailure("missing source session") }
+        try await first.session.select(nil)
+        try await wait { first.session.canSend && first.body.sidebar.host.rootView.names[source] != nil }
+        first.window.makeFirstResponder(input)
+        func type(_ s: String) { input.insertText(s, replacementRange: input.selectedRange()) }
+        func select(_ token: String, _ raw: String?, _ index: Int) async throws {
+            type(token)
+            try await wait { !panel.rows.isEmpty }
+            try check(panel.rows.count == 1 && (raw == nil || panel.rows[0].value == raw), "wrong target for \(token): \(panel.rows.map(\.value))")
+            if index.isMultiple(of: 2) { panel.list.rootView.action(0, false) }
+            else { try check(first.body.handle(key(36, "")), "Enter did not choose \(token)") }
+            try await wait { panel.isHidden }
+            try check(input.chipRanges().count == index && first.session.active == nil, "failed to insert \(token) exactly once")
+        }
+        editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("DEMO-Key"))
+        await editor.pendingAlias?.value
+        try check(input.string == "@s:demo-key" && editor.secretNames == ["demo-key"], "SDK did not canonicalize the alias")
+        input.deleteBackward(nil)
+        type("📎 Check ")
+        try await select("@中文", "@\"中文 样例.md\"", 1)
+        try await select("@m:loop", "^validation/loopback", 2)
+        try await select("@chat:合成标题", nil, 3)
+        try await select("@git:branch:topic/new", "git://branch/topic/new", 4)
+        try await select("@git:tag:topic/new", "git://tag/topic/new", 5)
+        try await select("@int:browser", "help://eval/browser", 6)
+        try await select("@ssh:demo", "ssh://demo-local/", 7)
+        try await select("@s:demo", "@s:demo-key", 8)
+        type("done git://branch/topic/new")
+        let draft = input.string, chips = editor.attachments.composition(draft).chips
+        let labels = chips.compactMap(\.reference).map(\.title)
+        try check(labels == ["中文 样例.md", "Local validation", "合成标题 V5_SOURCE", "topic/new", "topic/new", "Browser use", "demo-local", "demo-key"],
+                  "lost human-readable names \(labels)")
+        let caption = "📎 Check " + labels.joined(separator: " ") + " done git://branch/topic/new"
+        input.keyDown(with: key(36, "\r"))
+        try await wait { first.session.active?.state == .completed }
+        func inspect(_ client: ChatWindow) async throws {
+            try await wait {
+                client.transcript.lines.first?.role == "user" && client.session.snapshot.items.last?.role == "assistant" &&
+                client.transcript.lines.first?.id == client.session.snapshot.items.first?.id
+            }
+            let line = client.transcript.lines.first
+            try check(line?.text == draft && line?.chips == chips, "different raw text or ranges after delivery")
+            let doc = client.body.transcript.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? TranscriptDocument }.first
+            try await wait {
+                client.body.layoutSubtreeIfNeeded()
+                return doc?.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView.title }.sorted() == labels.sorted()
+            }
+            let history = try await client.session.previousQuestions()
+            try check(history.first?.visibleTitle == caption, "lost separators in reference history")
+            guard let id = client.session.selection else { throw InspectionFailure("missing selected conversation") }
+            try await wait { client.body.sidebar.host.rootView.names[id] != nil }
+            try check(client.body.sidebar.host.rootView.names[id] == String(caption.prefix(64)),
+                      "lost separators in window title")
+            try check(history.first?.draft().items.compactMap(\.reference) == chips.compactMap(\.reference),
+                      "reference metadata lost in history")
+        }
+        try await inspect(first)
+        let other = try await window()
+        defer { other.window.close() }
+        try await inspect(other)
+        guard let name = first.session.selection else { throw InspectionFailure("no mention conversation") }
+        return [name, draft, source]
+    }
     if action == "photo" {
         try enter(first, "合成标题 V5_SOURCE")
         try await wait { first.session.active?.state == .completed }
@@ -237,11 +306,14 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         editor.input.insertText("V5_IMAGE ", replacementRange: editor.input.selectedRange())
         let secret = "sk-syntheticPrivateValue0123456789"
         let before = editor.input.string
+        first.window.makeFirstResponder(editor.input)
         editor.pasteText(secret, protection: .protect("synthetic_private_value"))
         try check(editor.input.string == before && editor.secretNames.isEmpty, "accepted disguised sensitive alias")
         editor.pasteText(secret, protection: .protect("sample"))
+        await editor.pendingAlias?.value
         editor.input.insertText(" ", replacementRange: editor.input.selectedRange())
         editor.pasteText("postgres://demo:DummyExample123@localhost/test", protection: .protect("db"))
+        await editor.pendingAlias?.value
         try check(editor.input.string == before + "@s:sample @s:db", "unsafe text in protected draft")
         let panel = first.body.completions
         editor.input.insertText(" @chat:合成标题", replacementRange: editor.input.selectedRange())

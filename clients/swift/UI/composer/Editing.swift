@@ -105,7 +105,16 @@ final class InputText: NSTextView {
     }
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
         stopCaret()
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+        guard ranges.count == 1, !hasMarkedText(), let next = ranges.first?.rangeValue, next.location != NSNotFound else {
+            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+            return
+        }
+        var span = PromptChips.expanded(next, over: chipRanges())
+        if next.length == 0 && span.length > 0 {
+            let edge = next.location < selectedRange().location ? span.location : NSMaxRange(span)
+            span = NSRange(location: edge, length: 0)
+        }
+        super.setSelectedRanges([NSValue(range: span)], affinity: affinity, stillSelecting: flag)
     }
 
     override func becomeFirstResponder() -> Bool {

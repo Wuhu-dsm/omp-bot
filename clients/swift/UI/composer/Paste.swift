@@ -163,9 +163,7 @@ extension Composer {
                     if window?.isVisible == true { NSSound.beep() }
                     return
                 }
-                if !name.isEmpty { secretAliases.insert(name) }
-                let alias = name.isEmpty ? "临时-" + UUID().uuidString.prefix(6) : name
-                insertReference("@s:" + alias, kind: "s", title: alias, replacing: position.range)
+                protect(name, remember: !name.isEmpty, at: position)
                 return
             case .original: break
             }
@@ -173,6 +171,38 @@ extension Composer {
         let style = raw ? PasteStyle.inline : PasteStyle.classify(text)
         if style == .inline { input.insertText(text, replacementRange: position.range) }
         else { insertCapsule(text, local: style == .local) }
+    }
+
+    func bindAliases(_ session: DesktopSession, report: @escaping (String) -> Void) {
+        aliasError = report
+        resolveAlias = { [weak self, weak session] alias in
+            guard let self, let connection = session?.connection else { throw ClientError.disconnected }
+            let selected = session?.selection
+            let page = try await connection.mentions(token: "@", scope: "s",
+                aliases: Array(secretNames.prefix(128)), sessions: [:], protectAlias: alias)
+            guard session?.connection === connection, session?.selection == selected else { throw ClientError.staleSelection }
+            return page
+        }
+    }
+
+    // Keep the original paste outside the async task and the lookup request.
+    private func protect(_ alias: String, remember: Bool, at position: PasteLocation) {
+        pendingAlias?.cancel()
+        pendingAlias = Task { [weak self, resolveAlias] in
+            guard !Task.isCancelled else { return }
+            let page = try? await resolveAlias?(alias)
+            guard let self, !Task.isCancelled, position == pasteLocation(), input.isEditable, !input.hasMarkedText(),
+                  let window, window.firstResponder === input, !window.isVisible || window.isKeyWindow else { return }
+            pendingAlias = nil
+            guard let page, let match = page.protection, match.input == alias,
+                  page.items.count == 1, let item = page.items.first, item.kind == "s", item.title == match.id,
+                  PromptReference.selected(kind: item.kind, title: item.title, value: item.value) != nil else {
+                aliasError?("无法创建密钥引用，原文未粘贴。")
+                return
+            }
+            insertReference(item.value, kind: item.kind, title: item.title, replacing: position.range)
+            if remember { secretAliases.insert(match.id) }
+        }
     }
 
     private func askProtection(_ text: String, at location: PasteLocation) {

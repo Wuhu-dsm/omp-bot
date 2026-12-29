@@ -1,10 +1,10 @@
 import { connect, type Socket } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { channel } from "../channel.ts";
-import { childEnv, credential, profile } from "../profile.ts";
+import { childEnv, credential, profile, type Options } from "../profile.ts";
 import type { State } from "../protocol.ts";
 import { Loopback } from "./loopback.ts";
 
@@ -265,4 +265,26 @@ export async function run(fn: (lab: Lab) => Promise<void>) {
   } finally {
     await lab.cleanup();
   }
+}
+
+export function linkedRepository(options: Options, extraBranches: string[] = []) {
+  const root = options.p.workspace, cwd = join(root, ".source");
+  mkdirSync(cwd);
+  const git = (...args: string[]) => {
+    const child = Bun.spawnSync(["/usr/bin/git", ...args], {
+      env: childEnv(options), cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 5000,
+    });
+    if (child.exitCode !== 0) throw Error(child.stderr.toString());
+  };
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-q", "--allow-empty", "-m", "fixture");
+  git("branch", "topic/new");
+  for (const branch of extraBranches) git("branch", branch);
+  git("tag", "topic/new");
+  git("tag", "topic/punct!");
+  git("pack-refs", "--all");
+  git("worktree", "add", "-q", "-b", "topic/loose", "../.linked");
+  renameSync(join(root, ".linked/.git"), join(root, ".git"));
+  git("worktree", "repair", root);
+  return join(cwd, ".git");
 }

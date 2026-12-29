@@ -45,6 +45,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var insertingCompletion = false
     var pendingRead: Task<Void, Never>?
     var readAnchor: FileAnchor?
+    var pendingAlias: Task<Void, Never>?
+    var resolveAlias: ((String) async throws -> MentionPage)?
+    var aliasError: ((String) -> Void)?
     var secretAliases = Set<String>()
     var secretNames: [String] { secretAliases.sorted() }
     private lazy var strip = NSHostingView(rootView: attachmentStrip())
@@ -78,7 +81,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         bar.rootView = controls()
     }
 
-    func textViewDidChangeSelection(_ notification: Notification) { onSelection?() }
+    func textViewDidChangeSelection(_ notification: Notification) {
+        pendingAlias?.cancel()
+        onSelection?()
+    }
     private(set) lazy var bar = NSHostingView(rootView: controls())
     private let examples: Action
     private let prompt = caption()
@@ -154,6 +160,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.delegate = self
         input.textStorage?.delegate = self
         input.onFocus = { [weak self] value in
+            if !value { self?.pendingAlias?.cancel() }
             self?.card.focused = value
             self?.envelope.focused = value
             self?.rim.focused = value
@@ -255,6 +262,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func replace(_ text: String, sideCommand: Bool = false) {
+        pendingAlias?.cancel()
         inputVersion &+= 1
         input.endComposition()
         onReplace?()
@@ -270,7 +278,21 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         needsLayout = true
     }
 
-    func textStorage(_ storage: NSTextStorage, didProcessEditing edits: NSTextStorageEditActions,
+    // Register before AppKit changes the text. Undo then restores the original range first,
+    // so identical references (and identical literal text) cannot claim one another's metadata.
+    func textView(_ textView: NSTextView, shouldChangeTextIn affected: NSRange, replacementString: String?) -> Bool {
+        if replacementString != nil, let undo = input.undoManager, undo.isUndoRegistrationEnabled,
+           let removal = attachments.rememberDeletion(affected, in: input.string) {
+            undo.registerUndo(withTarget: input) { target in
+                target.recall.shelf?.restoreDeletion(removal, in: target.string)
+            }
+        }
+        return true
+    }
+
+    // TextKit may extend didProcessEditing over neighboring glyphs while fixing attributes.
+    // Capture the actual UTF-16 replacement before those layout-only changes.
+    func textStorage(_ storage: NSTextStorage, willProcessEditing edits: NSTextStorageEditActions,
                      range: NSRange, changeInLength: Int) {
         guard edits.contains(.editedCharacters) else { return }
         prompt.isHidden = storage.length > 0
@@ -279,8 +301,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     func textDidChange(_ notification: Notification) {
         inputVersion &+= 1
-        let undo = input.undoManager
-        attachments.edited(input.string, undoing: undo?.isUndoing == true || undo?.isRedoing == true)
+        attachments.edited(input.string)
         recall.edited()
         sent = false
         if !input.hasMarkedText() { onEdit?(input.string) }

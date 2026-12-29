@@ -39,7 +39,7 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "prediction", "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case "mentions", "prediction", "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -72,7 +72,7 @@ struct ShellChecks {
         case "commands", "list-actions", "references", "predictions", "completion-placement", "completion-theme", "btw-command":
             return try await completionChecks(body, action)
         case "badges": return try await badgeChecks(body, root: root)
-        case "paste", "protect", "media": return try attachmentChecks(body, action)
+        case "paste", "protect", "media": return try await attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)

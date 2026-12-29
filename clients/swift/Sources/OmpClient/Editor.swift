@@ -11,12 +11,36 @@ public struct PredictionUsage: Decodable, Equatable, Sendable {
     }
 }
 
+public struct MentionPage: Decodable, Sendable {
+    public struct Facts: Decodable, Sendable {
+        public let context, price: String
+    }
+    public struct Protection: Decodable, Sendable {
+        public let input, id: String
+    }
+    public struct Item: Decodable, Sendable {
+        public let kind, title, detail, value, replacement: String
+        public let directory: Bool
+        public let facts: Facts?
+    }
+    public let scope: String
+    public let items: [Item]
+    public let protection: Protection?
+}
+
 extension Connection {
-    public func references(scope: String, query: String) async throws -> [String] {
+    public func mentions(token: String, scope: String?, aliases: [String], sessions: [String: String],
+                         protectAlias: String? = nil) async throws -> MentionPage {
         guard supportsEditor else { throw ClientError.incompatible }
-        struct Items: Decodable { let items: [String] }
-        let reply: Items = try await call("editor.complete", ["scope": scope, "query": query])
-        return reply.items
+        struct Query: Encodable {
+            let token: String
+            let scope: String?
+            let aliases: [String]
+            let protectAlias: String?
+            let sessions: [[String: String]]
+        }
+        return try await call("editor.mentions", Query(token: token, scope: scope, aliases: aliases, protectAlias: protectAlias,
+            sessions: sessions.map { ["conversation": $0.key, "title": $0.value] }))
     }
 
     public func predict(before: String, prefix: String, after turn: String? = nil,

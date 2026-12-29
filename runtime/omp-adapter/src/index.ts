@@ -1,3 +1,4 @@
+import { mentionProvider, type MentionSDK } from "./mentions.ts";
 import { dashboard, type DashboardSDK } from "./dashboard.ts";
 import { dispatch, Steering, type DeliveryTask, type Chat } from "./delivery.ts";
 import { predictor, suggestion } from "./suggestion.ts";
@@ -9,14 +10,7 @@ import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  completeType,
-  checkoutType,
-  project,
-  sessionPath,
-  current,
-  type Binding,
-} from "./history.ts";
+import { completeType, checkoutType, project, sessionPath, current, type Binding } from "./history.ts";
 import type { Agent, Init, Store, UI, SDK } from "./session-types.ts";
 
 const writeMarker = "printf 'OMP_APPROVED\\n'";
@@ -180,6 +174,20 @@ export class OmpAdapter {
       ...await load("ai/src/usage/kimi.ts"),
     };
     return dashboard(sdk, directory, sources, key);
+  }
+
+  static async mentionProvider(root: string, workspace: string, agent: string) {
+    const pkg = packageRoot(root);
+    const bundled = join(root, "packages/natives/native/sdk.js");
+    const load = (path: string) => import(pathToFileURL(join(pkg, "src", path + ".ts")).href);
+    const api: MentionSDK = fs.existsSync(bundled) ? await import(pathToFileURL(bundled).href) : {
+      ...await load("autocomplete/mentions/index"), ...await load("autocomplete/mentions/sources/vcs"),
+      ...await load("utils/fuzzy"), ...await load("atoms/parse"), ...await load("utils/file-mentions"),
+      ...await load("autocomplete/mentions/sources/sessions"), ...await load("internal-urls/router"), ...await load("internal-urls/session-protocol"),
+      ...await load("internal-urls/completion"), ...await load("modes/model-browser-source"), ...await load("index"),
+      ...await load("secrets/id"), ...await load("ui/styles/panels/common"),
+    };
+    return mentionProvider(api, workspace, agent);
   }
 
   static async predictor(root: string, stateDir: string) {

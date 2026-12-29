@@ -26,6 +26,59 @@
 - 当次自动结果以门禁 `result.json` 的 Case 明细为准。静态绑定、离屏组件、跨进程回环、真窗、签名包及真实模型各取本层证据。上一候选的结果保留在历史记录。
 - 收尾检查每一项必验状态和证据，按[门禁方法](testing.md)核对反例、候选身份、QA 观察和清理。所有适用的 Agent 检查通过后，单列仍需用户判断的 L4。
 
+## macOS @ 引用专项对照
+
+基线 `39d7205`。Tern 1.0.7（e66a2e0）承载锁定 TUI，客户端用 Swift、公开 IPC、Server 与独立 Runner。两边使用 OMP 19.8.14、独立合成工作区、无认证回环，关闭预测。Tern 通过 `tern serve` 的控制接口操作，客户端通过 M63.2-05 实际选取、发送和重开。分支与标签同名，结尾的同文 Git URI 为手输。Tern 先按 Esc 收起该 URI 的自动补全，避免回车先确认并添加尾空格。
+
+**客户端 SDK 用户消息与回环主正文** 两处逐字相同。下引为同一候选包内服务经公开 IPC 补全的实收记录，按库中 SDK 绑定替换测试 ID 后与 M63.2-05 的原生窗口用例相符。
+
+~~~text
+📎 Check @"中文 样例.md" ^validation/loopback session://01a2c35b-a6bc-74d3-acc1-e2153d6cc55f git://branch/topic/new git://tag/topic/new help://eval/browser ssh://demo-local/ @s:demo-key done git://branch/topic/new
+~~~
+
+**Tern SDK 用户消息** 对照两边已创建的源会话，分别验证各自绑定。只有源会话 UUID 不同，两条原文均无尾空格。
+
+~~~text
+📎 Check @"中文 样例.md" ^validation/loopback session://01a2c336-6c9b-75b3-a4e6-f159a3115066 git://branch/topic/new git://tag/topic/new help://eval/browser ssh://demo-local/ @s:demo-key done git://branch/topic/new
+~~~
+
+**Tern 模型实收** 主正文如下。另有文件内容块、日期和上下文提醒。客户端纯对话保留路径和别名，未上传文件、注册密钥、激活集成或创建子代理。不能据此把模型实收或富文本结构判为等同。
+
+~~~text
+📎 Check @"中文 样例.md" <MDL id="1" agent="m1" name="loopback"/> session://01a2c336-6c9b-75b3-a4e6-f159a3115066 git://branch/topic/new git://tag/topic/new help://eval/browser ssh://demo-local/ $$SEC1$$ done git://branch/topic/new
+<SEC id="1" name="demo-key"/>
+~~~
+
+~~~text
+<file path="中文 样例.md">
+SYNTHETIC_CONTENT_429B
+</file>
+~~~
+
+| 对象 | 原客户端缺口 | 本次对照 |
+| --- | --- | --- |
+| 文件 | 手扫目录、深层路径漏项，引用标点可能指向另一个文件 | 采用 SDK 的路径和引号，核对解析结果，支持继续进入目录。Tern 文件是普通文字，本端也将其作为整枚标签 |
+| 模型 | 用展示名拼检索前缀，可能无法对应供应商 | 同一 SDK 选择器。模型名称由各自注册表提供。客户端按附图使用左侧名称及标识、右侧上下文和价格，指标取 SDK 候选。Tern 另有委派 ID，本端引用保留当前的会话模型 |
+| 会话 | 必须核对标题与实际绑定 | 两端都引用真实源会话。客户端用已绑定 SDK ID 限定 SDK 的 URL 补全，不附带会话标题和内容 |
+| Git | 手扫松散引用，漏工作树和打包分支 | 分支与标签的 URI 不同。Tern 发送时另把手输 URI 转成标签，客户端只标注明确选择的项 |
+| 集成 | 固定空态 | 内置 Browser use 的 URI 相同。禁用工具的 Tern 有不可用提示，重开转为 URI，客户端保留引用标签 |
+| SSH | 固定空态 | 同一工作区别名产生相同 URI。客户端排除个人配置、连接地址和凭据，不发起连接 |
+| 密钥 | 手拼别名，无法保证与候选绑定 | 原文相同。Tern 另做秘密占位替换。客户端通过 SDK 规范命名或生成临时 ID，仅保留安全别名 |
+
+Tern 选取后首次退格只删空格，第二次删标签，文件则只删右引号。客户端按本次要求把 SDK 补入的空格纳入标签，一次删除。已有邻接空白保留。修前复现了 Tab 换类后继续输入丢失分类、模型插入 `@m:loopback`、同文引用撤销错位及相邻图片丢绑定。追加反例复现了 Kimi 带档位的模型引用被误拒、会话标题截断半个表情，修后完整保留选择器与客户端标题。复验发现标签中的分隔空格在纯文字标题和历史搜索中丢失，已加入回归并修正。SDK 内部会话标题的 UTF-16 截断限制见规格。[M63.1-01、M63.2-01、05–09](manual-acceptance/m63.md) 和 [M64.1-02、04、09](manual-acceptance/m64.md) 覆盖选择、拒绝伪造或失效对象、送达、撤销、即时与重开回显。
+
+**工程结果** 运行 `20261230-034552-17be6908ba`，源码 `fa1259c9df3b`，包 `74869b98f259`。`--milestone --target m2` 的 PR 阶段通过，Python 25 项、Bun 233 项、2723 条断言。早期 Swift 编译超时和候选变更后的中间构建失败均保留记录。签名验证和 L3 外部工作区自检通过。本次只做专项真窗复验，整轮 M2 的 L3.5a、L3.5b 仍有其他待验项，门禁状态 `incomplete`，不签收全量 M2。未运行真实模型或性能验收。
+
+**独立真窗复验** 在同一受检包中用 Tab 和 Shift+Tab 遍历全部七类。首问没有历史和别名时显示空态。单击同名分支，再按一次退格，完整保留前文。通过回车选中中文空格文件和 SSH 别名。真窗确认 `Sample-Key` 使用 SDK 规范后的 `sample-key`，主标题、侧栏、会话列表和从侧栏重开均保留引用后的分隔空格。引用气泡点击预览本轮缺少真窗证据。以下三条真实窗口消息的 SDK 日志与回环主正文逐条相等，未发送密钥原值。
+
+~~~text
+请对照 git://branch/topic/new 与 @"中文 样例.md" 并检查 ssh://demo-local/ 配置。
+继续核对 git://tag/topic/new 与 help://eval/browser 在 ^validation/loopback 中的说明。
+延续 session://01a2c35c-8c26-76a2-b80b-b6fefffd8dc8 并使用别名 @s:sample-key 检查。
+~~~
+
+同批截图包括[模型名称、标识、上下文与价格](acceptance-assets/macos/m2/mentions-models.webp)、[同名 Git 分支与标签](acceptance-assets/macos/m2/mentions-tabs.webp)、[发送前的行内标签](acceptance-assets/macos/m2/mentions-draft.webp)、[同条消息气泡](acceptance-assets/macos/m2/mentions-bubble.webp)、[深色候选](acceptance-assets/macos/m2/mentions-dark.webp)、[风景背景与追问](acceptance-assets/macos/m2/mentions-rain.webp)、[会话和密钥回显](acceptance-assets/macos/m2/mentions-light-sessions.webp)。
+
 ## 跨功能回归用例（F01–F17）
 
 - F01、F11 · [M1](acceptance/m1.md#跨功能-case)

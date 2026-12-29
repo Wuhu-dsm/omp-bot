@@ -11,7 +11,6 @@ final class Completions: Plane {
     private let roles = ReferenceTabs.keys
     private var start = 0
     private var capacity = 10
-    private var preview: Bool { references && frame.width > 500 && rows.count > 3 && capacity >= 4 }
     private var submenu: DesktopCommand?
     private var generation = 0
     private var references: Bool { token.hasPrefix("@") }
@@ -29,7 +28,9 @@ final class Completions: Plane {
     var sessionModel: String? { selectedModels[body.state.selected] }
     private(set) var once: String?
     private(set) var sentences = false
-    var resolve: ((String, String) async throws -> [String])?
+    private var locked: String?
+    private var candidates = [MentionPage.Item]()
+    var resolve: ((String, String?) async throws -> MentionPage)?
     var predict: ((String, String, Bool) async throws -> (String, String)?)?
     var feedback: ((String, Bool) -> Void)?
     let ghost = caption()
@@ -59,9 +60,20 @@ final class Completions: Plane {
     required init?(coder: NSCoder) { nil }
 
     func bind(_ session: DesktopSession) {
-        resolve = { [weak session] scope, query in
-            guard let connection = session?.connection else { throw ClientError.disconnected }
-            return try await connection.references(scope: scope, query: query)
+        resolve = { [weak self, weak session] token, scope in
+            guard let self, let connection = session?.connection else { throw ClientError.disconnected }
+            let list = body.sidebar.host.rootView
+            var visible = [String: String]()
+            for run in list.runs where run.conversation != session?.selection {
+                guard let title = list.names[run.conversation], !title.isEmpty, title.utf16.count <= 256,
+                      !ProtectedPaste.matches(title) else { continue }
+                visible[run.conversation] = title
+                if visible.count == 128 { break }
+            }
+            let page = try await connection.mentions(token: token, scope: scope,
+                aliases: Array(body.editor.completionSecretNames().prefix(128)), sessions: visible)
+            guard session?.connection === connection else { throw ClientError.disconnected }
+            return page
         }
         predict = { [weak session, weak self] before, prefix, sentence in
             guard let session, let connection = session.connection else { return nil }
@@ -107,7 +119,7 @@ final class Completions: Plane {
                               guard let self, generation == version else { return }
                               select($0 + offset, execute: $1)
                           },
-                          feedback: message, preview: preview)
+                          feedback: message, references: references)
     }
 
     private func revealSelection() {
@@ -122,11 +134,11 @@ final class Completions: Plane {
         let editor = body.editor.frame, w = editor.width
         let available = editor.minY - 6 - ceiling
         let fixed: CGFloat = references ? 50 : 16
-        let wasPreview = preview, oldCapacity = capacity
+        let oldCapacity = capacity
         capacity = min(10, max(1, Int((available - fixed) / CommandMenu.rowHeight)))
         let h = fixed + CGFloat(min(capacity, max(1, rows.count))) * CommandMenu.rowHeight
         place(editor.minX, editor.minY - 6 - h, w, h)
-        if capacity != oldCapacity || preview != wasPreview { revealSelection() }
+        if capacity != oldCapacity { revealSelection() }
         surface.frame = bounds
         tabs.isHidden = !references
         tabs.place(8, 8, w - 16, 28)
@@ -148,6 +160,7 @@ final class Completions: Plane {
 
     func reset() {
         once = nil
+        locked = nil
         dismiss()
     }
 
@@ -160,10 +173,13 @@ final class Completions: Plane {
         body.editor.suggesting = false
         if !isHidden { isHidden = true; body.resizeForCompletions() }
         rows = []
+        candidates = []
         submenu = nil
     }
 
     private func changed() {
+        let previous = locked
+        locked = nil
         dismiss()
         origin = input.selectedRange()
         guard !body.editor.insertingCompletion, input.isEditable, !input.hasMarkedText(), origin.length == 0,
@@ -176,7 +192,8 @@ final class Completions: Plane {
             start = prefix.startIndex
         } else if let i = prefix.lastIndex(where: { $0 == "@" || $0 == "^" }),
                   i == prefix.startIndex || prefix[prefix.index(before: i)].isWhitespace,
-                  !prefix[i...].contains(where: \.isWhitespace) {
+                  !prefix[i...].contains(where: \.isWhitespace) ||
+                    (prefix[i...].hasPrefix("@\"") && !prefix[i...].dropFirst(2).contains(where: { $0 == "\"" || $0.isNewline })) {
             let offset = NSRange(i..<selection.lowerBound, in: source).location
             guard !input.chipRanges().contains(where: { NSLocationInRange(offset, $0) }) else { return }
             start = i
@@ -188,6 +205,7 @@ final class Completions: Plane {
             request(String(prefix.dropLast()), String(tail), sentence: false)
             return
         }
+        let oldLocation = range.location
         token = String(prefix[start...])
         range = NSRange(start..<selection.lowerBound, in: source)
         let query = String(token.dropFirst())
@@ -197,8 +215,9 @@ final class Completions: Plane {
             let status = body.state.service?.chatOnly == true ? "思考 · 低" : "无推理档位"
             show(models(query).map { CompletionItem($0, "仅本轮", "shippingbox", status: status) })
         default:
-            let marker = query.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            category(marker.count > 1 ? roles.firstIndex(of: String(marker[0])) ?? 0 : 0)
+            if oldLocation == range.location { locked = previous }
+            if oldLocation != range.location || token == "@" && locked == nil { active = 0 }
+            lookup()
         }
     }
 
@@ -210,63 +229,37 @@ final class Completions: Plane {
 
     private func category(_ selected: Int) {
         if window?.firstResponder !== input { window?.makeFirstResponder(input) }
-        task?.cancel()
         active = selected
-        let marker = token.dropFirst().split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        let query = String(marker.last ?? "")
-        let list = body.sidebar.host.rootView
-        switch scope {
-        case "m": showReferences(models(query))
-        case "chat":
-            showReferences(list.runs.map(\.conversation).filter {
-                query.isEmpty || $0.localizedCaseInsensitiveContains(query) ||
-                list.names[$0]?.localizedCaseInsensitiveContains(query) == true
-            })
-        case "s":
-            showReferences(body.editor.completionSecretNames().filter {
-                query.isEmpty || $0.localizedCaseInsensitiveContains(query)
-            })
-        case "file", "git":
-            guard let resolve, query.utf16.count <= 512 else { show([], "引用服务不可用"); return }
-            show([], "正在查找…")
-            task = Task { [weak self, scope] in
-                do {
-                    try await Task.sleep(for: .milliseconds(55))
-                    let names = try await resolve(scope, query)
-                    guard !Task.isCancelled else { return }
-                    self?.showReferences(names)
-                } catch {
-                    if !Task.isCancelled { self?.show([], "读取失败，请重新输入") }
-                }
-            }
-        default: show([], "当前工作区未配置" + ReferenceTabs.labels[selected])
-        }
+        locked = scope
+        lookup()
     }
 
-    private func showReferences(_ names: [String]) {
-        let prefix = scope == "file" ? "@" : "@\(scope):"
-        let icon = ReferenceTabs.icons[active]
-        show(names.map { name in
-            let quoted = name.contains(" ") ? "\"\(name)\"" : name
-            let caption = scope == "chat" ? (body.sidebar.host.rootView.names[name] ?? "会话") : nil
-            return CompletionItem(prefix + quoted, ReferenceTabs.labels[active], icon, title: caption ?? name)
-        })
-    }
-
-    private func selectChat(_ id: String, title: String) {
-        guard let resolve else { show([], "引用服务不可用"); return }
+    private func lookup() {
+        task?.cancel()
+        candidates = []
+        guard let resolve, token.utf16.count <= 512 else { show([], "引用服务不可用"); return }
+        show([], "正在查找…")
         let version = body.editor.inputVersion
-        show([], "正在确认会话…")
-        task = Task { [weak self] in
-            let items = try? await resolve("chat", id)
-            guard let self, !Task.isCancelled, !isHidden, input.isEditable, !input.hasMarkedText(),
-                  version == body.editor.inputVersion, origin == input.selectedRange() else { return }
-            guard let url = items?.first, url.hasPrefix("session://") else {
-                show([], "会话已不可用")
-                return
+        task = Task { [weak self, token, locked, generation] in
+            do {
+                try await Task.sleep(for: .milliseconds(45))
+                let page = try await resolve(token, locked)
+                guard !Task.isCancelled, let self, generation == self.generation, !isHidden,
+                      version == body.editor.inputVersion, input.isEditable, !input.hasMarkedText(),
+                      origin == input.selectedRange() else { return }
+                if let selected = roles.firstIndex(of: page.scope) { active = selected }
+                candidates = page.items.filter { roles.contains($0.kind) && !ProtectedPaste.matches($0.value) &&
+                    !ProtectedPaste.matches($0.title) && !ProtectedPaste.matches($0.detail) }
+                let choices = candidates.map { item in
+                    let slot = roles.firstIndex(of: item.kind) ?? active
+                    return CompletionItem(item.value, item.detail, item.directory ? "folder" : ReferenceTabs.icons[slot],
+                        title: item.title, status: item.directory ? "进入目录" : item.facts?.price ?? "",
+                        context: item.facts?.context ?? "")
+                }
+                show(choices, "没有可用的" + ReferenceTabs.labels[active] + "匹配项")
+            } catch {
+                if !Task.isCancelled { self?.show([], "读取失败，请重新输入") }
             }
-            dismiss()
-            body.editor.insertReference(url, kind: "chat", title: id == title ? "会话" : title, replacing: range)
         }
     }
 
@@ -278,10 +271,20 @@ final class Completions: Plane {
         guard rows.indices.contains(row), !rows[row].disabled, !isHidden,
               input.isEditable, !input.hasMarkedText(), origin == input.selectedRange(),
               let at = Range(range, in: input.string), input.string[at] == token else { return }
-        let value = rows[row].value, title = rows[row].title
+        let value = rows[row].value
         if window?.firstResponder !== input { window?.makeFirstResponder(input) }
-        if references && scope == "chat" {
-            selectChat(String(value.dropFirst("@chat:".count)), title: title)
+        if references {
+            guard candidates.indices.contains(row) else { return }
+            let item = candidates[row]
+            locked = nil
+            dismiss()
+            if item.directory {
+                input.insertText(item.replacement, replacementRange: range)
+            } else {
+                let separated = input.string[at.upperBound...].first?.isWhitespace == true
+                body.editor.insertReference(separated ? item.value : item.replacement,
+                                            kind: item.kind, title: item.title, replacing: range)
+            }
             return
         }
         if token.hasPrefix("/") {
@@ -306,8 +309,6 @@ final class Completions: Plane {
             once = value
             insert("")
             body.editor.showModel(value + " · 本轮")
-        } else {
-            body.editor.insertReference(value, kind: scope, title: title, replacing: range)
         }
     }
 
@@ -347,7 +348,7 @@ final class Completions: Plane {
         }
         guard !isHidden || !ghost.isHidden else { return false }
         if flags.contains(.shift) && [36, 76].contains(event.keyCode) { dismiss(); return false }
-        if event.keyCode == 53 { dismiss(); return true }
+        if event.keyCode == 53 { locked = nil; dismiss(); return true }
         guard !isHidden && (flags.isEmpty || flags == .shift) else { return false }
         switch event.keyCode {
         case 126, 125:

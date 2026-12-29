@@ -211,10 +211,11 @@ export class Ledger {
   checkReferences(text: string, chips?: PromptChip[]) {
     for (const chip of chips ?? []) {
       if (chip.reference?.kind !== "chat") continue;
-      const url = text.slice(chip.offset, chip.offset + chip.length);
+      const sdk = URL.parse(text.slice(chip.offset, chip.offset + chip.length))?.host;
+      if (!sdk) throw Error("attachment_unavailable");
       const binding = this.db.query<Binding, [string]>("SELECT sdk,file FROM conversations WHERE sdk=?")
-        .get(url.slice("session://".length));
-      if (!binding || this.reference?.(binding) !== url) throw Error("attachment_unavailable");
+        .get(sdk);
+      if (!binding || this.reference?.(binding) !== sdk) throw Error("attachment_unavailable");
     }
   }
 

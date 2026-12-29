@@ -30,11 +30,16 @@ export function promptChips(value: unknown, limit: number): PromptChip[] | undef
 /** Undo only TUI-inserted separators for the desktop's original UTF-16 ranges. */
 export function displayPrompt(text: string, msg?: { richText?: unknown; ompBotPromptChips?: unknown }) {
   if (!Array.isArray(msg?.richText)) return text;
-  const chips = promptChips(msg.ompBotPromptChips, text.length);
+  const saved = msg.ompBotPromptChips;
+  if (!Array.isArray(saved)) return text;
+  const chips = promptChips(saved, text.length);
   if (!chips) return text;
   let result = "", cursor = 0, gaps = 0;
-  for (const chip of chips) {
-    if (chip.imageIndex === undefined && chip.reference?.kind !== "chat" && !chip.label.startsWith("〔粘贴 #")) continue;
+  for (const [index, chip] of chips.entries()) {
+    // Old chat records injected a space outside the saved range. New records
+    // retain the exact completion and any adjacent whitespace the user typed.
+    const legacyChat = chip.reference?.kind === "chat" && saved[index]?.exactChatText !== true;
+    if (chip.imageIndex === undefined && !legacyChat && !chip.label.startsWith("〔粘贴 #")) continue;
     const at = chip.offset + chip.length + gaps;
     if (text[at] !== " ") return text;
     result += text.slice(cursor, at);

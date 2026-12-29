@@ -27,8 +27,8 @@ enum ProtectedPaste {
     case cancel, protect(String), original
 
     // Compiled once from the pinned public patterns. No clipboard contents leave this process.
-    private static let credentials = try! NSRegularExpression(pattern: SDKPasteRules.credentials)
-    private static let connections = try! NSRegularExpression(pattern: SDKPasteRules.connection)
+    private static let credentials = try! NSRegularExpression(pattern: SDKEditor.credentials)
+    private static let connections = try! NSRegularExpression(pattern: SDKEditor.connection)
     private static let conservative = try! NSRegularExpression(pattern: #"(?i)(?:\b(?:sk-|gh[pou]_|github_pat_|xox[baprs]-|AKIA|Bearer\s+)[a-z0-9_./+=-]{12,}|(?:api[_-]?key|password|secret|token|密钥|密码)\s*[:=]\s*\S{4,}|-----BEGIN [^\r\n]*PRIVATE KEY-----)"#)
 
     private static func passwords(_ text: String) -> [NSRange] {
@@ -188,43 +188,49 @@ final class AttachmentShelf: ObservableObject {
     }
 
     var pendingEdit: (NSRange, Int)?
-    private var removed = [DraftAttachment]()
+    private var removed = [(edit: UUID, item: DraftAttachment)]()
 
-    func edited(_ text: String, undoing: Bool) {
+    func rememberDeletion(_ range: NSRange, in text: String) -> UUID? {
+        guard range.length > 0 else { return nil }
+        let deleted = items.filter { item in
+            guard let marker = item.marker(in: text) else { return false }
+            return NSIntersectionRange(range, marker).length > 0
+        }
+        guard !deleted.isEmpty else { return nil }
+        let edit = UUID()
+        removed.append(contentsOf: deleted.map { (edit, $0) })
+        while removed.count > 64 || removed.reduce(0, { $0 + ($1.item.image?.data.count ?? 0) }) > Self.budget {
+            removed.removeFirst()
+        }
+        return edit
+    }
+
+    func restoreDeletion(_ edit: UUID, in text: String) {
+        let restored = removed.compactMap { entry -> DraftAttachment? in
+            guard entry.edit == edit, entry.item.marker(in: text) != nil,
+                  !items.contains(where: { $0.id == entry.item.id }) else { return nil }
+            return entry.item
+        }
+        removed.removeAll { $0.edit == edit }
+        if !restored.isEmpty { items = (items + restored).sorted { $0.id < $1.id } }
+    }
+
+    func edited(_ text: String) {
         guard let (range, delta) = pendingEdit else { return }
         pendingEdit = nil
         let oldEnd = NSMaxRange(range) - delta
         var changed = false
-        var updated = items.compactMap { item -> DraftAttachment? in
+        let updated = items.compactMap { item -> DraftAttachment? in
             guard !item.token.isEmpty else { return item }
             var current = item
             if range.location < item.location + item.token.utf16.count {
                 changed = true
-                if oldEnd > item.location {
-                    removed.append(item)
-                    return nil
-                }
+                if oldEnd > item.location { return nil }
                 current.location += delta
                 guard current.marker(in: text) != nil else { return nil }
                 current.countPriorCopies(in: text)
             }
             return current
-        }
-        if undoing && range.length > 0 {
-            removed.removeAll { item in
-                guard let match = text.ranges(of: item.token).dropFirst(item.priorCopies).first else { return false }
-                let target = NSRange(match, in: text)
-                guard NSIntersectionRange(range, target) == target else { return false }
-                var restored = item
-                restored.location = target.location
-                updated.append(restored)
-                changed = true
-                return true
-            }
-            updated.sort { $0.id < $1.id }
-        }
-        while removed.count > 64 || removed.reduce(0, { $0 + ($1.image?.data.count ?? 0) }) > Self.budget {
-            removed.removeFirst()
         }
         if changed { items = updated }
     }

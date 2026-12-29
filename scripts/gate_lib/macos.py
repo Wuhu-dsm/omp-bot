@@ -104,7 +104,18 @@ await Bun.build({
         "; export {allocateUsage} from " + JSON.stringify(source + "ui/overlays/panels/context-viewer.tsx") +
         "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") +
         "; export {COMPOSER_PREDICTION_USAGE_PURPOSE, COMPOSER_PREDICTION_MAX_TOKENS, composerPredictionCapFits, renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
-        "; export {SessionAtomRefs, mentionAtomRanges, richTextToPlainCopy} from " + JSON.stringify(source + "atoms/index.ts") +
+        "; export * from " + JSON.stringify(source + "autocomplete/mentions/index.ts") +
+        "; export {GitRefsMentionPart} from " + JSON.stringify(source + "autocomplete/mentions/sources/vcs.ts") +
+        "; export {sessionMentionHead} from " + JSON.stringify(source + "autocomplete/mentions/sources/sessions.ts") +
+        "; export {InternalUrlRouter} from " + JSON.stringify(source + "internal-urls/router.ts") +
+        "; export {SessionProtocolHandler} from " + JSON.stringify(source + "internal-urls/session-protocol.ts") +
+        "; export {getInternalUrlSuggestions} from " + JSON.stringify(source + "internal-urls/completion.ts") +
+        "; export {normalizeSecretId, generateEphemeralSecretId} from " + JSON.stringify(source + "secrets/id.ts") +
+        "; export {plainText} from " + JSON.stringify(source + "ui/styles/panels/common.ts") +
+        "; export {FuzzyQuery} from " + JSON.stringify(source + "utils/fuzzy.ts") +
+        "; export {extractFileMentions} from " + JSON.stringify(source + "utils/file-mentions.ts") +
+        "; export {createModelBrowserSource} from " + JSON.stringify(source + "modes/model-browser-source.ts") +
+        "; export {SessionAtomRefs, mentionAtomRanges, typedRichTextRanges, richTextToPlainCopy} from " + JSON.stringify(source + "atoms/index.ts") +
         "; export {readImageHeaderDimensions} from " + JSON.stringify(source + "utils/image-resize.ts") +
         "; export {buildProviderCards, buildCalendar, activityFigures, localIso, addDays} from " + JSON.stringify(source + "ui/overlays/panels/usage-dashboard-model.ts") +
         "; export {parseAllSessionEntries, resolveUsageTotal} from " + JSON.stringify(source + "../../stats/src/parser.ts") +

@@ -3,7 +3,8 @@ import type { PromptImage } from "./model.ts";
 import { scan, type Binding } from "./journal.ts";
 
 type Mention = { type: "mention"; category: string; label: string; url: string };
-type Part = string | Mention | { type: "image"; n: number; dims?: { w: number; h: number } }
+type Model = { type: "model"; selector: string; name: string };
+type Part = string | Mention | Model | { type: "image"; n: number; dims?: { w: number; h: number } }
   | { type: "paste"; n: number; content: string[]; wrapped: true };
 type Block = { type: "text"; text: string } | PromptImage;
 export type User = {
@@ -17,7 +18,10 @@ export type RichSDK = {
     syncFromBranch(entries: unknown[]): void;
     bindSubmission(parts: Part[], images: PromptImage[]): { richText: Part[] };
   };
-  mentionAtomRanges(text: string, host: { sessionTitle(): string }): { atom: Mention }[];
+  typedRichTextRanges(text: string, options: {
+    mentionHost: { sessionTitle(): string };
+    resolveModel(selector: string): Omit<Model, "type">;
+  }): { from: number; to: number; atom: Mention | Model }[];
   richTextToPlainCopy(parts: Part[]): string;
   readImageHeaderDimensions(bytes: Uint8Array): { width: number; height: number } | undefined;
   btwPromptMessage(question: string, images: PromptImage[], flags: { inject: true }, timestamp: number): User;
@@ -41,20 +45,31 @@ export function composeTurn(sdk: RichSDK, store: Branch, aside = false) {
     let cursor = 0, pastes = 0, gap = "";
     const literal = (s: string) => { if (s) parts.push(s); };
     const local = chips.map(chip => {
-      // A selected document is ordinary inline text. Only a collapsed paste has ATT semantics.
+      // Documents, file paths and protected aliases remain literal, even when a
+      // filename or the surrounding prose happens to contain another trigger.
       const index = chip.imageIndex;
-      const chat = chip.reference?.kind === "chat" ? chip.reference : undefined;
-      if (index === undefined && !chat && !chip.label.startsWith("〔粘贴 #")) return chip;
+      const ref = chip.reference;
+      if (ref?.kind === "file" || ref?.kind === "s") return chip;
+      if (index === undefined && !ref && !chip.label.startsWith("〔粘贴 #")) return chip;
       literal(gap + text.slice(cursor, chip.offset));
-      cursor = chip.offset + chip.length;
-      gap = " "; // The TUI composer leaves one separator after an inserted atom.
-      if (chat) {
-        const url = text.slice(chip.offset, cursor);
-        const [match] = sdk.mentionAtomRanges(url, { sessionTitle: () => chat.title });
-        if (match?.atom.category !== "chat" || match.atom.url !== url) throw Error("attachment_unavailable");
+      if (ref) {
+        // Admission has checked the target. Resolve it without activating a
+        // prelude or registering a delegate. Only parse the selected span.
+        const raw = text.slice(chip.offset, chip.offset + chip.length);
+        const ranges = sdk.typedRichTextRanges(raw, {
+          mentionHost: { sessionTitle: () => ref.title },
+          resolveModel: selector => ({ selector, name: ref.title }),
+        });
+        const match = ranges[0];
+        if (ranges.length !== 1 || match?.from !== 0 || raw.slice(match.to).trim()) throw Error("attachment_unavailable");
         parts.push(match.atom);
-        return chip;
+        // Leave any completion suffix in the original text for the next literal.
+        cursor = chip.offset + match.to;
+        gap = "";
+        return ref.kind === "chat" ? { ...chip, exactChatText: true } : chip;
       }
+      cursor = chip.offset + chip.length;
+      gap = " "; // Only pasted content and images still need an implicit separator.
       if (index === undefined) {
         parts.push({ type: "paste", n: ++pastes, content: [text.slice(chip.offset, cursor)], wrapped: true });
         return chip;
@@ -68,7 +83,7 @@ export function composeTurn(sdk: RichSDK, store: Branch, aside = false) {
       return { ...chip, imageIndex: n - 1 };
     });
     message.ompBotPromptChips = local;
-    if (!parts.length) return message;
+    if (!parts.length && !chips.some(c => c.reference)) return message;
     literal(gap + text.slice(cursor));
     if (!refs) {
       refs = new sdk.SessionAtomRefs();

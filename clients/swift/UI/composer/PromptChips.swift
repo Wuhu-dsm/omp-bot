@@ -30,20 +30,18 @@ extension PromptComposition {
 @MainActor
 extension PromptReference {
     static func selected(kind: String, title: String, value: String) -> PromptReference? {
-        guard let index = ReferenceTabs.keys.firstIndex(of: kind), !ProtectedPaste.matches(value),
+        guard let index = ReferenceTabs.keys.firstIndex(of: kind), !value.isEmpty, !ProtectedPaste.matches(value),
               value.rangeOfCharacter(from: .newlines) == nil else { return nil }
         if kind == "s" {
-            guard ProtectedPaste.safeName(title), value == "@s:" + title, title.utf16.count <= 64 else { return nil }
+            guard ProtectedPaste.safeName(title), title.utf16.count <= 64 else { return nil }
             return Self(kind: kind, title: title)
         }
-        var name = kind == "file" || kind == "git" ? (title as NSString).lastPathComponent : title
-        name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        if name.isEmpty || ProtectedPaste.matches(name) || name.contains("/") || name.rangeOfCharacter(from: .controlCharacters) != nil {
+        var name = kind == "file" ? (title as NSString).lastPathComponent : title
+        if name.isEmpty || ProtectedPaste.matches(name) || name.hasPrefix("/") || name.rangeOfCharacter(from: .controlCharacters) != nil {
             name = ReferenceTabs.labels[index]
         }
-        var short = String(name.prefix(32))
-        while short.utf16.count > 63 { short.removeLast() }
-        return Self(kind: kind, title: short == name ? name : short + "…")
+        guard name.utf16.count <= 64 else { return nil }
+        return Self(kind: kind, title: name)
     }
 
     var caption: String { ReferenceTabs.labels[ReferenceTabs.keys.firstIndex(of: kind) ?? 0] }
@@ -106,7 +104,10 @@ enum PromptChips {
             let visible = NSMutableAttributedString(attributedString: source)
             for raw in ranges {
                 let ref = source.attribute(PromptChips.reference, at: raw.location, effectiveRange: nil) as? PromptReference
-                let title = ref?.safeTitle ?? PromptChips.title((source.string as NSString).substring(with: raw))
+                let token = (source.string as NSString).substring(with: raw)
+                // A completion's trailing space is part of its atomic edit range.
+                // Keep it between words when flattening badges for titles and search.
+                let title = ref.map { $0.safeTitle + (token.hasSuffix(" ") ? " " : "") } ?? PromptChips.title(token)
                 let at = raw.location + visible.length - source.length
                 visible.replaceCharacters(in: NSRange(location: at, length: raw.length), with: title)
                 tags.append((NSRange(location: at, length: title.utf16.count), raw))
@@ -224,6 +225,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
             if previous.indices.contains(index) {
                 let old = previous[index]
                 host = old.host
+                host.toolTip = ref?.kind == "git" || ref?.kind == "file" ? token.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                 let existing = host.rootView
                 if existing.title == badge.title, existing.symbol == badge.symbol, existing.glass == badge.glass,
                    existing.palette.ink == palette.ink, existing.palette.border == palette.border,
@@ -233,6 +235,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
                 host.rootView = badge
             } else {
                 host = Host(rootView: badge)
+                host.toolTip = ref?.kind == "git" || ref?.kind == "file" ? token.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                 host.sizingOptions = [.intrinsicContentSize]
                 input.addSubview(host)
             }

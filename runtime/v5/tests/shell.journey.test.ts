@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
-import { alive, run, until } from "./fixture.ts";
+import { alive, linkedRepository, run, until } from "./fixture.ts";
 import { attach, errorReply, instance, launch, redirectSdk, start, streamReply, withModel } from "./host.ts";
 
 beforeAll(compileShell, 360000);
@@ -286,10 +286,10 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const binding = lab.sql<{ id: string; sdk: string; file: string }>("SELECT id,sdk,file FROM conversations")
       .find(row => row.id === source)!;
     const uri = "session://" + binding.sdk;
-    const expected = "V5_IMAGE @s:sample @s:db " + uri;
+    const expected = "V5_IMAGE @s:sample @s:db " + uri + " ";
     expect(text).toBe(expected);
     const turn = rawTurns(lab, conversation)[0]!;
-    expect(turn.content[0]?.text).toBe(" " + expected + " ");
+    expect(turn.content[0]?.text).toBe(" " + expected);
     expect(turn.richText?.[2]).toMatchObject({ type: "mention", category: "chat", url: uri });
     expect(lab.model.posts).toHaveLength(2);
     const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
@@ -315,7 +315,7 @@ test("send selected media once and recover bytes from cold SDK history", () =>
       { offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0 },
       { offset: 9, length: 9, label: "〔引用 #2〕", reference: { kind: "s", title: "sample" } },
       { offset: 19, length: 5, label: "〔引用 #3〕", reference: { kind: "s", title: "db" } },
-      { offset: 25, length: uri.length, label: "〔引用 #4〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
+      { offset: 25, length: uri.length + 1, label: "〔引用 #4〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
     ]);
     const sessions = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(sessions.length).toBeGreaterThan(0);
@@ -454,3 +454,52 @@ test("restore side question notes without disclosing them to the model", () =>
       { conversation: result.main }, { conversation: result.side }, { conversation: result.side },
     ]);
   }, (lab) => { lab.options.idleMs = 60_000; }));
+
+test("deliver selected mentions as SDK references and reopen their inline labels", () =>
+  run(async lab => {
+    const root = lab.p.workspace;
+    writeFileSync(join(root, "中文 样例.md"), "SYNTHETIC_CONTENT_429B");
+    linkedRepository(lab.options);
+    writeFileSync(join(root, "ssh.json"), JSON.stringify({
+      hosts: { "demo-local": { host: "hidden.invalid", username: "not-sent" } },
+    }));
+    await lab.start();
+    const [id, draft, source] = await windowCase<[string, string, string]>("mentions", lab.p.root);
+    const uri = "session://" + lab.sql<{ id: string; sdk: string }>("SELECT id,sdk FROM conversations")
+      .find(row => row.id === source)!.sdk;
+    const expected = '📎 Check @"中文 样例.md" ^validation/loopback ' + uri + ' git://branch/topic/new git://tag/topic/new ' +
+      'help://eval/browser ssh://demo-local/ @s:demo-key done git://branch/topic/new';
+    expect(draft).toBe(expected);
+    const users = rawTurns(lab, id);
+    expect(users).toHaveLength(1);
+    expect(users[0]!.content).toEqual([{ type: "text", text: expected }]);
+    const atoms = users[0]!.richText!.filter(p => typeof p !== "string");
+    expect(atoms).toMatchObject([
+      { type: "model", selector: "validation/loopback" },
+      { type: "mention", category: "chat", url: uri },
+      { type: "mention", category: "vcs", url: "git://branch/topic/new" },
+      { type: "mention", category: "vcs", url: "git://tag/topic/new" },
+      { type: "mention", category: "integrations", url: "help://eval/browser" },
+      { type: "mention", category: "ssh", url: "ssh://demo-local/" },
+    ]);
+    expect(lab.model.posts).toHaveLength(2);
+    const wire = lab.model.posts[1]!;
+    expect(wire.model).toBe("loopback");
+    const last = wire.messages.findLast(m => m.role === "user")?.content;
+    expect(Array.isArray(last) ? last.filter(b => b.type === "text").map(b => b.text).join("") : last).toBe(expected);
+    for (const value of [source, "合成标题", "V5_SOURCE", "SYNTHETIC_CONTENT_429B", "hidden.invalid", "not-sent", "sk-synthetic", "〔引用", root])
+      expect(JSON.stringify(wire)).not.toContain(value);
+    const peer = await lab.connect();
+    await peer.rpc("runner.release");
+    await until(async () => !(await peer.status()).runnerPid);
+    await lab.stopServer();
+    await lab.start();
+    const cold = await lab.connect();
+    const user = (await history(cold, id)).find(item => item.role === "user")!;
+    expect(user.text).toBe(draft);
+    expect(user.chips?.map(c => user.text.slice(c.offset, c.offset + c.length))).toEqual([
+      '@"中文 样例.md"', "^validation/loopback", uri, "git://branch/topic/new", "git://tag/topic/new",
+      "help://eval/browser", "ssh://demo-local/", "@s:demo-key",
+    ].map(value => value + " "));
+    expect((await cold.status()).runnerPid).toBeNull();
+  }), 45000);

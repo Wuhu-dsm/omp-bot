@@ -10,7 +10,7 @@ import { Pages, current, sessionPath, externalWriter, sessionReference } from "@
 import { channel } from "../channel.ts";
 import { configuredModel, credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
-import { Predictions, references } from "./completion.ts";
+import { Predictions, Mentions } from "./completion.ts";
 import { Lifetime } from "./lifetime.ts";
 import { api, desktopCapabilities, errors, event, failure, success, type Request } from "../protocol.ts";
 import { Coordinator } from "./coordinator.ts";
@@ -105,7 +105,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     hooks,
   );
 
-  const predictions = new Predictions(options);
+  const predictions = new Predictions(options), mentions = new Mentions(options, db);
   const lifetime = new Lifetime(options, db, coordinator, clients);
 
   function serviceInfo() {
@@ -227,6 +227,11 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       (!hooks.diagnostics || client.desktop)
     )
       throw Error("forbidden");
+    if ((q.method === "runs.submit" || q.method === "queue.add" || q.method === "queue.edit") && q.params.chips) {
+      requireEdit(client, q.params.conversation, true);
+      if (q.method === "queue.edit" || !db.lookup(q.params.request)) await mentions.verify(q.params.text, q.params.chips);
+      if (!clients.has(client)) throw Error("disconnected");
+    }
     switch (q.method) {
       case "hello":
         throw Error("already_connected");
@@ -319,12 +324,9 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         requireEdit(client, q.params.conversation, true);
         return saveAside(db, q.params);
       case "editor.complete":
+      case "editor.mentions":
         if (!client.desktop) throw Error("capability_required");
-        if (q.params.scope === "chat") {
-          const url = db.chatReference(q.params.query);
-          return { items: url ? [url] : [] };
-        }
-        return { items: await references(p.workspace, q.params.query, q.params.scope === "git") };
+        return q.method === "editor.mentions" ? mentions.search(q.params) : mentions.names(q.params.scope, q.params.query);
       case "editor.feedback":
         if (!client.desktop) throw Error("capability_required");
         return predictions.feedback(client, q.params);
@@ -469,7 +471,9 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
             clearTimeout(timer);
             client.uploads?.clear();
             if (clients.delete(client)) lifetime.activity();
-            predictions.release(client, ![...clients].some((c) => c.desktop));
+            const last = ![...clients].some(c => c.desktop);
+            predictions.release(client, last);
+            mentions.stop(last);
             delete client.review;
             for (const [id, initiator] of initiators) if (initiator === client) initiators.delete(id);
             for (const r of approvals.values())

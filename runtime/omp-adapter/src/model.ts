@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export type ModelTarget = { port: number } | { kimiKey: () => string; kimiPro?: true };
 export type PromptImage = { type: "image"; data: string; mimeType: string };
-type Model = { input?: string[]; provider: string; id: string; baseUrl: string };
+type Model = { name: string; input?: string[]; provider: string; id: string; baseUrl: string };
 type StreamOptions = {
   apiKey?: string;
   signal?: AbortSignal;
@@ -64,23 +64,31 @@ export function bindPrediction(session: ProtectedSession, project: (context: unk
   };
 }
 
-export async function selectModel(sdk: ModelSource, agent: string, target: ModelTarget) {
+export type RegistryTarget = { port: number } | { kimiPro?: true };
+export async function registeredModel(sdk: ModelSource, agent: string, target: RegistryTarget, readOnly = false) {
   const file = join(agent, "models.yml");
+  const local = "port" in target;
+  const auth = await sdk.AuthStorage.create(local && !readOnly ? join(agent, "validation-auth.db") : ":memory:");
+  const modelRegistry = new sdk.ModelRegistry(auth, file, local && !readOnly ? undefined :
+    { ignoreLocalModelConfig: !local, cacheDbPath: ":memory:" });
+  const provider = local ? "validation" : "kimi-code";
+  const id = local ? "loopback" : target.kimiPro ? "k3.1-pro" : "k3.2-flash";
+  const model = modelRegistry.find(provider, id);
+  if (model?.provider !== provider || model.id !== id) throw Error(local ? "expected_loopback" : "unexpected_model");
+  return { modelRegistry, model };
+}
+
+export async function selectModel(sdk: ModelSource, agent: string, target: ModelTarget) {
+  const { modelRegistry, model } = await registeredModel(sdk, agent, target);
   if ("port" in target) {
-    const auth = await sdk.AuthStorage.create(join(agent, "validation-auth.db"));
-    const modelRegistry = new sdk.ModelRegistry(auth, file);
-    const model = modelRegistry.find("validation", "loopback");
-    if (!model || model.baseUrl !== "http://127.0.0.1:" + target.port + "/v1") throw Error("expected_loopback");
+    if (model.baseUrl !== "http://127.0.0.1:" + target.port + "/v1") throw Error("expected_loopback");
     return { modelRegistry, model };
   }
 
   const baseUrl = "https://api.kimi.com/coding/v1";
-  const auth = await sdk.AuthStorage.create(":memory:");
-  const modelRegistry = new sdk.ModelRegistry(auth, file, { ignoreLocalModelConfig: true, cacheDbPath: ":memory:" });
-  const id = target.kimiPro ? "k3.1-pro" : "k3.2-flash";
-  const model = modelRegistry.find("kimi-code", id);
+  const { provider, id } = model;
   function assertDispatchModel(request?: Model): asserts request is Model {
-    if (request?.provider !== "kimi-code" || request.id !== id ||
+    if (request?.provider !== provider || request.id !== id ||
         request.baseUrl !== baseUrl) throw Error("unexpected_model");
   }
   assertDispatchModel(model);

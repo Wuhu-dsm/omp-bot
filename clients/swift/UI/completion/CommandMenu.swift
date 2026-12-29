@@ -4,15 +4,17 @@ struct CompletionItem {
     let value, title, detail, icon: String
     var disabled = false
     var status = ""
+    var context = ""
 
     init(_ value: String, _ detail: String, _ icon: String, title: String? = nil,
-         disabled: Bool = false, status: String = "") {
+         disabled: Bool = false, status: String = "", context: String = "") {
         self.value = value
         self.title = title ?? (value.hasPrefix("/") ? String(value.dropFirst()) : value)
         self.detail = detail
         self.icon = icon
         self.disabled = disabled
         self.status = status
+        self.context = context
     }
 }
 

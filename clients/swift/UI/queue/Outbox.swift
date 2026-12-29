@@ -122,6 +122,8 @@ final class Outbox: Plane {
         body.completions.dismiss()
         editing = item
         let field = Composer(body.look, workspace: URL(fileURLWithPath: "/"), branch: "")
+        field.resolveAlias = body.editor.resolveAlias
+        field.aliasError = body.editor.aliasError
         field.attachments.vision = body.state.service?.vision == true
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
                      chatOnly: body.state.service?.chatOnly == true, model: "保存到待发消息", placeholder: "编辑消息…")
@@ -142,6 +144,7 @@ final class Outbox: Plane {
     func endEdit(focus: Bool = true) {
         guard let draft else { return }
         draft.pendingRead?.cancel()
+        draft.pendingAlias?.cancel()
         draft.removeFromSuperview()
         self.draft = nil
         editing = nil

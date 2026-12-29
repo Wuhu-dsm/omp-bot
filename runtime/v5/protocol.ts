@@ -37,13 +37,19 @@ function request<T extends string, U extends z.ZodRawShape>(method: T, params: U
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const scope = z.enum(["file", "m", "chat", "git", "int", "ssh", "s"]);
+const mention = z.strictObject({
+  kind: scope, title: z.string().min(1).max(512), detail: z.string().max(512),
+  facts: z.strictObject({ context: z.string().max(48), price: z.string().max(48) }).optional(),
+  value: z.string().min(1).max(1024), replacement: z.string().min(1).max(1025), directory: z.boolean(),
+});
 const promptChip = z.strictObject({
   offset: z.number().int().min(0).max(32768),
   length: z.number().int().min(0).max(32768),
   label: z.string().regex(/^〔(?:图片|文档|粘贴|引用) #[1-9][0-9]{0,8}〕$/u),
   imageIndex: z.number().int().min(0).max(15).optional(),
   reference: z.strictObject({
-    kind: z.enum(["file", "m", "chat", "git", "int", "ssh", "s"]),
+    kind: scope,
     title: z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
   }).optional(),
 });
@@ -124,6 +130,11 @@ const methods = z.discriminatedUnion("method", [
   request("asides.list", { before: z.number().int().positive().optional() }),
   request("asides.save", topic),
   request("editor.complete", { scope: z.enum(["file", "git", "chat"]), query: z.string().max(512) }),
+  request("editor.mentions", {
+    token: z.string().startsWith("@").max(512), scope: scope.optional(),
+    aliases: z.array(z.string().max(64)).max(128), protectAlias: z.string().max(64).optional(),
+    sessions: z.array(z.strictObject({ conversation: name, title: z.string().min(1).max(256) })).max(128),
+  }),
   request("editor.predict", { before: z.string().max(20000), prefix: z.string().min(1).max(96) }),
   request("editor.sentence", { conversation: name, turn: name, allowCharge: z.literal(true) }),
   request("editor.feedback", { ticket: z.string().uuid(), accepted: z.boolean() }),
@@ -368,6 +379,10 @@ const results = {
   "asides.list": z.strictObject({ items: z.array(z.strictObject(topic)).max(32), next: positive.optional(), automatic: z.boolean() }),
   "asides.save": z.strictObject({ saved: z.literal(true) }),
   "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
+  "editor.mentions": z.strictObject({
+    scope, items: z.array(mention).max(60),
+    protection: z.strictObject({ input: z.string().max(64), id: z.string().min(1).max(64) }).optional(),
+  }),
   "editor.sentence": z.strictObject({
     ticket: z.string().uuid().optional(), suffix: z.string().max(512).optional(), usage: predictionUsage.optional(),
   }),

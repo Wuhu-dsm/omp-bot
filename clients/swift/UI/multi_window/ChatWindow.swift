@@ -64,6 +64,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     private func bind() {
         queueBridge = QueueBridge(session, body.outbox)
         body.completions.bind(session)
+        body.editor.bindAliases(session) { [weak body] in body?.error.present($0) }
         transcript.restoreTitles(defaults)
         session.onChange = { [weak self] in self?.render() }
         session.onActivityChange = { [weak self] in

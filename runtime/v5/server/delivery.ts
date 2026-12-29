@@ -57,9 +57,9 @@ function layout(text: string, imageCount: number, chips?: PromptChip[]) {
     if (!!ref !== part.label.startsWith("〔引用 #")) throw Error("attachment_unavailable");
     if (ref) {
       const value = text.slice(part.offset, end);
-      const prefix = ref.kind === "chat" ? "session://" : ref.kind === "file" ? "@" : "@" + ref.kind + ":";
-      if (!value.startsWith(prefix) || value.length <= prefix.length || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
-          (ref.kind === "s" && (!/^[\p{L}\p{Nd}_-]{1,48}$/u.test(ref.title) || value !== prefix + ref.title)))
+      // Other object selections were checked against live SDK results before admission.
+      if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
+          (ref.kind === "s" && !/^[\p{L}\p{Nd}_-]{1,48}$/u.test(ref.title)))
         throw Error("attachment_unavailable");
     }
     if (index !== undefined) {

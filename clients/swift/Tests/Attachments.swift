@@ -1,9 +1,10 @@
 import SwiftUI
+import OmpClient
 
 let testPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
 
 @MainActor
-func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
+func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     let editor = body.editor, input = editor.input
     let shelf = editor.attachments
     editor.update(welcome: true, editable: true, ready: true, active: false, stopping: false,
@@ -68,6 +69,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         return styles
     }
     if action == "protect" {
+        try check(body.window?.makeFirstResponder(input) == true, "protected paste focus")
         let secret = "sk-syntheticPrivateValue0123456789"
         try check(ProtectedPaste.matches(secret), "missed sensitive paste")
         try check(!ProtectedPaste.mask(secret).contains(secret), "unmasked sensitive paste")
@@ -76,16 +78,39 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
                       "https://localhost/test", "普通文本"].map(ProtectedPaste.matches)
         editor.pasteText(url, protection: .cancel)
         try check(input.string == "前后" && shelf.items.isEmpty, "connection password bypassed paste protection")
-        let names = ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"]
-        let blocked = names.map { name in
-            editor.pasteText(secret, protection: .protect(name))
-            let denied = input.string == "前后" && !editor.secretNames.contains(name) && shelf.items.isEmpty
-            if !denied { input.deleteBackward(nil) }
-            return denied
-        }
         editor.pasteText(secret, protection: .cancel)
         let cancelled = input.string
+        editor.resolveAlias = { _ in try aliasPage("other", raw: "@s:other") }
+        editor.pasteText(secret, protection: .protect("wrong"))
+        await editor.pendingAlias?.value
+        try check(input.string == cancelled && editor.secretNames.isEmpty, "accepted an unrelated alias")
+        editor.resolveAlias = { name in try aliasPage(name, raw: "unused") }
+        editor.pasteText(secret, protection: .protect("stale"))
+        editor.replace(cancelled)
+        await editor.pendingAlias?.value
+        input.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.pasteText(secret, protection: .protect("lost"))
+        body.window?.makeFirstResponder(nil)
+        await editor.pendingAlias?.value
+        try check(input.string == cancelled && editor.secretNames.isEmpty && shelf.items.isEmpty,
+                  "alias survived a draft change or loss of focus")
+        try check(body.window?.makeFirstResponder(input) == true, "lost protected paste focus")
+        input.setSelectedRange(NSRange(location: 1, length: 0))
+        var queried = [String](), blocked = [Bool]()
+        editor.resolveAlias = { name in
+            queried.append(name)
+            return try aliasPage(name, raw: name == "sample" ? "@s:sample" : "fixture-only-value")
+        }
+        for name in ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"] {
+            editor.pasteText(secret, protection: .protect(name))
+            await editor.pendingAlias?.value
+            let denied = input.string == "前后" && !editor.secretNames.contains(name) && shelf.items.isEmpty
+            if !denied { input.deleteBackward(nil) }
+            blocked.append(denied)
+        }
+        try check(queried == ["sample"], "unsafe name reached alias lookup")
         editor.pasteText(secret, protection: .protect("sample"))
+        await editor.pendingAlias?.value
         let named = input.string
         body.layoutSubtreeIfNeeded()
         let protected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
@@ -94,15 +119,20 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
         input.deleteBackward(nil)
         try check(input.string == "前后" && shelf.items.isEmpty, "protected alias split on backspace")
         editor.pasteText(secret, protection: .protect(""))
+        await editor.pendingAlias?.value
+        try check(input.string == "前fixture-only-value后" && editor.secretNames == ["sample"],
+                  "temporary protection rebuilt the insertion or persisted the alias")
         try check(!input.string.contains(secret) && !shelf.composed(input.string).contains(secret), "leaked protected value")
         editor.pasteText(secret, protection: .original)
         try check(input.string.contains(secret), "explicit original unavailable")
         for name in ["sample", ""] {
             editor.replace("图文 ")
             editor.pasteText(secret, protection: .protect(name))
+            await editor.pendingAlias?.value
             try check(input.chipRanges().count == 1 && shelf.composition(input.string).chips.count == 1 &&
                       shelf.composed(input.string) == input.string, "missing alias or changed raw text")
-            try check(input.string.hasPrefix("图文 @s:") && body.completions.isHidden,
+            let expected = name.isEmpty ? "图文 fixture-only-value" : "图文 @s:sample"
+            try check(input.string == expected && body.completions.isHidden,
                       "resolved reference still intercepts submit")
             var sent = [String]()
             editor.onSubmit = { sent.append($0) }
@@ -167,6 +197,15 @@ func attachmentChecks(_ body: Workspace, _ action: String) throws -> [Any] {
     undo.redo()
     try check(input.string == "前后" && shelf.items.map(\.id) == [1, 4], "redo retained the attachment")
     return shelf.items.map(\.id)
+}
+
+func aliasPage(_ title: String, raw: String) throws -> MentionPage {
+    let id = title.isEmpty ? "e-fixture" : title
+    let item: [String: Any] = ["kind": "s", "title": id, "detail": "", "value": raw,
+                               "replacement": "unused", "directory": false]
+    let data = try JSONSerialization.data(withJSONObject: ["scope": "s", "items": [item],
+                                                          "protection": ["input": title, "id": id]] as [String: Any])
+    return try JSONDecoder().decode(MentionPage.self, from: data)
 }
 
 @MainActor
@@ -264,5 +303,84 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
     editor.addFiles(Array(repeating: next, count: 33))
     await editor.pendingRead?.value
     try check(editor.attachments.items.last?.failure?.contains("32") == true, "silent batch truncation")
+    try referenceEditing(body, clipboard: board)
     return labels
+}
+
+@MainActor
+private func referenceEditing(_ body: Workspace, clipboard: NSPasteboard) throws {
+    let editor = body.editor, input = editor.input, shelf = editor.attachments
+    let token = "@src/测试.md", prefix = "例🙂" + token + " ", suffix = "后"
+    let first = NSRange(location: prefix.utf16.count, length: token.utf16.count)
+    let second = NSRange(location: NSMaxRange(first), length: first.length)
+    shelf.items = []
+    editor.replace(prefix + suffix)
+    input.setSelectedRange(NSRange(location: first.location, length: 0))
+    for _ in 0..<2 {
+        editor.insertReference(token, kind: "file", title: "src/测试.md", replacing: input.selectedRange())
+    }
+    try check(input.receivePaste?(clipboard, false) == true, "image after reference")
+    body.layoutSubtreeIfNeeded()
+    let ids = shelf.items.map(\.id), full = input.string
+    try check(ids.count == 3 && shelf.visibleItems.map(\.id) == [ids[2]], "reference leaked to the shelf")
+    let composed = shelf.composition(full)
+    let history = composed.draft(), queued = composed.draft(keepingImages: true)
+    try check(history.text == prefix + token + token + suffix &&
+              history.items.compactMap { $0.marker(in: history.text) } == [first, second], "misbound history reference")
+    try check(queued.text == full && queued.items.map(\.id) == ids && queued.items.last?.queuedImage == 0,
+              "queued draft lost references or image")
+    try check(composed.visibleTitle == prefix + "测试.md测试.md图片 \(ids[2])" + suffix, "raw values in visible title")
+    guard let undo = input.undoManager else { throw InspectionFailure("missing reference undo") }
+    undo.removeAllActions()
+    undo.groupsByEvent = false
+    defer { undo.groupsByEvent = true }
+    func edit(_ change: () -> Void) {
+        undo.beginUndoGrouping()
+        change()
+        undo.endUndoGrouping()
+    }
+    input.setSelectedRange(NSRange(location: first.location, length: 0))
+    edit { input.deleteForward(nil) }
+    try check(shelf.items.map(\.id) == [ids[1], ids[2]] && input.chipRanges().first == first, "forward split a reference")
+    input.setSelectedRange(NSRange(location: NSMaxRange(first), length: 0))
+    edit { input.deleteBackward(nil) }
+    try check(shelf.items.map(\.id) == [ids[2]] && shelf.composed(input.string) == prefix + suffix, "backspace leaked raw text")
+    undo.undo()
+    try check(shelf.items.map(\.id) == [ids[1], ids[2]] && input.chipRanges().first == first,
+              "undo restored the wrong duplicate reference")
+    undo.undo()
+    try check(input.string == full && shelf.items.map(\.id) == ids && input.chipRanges().prefix(2) == [first, second],
+              "undo lost a reference or changed its binding")
+    undo.redo()
+    try check(shelf.items.map(\.id) == [ids[1], ids[2]], "redo removed the wrong reference")
+    undo.undo()
+    try check(input.string == full && shelf.items.map(\.id) == ids && input.chipRanges().prefix(2) == [first, second],
+              "undo after redo changed the reference")
+    input.setSelectedRange(NSRange(location: first.location, length: 0))
+    input.moveRight(nil)
+    try check(input.selectedRange() == NSRange(location: second.location, length: 0), "arrow entered reference")
+    input.moveLeft(nil)
+    try check(input.selectedRange() == NSRange(location: first.location, length: 0), "reverse arrow entered reference")
+    input.setSelectedRange(NSRange(location: second.location + 1, length: 2))
+    try check(input.selectedRange() == second, "selection exposed raw reference")
+    edit { input.replaceSelection("替换") }
+    try check(shelf.composed(input.string) == prefix + token + "替换" + suffix && shelf.items.map(\.id) == [ids[0], ids[2]],
+              "partial selection split the reference or removed its neighbors")
+    input.setSelectedRange(NSRange(location: second.location, length: 2))
+    edit { input.replaceSelection(token) }
+    input.setSelectedRange(second)
+    edit { input.deleteBackward(nil) }
+    undo.undo()
+    try check(input.string == full && shelf.items.map(\.id) == [ids[0], ids[2]], "undo turned a literal into a reference")
+    input.setSelectedRange(second)
+    edit { input.replaceSelection("@") }
+    edit { editor.insertReference(token, kind: "file", title: "src/测试.md", replacing: NSRange(location: second.location, length: 1)) }
+    let accepted = shelf.items.map(\.id)
+    undo.undo()
+    try check(shelf.items.map(\.id) == [ids[0], ids[2]] && shelf.composed(input.string) == prefix + token + "@" + suffix,
+              "undoing a choice lost the previous query")
+    undo.redo()
+    try check(input.string == full && accepted.count == 3 && shelf.items.map(\.id) == accepted &&
+              shelf.composition(full).chips.map(\.range) == composed.chips.map(\.range),
+              "redoing the choice lost the inline reference")
 }

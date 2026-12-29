@@ -27,9 +27,17 @@ extension ShellChecks {
             try await Task.sleep(for: .milliseconds(250))
             body.layoutSubtreeIfNeeded()
         }
+        func page(_ scope: String, _ items: [(String, String, String)]) throws -> MentionPage {
+            let rows: [[String: Any]] = items.map { title, detail, value in
+                ["title": title, "detail": detail, "value": value, "kind": scope,
+                 "directory": false, "replacement": value + " "]
+            }
+            return try JSONDecoder().decode(MentionPage.self, from: JSONSerialization.data(
+                withJSONObject: ["scope": scope, "items": rows]))
+        }
         switch action {
         case "completion-placement":
-            panel.resolve = { _, _ in (1...20).map { "文件\($0)" } }
+            panel.resolve = { _, _ in try page("file", (1...20).map { ("文件\($0)", "", "test\($0)") }) }
             var checked = 0
             for welcome in [true, false] {
                 var data = try state()
@@ -297,9 +305,12 @@ extension ShellChecks {
             try check(!panel.sentences && input.string == "/p" && !usage.isPresented, "disabled action changed state")
             return observed + [sends]
         case "references":
-            panel.resolve = { _, _ in
+            panel.resolve = { token, lock in
                 try? await Task.sleep(for: .milliseconds(15))
-                return ["子目录/中文 1.md"]
+                if lock == "s" || token == "@s:工作" { return try page("s", [("工作", "", "@s:工作")]) }
+                if token == "@s:未配置" { return try page("s", []) }
+                if token == "@int:browser" { return try page("int", [("Browser use", "", "help://eval/browser")]) }
+                return try page("file", [("中文 1.md", "子目录", "@\"子目录/中文 1.md\"")])
             }
             body.editor.completionSecretNames = { ["工作"] }
             body.editor.replace("前文  后文")
@@ -308,13 +319,15 @@ extension ShellChecks {
             var scopes = [String]()
             for _ in 0..<7 {
                 scopes.append(panel.scope)
-                if panel.scope == "s" { try check(panel.rows.map(\.value) == ["@s:工作"], "secret reference") }
+                if panel.scope == "s" {
+                    try await frame(body, "secret reference") { panel.rows.map(\.value) == ["@s:工作"] }
+                }
                 try tap(48)
             }
             try tap(48, .shift)
             try check(panel.scope == "s", "reverse traversal")
             try tap(48)
-            try await awaitResult()
+            try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try tap(36)
             scopes.append(input.string)
             body.layoutSubtreeIfNeeded()
@@ -326,9 +339,10 @@ extension ShellChecks {
             try check(input.string == "前文  后文" && input.chipRanges().isEmpty, "reference removed its neighbors")
             body.editor.replace("")
             type("@s:工作")
+            try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try tap(36)
             type("后")
-            try check(input.string == "@s:工作后" && panel.isHidden && input.chipRanges().count == 1,
+            try check(input.string == "@s:工作 后" && panel.isHidden && input.chipRanges().count == 1,
                       "accepted reference reopened or split")
             body.editor.replace("")
             type("@")
@@ -336,7 +350,35 @@ extension ShellChecks {
             try await awaitResult()
             try check(panel.isHidden && input.string == "新草稿" && sends == 0, "late lookup")
             body.editor.replace("")
+            type("a@b.test")
+            try check(panel.isHidden, "email is not a query")
+            body.editor.replace("")
+            type("@")
+            try tap(48, .shift)
+            type("工")
+            try await frame(body, "missing reference response") { !panel.rows.isEmpty }
+            try check(panel.scope == "s" && panel.rows.map(\.value) == ["@s:工作"], "typing after Tab lost the selected scope")
+            input.deleteBackward(nil)
+            try check(panel.scope == "s", "backspace reset the selected scope")
+            let stale = panel.list.rootView
+            try tap(48)
+            stale.action(0, false)
+            try check(input.string == "@" && panel.scope == "file", "stale click wrote into a different category")
+            type("\"中文 1")
+            try await frame(body, "missing reference response") { !panel.rows.isEmpty }
+            try check(!panel.isHidden && panel.rows.first?.title == "中文 1.md" &&
+                      panel.rows.first?.detail == "子目录", "quoted search lost its directory")
+            panel.list.rootView.action(0, false)
+            try check(input.string == "@\"子目录/中文 1.md\" " && input.chipRanges().count == 1, "quoted selection")
+            input.deleteBackward(nil)
+            type("@int:browser")
+            try await frame(body, "missing reference response") { !panel.rows.isEmpty }
+            try check(panel.rows.first?.value == "help://eval/browser", "no built-in integration")
+            try tap(36)
+            try check(input.string == "help://eval/browser " && input.chipRanges().count == 1, "integration not atomic")
+            input.deleteBackward(nil)
             type("@s:未配置")
+            try await frame(body, "no empty state") { panel.list.rootView.feedback.contains("没有可用") }
             try tap(36)
             body.editor.send.perform?()
             try check(sends == 0 && !panel.isHidden && panel.rows.isEmpty &&

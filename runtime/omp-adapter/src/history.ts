@@ -22,13 +22,12 @@ export function externalWriter(directory: string, binding: Binding) {
   }
 }
 
-// TUI buildSessionItem is private. The public atoms API validates and projects this URL in the Runner.
 // Only inspect the local binding and regular-file metadata here. Never open the referred transcript.
 export function sessionReference(directory: string, binding: Binding): string | undefined {
   if (!/^[a-zA-Z0-9_-]{1,96}$/.test(binding.sdk)) return;
   try {
     current(sessionPath(directory, binding));
-    return "session://" + binding.sdk;
+    return binding.sdk;
   } catch { return }
 }
 

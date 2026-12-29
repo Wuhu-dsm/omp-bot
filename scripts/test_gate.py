@@ -624,6 +624,8 @@ class GateChecksTest(unittest.TestCase):
             parity.boundaries(owners.replace('| B12 |', '| B11 |'), items, examples)
         for line in ('agent["prompt"](text)', 'this.agent.steer(message)', 'agent[mode](user)',
                      'render("<IMG id=")', 'return "<ATT id="', 'let wrapped = "<btw>"',
+                     'let ref = "@s:" + alias', 'let ref = "@\\(scope):"', 'url = "session://" + id',
+                     'let ref = `git://branch/${name}`', 'render("<MDL id=")', 'emit("<SEC name=")',
                      'agent.streamFn = custom', 'vision: model ? true : undefined', 'thinkingLevel: "low"',
                      'Bun.YAML.parse(text)', 'function controlledBash(root) {}', 'systemPrompt: []',
                      'message.timestamp = Math.max(now, previous + 1)',
