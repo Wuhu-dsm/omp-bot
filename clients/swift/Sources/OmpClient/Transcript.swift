@@ -3,31 +3,62 @@ import Foundation
 
 /// Deltas belong to a run on this connection, independent of the selected conversation.
 struct LiveReplies {
-    private var replies = [String: (sequence: Int?, text: String)]()
+    private struct Reply {
+        var sequence: Int? = 0
+        var text = ""
+        var bytes = 0
+        var boundary: Boundary?
+    }
+    private enum Boundary { case start, after(String) }
+    private var replies = [String: Reply]()
 
     subscript(_ run: Run?) -> String {
         guard let run, run.state.inFlight else { return "" }
         return replies[run.id]?.text ?? ""
     }
 
-    mutating func observe(_ run: Run, selected: Bool = true) {
+    mutating func observe(_ run: Run, selected: Bool = true, before: Snapshot? = nil) {
         if !run.state.inFlight || run.state == .queued || run.state == .preparing {
             replies[run.id] = nil
         } else if selected && replies[run.id] == nil && replies.count < 4 {
             // One entry per Runner slot. Only a new attempt can restart a broken sequence.
-            replies[run.id] = (0, "")
+            let boundary = before.map { page in page.items.last.map { Boundary.after($0.id) } ?? .start }
+            replies[run.id] = Reply(boundary: boundary)
         }
+    }
+
+    // One run can stream multiple answers. Consume only complete turns after the known
+    // pre-dispatch boundary. Advancing by message ID makes repeated snapshots idempotent.
+    mutating func reconcile(_ page: Snapshot, for run: Run?) {
+        guard let run, var reply = replies[run.id], let boundary = reply.boundary else { return }
+        var rows = page.items[...]
+        switch boundary {
+        case .start: guard page.hasEarlier != true else { return }
+        case .after(let id):
+            guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+            rows = rows.suffix(from: index + 1)
+        }
+        while rows.count >= 3, rows.first?.role == "user", rows.dropFirst(2).first?.role == "user" {
+            let answer = rows[rows.startIndex + 1]
+            guard answer.role == "assistant", answer.truncated != true, !answer.text.isEmpty,
+                  reply.text.utf8.starts(with: answer.text.utf8) else { break }
+            reply.text = String(decoding: reply.text.utf8.dropFirst(answer.text.utf8.count), as: UTF8.self)
+            reply.boundary = .after(answer.id)
+            rows = rows.dropFirst(2)
+        }
+        replies[run.id] = reply
     }
 
     enum Update { case ignored, appended, interrupted }
 
     mutating func append(_ text: String, to id: String, number: Int) -> Update {
         guard let sequence = replies[id]?.sequence else { return .ignored }
-        guard number == sequence + 1, (replies[id]?.text.utf8.count ?? 0) + text.utf8.count <= 1024 * 1024 else {
-            replies[id] = (nil, "")
+        guard number == sequence + 1, (replies[id]?.bytes ?? 0) + text.utf8.count <= 1024 * 1024 else {
+            replies[id] = Reply(sequence: nil)
             return .interrupted
         }
         replies[id]?.sequence = number
+        replies[id]?.bytes += text.utf8.count
         replies[id]?.text += text
         return .appended
     }

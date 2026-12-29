@@ -260,7 +260,7 @@ test("reject corrupted Swift chunks before exposing bytes", async () => {
 
 test("keep Swift transcript reads bound to one selection and version", async () => {
   let delayed = 0,
-    histories = 0;
+    histories = 0, refresh = 0;
   const pages: unknown[] = [];
   const a = { id: "r2", conversation: "a", state: "completed", seq: 2 };
   const b = { ...a, id: "r1", conversation: "b", seq: 1 };
@@ -284,8 +284,17 @@ test("keep Swift transcript reads bound to one selection and version", async () 
       case "runs.list":
         return reply(conversation === "a" ? [a] : [b]);
       case "sessions.snapshot":
-        reply({ items: [], version: "current" });
-        if (conversation === "a" && delayed) reply({ items: [], next: null, version: "current" }, delayed);
+        const old = { id: "prior", role: "assistant", text: "previous" };
+        const more = { id: "next", role: "user", text: "next" };
+        if (histories === 3) {
+          if (++refresh === 2) return reply({ items: [more], version: "replaced" });
+          if (refresh === 3) return reply({ items: [old, more], version: "added" });
+        }
+        reply({ items: [old], version: "current" });
+        if (conversation === "a" && delayed) {
+          reply({ items: [], next: null, version: "current" }, delayed);
+          delayed = 0;
+        }
         return;
       case "sessions.history":
         histories++;
@@ -298,6 +307,7 @@ test("keep Swift transcript reads bound to one selection and version", async () 
         return reply({ items: [], next: null, version: "current" });
     }
   });
+  expect(refresh).toBe(4);
   expect(pages).toEqual([undefined, "stale", undefined, "next"]);
   expect(value).toEqual({ names: ["a", "b"], hits: 0, send: true });
 });

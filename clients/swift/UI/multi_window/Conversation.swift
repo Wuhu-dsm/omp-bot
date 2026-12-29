@@ -35,7 +35,7 @@ final class Conversation {
     private var reading = false
     private var pendingPreview: (anchor: String, restoring: Bool)?
     private var previewTask: Task<Void, Never>?
-    private var refreshedRun: String?
+    private var refreshedPreview: (writer: String, tail: String)?
     private(set) var lines = [TranscriptLine]()
     private(set) var canReadMore = false
 
@@ -154,9 +154,11 @@ final class Conversation {
         } catch {
             guard !Task.isCancelled else { return }
             guard case ClientError.service("stale_version") = error, let run = session.active,
-                  run.state.inFlight, refreshedRun != run.id else { session.onError?(error); return }
-            // Refresh once per writer. Rendering the new snapshot discards old cursors and chunks.
-            refreshedRun = run.id
+                  run.state.inFlight, let last = tail.items.last?.id,
+                  refreshedPreview?.writer != run.id || refreshedPreview?.tail != last
+            else { session.onError?(error); return }
+            // Joined turns share one writer. Permit one refresh per distinct message tail.
+            refreshedPreview = (run.id, last)
             do { try await session.refreshAppendedHistory() }
             catch { if !Task.isCancelled { session.onError?(error) } }
         }

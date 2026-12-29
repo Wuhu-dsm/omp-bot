@@ -108,13 +108,15 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     }
     let prior = root.appendingPathComponent("prior.png")
     let original = try Data(contentsOf: prior)
+    func hasPhoto(_ question: String, _ image: Data) -> Bool {
+        let rows = client.transcript.lines.filter { $0.role == "user" && $0.text == question }
+        return rows.count == 1 && rows[0].images == [image]
+    }
+    let first = "V5_HOLD67 V5_MEDIA67"
     editor.addFiles([prior])
     try await wait { editor.attachments.images.count == 1 }
-    send("V5_MEDIA67")
-    try await wait {
-        session.active?.state == .completed && session.canSend &&
-        client.transcript.lines.contains { $0.text == "V5_MEDIA67" && $0.images == [original] }
-    }
+    send(first)
+    try await wait { session.active?.state == .completed && session.canSend && hasPhoto(first, original) }
     send("V5_HOLD67")
     try await wait { session.streaming.contains("REPLY_V5_HOLD67") && editor.interruptible }
     guard let selected = session.selection else { throw InspectionFailure("selection") }
@@ -123,7 +125,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
         try await wait { view.items.count == count && !view.busy && editor.input.string.isEmpty }
     }
     client.window.makeFirstResponder(editor.input)
-    editor.input.insertText("V5_STEER67", replacementRange: editor.input.selectedRange())
+    editor.input.insertText("V5_HOLDSTEER67", replacementRange: editor.input.selectedRange())
     try check(client.body.handle(key(36, "\r", .option)), "steer")
     try await wait { !view.busy && editor.input.string.isEmpty }
     let ids = view.items.map(\.id)
@@ -133,6 +135,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     try check(view.items.isEmpty, "cross-conversation leak")
     try await session.select(selected)
     try await wait { view.items.map(\.id) == ids && editor.interruptible }
+    try check(client.transcript.lines.last?.text == "REPLY_V5_HOLD67", "same prior answer consumed the new stream")
     editor.input.insertText("主草稿", replacementRange: editor.input.selectedRange())
     view.edit(ids[1])
     guard let draft = view.draft else { throw InspectionFailure("missing queue draft") }
@@ -145,7 +148,43 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     view.change(.remove, id: ids[0])
     try await wait { !view.busy && view.items.map(\.id) == [ids[1]] }
     phase = "主问结束与续发"
-    try Data().write(to: root.appendingPathComponent("queued"))
+    guard let link = session.connection, let receive = link.onEvent else { throw InspectionFailure("missing link") }
+    guard let owner = session.active?.id, let paint = session.onChange else { throw InspectionFailure("missing owner") }
+    // Hold the first paint after selection until the SDK has moved beyond that snapshot.
+    func appendBeforePaint(_ signal: String, until appended: () -> Bool) async throws {
+        try await session.select(nil)
+        session.onChange = nil
+        defer { session.onChange = paint }
+        try await session.select(selected)
+        let before = session.snapshot.version
+        try Data().write(to: root.appendingPathComponent(signal))
+        try await wait(until: appended)
+        try check(before != nil && session.snapshot.version == before && session.active?.id == owner,
+                  "changed writer or snapshot before preview")
+        session.onChange = paint
+        paint()
+        try await wait {
+            !errors.isEmpty || (session.snapshot.version != before && hasPhoto(first, original))
+        }
+        try check(errors.isEmpty && session.active?.id == owner, "preview after \(signal): \(errors)")
+    }
+    try await appendBeforePaint("queued") { session.streaming.contains("REPLY_V5_HOLDSTEER67") }
+    let responses = client.transcript.lines.filter { $0.role == "assistant" }.map(\.text)
+    try check(responses == ["REPLY_V5_HOLD67 FINISH_V5_HOLD67", "REPLY_V5_HOLD67 FINISH_V5_HOLD67",
+                            "REPLY_V5_HOLDSTEER67"],
+              "joined preview \(responses), stream=\(session.streaming), snapshot=\(session.snapshot.items.map(\.text))")
+    try await session.select(nil)
+    try await session.select(selected)
+    try check(client.transcript.lines.last?.text == "REPLY_V5_HOLDSTEER67", "lost joined answer on return")
+    // Retain the terminal events until the second read finishes under the same owner.
+    var held = [ClientEvent](), following = false
+    link.onEvent = { event in
+        held.append(event)
+        if case .delta(let id, _, _) = event, id == ids[1] { following = true }
+    }
+    try await appendBeforePaint("changed") { following }
+    link.onEvent = receive
+    held.forEach(receive)
     try await wait {
         session.active?.id == ids[1] && session.active?.state == .running &&
         session.streaming.contains("REPLY_V5_HOLDFOLLOW67")
@@ -162,13 +201,12 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     try await session.select(selected)
     try check(session.active?.id == ids[1] && session.active?.state == .running, "lost active follow-up on return")
     try check(client.transcript.lines.last?.text == "REPLY_V5_HOLDFOLLOW67", "lost visible reply on return")
-    try await wait { client.transcript.lines.contains { $0.images == [original] } }
+    try await wait { hasPhoto(first, original) }
 
     // Let a manual refresh paint the final snapshot before delivering the real completion.
     // Its automatic refresh must interrupt the pending image read without losing the pictures.
-    guard let link = session.connection, let receive = link.onEvent else { throw InspectionFailure("missing link") }
     let image = try Data(contentsOf: root.appendingPathComponent("append.png"))
-    func hasImage() -> Bool { client.transcript.lines.contains { $0.images == [image] } }
+    func hasImage() -> Bool { hasPhoto("V5_HOLDFOLLOW67", image) }
     let changed = session.onChange
     defer { link.onEvent = receive; session.onChange = changed }
     var tail = [ClientEvent](), completion: ClientEvent?, deliveries = 0
@@ -203,14 +241,13 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     catch {
         throw InspectionFailure("\(error), queueEmpty=\(view.items.isEmpty), imageVisible=\(hasImage()), errors=\(errors)")
     }
-    try check(client.transcript.lines.contains { $0.text == "V5_MEDIA67" && $0.images == [original] },
-              "earlier image disappeared")
+    try check(hasPhoto(first, original), "earlier image disappeared")
     try check(row()?.state == .completed && row()?.id == ids[1], "sidebar lost follow-up result")
     try check(session.active?.id == ids[1] && session.conversations.first == newest,
               "completion changed admission order or regressed to the steer")
     try check(errors.isEmpty && client.body.error.isHidden, "queue error \(errors) \(client.body.error.text.stringValue)")
     let prompts = session.snapshot.items.filter { $0.role == "user" }.map(\.text)
-    try check(prompts == ["V5_MEDIA67", "V5_HOLD67", "V5_STEER67", "V5_HOLDFOLLOW67"], "wrong history")
+    try check(prompts == [first, "V5_HOLD67", "V5_HOLDSTEER67", "V5_HOLDFOLLOW67"], "wrong history")
     client.remember()
     return [editor.input.string, session.snapshot.items.last?.text ?? ""]
 }

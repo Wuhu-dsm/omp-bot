@@ -184,10 +184,14 @@ test("edit one same-title queued message through the window and dispatch its ima
       const [result] = await Promise.all([
         windowCase<string[]>("queue-window", lab.p.root),
         (async () => {
+          await observer.event("message.delta", f => f.params?.text === "REPLY_V5_HOLD67");
+          lab.model.release("V5_HOLD67");
           await until(() => existsSync(join(lab.p.root, "queued")), 22000, "queue ready");
           await observer.event("run.changed", f => f.params?.reason === "steer_queued");
           expect(lab.model.posts).toHaveLength(2);
           lab.model.release("V5_HOLD67");
+          await until(() => existsSync(join(lab.p.root, "changed")), 12000, "steer read");
+          lab.model.release("V5_HOLDSTEER67");
           await until(() => existsSync(join(lab.p.root, "following")), 12000, "follow-up active");
           lab.model.release("V5_HOLDFOLLOW67");
         })(),
@@ -195,7 +199,7 @@ test("edit one same-title queued message through the window and dispatch its ima
       expect(result).toEqual(["主草稿", "REPLY_V5_HOLDFOLLOW67 FINISH_V5_HOLDFOLLOW67"]);
       expect(lab.model.posts).toHaveLength(4);
       expect(JSON.stringify(lab.model.posts[0]?.messages.at(-1))).toContain(prior.toString("base64"));
-      expect(JSON.stringify(lab.model.posts[2]?.messages.at(-1))).toContain("V5_STEER67");
+      expect(JSON.stringify(lab.model.posts[2]?.messages.at(-1))).toContain("V5_HOLDSTEER67");
       const wire = JSON.stringify(lab.model.posts[3]?.messages.at(-1));
       expect(wire).toContain("V5_HOLDFOLLOW67");
       expect(wire).toContain(raw.toString("base64"));
@@ -205,6 +209,7 @@ test("edit one same-title queued message through the window and dispatch its ima
     } finally {
       observer.close();
       lab.model.release("V5_HOLD67");
+      lab.model.release("V5_HOLDSTEER67");
       lab.model.release("V5_HOLDFOLLOW67");
     }
     await until(() => !existsSync(lab.p.api), 12000, "restart after queue delivery");

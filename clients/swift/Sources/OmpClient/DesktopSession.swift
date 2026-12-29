@@ -21,7 +21,9 @@ public final class DesktopSession {
     }
 
     public private(set) var selection: String?
-    public private(set) var snapshot = Snapshot.empty
+    public private(set) var snapshot = Snapshot.empty {
+        didSet { replies.reconcile(snapshot, for: active) }
+    }
     public private(set) var active: Run?
     public var streaming: String { replies[active] }
     public private(set) var access = Access.observe
@@ -201,7 +203,11 @@ public final class DesktopSession {
     public func refreshAppendedHistory() async throws {
         let latest = try await readSelection { client, name, version in
             let page = try await client.snapshot(name)
-            guard page.version != nil, page.version != version else { throw ClientError.service("stale_version") }
+            // The bounded page can lose older rows, but its overlap must be the previous tail.
+            guard page.version != nil, page.version != version, let last = snapshot.items.last,
+                  let end = page.items.firstIndex(of: last),
+                  page.items[...end].elementsEqual(snapshot.items.suffix(end + 1))
+            else { throw ClientError.service("stale_version") }
             return page
         }
         try Task.checkCancellation()
@@ -296,7 +302,8 @@ public final class DesktopSession {
     }
 
     private func record(_ run: Run) {
-        replies.observe(run, selected: run.conversation == selection)
+        let starting = historyReady && active?.state == .preparing && active?.id == run.id
+        replies.observe(run, selected: run.conversation == selection, before: starting ? snapshot : nil)
         changes += 1
         let name = run.conversation
         let latest = conversations.first { $0.conversation == name }

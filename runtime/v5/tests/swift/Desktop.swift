@@ -153,6 +153,12 @@ struct Desktop {
         catch ClientError.service("read_busy") {}
         do { _ = try await session.history(); throw Failure.unexpected }
         catch ClientError.service("history_unavailable") {}
+        for version in ["current", "current", "added"] {
+            if version == "added" { try await session.refreshAppendedHistory() }
+            do { try await session.refreshAppendedHistory(); throw Failure.mismatch("accepted replacement or rollback") }
+            catch ClientError.service("stale_version") {}
+            guard session.snapshot.version == version else { throw Failure.unexpected }
+        }
         try emit(["names": names, "hits": none.items.count, "send": session.canSend])
         session.disconnect()
     }
