@@ -112,6 +112,13 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   "inline code CJK fallback \(String(describing: cjk))")
         try check(store.attribute(.backgroundColor, at: try offset("代码"), effectiveRange: nil) == nil,
                   "unexpected rectangular highlight on inline code")
+        try check(doc.blocks.first?.inlineCode.count == 1, "mixed-script code should have one rounded background")
+        show([answer("普通 **加重** *强调* __重点__ _着重_")])
+        func stroke(_ word: String) throws -> CGFloat {
+            (store.attribute(.strokeWidth, at: try offset(word), effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+        }
+        try check(try stroke("加重") < stroke("强调") && stroke("强调") < 0 && stroke("普通") == 0 &&
+                  stroke("加重") == stroke("重点") && stroke("强调") == stroke("着重"), "indistinct emphasis")
         show([answer("说明**重点:**后续。参见**[文档](https://example.org/read)**原文")])
         let target = store.attribute(.link, at: try offset("文档"), effectiveRange: nil) as? URL
         try check(doc.string == "说明重点:后续。参见文档原文\n" && target?.absoluteString == "https://example.org/read" &&
@@ -120,7 +127,45 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         let path = store.attribute(.link, at: try offset("附件"), effectiveRange: nil) as? URL
         try check(path?.absoluteString == "https://example.org/**a**.md" &&
                   doc.string == "结果：见附件 和 **示例：**代码\n", "emphasis changed literal URL or code")
-        return links + [board.string(forType: .string) ?? ""]
+        let copied = board.string(forType: .string) ?? ""
+        let literalCode = String(repeating: "k3.2-flash/示例", count: 12)
+        let source = "前`" + literalCode + "`后\n```swift\nlet name = 1\n```"
+        theme.select("wulin")
+        view.apply()
+        show([answer(source)], live: true)
+        show([answer(source)])
+        let fragments = doc.blocks.flatMap(\.inlineCode)
+        try check(fragments.count > 1 && fragments.allSatisfy { $0.height <= 22 && doc.bounds.contains($0) } &&
+                  zip(fragments, fragments.dropFirst()).allSatisfy { $0.maxY < $1.minY },
+                  "wrapped code backgrounds overlap or cover the fenced block: \(fragments)")
+        func codeGlass() -> [NSView] {
+            view.subviews.filter {
+                if #available(macOS 26, *) { return $0 is NSGlassEffectView }
+                return $0 is NSVisualEffectView
+            }
+        }
+        if theme.usesGlass {
+            let surfaces = codeGlass()
+            try check(surfaces.count == fragments.count, "missing inline code glass")
+            for (frame, surface) in zip(fragments, surfaces) {
+                try check(view.convert(frame, from: doc) == surface.frame, "code background detached")
+                if #available(macOS 26, *) {
+                    let effect = surface as? NSGlassEffectView
+                    try check(effect?.style == .clear && effect?.cornerRadius == 6, "inline material")
+                }
+            }
+        }
+        let visible = "前" + literalCode + "后"
+        doc.setSelectedRange((doc.string as NSString).range(of: visible))
+        doc.copy(nil)
+        try check(board.string(forType: .string) == visible, "inline padding altered selection or copy")
+        theme.toggleTransparency()
+        view.apply()
+        view.layoutSubtreeIfNeeded()
+        try check(codeGlass().isEmpty && doc.blocks.flatMap(\.inlineCode) == fragments, "solid code fallback lost layout")
+        show([answer("普通正文")])
+        try check(doc.blocks.flatMap(\.inlineCode).isEmpty, "stale code backgrounds")
+        return links + [copied]
     case "diagrams":
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect width="98" height="54" fill="red"/></svg>"#
         let content = "```svg\n\(svg)\n```\n```mermaid\nflowchart LR\nA[开始] --> B{分支}\nB -->|成功| C[结束]\nB -->|失败| D[重试]\n```"

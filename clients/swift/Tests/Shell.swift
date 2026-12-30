@@ -214,6 +214,9 @@ struct ShellChecks {
               !path.isHiddenOrHasHiddenAncestor, path.stringValue.contains("   /   ") else {
             throw InspectionFailure("missing workspace and conversation title")
         }
+        let tools = strip.subviews.compactMap { $0 as? GlassHost }.first
+        try check(tools?.rootView.glass == view.look.usesGlass && tools?.rootView.clearGlass == true &&
+                  view.sidebar.host.rootView.glass == view.look.usesGlass, "header or sidebar ignored theme")
         if let selected = view.state.selected {
             try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip == path.stringValue &&
                       path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
@@ -369,7 +372,9 @@ struct ShellChecks {
             if scenery { view.look.restoreScene() }
             view.layoutSubtreeIfNeeded()
             let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
-            try check(sources.count == (view.look.usesGlass ? 1 : 0), "welcome glass stacked or absent")
+            try check(sources.count == (view.look.usesGlass ? 1 : 0) &&
+                      sources.allSatisfy { $0.rootView.clearGlass } && input.bar.rootView.glass == view.look.usesGlass,
+                      "welcome glass stacked, opaque or absent")
             guard let editor = panels().last, let layout = input.input.layoutManager,
                   let scroll = input.input.enclosingScrollView else { throw InspectionFailure("editor absent") }
             let washes = editor.subviews.compactMap { $0 as? Wash }
@@ -444,6 +449,14 @@ struct ShellChecks {
         try check(panels().count == 1 && input.workspace.isHidden, "second layer in conversation")
         let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
         try check(sources.count == (view.look.usesGlass ? 1 : 0), "chat lost single glass surface")
+        if view.look.usesGlass {
+            let wash = panels().first?.subviews.compactMap { $0 as? Wash }.first
+            try check(sources.first?.rootView.clearGlass == true && input.bar.rootView.glass &&
+                      (wash?.gradient.backgroundColor?.alpha ?? 1) <= 0.16, "editor obscures clear glass")
+            let tones = (wash?.gradient.colors as? [CGColor])?.map(\.alpha) ?? []
+            try check(tones.count == 2 && tones[0] >= 0.15 && tones[0] < tones[1] && tones[1] < 0.45,
+                      "missing translucent protection for action labels against bright scenery")
+        }
         chat.rights = .observe
         view.update(chat)
         menu.performActionForItem(at: 1)

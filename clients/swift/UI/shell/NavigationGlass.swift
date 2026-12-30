@@ -45,9 +45,9 @@ struct NavigationGlass: View {
     var body: some View {
         let tint = Color(nsColor: palette.chrome)
         let foot = Color(nsColor: palette.statusBar)
-        let wash = LinearGradient(colors: glass || dark ? [tint.opacity(glass ? dark ? 0.38 : 0.24 : 1),
-                                                        foot.opacity(glass ? dark ? 0.22 : 0.12 : 1)] : [tint, tint],
-                                  startPoint: .top, endPoint: .bottom)
+        let wash = LinearGradient(colors: glass ?
+            [tint.opacity(dark ? 0.46 : 0.54), foot.opacity(dark ? 0.36 : 0.43)] : [tint, dark ? foot : tint],
+            startPoint: .top, endPoint: .bottom)
         ZStack {
             if glass { shape.systemGlass() }
             shape.fill(wash)
@@ -57,9 +57,11 @@ struct NavigationGlass: View {
                                               [.white.opacity(0.12), .clear], startPoint: dark ? .topLeading : .top,
                                           endPoint: dark ? .bottomLeading : .bottom))
             }
-            shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(glass || dark ? 0.42 : 0.32), .clear,
-                                                Color(nsColor: palette.line).opacity(glass || dark ? 0.42 : 0.16)],
-                                        startPoint: .top, endPoint: .bottom), lineWidth: GlassStroke.hairline)
+            if !glass {
+                shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(dark ? 0.42 : 0.32), .clear,
+                                                     Color(nsColor: palette.line).opacity(dark ? 0.42 : 0.16)],
+                                            startPoint: .top, endPoint: .bottom), lineWidth: GlassStroke.hairline)
+            }
         }
         .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : dark ? 0.24 : 0.055),
                 radius: glass || dark ? 12 : 8, x: 3)

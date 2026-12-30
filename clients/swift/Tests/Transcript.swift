@@ -226,6 +226,19 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
         guard let rep = doc.bitmapImageRepForCachingDisplay(in: sample) else { throw ReadingFailure("bubble bitmap") }
         doc.cacheDisplay(in: sample, to: rep)
         try check(rep.colorAt(x: 0, y: 0)?.alphaComponent == 0, "extra fill over the glass")
+        for message in ["告诉我动能定理公式", "第一行内容\n第二行内容", "第二轮问题"] {
+            let prefix = message == "第二轮问题" ? [lines[1]] : []
+            reader.show(prefix + [.init(id: "center", role: "user", text: message, thinking: nil)])
+            guard let frame = transcript.blocks.last?.frame, let image = doc.bitmapImageRepForCachingDisplay(in: frame)
+            else { throw ReadingFailure("missing bubble text") }
+            doc.cacheDisplay(in: frame, to: image)
+            let rows = (0..<image.pixelsHigh).filter { y in
+                (0..<image.pixelsWide).contains { x in (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.6 }
+            }
+            guard let first = rows.first, let last = rows.last else { throw ReadingFailure("empty bubble") }
+            let offset = CGFloat(first + last + 1 - image.pixelsHigh) * frame.height / CGFloat(2 * image.pixelsHigh)
+            try check(abs(offset) <= 1, "bubble ink offset \(offset) pt at \(reader.view.frame.width) pt")
+        }
         let history = (0..<14).flatMap { i in
             [TranscriptLine(id: "q\(i)", role: "user", text: "第\(i)次提问", thinking: nil),
              TranscriptLine(id: "r\(i)", role: "assistant", text: "第一段\n第二段", thinking: nil)]

@@ -162,28 +162,36 @@ struct SidebarContent: View {
     @Environment(\.colorSchemeContrast) var contrast
     private var ink: Color { Color(nsColor: palette.ink) }
     private var accent: Color { contrast == .increased ? ink : Color(nsColor: palette.accent) }
-    private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
+    private var secondary: Color { contrast == .increased || glass ? ink : Color(nsColor: palette.secondary) }
     private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous) }
-    private var highlight: some View {
+    @ViewBuilder private var highlight: some View {
         let fill = LinearGradient(colors: [accent.opacity(dark ? 0.22 : 0.15), accent.opacity(0.055)],
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-        return tile.fill(fill)
-            .overlay {
+        if glass {
+            tile.systemGlass()
+                .overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.28 : 0.16)))
+                .overlay(tile.fill(fill))
+        } else {
+            tile.fill(fill).overlay {
                 tile.strokeBorder(contrast == .increased ? ink : accent.opacity(0.24),
                                   lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
             }
+        }
     }
 
-    private var createFace: some View {
-        let base = Color(nsColor: palette.popover)
-        return tile.fill(base.opacity(glass ? 0.78 : 1))
-            .overlay(tile.fill(LinearGradient(colors: [accent.opacity(0.075), accent.opacity(0.015)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay {
-                tile.strokeBorder(contrast == .increased ? ink : Color(nsColor: palette.ink).opacity(0.16),
-                                  lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.hairline)
-            }
-            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.14 : 0.07), radius: 3, y: 1)
+    @ViewBuilder private var createFace: some View {
+        if glass {
+            tile.systemGlass().overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.25 : 0.12)))
+        } else {
+            tile.fill(Color(nsColor: palette.popover))
+                .overlay(tile.fill(LinearGradient(colors: [accent.opacity(0.075), accent.opacity(0.015)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .overlay {
+                    tile.strokeBorder(contrast == .increased ? ink : ink.opacity(0.16),
+                                      lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.hairline)
+                }
+                .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.14 : 0.07), radius: 3, y: 1)
+        }
     }
 
     var body: some View {

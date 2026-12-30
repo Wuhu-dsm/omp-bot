@@ -344,10 +344,11 @@ final class ReadingMarkup {
                 let size = role == .readingBody || role == .readingStrong ? GlassTextRole.code.size : max(12, role.size - 2)
                 attrs[.font] = theme.font(.code, size: size)
                 attrs[.kern] = 0
-            } else {
-                let strong = intent.contains(.stronglyEmphasized)
-                attrs[.font] = theme.font(strong && role == .readingBody ? .readingStrong : role)
-                if intent.contains(.emphasized) { attrs[.foregroundColor] = palette.secondary }
+                attrs[InlineCode.attribute] = size
+            } else if intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
+                attrs[.font] = theme.font(role == .readingBody ? .readingStrong : role)
+                // Negative percentages stroke and fill the bundled W05 face without changing advances.
+                attrs[.strokeWidth] = intent.contains(.stronglyEmphasized) ? -2.6 : -1.0
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             var visible = String(markup[run.range].characters)
@@ -362,6 +363,7 @@ final class ReadingMarkup {
             }
             line.append(NSAttributedString(string: visible, attributes: attrs))
         }
+        InlineCode.spaceRuns(in: line)
         return line
     }
 

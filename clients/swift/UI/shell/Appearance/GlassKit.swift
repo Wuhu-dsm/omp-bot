@@ -149,19 +149,23 @@ struct GlassFeedback: ViewModifier {
 }
 
 extension Shape {
-    @ViewBuilder func systemGlass() -> some View {
-        if #available(macOS 26, *) { fill(.clear).glassEffect(.regular, in: self) }
-        else { fill(.thinMaterial) }
+    @ViewBuilder func systemGlass(clear: Bool = true) -> some View {
+        if #available(macOS 26, *) {
+            fill(.clear).glassEffect(clear ? .clear : .regular, in: self)
+        } else {
+            fill(.thinMaterial)
+        }
     }
 }
 
-/// One system material per floating group. Child controls only paint their local states.
+/// Use clear glass for the conversation chrome, regular for dense floating panels.
 struct GlassSurface: View {
     let glass: Bool
     let dark: Bool
     let radius: CGFloat
     let solid: NSColor
     let border: NSColor
+    var clearGlass = true
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -179,7 +183,7 @@ struct GlassSurface: View {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
             } else {
-                shape.systemGlass()
+                shape.systemGlass(clear: clearGlass)
                 if #unavailable(macOS 26) {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
@@ -219,8 +223,8 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
 
 /// Only the backing is hosted here. The AppKit text, focus and scroll views stay mounted.
 final class GlassHost: NSHostingView<GlassSurface> {
-    convenience init(_ theme: DesktopAppearance, radius: CGFloat) {
-        self.init(rootView: GlassSurface(theme, radius: radius))
+    convenience init(_ theme: DesktopAppearance, radius: CGFloat, clearGlass: Bool = true) {
+        self.init(rootView: GlassSurface(theme, radius: radius, clearGlass: clearGlass))
         matchContainer()
     }
 
@@ -228,9 +232,9 @@ final class GlassHost: NSHostingView<GlassSurface> {
 }
 
 extension GlassSurface {
-    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat) {
+    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat, clearGlass: Bool = true) {
         self.init(glass: theme.usesGlass, dark: theme.isDark, radius: radius,
-                  solid: theme.palette.control, border: theme.palette.border)
+                  solid: theme.palette.control, border: theme.palette.border, clearGlass: clearGlass)
     }
 }
 
@@ -276,14 +280,14 @@ struct GlassInset: View {
     }
 }
 
-/// Inline placeholders use the shared glass surface. Model indicators remain a quiet inset.
+/// Model, attachment and prompt labels share the same material and keep their own metrics.
 struct GlassBadge: View {
     static let inlineHeight: CGFloat = 20
     let title: String
     let symbol: String
     let palette: Palette
     var inline = false
-    var glass = false
+    let glass: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -297,9 +301,12 @@ struct GlassBadge: View {
         .foregroundStyle(Color(nsColor: palette.ink))
         .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? Self.inlineHeight : 27)
         .background {
-            if inline {
-                GlassSurface(glass: glass && !reduceTransparency && contrast != .increased,
-                             dark: scheme == .dark, radius: 10, solid: palette.control, border: palette.border)
+            if glass && !reduceTransparency && contrast != .increased {
+                Capsule().systemGlass()
+                    .overlay(Capsule().fill(Color(nsColor: palette.chrome).opacity(scheme == .dark ? 0.28 : 0.15)))
+            } else if inline {
+                GlassSurface(glass: false, dark: scheme == .dark, radius: Self.inlineHeight / 2,
+                             solid: palette.control, border: palette.border)
             } else {
                 InsetFinish(tile: Capsule(), palette: palette, badge: true)
             }

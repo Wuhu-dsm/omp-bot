@@ -195,11 +195,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         ComposerBar(usage: usage.onContext == nil ? nil : usage, examples: examples, send: send,
                     model: modelOverride ?? model, chatOnly: chatOnly, choose: onModel, motion: theme.animatesControls,
                     enqueue: { [weak self] in self?.submit() }, steer: interruptible ? onSteer : nil,
-                    palette: theme.palette, dark: theme.isDark)
+                    palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass)
     }
 
     private func attachmentStrip() -> AttachmentStrip {
-        AttachmentStrip(shelf: attachments, motion: theme.animatesControls, palette: theme.palette, dark: theme.isDark)
+        AttachmentStrip(shelf: attachments, motion: theme.animatesControls, palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass)
     }
 
     func apply() {

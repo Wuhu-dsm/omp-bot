@@ -32,7 +32,7 @@ final class AttachmentPreview: NSPanel {
         hasShadow = true
         let p = theme.palette, surface = Panel(theme, .notice)
         contentView = surface
-        let badge = NSHostingView(rootView: GlassBadge(title: heading, symbol: symbol, palette: p))
+        let badge = NSHostingView(rootView: GlassBadge(title: heading, symbol: symbol, palette: p, glass: theme.usesGlass))
         // Give the symbol and the CJK title the same rounding allowance as inline chips.
         let headerWidth = ceil(badge.intrinsicContentSize.width) + 4
         badge.matchContainer()

@@ -8,7 +8,10 @@ final class Wash: Plane {
 }
 
 final class Panel: Plane {
-    enum Kind { case right, tray, editor, notice }
+    enum Kind {
+        case right, tray, editor, notice
+        var isEditor: Bool { self == .tray || self == .editor }
+    }
     private let theme: DesktopAppearance
     private let kind: Kind
     private let material: GlassHost
@@ -31,7 +34,7 @@ final class Panel: Plane {
         case .tray: radius = GlassMetrics.trayRadius
         case .notice: radius = 18
         }
-        material = GlassHost(theme, radius: radius)
+        material = GlassHost(theme, radius: radius, clearGlass: kind.isEditor)
         super.init(frame: .zero)
         wantsLayer = true
         shade.wantsLayer = true
@@ -43,7 +46,7 @@ final class Panel: Plane {
         innerEdge.borderWidth = GlassStroke.hairline
         shade.gradient.addSublayer(innerEdge)
         install(material, shade)
-        if kind == .editor || kind == .tray {
+        if kind.isEditor {
             let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
                                       owner: self)
             addTrackingArea(area)
@@ -59,7 +62,7 @@ final class Panel: Plane {
     private func outline() {
         guard !embedded, let layer else { return }
         let p = theme.palette
-        let glow = (kind == .tray || kind == .editor) && focused
+        let glow = kind.isEditor && focused
         let shadow = glow ? p.shadow.blended(withFraction: 0.72, of: p.accent) ?? p.accent : p.shadow
         let rim = theme.usesGlass ? p.shine.withAlphaComponent(theme.isDark ? 0.095 : 0.24) : p.line
         let border: NSColor
@@ -82,7 +85,10 @@ final class Panel: Plane {
         layer.shadowOffset = .init(width: 0, height: glow ? 2 : 5)
         shade.gradient.borderWidth = highContrast ? (glow ? 2 : GlassStroke.contrast) : GlassStroke.none
         shade.gradient.borderColor = border.cgColor
-        innerEdge.borderWidth = highContrast ? GlassStroke.none : glow ? GlassStroke.focus : GlassStroke.hairline
+        // Clear glass supplies its own rim. Reserve the inset line for focus and hover.
+        let clear = kind.isEditor && theme.usesGlass
+        innerEdge.borderWidth = highContrast || (clear && !glow && !inside) ? 0 :
+            glow ? (clear ? GlassStroke.selection : GlassStroke.focus) : GlassStroke.hairline
         innerEdge.borderColor = (glow ? p.accent.withAlphaComponent(theme.isDark ? 0.42 : 0.30) :
             p.shine.withAlphaComponent(theme.isDark ? 0.10 : 0.30)).cgColor
     }
@@ -98,15 +104,14 @@ final class Panel: Plane {
             shade.gradient.borderWidth = 0
             return
         }
-        if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
+        if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius, clearGlass: kind.isEditor) }
         let gradient = shade.gradient
         let fill = rail ? p.chrome : kind == .tray ? p.popover : !theme.hasScenery && !theme.isDark ? p.popover :
             kind == .editor && theme.hasScenery ? p.stock : p.control
         let tint: CGFloat
         switch kind {
         case .right: tint = theme.isDark ? 0.26 : 0.165
-        case .tray: tint = theme.isDark ? 0.22 : 0.14
-        case .editor: tint = theme.isDark ? 0.34 : 0.29
+        case .tray, .editor: tint = theme.isDark ? 0.12 : 0.10
         case .notice: tint = theme.isDark ? 0.34 : 0.20
         }
         // Keep the backing fully opaque without scenery or when transparency is reduced.
@@ -119,6 +124,10 @@ final class Panel: Plane {
             gradient.colors = [NSColor.white.withAlphaComponent(theme.isDark ? 0.078 : 0.48).cgColor,
                                NSColor.white.withAlphaComponent(theme.isDark ? 0.016 : 0.095).cgColor,
                                p.shadow.withAlphaComponent(theme.isDark ? 0.13 : 0.035).cgColor]
+        } else if glass && kind.isEditor {
+            // Water and sky can sit directly behind the draft and the trailing action labels.
+            gradient.colors = [p.stock.withAlphaComponent(theme.isDark ? 0.23 : 0.16).cgColor,
+                               p.stock.withAlphaComponent(theme.isDark ? 0.42 : 0.25).cgColor]
         } else if glass && !nightScene {
             gradient.colors = [p.shine.withAlphaComponent(rail ? 0.14 : 0.095).cgColor,
                                p.stock.withAlphaComponent(0.025).cgColor, p.accent.withAlphaComponent(0.016).cgColor]

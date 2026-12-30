@@ -27,14 +27,14 @@ struct ComposerBar: View {
     let enqueue: () -> Void
     let steer: (() -> Void)?
     let palette: Palette
-    let dark: Bool
+    let dark, glass: Bool
 
     var permission: String { chatOnly ? "纯对话" : "需确认" }
 
     var body: some View {
         HStack(spacing: 8) {
             ComposerAction(button: examples).frame(width: 30, height: 30)
-            let badge = GlassBadge(title: model, symbol: "shippingbox", palette: palette)
+            let badge = GlassBadge(title: model, symbol: "shippingbox", palette: palette, glass: glass)
             Group {
                 if let choose {
                     Button(action: choose) { badge }
@@ -53,8 +53,9 @@ struct ComposerBar: View {
                     Color.clear.frame(width: 0, height: 0)
                 }
             }
-            .foregroundStyle(Color(nsColor: palette.secondary))
+            .foregroundStyle(Color(nsColor: glass ? palette.ink : palette.secondary))
             .font(.glass(.captionStrong))
+            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.85 : 0), radius: 1, y: 1)
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
@@ -83,7 +84,7 @@ struct AttachmentStrip: View {
     @ObservedObject var shelf: AttachmentShelf
     let motion: Bool
     let palette: Palette
-    let dark: Bool
+    let dark, glass: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if shelf.failed || shelf.blocked {
@@ -123,7 +124,10 @@ struct AttachmentStrip: View {
                         }
                         .font(.glass(.captionStrong))
                         .buttonStyle(GlassPress(motion: motion, radius: 10))
-                        .background { GlassInset(palette: palette) }
+                        .background {
+                            if glass { Capsule().systemGlass() }
+                            else { GlassInset(palette: palette) }
+                        }
                     }
                 }
             }.frame(height: 32)

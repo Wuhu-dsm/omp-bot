@@ -15,7 +15,17 @@ final class ReadingDocument: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if let theme { cards.draw(dirtyRect, theme: theme) }
+        if let theme {
+            cards.draw(dirtyRect, theme: theme)
+            if let layoutManager, let textContainer {
+                // Redraw whole spans even when just the selection or one character was invalidated.
+                let area = NSRect(x: 0, y: dirtyRect.minY - textContainerOrigin.y,
+                                  width: textContainer.containerSize.width, height: dirtyRect.height)
+                let glyphs = layoutManager.glyphRange(forBoundingRect: area, in: textContainer)
+                let range = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                InlineCode.draw(InlineCode.frames(in: self, range: range), in: dirtyRect, theme: theme)
+            }
+        }
         super.draw(dirtyRect)
     }
 

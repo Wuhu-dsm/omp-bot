@@ -295,6 +295,21 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
         }
     }
 
+    static let bubbleBaseline = NSAttributedString.Key("catboy.bubbleBaseline")
+
+    // Move the TextKit baseline itself so selection, badge placement and the send animation agree.
+    func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect line: UnsafeMutablePointer<NSRect>,
+                       lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
+                       in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
+        guard range.length > 0, let storage = manager.textStorage else { return false }
+        let start = manager.characterIndexForGlyph(at: range.location)
+        guard start < storage.length,
+              let baseline = storage.attribute(Self.bubbleBaseline, at: start, effectiveRange: nil) as? CGFloat else { return false }
+        // The first line after a reply includes paragraphSpacingBefore in the fragment, outside the used rect.
+        baselineOffset.pointee = used.pointee.minY - line.pointee.minY + baseline
+        return true
+    }
+
     func layoutManager(_ manager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
                        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes indexes: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {

@@ -89,7 +89,7 @@ struct WindowHeading: View {
     }
 
     @ViewBuilder private var surface: some View {
-        if expanded {
+        if expanded && !glass {
             Capsule().fill(Color(nsColor: palette.hover))
         } else {
             GlassSurface(glass: glass, dark: dark, radius: 14, solid: palette.control, border: palette.border)

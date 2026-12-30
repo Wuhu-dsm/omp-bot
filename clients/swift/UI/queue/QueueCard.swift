@@ -33,7 +33,10 @@ struct QueueCard: View {
             } else {
                 Text(String(rows.count)).font(.glass(.captionStrong))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color(nsColor: palette.picked), in: Capsule())
+                    .background {
+                        if theme.usesGlass { Capsule().systemGlass() }
+                        else { Capsule().fill(Color(nsColor: palette.picked)) }
+                    }
                 Text(rows.first?.mode == .steer ? "本轮插话" : "当前轮次结束后发送")
                     .foregroundStyle(Color(nsColor: palette.secondary))
                 Spacer()

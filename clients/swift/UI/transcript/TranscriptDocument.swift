@@ -22,6 +22,7 @@ final class TranscriptDocument: NSTextView {
         let bubbleWidth: CGFloat
         var frame: NSRect = .zero
         var rich: RichControls?
+        var inlineCode: [NSRect] = []
         var control: NSView?
         var source: String?
         var chips: [NSRange] = []
@@ -195,6 +196,10 @@ final class TranscriptDocument: NSTextView {
                 .font: kind == .summary ? theme.font(.label) : font,
                 .foregroundColor: kind == .summary ? p.secondary : p.ink, .paragraphStyle: style
             ], range: NSRange(location: 0, length: span.length))
+            if user {
+                let baseline = ((lineHeight + font.ascender + font.descender) / 2).rounded()
+                span.addAttribute(InlineBadges.bubbleBaseline, value: baseline, range: NSRange(location: 0, length: span.length))
+            }
             if scenic && !control && (!user || theme.usesGlass) {
                 span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length))
             }
@@ -267,6 +272,8 @@ final class TranscriptDocument: NSTextView {
                 let actions = BubbleActions(theme, bubble: frame, source: row.source ?? "", board: clipboard)
                 blocks[i].control = actions
                 addSubview(actions)
+            } else if row.kind == .body {
+                blocks[i].inlineCode = InlineCode.frames(in: self, range: row.range)
             } else if row.kind == .earlier || row.kind == .disclosure {
                 let button: Action
                 if row.kind == .earlier {
@@ -439,6 +446,7 @@ final class TranscriptDocument: NSTextView {
         }
         for row in blocks where row.frame.intersects(dirtyRect) {
             row.rich?.draw(dirtyRect, theme: theme)
+            InlineCode.draw(row.inlineCode, in: dirtyRect, theme: theme)
         }
         super.draw(dirtyRect)
     }
