@@ -26,7 +26,7 @@ ASSETS = (
     'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
     'scenery/base.wgsl', 'scenery/finish.wgsl',
 )
-SCENES = ('toussaint', 'wulin')
+SCENES = ('toussaint', 'wulin', 'lujia')
 DESKTOP = (*ASSETS, *(f'scenery/{name}.wgsl' for name in SCENES),
            *(f'{folder}{name}.webp' for name in SCENES for folder in ('', 'previews/')))
 
@@ -38,6 +38,19 @@ def run(args, env, cwd=None, timeout=90):
     return result.stdout.strip()
 
 
+def validate_scenes(directory: Path):
+    require(len(set(DESKTOP)) == len(DESKTOP), 'duplicate desktop resource name')
+    palettes = load(directory / 'theme-colors.json')['landscapes']
+    require([entry['id'] for entry in palettes] == list(SCENES) and
+            [entry['mode'] for entry in palettes] == ['light', 'dark', 'dark'], 'unexpected landscape catalog')
+    art = {p.relative_to(directory).as_posix() for p in directory.rglob('*')
+           if p.suffix.lower() in ('.webp', '.wgsl')}
+    require(art == {name for name in DESKTOP if name.endswith(('.webp', '.wgsl'))}, 'unexpected scene resources')
+    for suffix in ('.webp', '.wgsl'):
+        files = [directory / name for name in art if name.endswith(suffix)]
+        require(len({file_hash(path) for path in files}) == len(files), 'duplicate scene content')
+
+
 def desktop(root: Path, resources: Path, env: dict[str, str]):
     source = root / 'assets/desktop'
     for name in DESKTOP:
@@ -47,6 +60,7 @@ def desktop(root: Path, resources: Path, env: dict[str, str]):
         target = resources / 'desktop' / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
+    validate_scenes(source)
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as work:
         icons = Path(work) / 'AppIcon.iconset'
         icons.mkdir()
@@ -79,6 +93,7 @@ def inventory(app: Path):
                     f'invalid bundle item: {path.relative_to(app)}')
             allowed.remove(path)
     require(not allowed, f'missing bundle items: {sorted(str(path.relative_to(app)) for path in allowed)[:3]}')
+    validate_scenes(resources / "desktop")
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     require(app.name == f'{APP_NAME}.app' and info.get('CFBundleIdentifier') == BUNDLE_ID
             and info.get('CFBundleIconFile') == 'AppIcon.icns'
@@ -178,6 +193,14 @@ def swift_sources(root: Path, files: set[str]):
     return sources, views
 
 
+def fixture_digests(executables: dict[str, Path], scratch: Path) -> dict[str, str]:
+    require(set(executables) == {'window', 'desktop'}, 'invalid Swift fixture set')
+    for name, path in executables.items():
+        require(path.name == name and path.is_file() and path.resolve() == path and scratch.resolve() in path.parents
+                and path.stat().st_nlink == 1 and path.stat().st_mode & 0o100, 'invalid Swift fixture')
+    return {name: file_hash(path) for name, path in executables.items()}
+
+
 def compile_swift(root: Path, binary: Path, env: dict[str, str]):
     sources, views = swift_sources(root, paths(root))
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as tmp:
@@ -233,6 +256,6 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
         bundle_service(root, contents, sdk, env)
         compile_swift(root, contents / 'MacOS' / APP_NAME, dict(env, V5_SDK_ROOT=str(sdk)))
         run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
-        validate(app, env)
+        # application() validates once, at the final path before any use.
         app.rename(destination)
     return destination

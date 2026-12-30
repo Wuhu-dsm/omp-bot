@@ -297,7 +297,9 @@ struct UsagePanel: View {
                                          short: geometry.size.height < 350)
                                 .padding(.horizontal, 16).padding(.vertical, 12)
                         } else {
-                            Text("暂无用量报告").foregroundStyle(secondary).padding(.top, 44)
+                            Text("暂无用量报告").font(.glass(.body))
+                                .multilineTextAlignment(.center)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
                         }
                     } else {
                         UsageOverview(meter: meter, palette: palette, motion: motion, width: geometry.size.width)

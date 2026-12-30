@@ -106,21 +106,25 @@ extension ShellChecks {
             for symbol in ["/", "@"] {
                 body.editor.replace("")
                 type(symbol)
-                for id in ["wulin", nil, "toussaint", nil] {
+                for id in ["wulin", "lujia", nil, "toussaint", nil] {
                     body.look.select(id)
                     for _ in 0..<2 {
                         body.layoutSubtreeIfNeeded()
                         guard let surface = panel.subviews.compactMap({ $0 as? Panel }).first,
-                              let wash = surface.subviews.compactMap({ $0 as? Wash }).first,
-                              let fill = wash.gradient.backgroundColor.flatMap({ NSColor(cgColor: $0) }) else {
+                              let wash = surface.subviews.compactMap({ $0 as? Wash }).first else {
                             throw InspectionFailure("missing popup finish")
                         }
-                        let expected = body.look.palette.chrome.rgba, actual = fill.rgba
                         let glass = surface.subviews.contains { $0 is GlassHost && !$0.isHiddenOrHasHiddenAncestor }
-                        try check(abs(expected.x - actual.x) + abs(expected.y - actual.y) + abs(expected.z - actual.z) < 0.05,
-                                  "stale popup theme \(symbol) \(id ?? "plain")")
-                        try check(glass == body.look.usesGlass && (glass ? (0.1...0.20).contains(actual.w) : actual.w == 1),
-                                  "popup material or tint \(actual) inconsistent")
+                        let colors = (wash.gradient.colors as? [CGColor]) ?? []
+                        let base = wash.gradient.backgroundColor
+                        let expected = body.look.palette.chrome
+                        try check(glass == body.look.usesGlass && (glass ? base == nil && colors.count == 2 :
+                            base == expected.cgColor && base?.alpha == 1), "popup material inconsistent")
+                        for color in colors where glass {
+                            try check((0.15...0.20).contains(color.alpha) &&
+                                      color == expected.withAlphaComponent(color.alpha).cgColor,
+                                      "stale popup theme \(symbol) \(id ?? "plain")")
+                        }
                         let list = surface.subviews.compactMap { $0 as? NSHostingView<ChoiceList> }.first
                         try check(list?.rootView.palette.usesGlass == glass, "stale candidate highlight")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")

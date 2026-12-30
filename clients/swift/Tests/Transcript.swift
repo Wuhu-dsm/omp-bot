@@ -469,7 +469,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     case "code-cards":
         reader.show([answer(fence)])
         var copied = [String]()
-        for scene in ["wulin", "toussaint"] {
+        for scene in ["wulin", "lujia", "toussaint"] {
             change(scene)
             guard let copy = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
                 throw ReadingFailure("missing code control")
@@ -477,12 +477,27 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             try checkCardGlass()
             let content = try pixel(.init(x: doc.bounds.midX, y: point("print").y))
             let header = try pixel(.init(x: doc.bounds.midX, y: copy.frame.midY))
-            try check(!theme.usesGlass || (0.25...0.52).contains(content.alphaComponent),
-                      "code occludes scenery \(scene) alpha \(content.alphaComponent)")
+            try check(!theme.usesGlass || (0.15...0.20).contains(content.alphaComponent),
+                      "unexpected code card wash \(scene) alpha \(content.alphaComponent)")
             try check(header != content && (theme.isDark ? content.redComponent < 0.4 : content.redComponent > 0.7),
                       "flat code surface or stale palette")
+            let call = (doc.string as NSString).range(of: "print")
+            try check(call.location != NSNotFound, "function lost")
+            let foreground = doc.textStorage?.attribute(.foregroundColor, at: call.location, effectiveRange: nil) as? NSColor
+            try check(foreground?.rgba == theme.palette.alternate.rgba, "wrong function color \(scene)")
             copy.performClick(nil)
             copied.append(reader.copyboard.string(forType: .string) ?? "")
+            let long = String(repeating: literal + " // 保留行尾\n", count: 44) + "  return x"
+            reader.show([answer("```swift\n" + long + "\n```")])
+            reader.pane.contentView.scroll(to: .zero)
+            reader.view.layoutSubtreeIfNeeded()
+            guard let action = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
+                throw ReadingFailure("missing long code control")
+            }
+            reader.copyboard.clearContents()
+            action.performClick(nil)
+            try check(reader.copyboard.string(forType: .string) == long, "long literal \(scene)")
+            reader.show([answer(fence)])
             theme.toggleTransparency()
             change(scene)
             try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
@@ -496,7 +511,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         return copied
     case "table-cells":
         reader.show([answer(table)])
-        for (scene, width) in [("wulin", 344), ("toussaint", 808)] {
+        for (scene, width) in [("wulin", 344), ("lujia", 640), ("toussaint", 808)] {
             change(scene, width)
             try checkCardGlass()
             let name = try point("小红"), age = try point("14"), subject = try point("物理")

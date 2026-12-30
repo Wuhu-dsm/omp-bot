@@ -48,8 +48,11 @@ class SceneryView: ArtView, NSPopoverDelegate {
     var readingRect: NSRect = .zero { didSet { if readingRect != oldValue { needsLayout = true } } }
     var workspaceRight: CGFloat? { didSet { if workspaceRight != oldValue { needsLayout = true } } }
     private var current: Landscape?
-    private var previousCrop = ArtVector.zero
-    private var fade: TimeInterval = 1
+    struct Surfaces: Equatable {
+        let editor: CGRect
+        let radius, rail: CGFloat
+    }
+    var surfaces: Surfaces? { didSet { if surfaces != oldValue { needsLayout = true } } }
     private var pendingReveal = false
     private var picker: NSPopover?
     private var controls: ImmersiveControls?
@@ -78,11 +81,6 @@ class SceneryView: ArtView, NSPopoverDelegate {
     override func appearanceChanged() {
         layer?.backgroundColor = look.palette.stock.cgColor
         if current?.id != look.sceneID {
-            let previous = crop?.vector
-            prior = look.animatesControls && previous != nil && look.hasScenery ? source : nil
-            previousCrop = previous ?? .zero
-            fade = prior == nil ? 1 : 0
-            look.clock.reset()
             pendingReveal = false
             current = look.currentScene
             if immersive && !look.hasScenery { setMode(immersive: false) }
@@ -94,13 +92,25 @@ class SceneryView: ArtView, NSPopoverDelegate {
                 setAccessibilityLabel("无背景")
             }
         }
-        if !look.animatesControls { fade = 1; prior = nil }
         controls?.refresh()
         redraw()
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // Match scene() where the drawer shifts the right edge past the original image.
+        let frame = fallbackFrame
+        guard frame.maxX < bounds.maxX, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.translateBy(x: 2 * frame.maxX, y: 0)
+        context.scaleBy(x: -1, y: 1)
+        super.draw(dirtyRect)
+        context.restoreGState()
+    }
+
     override func layout() {
         super.layout()
+        needsDisplay = true
         controls?.setFrameOrigin(NSPoint(x: (bounds.width - (controls?.frame.width ?? 0)) / 2,
                                          y: bounds.height - 64))
     }
@@ -115,20 +125,22 @@ class SceneryView: ArtView, NSPopoverDelegate {
         data.params[0] = ArtVector(0, Float(clock.time), hover, Float(egg))
         data.params[1] = crop.vector
         data.params[2] = ArtVector(Float(pointer.x), Float(pointer.y), Float(clock.impact.x), Float(clock.impact.y))
-        data.params[3] = ArtVector(Float(clock.pulse), Float(crop.aspect), Float(fade), 0)
+        data.params[3] = ArtVector(Float(clock.pulse), Float(crop.aspect),
+                                   Float(current.landmark.point.x), Float(current.landmark.point.y))
         let text = immersive ? .zero : readingRect
         data.params[4] = ArtVector(Float(text.minX), Float(text.width), Float(text.maxY), current.isDark ? 1 : 0)
         data.params[5] = look.palette.stock.rgba
-        data.params[6] = previousCrop
-        return data
-    }
-
-    override func advance(_ dt: TimeInterval) {
-        if prior != nil {
-            fade += dt
-            if fade >= 0.32 { prior = nil }
+        data.params[6] = current.palette.prism[0].rgba
+        if let sun = current.landmark.reflectionX {
+            data.params[0].x = clock.sunlight
+            data.params[6].w = Float(sun)
         }
-        super.advance(dt)
+        if !immersive, look.usesGlass, current.isDark, let surfaces {
+            let box = surfaces.editor
+            data.params[7] = ArtVector(Float(box.midX), Float(box.midY), Float(box.width / 2), Float(box.height / 2))
+            data.params[8] = ArtVector(Float(surfaces.rail), Float(surfaces.radius), Float(GlassMetrics.footer), 1)
+        }
+        return data
     }
 
     override func track(_ point: CGPoint?) {
@@ -139,13 +151,13 @@ class SceneryView: ArtView, NSPopoverDelegate {
     override func mouseDown(with event: NSEvent) { click(at: convert(event.locationInWindow, from: nil)) }
 
     func click(at point: CGPoint) {
-        guard look.motion, bounds.contains(point), let current, let crop else { return }
+        guard look.animatesControls, bounds.contains(point), let current, let crop else { return }
         if crop.hits(current.landmark, at: point) { triggerEgg() }
         else { look.clock.tap(at: crop.artPoint(point), reveal: false) }
     }
 
     override func rendererDidChange() {
-        if failure == nil && pendingReveal && look.motion {
+        if failure == nil && pendingReveal && look.animatesControls {
             triggerEgg()
         }
         pendingReveal = false
@@ -154,7 +166,7 @@ class SceneryView: ArtView, NSPopoverDelegate {
     func triggerEgg() {
         if !look.hasScenery { look.restoreScene() }
         if !look.motion { look.toggleMotion() }
-        guard let current, image != nil, failure == nil, look.renderer != nil else { return }
+        guard look.animatesControls, let current, image != nil, failure == nil, look.renderer != nil else { return }
         guard source != nil else { pendingReveal = true; return }
         look.clock.tap(at: current.landmark.point, reveal: true)
     }
@@ -162,6 +174,7 @@ class SceneryView: ArtView, NSPopoverDelegate {
     private func setMode(immersive: Bool) {
         guard self.immersive != immersive else { return }
         self.immersive = immersive
+        needsLayout = true
         if immersive {
             let bar = ImmersiveControls(self)
             addSubview(bar)
@@ -196,6 +209,7 @@ class SceneryView: ArtView, NSPopoverDelegate {
 
     func popoverWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSPopover, closing === picker else { return }
+        (closing.contentViewController?.view as? ScenePicker)?.cancel()
         picker = nil
     }
 
@@ -221,7 +235,7 @@ class SceneryView: ArtView, NSPopoverDelegate {
     @discardableResult
     func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !event.isARepeat, !event.modifierFlags.contains(.command),
-              event.modifierFlags.isDisjoint(with: [.control, .option]), picker?.isShown != true,
+              event.modifierFlags.isDisjoint(with: [.control, .option, .shift]), picker?.isShown != true,
               window?.attachedSheet == nil else { return false }
         if let text = window?.firstResponder as? NSTextView, text.isEditable || text.hasMarkedText() { return false }
         controls?.wake()

@@ -56,7 +56,7 @@ struct ComposerBar: View {
             }
             .foregroundStyle(Color(nsColor: glass ? palette.ink : palette.secondary))
             .font(.glass(.caption))
-            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.52 : 0), radius: 1, y: 1)
+            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.32 : 0), radius: 0.5, y: 1)
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")

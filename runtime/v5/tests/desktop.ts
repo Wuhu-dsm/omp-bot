@@ -8,7 +8,7 @@ import { childEnv, credential, profile } from "../profile.ts";
 import frames from "./desktop.json";
 
 export const swiftWork = mkdtempSync(join(tmpdir(), "omp-swift-"));
-const client = join(swiftWork, "desktop");
+export const desktopBinary = process.env.OMP_TEST_DESKTOP ?? join(swiftWork, "desktop");
 export const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
 
 export function desktopEnvironment(root: string) {
@@ -84,17 +84,25 @@ async function library() {
   return ["-parse-as-library", "-I", swiftWork, object];
 }
 
+// Parallel files share read-only binaries from the same gate run. Direct
+// test invocations still build locally in each fixture's private directory.
+export async function requireFixture(binary: string, digest: string | undefined) {
+  const bytes = await Bun.file(binary).arrayBuffer();
+  if (new Bun.SHA256().update(bytes).digest("hex") !== digest) throw Error("wrong Swift fixture");
+}
+
 async function build() {
+  if (process.env.OMP_TEST_DESKTOP) return requireFixture(desktopBinary, process.env.OMP_TEST_DESKTOP_SHA256);
   await swiftCompile([
     ...(await compileClient()),
     join(import.meta.dir, "../../../clients/swift/UI/shell/ServiceLaunch.swift"),
     join(import.meta.dir, "../../../clients/swift/UI/composer/AttachmentShelf.swift"),
     join(import.meta.dir, "../../../clients/swift/UI/completion/CommandMenu.swift"),
-    join(import.meta.dir, "swift/Desktop.swift"), "-o", client,
+    join(import.meta.dir, "swift/Desktop.swift"), "-o", desktopBinary,
   ]);
 }
 
-export function desktop<T>(root: string, action: string, binary = client, ...args: string[]): Promise<T> {
+export function desktop<T>(root: string, action: string, binary = desktopBinary, ...args: string[]): Promise<T> {
   return withClientHome(async (env) => {
     const proc = Bun.spawn([binary, root, action, ...args], {
       env,

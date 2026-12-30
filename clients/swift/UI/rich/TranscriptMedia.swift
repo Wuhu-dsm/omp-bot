@@ -88,19 +88,24 @@ final class RichControls {
             let rect = card.rect
             let body = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
             NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.16 : 0.08)
-            shadow.shadowOffset = .init(width: 0, height: -2)
-            shadow.shadowBlurRadius = 7
-            shadow.set()
-            p.control.withAlphaComponent(theme.usesGlass ? 0.28 : 1).setFill()
-            body.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            NSGraphicsContext.saveGraphicsState()
-            body.addClip()
-            let light: CGFloat = theme.isDark ? 0.06 : theme.usesGlass ? 0.20 : 0.46
-            NSGradient(starting: p.shine.withAlphaComponent(light), ending: p.accent.withAlphaComponent(0.025))?
-                .draw(from: rect.origin, to: NSPoint(x: rect.maxX, y: rect.maxY), options: [])
+            if theme.usesGlass {
+                body.addClip()
+                NSGradient(colors: p.glassWash)?.draw(from: rect.origin, to: NSPoint(x: rect.minX, y: rect.maxY), options: [])
+            } else {
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.16 : 0.08)
+                shadow.shadowOffset = .init(width: 0, height: -2)
+                shadow.shadowBlurRadius = 7
+                shadow.set()
+                p.control.setFill()
+                body.fill()
+                NSGraphicsContext.restoreGraphicsState()
+                body.addClip()
+                NSGradient(starting: p.shine.withAlphaComponent(theme.isDark ? 0.06 : 0.46),
+                           ending: p.accent.withAlphaComponent(0.025))?
+                    .draw(from: rect.origin, to: NSPoint(x: rect.maxX, y: rect.maxY), options: [])
+            }
             p.accent.withAlphaComponent(theme.isDark ? 0.085 : 0.07).setFill()
             NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: card.header).fill()
             p.ink.withAlphaComponent(contrast ? 0.1 : 0.045).setFill()

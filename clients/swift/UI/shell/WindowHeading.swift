@@ -107,6 +107,7 @@ final class ConversationHeading: TitleStrip {
     private let path, tools: GlassHost
     private let theme, art: Action
     private let breadcrumb = caption()
+    private var measuredWidth: CGFloat = 0
     var page = "新建会话" { didSet { updateTitle() } }
 
     init(_ look: DesktopAppearance, workspace: String, scenery: SceneryView) {
@@ -130,12 +131,9 @@ final class ConversationHeading: TitleStrip {
     required init?(coder: NSCoder) { nil }
 
     func apply() {
-        layer?.shadowColor = look.palette.chrome.cgColor
-        layer?.shadowOffset = .init(width: 0, height: 1)
-        layer?.shadowRadius = 2
-        layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
         path.apply(look)
         tools.apply(look)
+        art.setAccessibilityValue(look.currentScene?.label ?? "无背景")
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for button in [theme, art] { button.needsDisplay = true }
         updateTitle()
@@ -143,13 +141,22 @@ final class ConversationHeading: TitleStrip {
 
     private func updateTitle() {
         let p = look.palette
-        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(.label), .foregroundColor: p.secondary])
-        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(.label), .foregroundColor: p.faint]))
-        text.append(NSAttributedString(string: page, attributes: [.font: look.font(.title), .foregroundColor: p.ink]))
-        breadcrumb.attributedStringValue = text
+        let font = look.font(.title)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingMiddle
+        let text = NSMutableAttributedString(string: workspace, attributes: [.foregroundColor: p.ink])
+        text.append(NSAttributedString(string: "   /   ", attributes: [.foregroundColor: p.faint]))
+        text.append(NSAttributedString(string: page, attributes: [.foregroundColor: p.ink]))
+        text.addAttributes([.font: font, .paragraphStyle: style], range: NSRange(location: 0, length: text.length))
+        breadcrumb.font = font
+        breadcrumb.alignment = .center
         breadcrumb.lineBreakMode = .byTruncatingMiddle
+        breadcrumb.attributedStringValue = text
         breadcrumb.toolTip = text.string
-        fitPath()
+        // Measure the complete line before AppKit truncation, including the field's side bearings.
+        measuredWidth = ceil(text.size().width) + 6
+        fitPath(leading: path.frame.minX + 10, top: path.frame.minY)
     }
 
     func position(width: CGFloat, height: CGFloat, leading: CGFloat, covered: Bool) {
@@ -162,15 +169,13 @@ final class ConversationHeading: TitleStrip {
         tools.place(x - 4, 3, width - x - 11, 30)
         breadcrumb.isHidden = covered
         path.isHidden = covered
-        breadcrumb.place(leading, height > 44 ? 39 : 9, 0, 24)
-        fitPath()
+        fitPath(leading: leading, top: height > 44 ? 36 : 3)
     }
 
-    private func fitPath() {
-        let origin = breadcrumb.frame.origin
-        let available = tools.frame.minX - origin.x - 18
-        let width = min(ceil(breadcrumb.intrinsicContentSize.width), max(0, available))
-        breadcrumb.place(origin.x, origin.y, width, 24)
-        path.frame = breadcrumb.frame.insetBy(dx: -10, dy: -3)
+    private func fitPath(leading: CGFloat, top: CGFloat) {
+        let available = tools.frame.minX - leading - 18
+        let width = min(measuredWidth, max(0, available))
+        path.place(leading - 10, top, width + 20, 30)
+        breadcrumb.placeLine(x: leading, centerY: path.frame.midY, width: width)
     }
 }

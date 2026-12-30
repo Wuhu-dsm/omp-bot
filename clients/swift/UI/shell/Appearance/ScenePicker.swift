@@ -41,6 +41,8 @@ final class ScenePicker: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    func cancel() { dismissed = true }
+
     @objc private func pick(_ tile: SceneTile) { dismiss(selecting: tile) }
 
     private func dismiss(selecting tile: SceneTile? = nil) {
@@ -146,7 +148,10 @@ final class ImmersiveControls: NSView {
         background = GlassHost(scenery.look, radius: 13)
         choice = MotionButton(scenery.look)
         play = MotionButton(scenery.look)
-        super.init(frame: NSRect(x: 0, y: 0, width: 266, height: 42))
+        let font = scenery.look.font(.label)
+        let widest = scenery.look.scenes.map { ($0.label as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let extra = max(0, Int(ceil(widest)) + 16 - 78)
+        super.init(frame: NSRect(x: 0, y: 0, width: 266 + extra, height: 42))
         wantsLayer = true
         background.frame = bounds
         addSubview(background)
@@ -159,17 +164,17 @@ final class ImmersiveControls: NSView {
             view.image = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: title) }
             view.toolTip = title
             view.setAccessibilityLabel(title)
-            view.frame = NSRect(x: x, y: 6, width: icon == nil ? 78 : 30, height: 30)
+            view.frame = NSRect(x: x, y: 6, width: icon == nil ? 78 + extra : 30, height: 30)
             view.target = self
             view.action = action
             addSubview(view)
         }
         button("chevron.left", "上一景 (←)", #selector(previous), 6)
         button(nil, "切换背景风景 (G)", #selector(open), 40, choice)
-        button("chevron.right", "下一景 (→)", #selector(next), 122)
-        button("pause", "暂停动效", #selector(pause), 162, play)
-        button("sparkles", "场景彩蛋 (E)", #selector(reveal), 196)
-        button("arrow.down.right.and.arrow.up.left", "返回工作台 (Esc)", #selector(leave), 230)
+        button("chevron.right", "下一景 (→)", #selector(next), 122 + extra)
+        button("pause", "暂停动效", #selector(pause), 162 + extra, play)
+        button("sparkles", "场景彩蛋 (E)", #selector(reveal), 196 + extra)
+        button("arrow.down.right.and.arrow.up.left", "返回工作台 (Esc)", #selector(leave), 230 + extra)
         refresh()
     }
 
@@ -188,6 +193,8 @@ final class ImmersiveControls: NSView {
         choice.attributedTitle = NSAttributedString(string: look.currentScene?.label ?? "", attributes: [
             .font: look.font(.label), .foregroundColor: look.palette.ink
         ])
+        choice.setAccessibilityLabel("切换背景风景，" + choice.attributedTitle.string)
+        choice.toolTip = choice.attributedTitle.string + " (G)"
         let title = look.motion ? "暂停动效 (空格)" : "播放动效 (空格)"
         play.image = NSImage(systemSymbolName: look.motion ? "pause" : "play", accessibilityDescription: title)
         play.setAccessibilityLabel(title)
@@ -198,7 +205,7 @@ final class ImmersiveControls: NSView {
     func wake() {
         alphaValue = 1
         timer?.invalidate()
-        guard scenery?.look.motion == true else { return }
+        guard scenery?.look.animatesControls == true else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.85, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window else { return }

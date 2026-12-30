@@ -12,6 +12,7 @@ beforeAll(async () => {
   const sources = readdirSync(views).filter((name) => name.endsWith(".swift")).sort();
   await swiftCompile([
     "-parse-as-library", "-whole-module-optimization", ...sources.map((name) => join(views, name)),
+    join(project, "clients/swift/Tests/ScenePixels.swift"),
     join(project, "clients/swift/Tests/Appearance.swift"), "-o", executable,
   ]);
 }, 185000);
@@ -37,7 +38,7 @@ test("load native icons fonts and both plain palettes", async () => {
 
 test("select all gallery entries and restore appearance choices", async () => {
   expect(await appearance("gallery")).toEqual([
-    "陶森特 #892849", "庞镇夜雨 #ffc28b", "无背景",
+    "陶森特 #892849", "庞镇夜雨 #ffc28b", "陆家村 · 夕照再会 #ffd08a", "无背景",
   ]);
 }, 95000);
 
@@ -45,12 +46,12 @@ test("render both cat coats and stop the clock without focus", async () => {
   expect(await appearance("cat")).toEqual(["light 220", "light 318", "dark 220", "dark 318"]);
 }, 95000);
 
-test("hit both landmarks without hiding the workspace", async () => {
+test("hit all three landmarks without hiding the workspace", async () => {
   expect(await appearance("landmarks")).toEqual([
-    "toussaint toussaint 暮色蝠群", "wulin wulin 七星连斩",
+    "toussaint toussaint 暮色蝠群", "wulin wulin 七星连斩", "lujia lujia 湖面流金",
   ]);
 }, 95000);
 
 test("protect reading and editor edges while routing scene commands", async () => {
-  expect(await appearance("commands")).toEqual(["toussaint", "wulin"]);
+  expect(await appearance("commands")).toEqual(["toussaint", "wulin", "lujia"]);
 }, 95000);

@@ -2,12 +2,12 @@ import Foundation
 import Metal
 
 enum ArtShader: String, CaseIterable {
-    case catboy, glass, toussaint, wulin
+    case catboy, glass, toussaint, wulin, lujia
 
     private var sources: [String] {
         switch self {
         case .glass, .catboy: return [rawValue]
-        case .toussaint, .wulin: return ["scenery/base", "scrim", "scenery/\(rawValue)", "scenery/finish"]
+        case .toussaint, .wulin, .lujia: return ["scenery/base", "scrim", "scenery/\(rawValue)", "scenery/finish"]
         }
     }
 
@@ -67,7 +67,7 @@ enum ArtShader: String, CaseIterable {
         float4 rune_from_srgb(float4 c) { return float4(c.rgb * c.a, c.a); }
         struct Effect {
             constant Uniforms &u_rune;
-            texture2d<float> t_tex0, t_tex1;
+            texture2d<float> t_tex0;
             float4 rune_sample(float2 uv) { return t_tex0.sample(s_src, uv); }
             float4 rune_sample_srgb(float2 uv) {
                 float4 c = rune_sample(uv);
@@ -79,8 +79,8 @@ enum ArtShader: String, CaseIterable {
             return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1);
         }
         fragment float4 draw(float4 p [[position]], constant Uniforms &u [[buffer(0)]],
-                             texture2d<float> art [[texture(0)]], texture2d<float> prior [[texture(1)]]) {
-            Effect effect{u,art,prior};
+                             texture2d<float> art [[texture(0)]]) {
+            Effect effect{u,art};
             return effect.fs_main(RuneShaderIn{p.xy / u.pixel_size});
         }
         """

@@ -73,18 +73,21 @@ def file_hash(path: Path) -> str:
     return content.hexdigest()
 
 
-def digest(root: Path, files: set[str]) -> str:
+def digest(root: Path, files: set[str], snapshot=None) -> str:
     combined = hashlib.sha256()
     for name in sorted(files):
         path = root / name
         reject_private(path)
         if not path.is_file() or path.is_symlink() or path.resolve() != root.resolve() / name:
             raise ValueError(f'invalid source path: {name}')
-        combined.update(name.encode() + b'\0' + bytes.fromhex(file_hash(path)))
+        mode, checksum = path.stat().st_mode & 0o777, file_hash(path)
+        if snapshot is not None:
+            snapshot[name] = [checksum, mode]
+        combined.update(name.encode() + b'\0' + mode.to_bytes(2, 'big') + bytes.fromhex(checksum))
     return combined.hexdigest()
 
 
-def candidate(root: Path) -> dict:
+def candidate(root: Path, snapshot=None) -> dict:
     files = paths(root) - {SDK}
     specs = {p for p in files if p.startswith('docs/manual-acceptance/')}
     reports = {'docs/acceptance.md', *(acceptance_report(m) for m in MILESTONES)}
@@ -94,8 +97,8 @@ def candidate(root: Path) -> dict:
     return {
         'head': git(root, 'rev-parse', 'HEAD'),
         'sdk': git(root, 'ls-files', '--stage', '--', SDK),
-        'source_sha256': digest(root, sources),
-        'spec_sha256': digest(root, specs),
-        'docs_sha256': digest(root, {p for p in files - specs - report if p.endswith('.md')}),
-        'report_sha256': digest(root, report),
+        'source_sha256': digest(root, sources, snapshot),
+        'spec_sha256': digest(root, specs, snapshot),
+        'docs_sha256': digest(root, files - sources - specs - report, snapshot),
+        'report_sha256': digest(root, report, snapshot),
     }

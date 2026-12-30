@@ -48,6 +48,17 @@ fn charm(base: vec4<f32>, a: vec2<f32>, joy: f32, spell: f32, near: f32) -> vec4
         art = gem(art, u-vec2<f32>(-4.4, 3.4), 4.8, grape*0.87);
         art = gem(art, u-vec2<f32>(4.0, 3.4), 4.7, grape);
         art = gem(art, u-vec2<f32>(0.5, 10.1), 4.6, grape*0.82);
+    } else if (u_rune.params[5].z > 0.5) {
+        // 一颗夕阳与两粒垂落的水珠。
+        let gold = u_rune.params[0].rgb;
+        let copper = u_rune.params[1].rgb;
+        let mist = u_rune.params[2].rgb;
+        let cord = stroke_distance(u,vec2<f32>(0.0),vec2<f32>(-3.0,23.0));
+        art = layer(art, gold, 1.0-smoothstep(0.28,0.96,cord));
+        art = gem(art, u, 6.2, copper);
+        art = gem(art, u, 4.8, gold);
+        art = gem(art, u-vec2<f32>(-1.7,13.0), 3.4, mix(mist,gold,spell));
+        art = gem(art, u-vec2<f32>(-3.0,23.0), 2.8, gold);
     } else {
         // 庞镇。铜扣、红绳与三股流苏，穗尾比猫头晚半拍。
         let red = vec3<f32>(0.84, 0.128, 0.085);
@@ -123,13 +134,20 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
             * smoothstep(0.01, 0.04, body.b-body.r);
         paint = mix(paint, vec3<f32>(0.255, 0.334, 0.418), coat*0.64);
         paint = mix(paint, mix(warm, vec3<f32>(1.0), 0.65), 0.75*smoothstep(0.666, 0.696, a.y));
-        prism = mix(cool, tint, smoothstep(0.4, 0.72, a.x)*0.95);
+        prism = select(mix(cool, tint, smoothstep(0.4, 0.72, a.x)*0.95),
+                       mix(warm, cool, smoothstep(0.28, 0.74, a.x)), u_rune.params[5].z > 0.5);
     } else {
         paint = mix(paint, tint, 0.29*smoothstep(0.666, 0.696, a.y));
     }
     paint = mix(paint, mix(cool, tint, 0.23+0.38*spell), blue*0.66);
     paint += prism*coat*(0.044*shine+0.092*spotlight+0.044*spell);
     paint = mix(paint, mix(prism, vec3<f32>(1.0), 0.37), edge*0.84*head);
+    // 左耳和迎光的毛尖接住湖光，保留眼睛和字标原有的明暗。
+    if (u_rune.params[5].z > 0.5) {
+        let sun = u_rune.params[5].w;
+        let facing = (1.0-smoothstep(0.28,0.60,a.x+0.13*a.y))*head;
+        paint = mix(paint, mix(tint,warm,0.66), facing*sun*(0.37*coat+0.54*edge));
+    }
     let cheek = max(0.0, paint.r-paint.g)*smoothstep(0.52, 0.63, paint.r);
     paint += vec3<f32>(0.24, 0.026, 0.025)*cheek*joy;
 

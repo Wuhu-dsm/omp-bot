@@ -23,9 +23,22 @@ struct AppearanceDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             Postcard(look: look, scene: scene, action: preview)
                 .aspectRatio(1.98, contentMode: .fit)
-            Text(scene?.label ?? "纯色背景")
-                .font(Font(look.font(.panelTitle)))
-                .padding(.top, 12)
+            Menu {
+                ForEach(look.scenes, id: \.id) { item in
+                    Button { look.select(item.id) } label: {
+                        if item.id == scene?.id { Label(item.label, systemImage: "checkmark") }
+                        else { Text(item.label) }
+                    }
+                }
+                Button("无背景") { look.select(nil) }
+            } label: {
+                Text(scene?.label ?? "无背景").lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
+            .menuStyle(.borderlessButton)
+            .font(Font(look.font(.panelTitle)))
+            .accessibilityLabel("选择风景")
+            .accessibilityValue(scene?.label ?? "无背景")
+            .padding(.top, 12)
             Text([scene?.game, dark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · "))
                 .font(Font(look.font(.caption))).foregroundStyle(secondary)
                 .padding(.top, 3)
@@ -107,6 +120,7 @@ private struct Postcard: NSViewRepresentable {
     func updateNSView(_ button: ScenicButton, context: Context) {
         button.scene = scene
         button.identify(scene == nil ? "显示风景" : "查看完整风景")
+        button.setAccessibilityValue(scene?.label ?? "无背景")
         button.perform = action
     }
 

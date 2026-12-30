@@ -121,7 +121,7 @@ def migration_reason(root: Path, base: str, archived: dict[str, str]) -> str:
 
 
 def scope(root: Path, base: str, cases: dict[str, Case], ids: str = '',
-          no_behavior: str = '', reduction: str = '') -> dict:
+          no_behavior: str = '', reduction: str = '', *, development=False) -> dict:
     base = git(root, 'rev-parse', '--verify', '--end-of-options', base + '^{commit}')
     changed = set(git(root, 'diff', '--no-renames', '--name-only', '-z', base, '--').split('\0'))
     changed.update(git(root, 'ls-files', '-z', '--others', '--exclude-standard').split('\0'))
@@ -153,6 +153,12 @@ def scope(root: Path, base: str, cases: dict[str, Case], ids: str = '',
     if not reason:
         reduced.update(archive)
     require(not reduced or reduction.strip(), f'{len(reduced)} retired bindings or layers: give --case-reason')
+    if development and product and not selected and not no_behavior:
+        # Exploratory coverage cannot satisfy the explicit delivery scope.
+        from .impact import select
+        functional = {k: row for k, row in cases.items() if row.layer != 'L3'}
+        auto, _ = select(functional, changed - {''}, (), set())
+        selected.update(auto)
     require(not product or no_behavior.strip() or any('.test.ts::' in cases[k].ref for k in selected),
             'product changes require executable behavior cases or --no-behavior REASON')
     return dict(base=base, product=product, ids=sorted(selected), no_behavior=no_behavior,

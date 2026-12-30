@@ -183,6 +183,8 @@ test("read a cold tail and preserve the earlier reading position through a new t
 
 test("expand pasted and selected text exactly once through the real runner", () =>
   withModel(async (lab) => {
+    // Connect the history reader before AppKit starts so the idle host stays available.
+    const reader = await lab.connect();
     const dir = join(lab.p.root, "private selection");
     mkdirSync(dir);
     writeFileSync(join(dir, "private note.txt"), "V5_NOTE\n乙\n");
@@ -199,7 +201,7 @@ test("expand pasted and selected text exactly once through the real runner", () 
     const wire = JSON.stringify(parts);
     expect(wire.split("V5_NOTE")).toHaveLength(2);
     for (const word of [dir, "private note.txt", "local://", "〔粘贴", "〔文档"]) expect(wire.includes(word)).toBe(false);
-    const rows = await history(await lab.connect(), id);
+    const rows = await history(reader, id);
     const saved = rows.filter(r => r.role === "user");
     expect(saved.map(r => r.text)).toEqual([prompt]);
     expect(saved[0]?.chips).toEqual([

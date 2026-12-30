@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -178,21 +179,29 @@ def review(directory: Path, record: dict, run_id: str, bundle: str, expected: di
             'incomplete QA or unresolved defects')
     files = evidence(directory / 'evidence', record)
     observations, used = set(), set()
+    errors = []
     for layer in ('L3.5a', 'L3.5b'):
         entries = record.get(layer)
-        require(isinstance(entries, dict) and entries.keys() == set(expected[layer]), f'{layer}: coverage mismatch')
+        if not isinstance(entries, dict) or entries.keys() != set(expected[layer]):
+            errors.append(f'{layer}: coverage mismatch')
+            if not isinstance(entries, dict):
+                continue
         for key, row in entries.items():
-            require(isinstance(row, dict) and row.get('status') == 'passed', f'{layer} {key}: not passed')
+            if not isinstance(row, dict) or row.get('status') != 'passed':
+                errors.append(f'{layer} {key}: not passed')
+                continue
             text = row.get('observation')
             normalized = ''.join(text.split()).casefold() if isinstance(text, str) else ''
-            require(len(normalized) >= 12 and normalized not in observations,
-                    f'{layer} {key}: brief or repeated observation')
+            if len(normalized) < 12 or normalized in observations:
+                errors.append(f'{layer} {key}: brief or repeated observation')
             observations.add(normalized)
             refs = row.get('evidence')
-            require(isinstance(refs, list) and all(isinstance(ref, str) and ref in files for ref in refs)
-                    and len(set(refs)) == len(refs) and set(refs) - {'attestation.json'},
-                    f'{layer} {key}: missing or invalid attachment')
+            if (not isinstance(refs, list) or not all(isinstance(ref, str) and ref in files for ref in refs)
+                    or len(set(refs)) != len(refs) or not set(refs) - {'attestation.json'}):
+                errors.append(f'{layer} {key}: missing or invalid attachment')
+                continue
             used.update(refs)
+    require(not errors, ', '.join(errors))
     images = {directory / 'evidence' / ref for ref in used if ref.endswith('.webp')}
     require(images, 'missing window screenshot')
     with tempfile.TemporaryDirectory() as tmp:
@@ -285,13 +294,21 @@ def fingerprint(app: Path) -> str:
     return digest(app, {str(path.relative_to(app)) for path in app.rglob('*') if path.is_file()})
 
 
-def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
+def application(run, env: dict, sdk: str, review_path: Path | None, cached=None) -> tuple[Path, dict]:
+    """Select one signed bundle for the functional journey, smoke and review."""
+    previous = {}
     with run.stage('macOS application'):
         if review_path:
             directory = review_path.resolve(strict=True).parent
             require(directory.parent == run.out.parent and review_path.name == 'review.json'
                     and not review_path.is_symlink(), 'use review.json in the original gate output')
-            previous = json.loads((directory / 'result.json').read_text(encoding='utf-8'))
+            result = directory / 'result.json'
+            require(not result.is_symlink(), 'linked QA build record')
+            if 'environment' in run.data:
+                seal = directory / 'frozen.sha256'
+                require(not seal.is_symlink() and seal.is_file() and seal.read_text() == file_hash(result),
+                        'missing or changed QA build record')
+            previous = json.loads(result.read_text(encoding='utf-8'))
             require(isinstance(previous, dict), 'invalid QA build record')
             require(previous.get('skip_bench') is False, 'cannot review a --skip-bench build')
             require(previous.get('case_scope') == run.data['case_scope'], 'case scope differs from QA build')
@@ -300,13 +317,31 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
             require(previous['mode'] == 'milestone' and previous['result'] == 'incomplete'
                     and previous['run_id'] == directory.name
                     and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
+                    and previous.get('environment') == run.data.get('environment')
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
             app = directory / f'{macos.APP_NAME}.app'
             require(not app.is_symlink() and fingerprint(app) == previous['bundle_sha256'], 'package changed')
+        elif cached and 'bundle_sha256' in cached:
+            source = run.out.parent / cached['run_id'] / f'{macos.APP_NAME}.app'
+            app = run.out / source.name
+            shutil.copytree(source, app, symlinks=True)
+            require(fingerprint(app) == cached['bundle_sha256'], 'copied package changed')
+            run.data['package_source'] = cached['run_id']
         else:
             app = macos.build(run.root, run.out, Path(sdk), env)
         run.data['package'] = macos.validate(app, env)
-        bundle = run.data['bundle_sha256'] = fingerprint(app)
+        run.data['bundle_sha256'] = fingerprint(app)
+    return app, previous
+
+
+def unchanged(run, app: Path):
+    require(not app.is_symlink() and fingerprint(app) == run.data['bundle_sha256'],
+            'package changed during functional tests')
+
+
+def product(run, env: dict, package: tuple[Path, dict], plan: dict, review_path: Path | None):
+    app, previous = package
+    bundle = run.data['bundle_sha256']
     with run.stage('external workspace self-test'):
         with tempfile.TemporaryDirectory(prefix='外部 项目-', dir=env['TMPDIR']) as cwd:
             program = app / 'Contents/MacOS' / macos.APP_NAME
@@ -317,6 +352,7 @@ def product(run, env: dict, sdk: str, plan: dict, review_path: Path | None):
         require(fingerprint(app) == bundle, 'self-test modified application')
         run.data['cases'].update(cases.verify(smokes(plan), [cases.SELF_TEST]))
     if review_path:
+        directory = app.parent
         with run.stage('independent window and distribution review'):
             record = json.loads(review_path.read_text(encoding='utf-8'))
             review(directory, record, directory.name, bundle, run.data['review_plan'])

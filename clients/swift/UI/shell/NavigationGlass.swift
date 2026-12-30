@@ -45,7 +45,7 @@ struct NavigationGlass: View {
     var washColors: [NSColor] {
         let tint = palette.chrome, foot = palette.statusBar
         guard glass else { return [tint, dark ? foot : tint] }
-        return [tint.withAlphaComponent(dark ? 0.34 : 0.39), foot.withAlphaComponent(dark ? 0.26 : 0.32)]
+        return palette.glassWash
     }
 
     var body: some View {
@@ -66,7 +66,7 @@ struct NavigationGlass: View {
                                             startPoint: .top, endPoint: .bottom), lineWidth: GlassStroke.hairline)
             }
         }
-        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : dark ? 0.24 : 0.055),
+        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0 : dark ? 0.24 : 0.055),
                 radius: glass || dark ? 12 : 8, x: 3)
         .environment(\.colorScheme, dark ? .dark : .light)
         .accessibilityHidden(true)

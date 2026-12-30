@@ -68,9 +68,9 @@ final class SearchHeader: Plane {
         close.place(w - 42, 10, 30, 30)
         spinner.place(w - 66, 17, 16, 16)
         rule.place(1, 50, w - 2, 1)
-        title.place(20, 13, w - 94, 24)
+        title.placeLine(x: 20, centerY: close.frame.midY, width: w - 94)
         icon.place(18, 16, 18, 18)
-        field.place(44, 15, w - 116, 22)
+        field.placeLine(x: 44, centerY: icon.frame.midY, width: w - 116)
     }
 
     func arrange(_ panel: Panel, in area: NSRect, results: NSView, footer: NSView? = nil) {

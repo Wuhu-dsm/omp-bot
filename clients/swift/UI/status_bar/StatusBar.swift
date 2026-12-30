@@ -90,6 +90,10 @@ final class StatusBar: Plane {
             let top = p.statusBar.blended(withFraction: 0.20, of: .white) ?? p.statusBar
             let bottom = p.statusBar.blended(withFraction: 0.36, of: p.stock) ?? p.statusBar
             tint.colors = [top.cgColor, p.statusBar.cgColor, bottom.cgColor]
+        } else if theme.usesGlass {
+            // The navigation surface already carries the shared tint.
+            tint.colors = [p.shine.withAlphaComponent(0.05).cgColor, NSColor.clear.cgColor,
+                           p.chrome.withAlphaComponent(0.04).cgColor]
         } else {
             let light = NSColor.white.withAlphaComponent(dark ? 0.09 : 0.35)
             let base = (dark ? NSColor.black : p.stock).withAlphaComponent(dark ? 0.20 : 0.38)

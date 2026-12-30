@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -62,15 +63,15 @@ class GateChecksTest(unittest.TestCase):
         base = gate.ROOT / 'assets/desktop'
         assets = {Path(p).relative_to('assets/desktop') for p in gate.paths(gate.ROOT)
                   if p.startswith('assets/desktop/')}
-        self.assertEqual(macos.SCENES, ('toussaint', 'wulin'))
+        self.assertEqual(macos.SCENES, ('toussaint', 'wulin', 'lujia'))
         palettes = json.loads((base / 'theme-colors.json').read_text(encoding='utf-8'))['landscapes']
         self.assertEqual([(entry['id'], entry['mode']) for entry in palettes],
-                         [('toussaint', 'light'), ('wulin', 'dark')])
+                         [('toussaint', 'light'), ('wulin', 'dark'), ('lujia', 'dark')])
         self.assertEqual({p.as_posix() for p in assets if p.suffix == '.webp'},
                          {f'{folder}{scene}.webp' for scene in macos.SCENES for folder in ('', 'previews/')})
         self.assertEqual({p.as_posix() for p in assets if p.suffix == '.wgsl'},
                          {'catboy.wgsl', 'glass.wgsl', 'scrim.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
-                          'scenery/toussaint.wgsl', 'scenery/wulin.wgsl'})
+                          'scenery/toussaint.wgsl', 'scenery/wulin.wgsl', 'scenery/lujia.wgsl'})
         self.assertEqual(assets, set(map(Path, macos.DESKTOP)))
         for name in assets:
             original = base / name
@@ -87,7 +88,16 @@ class GateChecksTest(unittest.TestCase):
         actual = {p.relative_to(destination / 'desktop') for p in (destination / 'desktop').rglob('*') if p.is_file()}
         self.assertEqual(actual, assets)
         self.assertEqual(private.read_text(), 'private')
-        for name in ('Geist.ttf', 'catboy-app.png'):
+        catalog = source / 'theme-colors.json'
+        original = catalog.read_bytes()
+        for key, value in [('id', 'wulin'), ('id', 'retired'), ('mode', 'day'), ('mode', 'light')]:
+            data = json.loads(original)
+            data['landscapes'][-1][key] = value
+            catalog.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, 'unexpected landscape catalog'):
+                macos.desktop(self.root, destination, isolated_environment(self.root))
+        catalog.write_bytes(original)
+        for name in ('Geist.ttf', 'catboy-app.png', 'lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
             path = source / name
             data = path.read_bytes()
             path.unlink()
@@ -123,7 +133,9 @@ class GateChecksTest(unittest.TestCase):
                      'Resources/sdk/packages/coding-agent/src/modes/runtime-init.ts'):
             self.write(prefix + path, 'data').chmod(0o755)
         for asset in macos.DESKTOP:
-            self.write(prefix + 'Resources/desktop/' + asset, 'asset')
+            target = self.write(prefix + 'Resources/desktop/' + asset, 'asset')
+            if asset.endswith(('.wgsl', '.webp', '.json')):
+                shutil.copyfile(gate.ROOT / 'assets/desktop' / asset, target)
         addon = self.write(prefix + 'Resources/sdk/packages/natives/native/' + macos.ADDON, 'addon')
         manifests = [
             self.write(prefix + f'Resources/sdk/packages/{name}/package.json',
@@ -139,6 +151,17 @@ class GateChecksTest(unittest.TestCase):
                 macos.inventory(app)
         plist.write_bytes(plistlib.dumps(info))
         macos.inventory(app)
+        desktop = app / 'Contents/Resources/desktop'
+        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
+            path = desktop / name
+            original = path.read_bytes()
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, 'missing bundle items'):
+                macos.inventory(app)
+            shutil.copyfile(desktop / name.replace('lujia', 'wulin'), path)
+            with self.assertRaisesRegex(ValueError, 'duplicate scene content'):
+                macos.inventory(app)
+            path.write_bytes(original)
         for path in (addon, app / 'Contents/Resources/sdk/bunfig.toml',
                      app / 'Contents/Resources/service/host/selftest.ts', *manifests):
             original = path.read_bytes()
@@ -154,7 +177,7 @@ class GateChecksTest(unittest.TestCase):
             path.write_bytes(original)
         macos.inventory(app)
         for path in ('Resources/tests/test.ts', 'Resources/auth.db', 'Resources/.env.local',
-                     'Resources/unused.txt', 'Helpers/other'):
+                     'Resources/desktop/retired.webp', 'Resources/unused.txt', 'Helpers/other'):
             file = app / 'Contents' / path
             file.parent.mkdir(exist_ok=True, parents=True)
             if file.name == 'other':
@@ -382,7 +405,7 @@ class GateChecksTest(unittest.TestCase):
                              (dict(case_scope=scope), 'package changed')]:
             self.write('first/result.json', json.dumps({**previous, **prior}))
             with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, error):
-                milestone.product(run, {}, '', {}, review)
+                milestone.application(run, {}, '', review)
         identity = {'run_id': 'first', 'bundle_sha256': 'a' * 64, 'challenge': '5ad876bd-de4f-4fca-b49c-cf4614a70468'}
         attestation = self.write('evidence/attestation.json', json.dumps(identity))
         artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
@@ -402,6 +425,8 @@ class GateChecksTest(unittest.TestCase):
         with self.subTest('repeated label'), self.assertRaises(ValueError):
             accept({**good, 'L3.5a': {'A': '尚未启动真窗'}, 'L3.5b': {'B': '尚未启动真窗'}})
         accept(good)
+        with self.assertRaisesRegex(ValueError, 'L3.5a A: not passed.*L3.5b B: not passed'):
+            accept({**good, 'L3.5a': {'A': {}}, 'L3.5b': {'B': {}}})
         for key, value in [('cleanup', False), ('bundle_sha256', 'b' * 64), ('defects', ['pending']),
                            ('run_id', 'other'), ('reviewer', 1), ('L3.5a', {}), ('L3.5b', {'B': '尚未启动真窗'}),
                            ('evidence', {}), ('evidence', {**files, '../evidence/events.log': file_hash(artifact)})]:
@@ -427,6 +452,31 @@ class GateChecksTest(unittest.TestCase):
         artifact.write_text('changed', encoding='utf-8')
         with self.assertRaises(ValueError):
             accept(good)
+
+    def test_gate_process_group(self):
+        env = isolated_environment(self.root)
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'gate')}):
+            run = gate.Run(self.root, 'pr')
+        for word in ('one', 'two'):
+            self.assertEqual(run.invoke(['/bin/echo', word], env), word + '\n')
+        subcommand = (
+            "import subprocess, pathlib; "
+            "p = subprocess.Popen(['/bin/sleep', '4']); "
+            "pathlib.Path('pid').write_text(str(p.pid)); "
+            "print('first failure', flush=True); p.wait()"
+        )
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run.invoke([sys.executable, '-I', '-B', '-c', subcommand], env, timeout=1)
+        self.assertEqual((run.out / 'run.log').read_text(), 'one\ntwo\nfirst failure\n')
+        pid = int((self.root / 'pid').read_text())
+        for _ in range(100):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.01)
+        else:
+            self.fail('timed-out child survived the gate command')
 
     def test_isolated_environment(self):
         with patch.dict(os.environ, {'HOME': '/outside', 'USERPROFILE': '/outside',
@@ -844,6 +894,18 @@ class GateChecksTest(unittest.TestCase):
             cases.parse('docs/manual-acceptance/m51.md', '## M51.1 Title\n| M51.1-01 | empty | L1 | — |')
 
     def test_execution_evidence(self):
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            run = gate.Run(self.root, 'pr')
+        expected = []
+        for i in range(6):
+            self.write(f'runtime/v5/tests/unit{i}.test.ts',
+                       f'import {{expect, test}} from "bun:test"; test("unit {i}", () => expect({i}).toBe({i}));')
+            expected.append(f'unit{i}.test.ts::unit {i}')
+        found, count = gate.bun_cases(run, isolated_environment(self.root))
+        self.assertCountEqual(found, expected)
+        self.assertEqual(count, 6)
+        self.assertEqual(len(list(run.out.glob('bun-*.xml'))), 3)
+
         plan = {'A': cases.Case('observe', 'L1', 'x.test.ts::actual')}
         row = '<testcase file="x.test.ts" name="actual" assertions="2">{}</testcase>'
         def report(body):
@@ -866,6 +928,151 @@ class GateChecksTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cases.verify(plan, actual)
 
+    def test_impact_selection(self):
+        from gate_lib import impact
+        plan = {f'M{n}.1-01': cases.Case('observe', layer, name + '.test.ts::actual')
+                for n, name, layer in [(51, 'ledger', 'L1'), (56, 'appearance.ui', 'L2'),
+                                       (57, 'shell.ui', 'L2'), (60, 'shell.journey', 'L2.5'),
+                                       (62, 'host.journey', 'L2.5')]}
+        plan['M57.2-01'] = cases.Case('same file', 'L2', 'shell.ui.test.ts::other')
+        plan['M51.3-01'] = cases.Case('guard', 'L1', 'test_gate.py::guard')
+        ui = 'clients/swift/UI/composer/Composer.swift'
+        def selected(*paths, ids=(), removed=()):
+            return impact.select(plan, set(paths), ids, set(removed))[0]
+        local = selected(ui)
+        self.assertEqual(plan.keys() - local.keys(), {'M51.1-01', 'M62.1-01'})
+        self.assertIn('M62.1-01', selected(ui, ids=['M62.1-01']))
+        self.assertIn('M57.2-01', selected('docs/manual-acceptance/m57.md', ids=['M57.1-01']))
+        self.assertIn('M51.1-01', selected('runtime/v5/tests/ledger.test.ts'))
+        for path in ('runtime/v5/protocol.ts', 'runtime/v5/server/ledger.ts', 'runtime/v5/runner/access.ts',
+                     'runtime/omp-adapter/src/index.ts', 'runtime/v5/tests/host.ts', 'bun.lock',
+                     'clients/swift/UI/approval/Card.swift', 'clients/swift/UI/shell/ServiceLaunch.swift',
+                     'runtime/v5/tests/unknown.test.ts', 'scripts/gate.py', 'new/unknown'):
+            self.assertEqual(selected(ui, path), plan, path)
+        self.assertEqual(selected(ui, removed=[ui]), plan)
+        self.assertEqual(gate.result_scope('dev', {}, {}, verified=True), 'dev-passed')
+        args = gate.arguments(['--dev', '--since', 'local', '--cases', 'M62.1-01'])
+        data = {'case_scope': {'ids': [], 'reduced': []}}
+        self.assertEqual(impact.coverage(args, data, plan, {ui}, set(), True), plan)
+        self.assertIn('M62.1-01', impact.coverage(args, data, plan, {ui}, set(), False))
+        self.assertEqual(impact.coverage(gate.arguments(['--pr']), data, plan, {ui}, set(), False), plan)
+        self.assertTrue(data['selection']['full'])
+
+    def test_input_fingerprint(self):
+        from gate_lib import reuse
+        dep = self.write('deps/lib.ts', 'one')
+        stamp = dep.stat().st_mtime_ns
+        before = reuse.tree(dep.parent)
+        dep.write_text('two')
+        os.utime(dep, ns=(stamp, stamp))
+        self.assertNotEqual(before, reuse.tree(dep.parent))
+        alias = dep.parent / 'link'
+        alias.symlink_to(dep)
+        self.write('deps/other', 'two')
+        linked = reuse.tree(dep.parent)
+        alias.unlink()
+        alias.symlink_to(dep.parent / 'other')
+        self.assertNotEqual(linked, reuse.tree(dep.parent))
+        alias.unlink()
+        alias.symlink_to(self.write('outside', 'two'))
+        with self.assertRaises(ValueError):
+            reuse.tree(dep.parent)
+        inputs = dict(os='one', tools='one', deps='one', env='one')
+        identity = dict(candidate={'head': 'fixed', 'source_sha256': 'one'}, environment=inputs, case_scope={})
+        key = reuse.key(identity, ['A'], True)
+        for name in inputs:
+            changed = dict(identity, environment={**inputs, name: 'two'})
+            self.assertNotEqual(key, reuse.key(changed, ['A'], True))
+        report = dict(identity, candidate=dict(identity['candidate'], report_sha256='notes'))
+        self.assertEqual(key, reuse.key(report, ['A'], True))
+        self.assertNotEqual(key, reuse.key(identity, ['A'], False))
+        self.assertNotEqual(key, reuse.key(identity, ['B'], True))
+
+    def test_worker_isolation(self):
+        from gate_lib import workers
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            run = gate.Run(self.root, 'pr')
+        files = []
+        for index in range(3):
+            name = f'unit{index}.test.ts'
+            files.append(name)
+            self.write('runtime/v5/tests/' + name, """
+import {expect, test} from 'bun:test';
+import {Database} from 'bun:sqlite';
+import {writeFileSync} from 'node:fs';
+test('isolated', async () => {
+  const env = process.env;
+  const db = new Database(env.OMP_BOT_HOME + '/same.db');
+  db.run('create table unique_table(id integer)');
+  const server = Bun.serve({hostname:'127.0.0.1', port:0, fetch: () => new Response('ok')});
+  try {
+    writeFileSync(import.meta.path + '.json', JSON.stringify([env.HOME, env.TMPDIR,
+      env.OMP_BOT_HOME, env.XDG_CACHE_HOME, env.BUN_INSTALL_CACHE_DIR, env.OMP_M30_DIR, server.port]));
+    expect(await (await fetch(server.url)).text()).toBe('ok');
+  } finally { server.stop(true); db.close(); }
+});
+""")
+        env = dict(isolated_environment(self.root), OMP_M30_RUN='sample')
+        evidence, count = workers.bun_cases(run, env, files)
+        self.assertEqual(count, 3)
+        self.assertCountEqual(evidence, [name + '::isolated' for name in files])
+        records = [json.loads((self.root / 'runtime/v5/tests' / (name + '.json')).read_text()) for name in files]
+        for column in list(zip(*records))[:-1]:
+            self.assertEqual(len(set(column)), 3)
+        self.assertTrue(all(row[-1] > 0 for row in records))
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            failed = gate.Run(self.root, 'pr')
+        self.write('runtime/v5/tests/' + files[0], "import {test,expect} from 'bun:test';test('bad',()=>expect(1).toBe(0))")
+        with self.assertRaisesRegex(ValueError, 'Bun'):
+            workers.bun_cases(failed, dict(isolated_environment(failed.out), OMP_M30_RUN='sample'), files)
+        self.assertEqual(sum(row['result'] == 'passed' for row in failed.data['workers']), 2)
+        self.assertIn('bad', (failed.out / 'bun-1.log').read_text())
+
+    def test_reuse_receipt(self):
+        from gate_lib import reuse
+        plan = {'A': cases.Case('actual', 'L1', 'unit.test.ts::ok'),
+                'B': cases.Case('python', 'L1', 'test_gate.py::guard')}
+        xml = self.write('first/bun-1.xml', '<testsuite><testcase file="unit.test.ts" name="ok" assertions="1"/></testsuite>')
+        log = self.write('first/run.log', 'PASS test_gate.py::guard\n')
+        self.write('first/bun-1.log', 'completed')
+        data = dict(mode='pr', result='pr-passed', run_id='first', candidate={'source_sha256': 'a'},
+                    case_scope={}, environment={}, m3_0={'pairs': [], 'compared': {}, 'registered_settings': {'count': 1}},
+                    seconds=1, assertions=1, python_passed=1, bun_passed=1,
+                    window_sha256='a'*64, desktop_sha256='b'*64, cases=cases.verify(plan, [c.ref for c in plan.values()]),
+                    workers=[dict(result='passed')], stages=[dict(name=name, result='passed') for name in (
+                        'static', 'pinned SDK, Bun and Swift', 'gate unit tests', 'SDK settings registry',
+                        'TypeScript', 'Swift offscreen fixture', 'Swift IPC and Bun functional tests',
+                        'case evidence', 'same candidate')])
+        key = reuse.key(data, sorted(plan), True)
+        data['selection'] = dict(full=True, ids=sorted(plan))
+        data['cache'] = dict(key=key, hit=False)
+        app = self.write('first/catboy.app/program', 'original')
+        data['bundle_sha256'] = gate.milestone.fingerprint(app.parent)
+        def publish(**changes):
+            record = dict(data, **changes)
+            self.write('first/result.json', json.dumps(record))
+            reuse.publish(xml.parent, record)
+        def get():
+            return reuse.read(self.root, key, plan, True)
+        publish()
+        self.assertEqual(get()['run_id'], 'first')
+        for path in (xml, log, app, xml.parent / 'result.json'):
+            original = path.read_bytes()
+            path.write_bytes(original + b' ')
+            with self.assertRaises(ValueError):
+                get()
+            path.write_bytes(original)
+        for change in (dict(result='failed'), dict(mode='dev'), dict(skip_bench=True), dict(cases={}),
+                       dict(environment={'different': True}), dict(bun_passed=2), dict(selection={'full': False}),
+                       dict(stages=data['stages'][1:]), dict(window_sha256='')):
+            with self.assertRaises((ValueError, KeyError)):
+                publish(**change)
+                get()
+        publish()
+        xml.unlink()
+        with self.assertRaises((ValueError, OSError)):
+            get()
+
     def test_scope(self):
         spec = 'docs/manual-acceptance/m51.md'
         first = '## M51.1 Sample\n| M51.1-01 | first | L1 | `a.test.ts::first` |\n'
@@ -876,6 +1083,7 @@ class GateChecksTest(unittest.TestCase):
         mapped = cases.parse(spec, first)
         with self.assertRaisesRegex(ValueError, 'product'):
             cases.scope(self.root, 'HEAD', mapped)
+        self.assertEqual(cases.scope(self.root, 'HEAD', mapped, development=True)['ids'], ['M51.1-01'])
         with self.assertRaisesRegex(ValueError, 'unknown'):
             cases.scope(self.root, 'HEAD', mapped, ids='M1.1-01')
         self.assertEqual(cases.scope(self.root, 'HEAD', mapped, ids='M51.1-01')['ids'], ['M51.1-01'])

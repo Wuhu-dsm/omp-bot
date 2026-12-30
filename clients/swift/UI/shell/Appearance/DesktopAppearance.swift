@@ -25,6 +25,7 @@ private struct ThemeFile: Decodable {
         let id, label, mode, stock, chrome, ink, accent, secondaryAccent, primaryButton, sendFg: String
         let game: String?
         let welcomePrism: [String]
+        let warmLeading: Bool?
     }
     let baseWithoutBackground: [String: [String: Swatch]]
     let landscapes: [Colors]
@@ -33,7 +34,7 @@ private struct ThemeFile: Decodable {
 struct Palette {
     // Capture the window's accessibility and transparency policy with its colors.
     fileprivate(set) var usesGlass = false
-    let hasScenery: Bool
+    let hasScenery, warmLeading: Bool
     let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
     let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
     let error, warning, success, alternate, shine, shadow: NSColor
@@ -42,12 +43,14 @@ struct Palette {
 
     fileprivate init(_ file: ThemeFile, dark: Bool, colors: ThemeFile.Colors? = nil) throws {
         hasScenery = colors != nil
+        warmLeading = colors?.warmLeading ?? false
         let base = file.baseWithoutBackground[dark ? "dark" : "light"]
         func swatch(_ name: String) throws -> NSColor {
             guard let color = base?[name] else { throw DesktopAssetError("theme-colors.json · \(name)") }
             return try NSColor(hex: color.srgb, alpha: color.alpha)
         }
-        shine = try NSColor(hex: dark ? "#ffe4c9" : "#ffffff", alpha: dark ? 0.21 : 0.94)
+        let reflection = dark ? (warmLeading ? colors?.welcomePrism.first : colors?.secondaryAccent) : nil
+        shine = try NSColor(hex: reflection ?? (dark ? "#ffe4c9" : "#ffffff"), alpha: dark ? 0.21 : 0.94)
         shadow = try NSColor(hex: dark ? "#05080f" : colors == nil ? "#2e3338" : "#301f22")
         error = try NSColor(hex: dark ? "#ffaaa0" : "#aa352d")
         warning = try NSColor(hex: dark ? "#f5c779" : "#885309")
@@ -58,9 +61,9 @@ struct Palette {
             chrome = try NSColor(hex: colors.chrome)
             accent = try NSColor(hex: colors.accent)
             alternate = try NSColor(hex: colors.secondaryAccent)
-            secondary = ink.blended(withFraction: 0.17, of: chrome) ?? ink
-            muted = ink.blended(withFraction: 0.17, of: stock) ?? ink
-            faint = ink.blended(withFraction: 0.35, of: stock) ?? ink
+            secondary = ink.blended(withFraction: 0.08, of: chrome) ?? ink
+            muted = ink.blended(withFraction: 0.10, of: stock) ?? ink
+            faint = ink.blended(withFraction: 0.23, of: stock) ?? ink
             hover = accent.withAlphaComponent(0.09)
             picked = accent.withAlphaComponent(0.15)
             line = ink.withAlphaComponent(0.13)
@@ -113,12 +116,16 @@ struct Landmark {
     let point: CGPoint
     let radius: CGFloat
     let glow: ArtVector
+    var reflectionX: CGFloat? = nil
 
     static let gallery = [
         Landmark(shader: .toussaint, spell: "暮色蝠群", target: "鲍克兰宫殿",
                  point: CGPoint(x: 0.79, y: 0.35), radius: 0.16, glow: ArtVector(1.56, 4.92, 7.32, 0)),
         Landmark(shader: .wulin, spell: "七星连斩", target: "客栈红灯",
-                 point: CGPoint(x: 0.824, y: 0.405), radius: 0.092, glow: ArtVector(0.16, 1.65, 2.83, 0))
+                 point: CGPoint(x: 0.824, y: 0.405), radius: 0.092, glow: ArtVector(0.16, 1.65, 2.83, 0)),
+        Landmark(shader: .lujia, spell: "湖面流金", target: "木船旁的水面",
+                 point: CGPoint(x: 1192.0 / 1586, y: 625.0 / 992), radius: 0.057,
+                 glow: ArtVector(0.32, 1.55, 2.8, 0), reflectionX: 417.0 / 1586)
     ]
 }
 
@@ -135,6 +142,7 @@ final class DesktopAppearance {
         var version = Settings.currentVersion
         var dark = false
         var scenery = false
+        var lightScene, darkScene: String?
         var motion = true
         var reduceTransparency = false
 
@@ -145,6 +153,8 @@ final class DesktopAppearance {
             version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 0
             dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
             scenery = try values.decodeIfPresent(Bool.self, forKey: .scenery) ?? false
+            lightScene = try? values.decode(String.self, forKey: .lightScene)
+            darkScene = try? values.decode(String.self, forKey: .darkScene)
             motion = try values.decodeIfPresent(Bool.self, forKey: .motion) ?? true
             reduceTransparency = try values.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? false
         }
@@ -156,6 +166,7 @@ final class DesktopAppearance {
     private let lightCat, darkCat: NSImage
     private let fonts: [String: CTFontDescriptor]
     private var settings: Settings
+    private var displayedID: String?
     let wordmark, trayIcon, appIcon: NSImage
     let scenes: [Landscape]
     let directory: URL
@@ -175,9 +186,8 @@ final class DesktopAppearance {
     var animatesControls: Bool {
         motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
-    // Each mode has one landscape. Legacy lightScene and darkScene keys can be ignored.
-    var currentScene: Landscape? { hasScenery ? scenes.first { $0.isDark == isDark } : nil }
-    var sceneID: String? { currentScene?.id }
+    var sceneID: String? { hasScenery ? (isDark ? settings.darkScene : settings.lightScene) : nil }
+    var currentScene: Landscape? { scenes.first { $0.id == sceneID } }
     var palette: Palette {
         var colors = currentScene?.palette ?? (isDark ? darkPalette : lightPalette)
         colors.usesGlass = usesGlass
@@ -230,10 +240,13 @@ final class DesktopAppearance {
         let file = try JSONDecoder().decode(ThemeFile.self, from: data)
         lightPalette = try Palette(file, dark: false)
         darkPalette = try Palette(file, dark: true)
-        scenes = try Landmark.gallery.map { landmark in
-            let id = landmark.shader.rawValue
-            guard let colors = file.landscapes.first(where: { $0.id == id }),
-                  ["light", "dark"].contains(colors.mode),
+        let ids = file.landscapes.map(\.id)
+        guard Set(ids).count == ids.count, ids == Landmark.gallery.map({ $0.shader.rawValue }) else {
+            throw DesktopAssetError("theme-colors.json")
+        }
+        scenes = try zip(Landmark.gallery, file.landscapes).map { landmark, colors in
+            let id = colors.id
+            guard ["light", "dark"].contains(colors.mode),
                   FileManager.default.isReadableFile(atPath: directory.appendingPathComponent("\(id).webp").path)
             else { throw DesktopAssetError(id) }
             let dark = colors.mode == "dark"
@@ -241,19 +254,22 @@ final class DesktopAppearance {
                              palette: try Palette(file, dark: dark, colors: colors),
                              preview: try image("previews/\(id).webp"), landmark: landmark)
         }
-        guard scenes.filter(\.isDark).count == 1, scenes.filter({ !$0.isDark }).count == 1 else {
+        guard let light = scenes.first(where: { !$0.isDark }), let dark = scenes.first(where: \.isDark) else {
             throw DesktopAssetError("theme-colors.json")
         }
         var restored = defaults.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode(Settings.self, from: $0)
         } ?? Settings()
+        if !scenes.contains(where: { !$0.isDark && $0.id == restored.lightScene }) { restored.lightScene = light.id }
+        if !scenes.contains(where: { $0.isDark && $0.id == restored.darkScene }) { restored.darkScene = dark.id }
         if restored.version < Settings.currentVersion {
             restored.version = Settings.currentVersion
             restored.motion = true
             defaults.set(try? JSONEncoder().encode(restored), forKey: Self.key)
         }
         settings = restored
-        clock.motion = motion
+        displayedID = sceneID
+        clock.motion = animatesControls
     }
 
     func font(_ role: GlassTextRole, size: CGFloat? = nil, mono: Bool = false) -> NSFont {
@@ -274,6 +290,7 @@ final class DesktopAppearance {
         if let id {
             guard let scene = scenes.first(where: { $0.id == id }) else { return }
             settings.dark = scene.isDark
+            if scene.isDark { settings.darkScene = id } else { settings.lightScene = id }
         }
         settings.scenery = id != nil
         changed()
@@ -285,8 +302,13 @@ final class DesktopAppearance {
     func toggleTransparency() { settings.reduceTransparency.toggle(); changed() }
 
     private func changed() {
+        // Invalidate the shared effect before any rim, face or background can render.
+        if sceneID != displayedID {
+            displayedID = sceneID
+            clock.reset()
+        }
         defaults.set(try? JSONEncoder().encode(settings), forKey: Self.key)
-        clock.motion = motion
+        clock.motion = animatesControls
         clock.appearanceChanged()
         onChange?()
     }

@@ -1,9 +1,9 @@
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { compileClient, desktop, swiftCompile, swiftWork } from "./desktop.ts";
+import { compileClient, desktop, requireFixture, swiftCompile, swiftWork } from "./desktop.ts";
 
 const project = join(import.meta.dir, "../../..");
-const binary = join(swiftWork, "window");
+export const shellBinary = process.env.OMP_TEST_WINDOW ?? join(swiftWork, "window");
 let build: Promise<void> | undefined;
 
 export function compileShell() {
@@ -11,6 +11,7 @@ export function compileShell() {
 }
 
 async function compile() {
+  if (process.env.OMP_TEST_WINDOW) return requireFixture(shellBinary, process.env.OMP_TEST_WINDOW_SHA256);
   const swift = join(project, "clients/swift");
   const ui = join(swift, "UI");
   const source = readdirSync(ui, { recursive: true, encoding: "utf8" })
@@ -21,16 +22,16 @@ async function compile() {
     ...(await compileClient()),
     "-whole-module-optimization",
     ...source,
-    ...["Shell", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments", "Queue", "Aside"].map((name) => join(swift, "Tests", name + ".swift")),
+    ...["Shell", "ScenePixels", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments", "Queue", "Aside"].map((name) => join(swift, "Tests", name + ".swift")),
     "-o",
-    binary,
+    shellBinary,
   ]);
 }
 
 export async function windowCase<T = unknown>(action: string, root?: string) {
   const directory = root ?? mkdtempSync("/private/tmp/omp-view-");
   try {
-    return await desktop<T>(directory, action, binary, join(project, "assets/desktop"));
+    return await desktop<T>(directory, action, shellBinary, join(project, "assets/desktop"));
   } finally {
     if (!root) rmSync(directory, { recursive: true, force: true });
   }

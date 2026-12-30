@@ -87,7 +87,7 @@ final class Panel: Plane {
         shade.gradient.borderColor = border.cgColor
         // Clear glass supplies its own rim. Reserve the inset line for focus and hover.
         let clear = theme.usesGlass
-        innerEdge.borderWidth = highContrast || ((clear || kind.isEditor) && !glow && !inside) ? 0 :
+        innerEdge.borderWidth = highContrast || (clear && nightScene && kind.isEditor) || ((clear || kind.isEditor) && !glow && !inside) ? 0 :
             glow ? (clear ? GlassStroke.selection : GlassStroke.focus) : GlassStroke.hairline
         innerEdge.borderColor = (glow ? p.accent.withAlphaComponent(theme.isDark ? 0.42 : 0.30) :
             p.shine.withAlphaComponent(theme.isDark ? 0.10 : 0.30)).cgColor
@@ -120,14 +120,7 @@ final class Panel: Plane {
         let gradient = shade.gradient
         let fill = rail ? p.chrome : kind == .tray ? p.popover : !theme.hasScenery && !theme.isDark ? p.popover :
             kind == .editor && theme.hasScenery ? p.stock : p.control
-        let tint: CGFloat
-        switch kind {
-        case .right: tint = theme.isDark ? 0.14 : 0.12
-        case .tray, .editor: tint = theme.isDark ? 0.12 : 0.10
-        case .notice: tint = theme.isDark ? 0.18 : 0.15
-        }
-        // Keep the backing fully opaque without scenery or when transparency is reduced.
-        gradient.backgroundColor = (glass ? fill.withAlphaComponent(tint) : fill).cgColor
+        gradient.backgroundColor = glass ? nil : fill.cgColor
         gradient.startPoint = CGPoint(x: 0.15, y: 0)
         gradient.endPoint = CGPoint(x: 0.85, y: nightScene ? 0.60 : 1)
         let plain = !theme.hasScenery && !highContrast && !theme.reduceTransparency &&
@@ -136,13 +129,10 @@ final class Panel: Plane {
             gradient.colors = [NSColor.white.withAlphaComponent(theme.isDark ? 0.078 : 0.48).cgColor,
                                NSColor.white.withAlphaComponent(theme.isDark ? 0.016 : 0.095).cgColor,
                                p.shadow.withAlphaComponent(theme.isDark ? 0.13 : 0.035).cgColor]
-        } else if glass && kind.isEditor {
-            // Water and sky can sit directly behind the draft and the trailing action labels.
-            gradient.colors = [p.stock.withAlphaComponent(theme.isDark ? 0.23 : 0.16).cgColor,
-                               p.stock.withAlphaComponent(theme.isDark ? 0.42 : 0.25).cgColor]
         } else if glass {
-            gradient.colors = [p.shine.withAlphaComponent(nightScene ? 0.045 : 0.08).cgColor,
-                               p.stock.withAlphaComponent(nightScene ? 0.17 : 0.14).cgColor]
+            gradient.startPoint = CGPoint(x: 0, y: 0)
+            gradient.endPoint = CGPoint(x: 0, y: 1)
+            gradient.colors = p.glassWash.map { $0.cgColor }
         } else {
             gradient.colors = nil
         }
@@ -160,6 +150,10 @@ final class Panel: Plane {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         innerEdge.frame = bounds.insetBy(dx: 1, dy: 1)
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        // A filled shadow path shows through clear glass, especially with focus tint.
+        let contour = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        layer?.shadowPath = theme.usesGlass
+            ? contour.copy(strokingWithWidth: 5, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            : contour
     }
 }

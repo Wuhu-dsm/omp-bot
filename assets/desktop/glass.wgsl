@@ -47,11 +47,16 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
         let caustic = sin(16.0*wave+time+2.0*swell)*sin(9.0*wave-0.84*time+0.77*q.y);
         glimmer = 0.5+0.24*swell+0.23*caustic;
         energy = mix(cool, mix(warm, tint, 0.28+0.46*spell), smoothstep(0.13, 0.60, q.x+0.26*caustic));
+    } else if (u_rune.params[5].z > 0.5) {
+        // 湖上余晖沿左缘起伏，右侧只接山影。水光代替刀光。
+        let ripple = sin(24.0*wave+time*1.7+0.7*swell);
+        glimmer = 0.32+0.16*swell+0.08*ripple+spell*(0.36+0.17*ripple);
+        energy = mix(warm, cool, smoothstep(0.06,0.88,q.x+0.06*swell));
     } else {
         // 冷钢左缘和灯火右缘之间闪过一次刀光。
         let slash = exp(-47.0*abs(wave-(1.23-egg*0.89)));
-        glimmer = 0.43+0.29*swell+0.09*sin(time*3.2+q.x*5.0)+0.99*slash;
-        energy = mix(cool, mix(warm, tint, 0.72), smoothstep(0.28, 0.90, q.x+0.075*swell));
+        glimmer = 0.24+0.16*swell+0.07*sin(time*3.2+q.x*5.0)+0.99*slash;
+        energy = mix(cool, mix(warm, tint, 0.24), smoothstep(0.28, 0.90, q.x+0.075*swell));
     }
 
     let shine = 0.16+0.57*beam+0.29*focus+0.28*kick+0.3*spell;
@@ -70,5 +75,30 @@ fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
     let coverage = smoothstep(-25.0, -12.0, d)*(1.0-smoothstep(-0.6, 0.5, d));
     let film = reflection_layer*coverage;
     // Single outer glint. The host supplies the glass and the focus shadow.
-    return film*mix(0.19, 0.38, focus);
+    // Project the original light through the same crop as the lake or lantern.
+    let projection = u_rune.params[6];
+    let dx = projection.x+q.x*projection.y-projection.z;
+    if (u_rune.params[5].z > 0.5) {
+        // 日轮投影沿上沿铺开，侧面接一小段随波光起伏的暖反射。
+        let sun = u_rune.params[5].w;
+        let distance = select(q.x, dx, projection.w > 0.5);
+        let sunward = exp(-18.0*distance*distance);
+        let left = 1.0-smoothstep(0.12,0.61,q.x);
+        let facing = left*(0.44+0.56*sunward)*(1.0-0.62*q.y);
+        let band = q.x-0.13-0.085*sin(time*1.32+0.34)+q.y*0.055;
+        let flare = exp(-110.0*band*band);
+        let flicker = 0.64+0.36*cos(time*2.9+wave*23.0);
+        let lightness = (0.22+0.78*sun)*(0.86+0.32*focus+0.25*beam);
+        let scatterGold = (0.12+0.20*sun+0.19*flare)*exp(-0.14*abs(d));
+        let glint = rim*(0.42+0.34*flicker+0.25*flare);
+        let reflected = 1.0-smoothstep(9.0,16.0,abs(d));
+        let alpha = min(0.84,coverage*facing*lightness*(scatterGold+glint));
+        let amber = mix(tint,warm,0.50+0.50*rim);
+        let sunlight = rune_from_srgb(vec4<f32>(amber, alpha));
+        return (sunlight+film*(1.0-alpha)*mix(0.28,0.51,focus))*reflected;
+    }
+    let incidence = mix(1.0,0.72+0.28*exp(-28.0*dx*dx),projection.w);
+    let falling = 1.0-smoothstep(2.0,15.0,abs(d));
+    let segment = 0.35+0.65*smoothstep(0.04,0.52,glimmer+beam+spell);
+    return film*mix(0.19, 0.38, focus)*select(1.0,falling*segment*incidence,dark);
 }

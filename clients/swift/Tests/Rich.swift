@@ -136,7 +136,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         show([answer(source)])
         let shade = store.attribute(.shadow, at: try offset("前"), effectiveRange: nil) as? NSShadow
         let opacity = (shade?.shadowColor as? NSColor)?.alphaComponent ?? 0
-        try check((0.3...0.5).contains(opacity), "scenery text shadow alpha \(opacity)")
+        try check((0.3...0.5).contains(opacity) && (shade?.shadowBlurRadius ?? 10) <= 1, "scenery text shadow exceeds the blur or alpha limits, alpha \(opacity)")
         let fragments = doc.blocks.flatMap(\.inlineCode)
         try check(fragments.count > 1 && fragments.allSatisfy { $0.height <= 22 && doc.bounds.contains($0) } &&
                   zip(fragments, fragments.dropFirst()).allSatisfy { $0.maxY < $1.minY },
@@ -158,6 +158,16 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                     try check(effect?.style == .clear && effect?.cornerRadius == 6, "inline material")
                 }
             }
+        }
+        for id in ["lujia", "wulin"] {
+            theme.select(id)
+            view.apply()
+            view.layoutSubtreeIfNeeded()
+            let ink = store.attribute(.foregroundColor, at: try offset("前"), effectiveRange: nil) as? NSColor
+            let keyword = store.attribute(.foregroundColor, at: try offset("let"), effectiveRange: nil) as? NSColor
+            try check(ink?.rgba == theme.palette.ink.rgba && keyword?.rgba == theme.palette.accent.rgba,
+                      "stale reading colors \(id)")
+            try check(doc.blocks.flatMap(\.inlineCode) == fragments, "reflow after switching dark scenes")
         }
         let visible = "前" + literalCode + "后"
         doc.setSelectedRange((doc.string as NSString).range(of: visible))

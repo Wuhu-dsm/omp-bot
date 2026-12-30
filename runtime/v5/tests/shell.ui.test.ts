@@ -174,11 +174,12 @@ test("restore the editor after reversing welcome and immersive transitions", asy
 });
 
 test("keep both rails translucent over scenery and solid on request", async () => {
-  expect(await windowCase("rails")).toEqual(["toussaint", "wulin", "plain"]);
+  expect(await windowCase("lighting")).toEqual(["新建会话", "复制代码", "代码行尾", "发送"]);
+  expect(await windowCase("rails")).toEqual(["toussaint", "wulin", "lujia", "plain"]);
 });
 
 test("change scenery in the appearance drawer without losing the draft", async () => {
-  expect(await windowCase("drawer")).toEqual(["wulin", "plain", "wulin"]);
+  expect(await windowCase("drawer")).toEqual(["wulin", "lujia", "wulin", "lujia", "plain", "lujia"]);
 });
 
 test("isolate the provisioned desktop profile from other workspaces", async () => {
@@ -281,7 +282,7 @@ test("anchor slash and reference lists without displacing the welcome tray", asy
 });
 
 test("update open completion surfaces across glass and solid themes", async () => {
-  expect(await windowCase("completion-theme")).toEqual([16, 0]);
+  expect(await windowCase("completion-theme")).toEqual([20, 0]);
 });
 
 test("discover and resume side chat through slash completion", async () => {
@@ -330,7 +331,7 @@ test("keep side question drafts and navigation independent", async () => {
 });
 
 test("theme transcript code cards and copy literal source", async () => {
-  expect(await windowCase("code-cards")).toEqual(["  let x = 1\n    print(x)", "  let x = 1\n    print(x)"]);
+  expect(await windowCase("code-cards")).toEqual(Array(3).fill("  let x = 1\n    print(x)"));
 });
 
 test("wrap transcript table cells without shifting adjacent columns", async () => {

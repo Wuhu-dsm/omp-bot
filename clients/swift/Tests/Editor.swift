@@ -116,7 +116,7 @@ extension ShellChecks {
         }
         let scene = body.look.sceneID
         defer { body.look.select(scene) }
-        for id in ["wulin", "toussaint"] {
+        for id in ["wulin", "lujia", "toussaint"] {
             body.look.select(id)
             body.layoutSubtreeIfNeeded()
             let empty = try buttonChroma()
@@ -132,6 +132,8 @@ extension ShellChecks {
             let resting = layer.shadowOpacity
             try check(window.makeFirstResponder(editor.input) && tray.focused && layer.shadowOpacity > resting + 0.10,
                       "editor shadow did not distinguish keyboard focus")
+            let middle = CGPoint(x: tray.bounds.midX, y: tray.bounds.midY)
+            try check(layer.shadowPath?.contains(middle) == false, "focus shadow fills the editor")
         }
         var readOnly = try state()
         readOnly.selected = "只读"
@@ -188,7 +190,8 @@ extension ShellChecks {
                   list.rootView.items.count == prompts.count, "history list clipped or truncated to one page")
         for _ in 0..<14 { _ = body.handle(key(125, "")) }
         try check(list.rootView.selected == 14, "could not navigate past the first page of results")
-        try check(history.search.frame.minY < 25 && history.search.focusRingType == .none,
+        try check(abs(history.search.frame.midY - 25) <= 0.5 && history.search.focusRingType == .none &&
+                  abs(history.search.frame.height - history.search.intrinsicContentSize.height) <= 1,
                   "history field retained the overlapping title and system focus bezel")
         try query("历史 0")
         try check(panel.frame == frame && list.rootView.items.count == 1, "history jumped while filtering")

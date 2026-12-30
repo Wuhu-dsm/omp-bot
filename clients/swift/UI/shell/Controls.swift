@@ -29,6 +29,13 @@ class Plane: NSView {
     }
 }
 
+extension NSTextField {
+    func placeLine(x: CGFloat, centerY: CGFloat, width: CGFloat) {
+        let height = ceil(intrinsicContentSize.height)
+        place(x, centerY - height / 2, width, height)
+    }
+}
+
 @MainActor
 func caption(_ text: String = "") -> NSTextField {
     let label = NSTextField(labelWithString: text)
@@ -99,7 +106,7 @@ class Action: MotionButton {
         case .danger: tint = p.error; background = p.error.withAlphaComponent(0.08)
         case .send where !isEnabled:
             tint = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? p.ink : p.secondary
-            background = p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
+            background = theme.isDark && p.hasScenery ? p.control : p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
         case .primary, .send:
             tint = p.sendForeground
             background = p.primary.withAlphaComponent(isEnabled ? 1 : 0.69)

@@ -221,6 +221,25 @@
         "#ff5934",
         "#88d4ff"
       ]
+    },
+    {
+      "id": "lujia",
+      "label": "陆家村 · 夕照再会",
+      "game": "影之刃零",
+      "mode": "dark",
+      "stock": "#20191D",
+      "chrome": "#352729",
+      "ink": "#FFF1DA",
+      "accent": "#FFD08A",
+      "secondaryAccent": "#B7D6E6",
+      "primaryButton": "#F4BE78",
+      "sendFg": "#342015",
+      "warmLeading": true,
+      "welcomePrism": [
+        "#FFE1A7",
+        "#DF8A59",
+        "#B6A5BC"
+      ]
     }
   ]
 }

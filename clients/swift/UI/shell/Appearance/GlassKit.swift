@@ -148,6 +148,11 @@ struct GlassFeedback: ViewModifier {
     }
 }
 
+// One wash for large surfaces. Small controls use the clear material alone.
+extension Palette {
+    var glassWash: [NSColor] { [0.195, 0.16].map { chrome.withAlphaComponent($0) } }
+}
+
 extension Shape {
     @ViewBuilder func systemGlass() -> some View {
         if #available(macOS 26, *) {
@@ -325,8 +330,7 @@ struct GlassSelection: View {
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
         if palette.usesGlass {
             tile.systemGlass()
-                .overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.28 : 0.16)))
-                .overlay(tile.fill(fill))
+                .overlay(tile.fill(accent.opacity(dark ? 0.10 : 0.08)))
         } else {
             tile.fill(fill).overlay {
                 tile.strokeBorder(contrast == .increased ? ink : accent.opacity(0.24),
@@ -364,8 +368,7 @@ struct GlassBadge: View {
         .frame(height: inline ? Self.inlineHeight : style == .standard ? 27 : 25)
         .background {
             if glass && !reduceTransparency && contrast != .increased {
-                Capsule().systemGlass().opacity(passive ? 0.38 : style == .model ? 0.68 : 1)
-                    .overlay(Capsule().fill(Color(nsColor: palette.chrome).opacity(scheme == .dark ? 0.28 : 0.15)))
+                Capsule().systemGlass()
             } else if passive && contrast != .increased {
                 Capsule().fill(Color(nsColor: palette.control))
             } else if inline {

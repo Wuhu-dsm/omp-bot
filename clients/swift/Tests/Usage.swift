@@ -162,6 +162,19 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     status.setUsage(nil, for: "b")
     try check(meter.prediction == nil, "suggestion report crossed conversations")
     try check(meter.report == nil && !meter.isPresented, "previous report visible")
+    meter.onContext?()
+    guard let empty = status.overlay else { throw InspectionFailure("missing context empty state") }
+    for width: CGFloat in [440, 920] {
+        empty.setFrameSize(NSSize(width: width, height: 480))
+        empty.layoutSubtreeIfNeeded()
+        let host = empty.host
+        let content = host.bounds.insetBy(dx: 0, dy: 52)
+        let ink = try ShellChecks.inkBounds(host, in: content)
+        try check(ink.width > 40 && ink.width < 150 && ink.height > 7 &&
+                  abs(ink.midX - content.width / 2) <= 2 && abs(ink.midY - content.height / 2) <= 3,
+                  "context empty state is not centered \(ink) in \(content.size)")
+    }
+    status.closeUsage()
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]
 }
 

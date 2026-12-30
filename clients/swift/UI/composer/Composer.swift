@@ -94,6 +94,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private let content = Plane()
     func useParentSurface() { surface.embedded = true }
     private let rim: GlassRimView
+
+    func alignLight(in scenery: SceneryView, rail: CGFloat) {
+        let box = scenery.convert(bounds, from: self)
+        scenery.surfaces = .init(editor: box, radius: welcome ? GlassMetrics.trayRadius : GlassMetrics.editorRadius,
+                                 rail: rail)
+        rim.align(in: box, crop: scenery.crop)
+    }
+
     let theme: DesktopAppearance
     private var ready = false
     private var editable = false
@@ -150,7 +158,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.isAutomaticSpellingCorrectionEnabled = false
         input.allowsUndo = true
         input.drawsBackground = false
-        input.textContainerInset = .zero
+        input.textContainerInset = NSSize(width: 0, height: 2)
         input.textContainer?.lineFragmentPadding = 0
         input.isHorizontallyResizable = false
         input.isVerticallyResizable = true
@@ -227,7 +235,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.insertionPointColor = p.accent
         input.animateCaret = theme.animatesControls
         input.selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(0.28)]
-        for pill in [machine, workspace, branch] { pill.apply(theme) }
+        for pill in [machine, workspace, branch] { pill.apply(theme, role: .bodyStrong) }
         for button in [send, examples] { button.needsDisplay = true }
         updateButton()
         needsLayout = true
@@ -345,8 +353,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         rim.frame = bounds
         strip.isHidden = shelf == 0
         strip.place(14, 9, width - 28, shelf)
-        prompt.place(16, 14 + shelf, width - 34, scenic ? 23 : 22)
-        scroll.place(18, 14 + shelf, width - 36, h - controls - shelf)
+        let barTop = h - (scenic ? 43 : 39)
+        let textHeight = h - controls - shelf
+        scroll.place(18, shelf + (barTop - shelf - textHeight) / 2, width - 36, textHeight)
+        prompt.placeLine(x: 16, centerY: scroll.frame.midY, width: width - 34)
         input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(22, input.frame.height)))
         if let layout = input.layoutManager, let container = input.textContainer {
             input.badges.update(in: input, ranges: input.chipRanges().sorted { $0.location < $1.location },
@@ -362,7 +372,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
                 onHeight?()
             }
         }
-        bar.place(0, h - (scenic ? 43 : 39), width, 34)
+        bar.place(0, barTop, width, 34)
     }
 }
 
@@ -391,6 +401,6 @@ final class ActionLabel: Plane {
     override func layout() {
         super.layout()
         glyph.place(0, 6, 16, 16)
-        label.place(22, 5, bounds.width - 22, 19)
+        label.placeLine(x: 22, centerY: bounds.midY, width: bounds.width - 22)
     }
 }

@@ -26,6 +26,10 @@ struct ArtFrame {
         params[3] = ArtVector(Float(clock.time), Float(pointer.x), Float(pointer.y), hover)
         params[4] = ArtVector(look.hasScenery ? 1 : 0,
                               Float(clock.egg), Float(clock.pat), Float(clock.pulse))
+        if palette.warmLeading {
+            params[5].z = 1
+            params[5].w = clock.sunlight
+        }
         params[6] = palette.stock.rgba
         params[8] = look.currentScene?.landmark.glow ?? .zero
     }
@@ -85,7 +89,7 @@ final class ArtRenderer {
         return texture
     }
 
-    func encode(frame: ArtFrame, size: CGSize, source: MTLTexture?, prior: MTLTexture?,
+    func encode(frame: ArtFrame, size: CGSize, source: MTLTexture?,
                 pipeline: MTLRenderPipelineState, destination: MTLTexture) throws -> MTLCommandBuffer {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = destination
@@ -100,7 +104,6 @@ final class ArtRenderer {
             encoder.setFragmentBytes(bytes.baseAddress!, length: bytes.count, index: 0)
         }
         encoder.setFragmentTexture(source ?? clear, index: 0)
-        encoder.setFragmentTexture(prior ?? source ?? clear, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         return buffer

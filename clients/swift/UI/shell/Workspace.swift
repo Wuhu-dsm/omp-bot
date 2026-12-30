@@ -167,6 +167,7 @@ final class Workspace: Plane {
     required init?(coder: NSCoder) { nil }
 
     @objc private func accessibilityChanged() {
+        look.clock.motion = look.animatesControls
         look.clock.appearanceChanged()
         apply()
     }
@@ -214,8 +215,9 @@ final class Workspace: Plane {
     }
 
     func apply() {
+        if look.hasScenery { layer?.removeAnimation(forKey: "palette") }
         if !animating { settle() }
-        else if layer?.backgroundColor != look.palette.stock.cgColor && card.state?.token == nil {
+        else if !look.hasScenery && layer?.backgroundColor != look.palette.stock.cgColor && card.state?.token == nil {
             let fade = CATransition()
             fade.duration = 0.2
             fade.type = .fade
@@ -499,6 +501,7 @@ final class Workspace: Plane {
         let ceiling = head + (state.welcome ? 0 : notice)
         let inputY = max(ceiling + (state.welcome ? 0 : reserve), dock + (home.trayTop - dock) * welcome)
         editor.place(origin, inputY, col, draft)
+        editor.alignLight(in: scenery, rail: visibleSide)
         completions.alphaValue = suggestions
         let free = max(0, editor.frame.minY - ceiling - reserve)
         let logoSpace = state.welcome ? min(84, free) : 0

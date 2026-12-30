@@ -16,6 +16,11 @@ final class ArtClock {
     private(set) var impact = CGPoint.zero
     var motion = true
 
+    // One slow change in the sunlight across the water, controls and welcome artwork.
+    var sunlight: Float {
+        Float(0.64 + 0.24 * sin(time * 1.32) + 0.12 * sin(time * 2.05 + 0.3))
+    }
+
     func attach(_ view: ArtView) { views.add(view) }
 
     func reset() {
@@ -90,7 +95,6 @@ class ArtView: NSView {
     private(set) var source: MTLTexture?
     private(set) var shader: ArtShader?
     private(set) var failure: Error?
-    var prior: MTLTexture?
 
     init(_ look: DesktopAppearance) {
         self.look = look
@@ -109,7 +113,7 @@ class ArtView: NSView {
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
     var tracking: Bool {
-        prior != nil || abs(hover - (inside ? 1 : 0)) > 0.001
+        abs(hover - (inside ? 1 : 0)) > 0.001
             || abs(pointer.x - target.x) > 0.0002 || abs(pointer.y - target.y) > 0.0002
     }
     var canAnimate: Bool {
@@ -232,7 +236,7 @@ class ArtView: NSView {
 
     func render(_ frame: ArtFrame, to target: MTLTexture) throws -> MTLCommandBuffer {
         guard let program, let renderer = look.renderer else { throw DesktopAssetError("Metal") }
-        return try renderer.encode(frame: frame, size: bounds.size, source: source, prior: prior,
+        return try renderer.encode(frame: frame, size: bounds.size, source: source,
                                    pipeline: program, destination: target)
     }
 

@@ -239,8 +239,7 @@ final class TranscriptView: Plane {
             rendered.removeLast()
         }
         if self.conversation != conversation || submitted != nil { document.beginEntrance(submitted) }
-        // An append below a retained history window only changes the scroll fraction.
-        // Prepending, switching, reaching the tail or any change to this slice still lays it out.
+        // Only update the scroll fraction when the visible history slice stays unchanged and off the tail.
         let keepWindow = !dirty && !rebuilding && self.conversation == conversation && submitted == nil
             && visibleRows.upperBound < lines.count && visibleRows.upperBound < items.count
             && items[visibleRows].elementsEqual(rendered)
@@ -249,10 +248,7 @@ final class TranscriptView: Plane {
         self.awaiting = awaiting
         lines = items
         onLinesChanged?()
-        if keepWindow {
-            positionChanged()
-            return
-        }
+        if keepWindow { return updateRail(at: pane.contentView.bounds.minY) }
         dirty = true
         needsLayout = true
     }
@@ -357,7 +353,6 @@ final class TranscriptView: Plane {
         dirty = false
         rebuilding = false
         positionChanged()
-        onReadingLayout?()
     }
 
     private func selectedSpan() -> (() -> Void)? {
@@ -471,21 +466,25 @@ final class TranscriptView: Plane {
         codeSurfaces.position(code, below: pane)
     }
 
+    private func updateRail(at y: CGFloat) {
+        rail.isHidden = limit <= 1 || rail.bounds.height < 12
+        guard !rail.isHidden else { return }
+        let height = min(rail.bounds.height, max(24, rail.bounds.height * pane.contentSize.height / document.frame.height))
+        let fraction = (CGFloat(visibleRows.lowerBound) + y / limit * CGFloat(visibleRows.count)) /
+            CGFloat(max(1, lines.count))
+        rail.thumb.place(4, fraction * (rail.bounds.height - height), 5, height)
+    }
+
     private func positionChanged() {
         guard !rebuilding && !dirty else { return }
         positionGlass()
+        onReadingLayout?()
         let y = pane.contentView.bounds.minY
         let atLast = visibleRows.upperBound == lines.count
         let bottom = atLast && limit - y <= 5
         jump.isHidden = bottom
         jumpGlass.isHidden = bottom || !theme.usesGlass
-        rail.isHidden = limit <= 1 || rail.bounds.height < 12
-        if !rail.isHidden {
-            let height = min(rail.bounds.height, max(24, rail.bounds.height * pane.contentSize.height / document.frame.height))
-            let fraction = (CGFloat(visibleRows.lowerBound) + y / limit * CGFloat(visibleRows.count)) /
-                CGFloat(max(1, lines.count))
-            rail.thumb.place(4, fraction * (rail.bounds.height - height), 5, height)
-        }
+        updateRail(at: y)
         guard let conversation, !lines.isEmpty else { return }
         if !bottom, let block = document.blocks[firstBlock...].first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
             reading[conversation] = Anchor(id: block.id, kind: block.kind, offset: y - block.frame.minY)

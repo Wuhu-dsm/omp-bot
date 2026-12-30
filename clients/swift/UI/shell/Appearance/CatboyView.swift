@@ -48,11 +48,22 @@ final class GlassRimView: ArtView {
     var outer = true { didSet { if outer != oldValue { redraw() } } }
     var focused = false {
         didSet {
-            if !look.motion { focus = focused ? 1 : 0 }
+            if !look.animatesControls { focus = focused ? 1 : 0 }
             redraw()
         }
     }
     private var focus: Float = 0
+    private var reflection = ArtVector.zero
+
+    func align(in box: CGRect, crop: SceneCrop?) {
+        var next = ArtVector.zero
+        if let crop, let light = look.currentScene?.landmark, look.isDark {
+            let start = crop.artPoint(box.origin)
+            let end = crop.artPoint(CGPoint(x: box.maxX, y: box.maxY))
+            next = ArtVector(Float(start.x), Float(end.x - start.x), Float(light.reflectionX ?? light.point.x), 1)
+        }
+        if reflection != next { reflection = next; needsLayout = true }
+    }
     override var tracking: Bool { super.tracking || abs(focus - (focused ? 1 : 0)) > 0.001 }
 
     override init(_ look: DesktopAppearance) {
@@ -66,7 +77,7 @@ final class GlassRimView: ArtView {
 
     override func appearanceChanged() {
         isHidden = !look.usesGlass
-        if !look.motion { focus = focused ? 1 : 0 }
+        if !look.animatesControls { focus = focused ? 1 : 0 }
         install(isHidden ? nil : .glass)
     }
 
@@ -79,6 +90,7 @@ final class GlassRimView: ArtView {
         var data = super.frameData()
         data.params[5].x = focus
         data.params[5].y = outer ? 1 : 0
+        data.params[6] = reflection
         data.params[7] = ArtVector(1, 1, 0, 0)
         return data
     }

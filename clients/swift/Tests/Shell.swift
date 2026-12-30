@@ -59,7 +59,7 @@ struct ShellChecks {
     static func inspect(_ action: String, root: URL, assets: URL) async throws -> Any {
         let defaults = DesktopDefaults(root: root)
         let theme = try DesktopAppearance(directory: assets, defaults: defaults)
-        let path = root.appendingPathComponent(String(repeating: "项目与目录", count: 23))
+        let path = root.appendingPathComponent(action == "size" ? "workspace" : String(repeating: "项目与目录", count: 23))
         let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 680)
         let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
@@ -75,6 +75,7 @@ struct ShellChecks {
         case "badges": return try await badgeChecks(body, root: root)
         case "paste", "protect", "media": return try await attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
+        case "lighting": return try await lighting(body)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
         case "personal": return try localLaunch(root, body)
@@ -208,6 +209,22 @@ struct ShellChecks {
         }
     }
 
+    /// Bounds of visible text in local points, relative to the requested crop.
+    static func inkBounds(_ host: NSView, in area: NSRect) throws -> NSRect {
+        guard let pixels = host.bitmapImageRepForCachingDisplay(in: area) else {
+            throw InspectionFailure("no text image")
+        }
+        host.cacheDisplay(in: area, to: pixels)
+        var ink = NSRect.null
+        let step = area.width / CGFloat(pixels.pixelsWide)
+        for y in 0..<pixels.pixelsHigh {
+            for x in 0..<pixels.pixelsWide where (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                ink = ink.union(NSRect(x: CGFloat(x) * step, y: CGFloat(y) * step, width: step, height: step))
+            }
+        }
+        return ink
+    }
+
     static func checkPath(_ view: Workspace) throws {
         guard let strip = view.scenery.pickerAnchor?.superview,
               let path = strip.subviews.compactMap({ $0 as? NSTextField }).first,
@@ -226,15 +243,30 @@ struct ShellChecks {
         let label = path.attributedStringValue
         let project = label.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
         let title = label.attribute(.font, at: label.length - 1, effectiveRange: nil) as? NSFont
-        try check(project?.fontName == "TsangerJinKai02-W04" && title?.fontName == "TsangerJinKai02-W05" &&
-                  title?.pointSize == 17, "workspace or title face")
+        try check(project == title && title?.fontName == "TsangerJinKai02-W05" &&
+                  title?.pointSize == 17, "workspace and title use different fonts")
+        guard let capsule = hosts.first(where: { $0.frame.contains(path.frame) }) else {
+            throw InspectionFailure("missing path capsule")
+        }
+        let fullWidth = ceil(label.size().width)
+        let room = (hosts.first { $0 !== capsule }?.frame.minX ?? 0) - path.frame.minX - 18
+        try check(abs(path.frame.midX - capsule.frame.midX) <= 0.5 &&
+                  abs(path.frame.midY - capsule.frame.midY) <= 0.5 && path.alignment == .center &&
+                  (room < fullWidth + 6 || path.frame.width >= fullWidth + 4),
+                  "title is not centered or clips the last glyph \(path.frame), \(fullWidth)")
+        if path.stringValue == "workspace   /   新建会话", room >= fullWidth + 6 {
+            let ink = try inkBounds(path, in: path.bounds)
+            try check(ink.width >= fullWidth - 6 && abs(ink.midX - path.bounds.midX) <= 2 &&
+                      abs(ink.midY - path.bounds.midY) <= 2,
+                      "short title clipped or off center \(ink), \(path.bounds)")
+        }
         let box = path.convert(path.bounds, to: view)
         let header = view.heading.convert(view.heading.bounds, to: view)
         if view.bounds.width < 840 {
             try check(box.minX == 12 && box.minY > header.maxY, "narrow path needs a left-aligned second row \(box)")
         } else {
             let rail = view.sidebar.frame
-            try check(box.minX >= header.maxX + 15 && box.minX >= rail.maxX && box.minY == 9,
+            try check(box.minX >= header.maxX + 15 && box.minX >= rail.maxX && abs(box.midY - header.midY) <= 2,
                       "title collided with the moving rail or left the top row \(box)")
             if view.sidebar.isHidden || rail.minX == 0 {
                 let expected = view.sidebar.isHidden ? header.maxX + 16 : rail.maxX + 18
@@ -320,7 +352,7 @@ struct ShellChecks {
             try check(view.scenery.readingRect == expected, "stale reading mask after \(count) lines")
         }
         let bar = view.status
-        for scene: String? in ["wulin", nil, "wulin"] {
+        for scene: String? in ["wulin", "lujia", nil, "wulin"] {
             view.look.select(scene)
             view.layoutSubtreeIfNeeded()
             for item in [bar.model, bar.memory] {
@@ -334,7 +366,7 @@ struct ShellChecks {
             try check(bar.model.frame.maxX < bar.memory.frame.minX && bar.memory.frame.maxX <= bar.bounds.width,
                       "status labels collided")
         }
-        for scene: String? in [nil, "wulin"] {
+        for scene: String? in [nil, "lujia", "wulin"] {
             view.look.select(scene)
             for width in [1440, 1160, 840, 839, 640] {
                 resize(view, width, 800)
@@ -389,6 +421,12 @@ struct ShellChecks {
                       "welcome glass stacked, opaque or absent")
             guard let layout = input.input.layoutManager, let scroll = input.input.enclosingScrollView,
                   let editor = scroll.superview else { throw InspectionFailure("editor absent") }
+            let project = input.workspace.subviews.compactMap { $0 as? NSTextField }.first
+            try check(project?.font == view.look.font(.bodyStrong), "workspace in welcome tray has the wrong font")
+            let placeholder = editor.subviews.compactMap { $0 as? NSTextField }.first
+            try check(placeholder.map { abs($0.frame.midY - scroll.frame.midY) <= 0.5 &&
+                          abs($0.frame.height - $0.intrinsicContentSize.height) <= 1 } == true,
+                      "prompt and input line are not vertically centered")
             let rims = input.subviews.compactMap { $0 as? GlassRimView }
             try check(!(editor is Panel) && (editor.layer?.shadowOpacity ?? 0) == 0 &&
                       !editor.subviews.contains { $0 is Wash || $0 is GlassHost } &&
@@ -464,7 +502,7 @@ struct ShellChecks {
                       glass.superview === original && wash.superview === original && !wash.isHidden &&
                       glass.isHidden != view.look.usesGlass && wash.gradient.cornerRadius == radius &&
                       (!view.look.usesGlass || (glass.rootView.radius == radius &&
-                          (wash.gradient.backgroundColor?.alpha ?? 1) < 0.16)),
+                          wash.gradient.backgroundColor == nil && wash.gradient.colors?.count == 2)),
                       "restoring a session replaced the visible editor backing")
             try check(input.input.string == "可以发送" && window.firstResponder === input.input,
                       "surface switch reset the draft or insertion focus")
@@ -486,10 +524,10 @@ struct ShellChecks {
         if view.look.usesGlass {
             let wash = panels().first?.subviews.compactMap { $0 as? Wash }.first
             try check(sources.first?.rootView.glass == true && input.bar.rootView.glass &&
-                      (wash?.gradient.backgroundColor?.alpha ?? 1) <= 0.16, "editor obscures clear glass")
+                      wash?.gradient.backgroundColor == nil, "editor obscures clear glass")
             let tones = (wash?.gradient.colors as? [CGColor])?.map(\.alpha) ?? []
-            try check(tones.count == 2 && tones[0] >= 0.15 && tones[0] < tones[1] && tones[1] < 0.45,
-                      "missing translucent protection for action labels against bright scenery")
+            try check(tones.count == 2 && tones[0] > tones[1] && tones[1] > 0.15 && tones[0] <= 0.20,
+                      "editor has a different wash from the other panels")
         }
         chat.rights = .observe
         view.update(chat)
@@ -1172,7 +1210,7 @@ extension ShellChecks {
                       "rail flush with window or status bar: \(box)")
         }
         var seen = [String]()
-        for id in ["toussaint", "wulin", nil] {
+        for id in ["toussaint", "wulin", "lujia", nil] {
             view.look.select(id)
             for _ in 0..<2 {
                 view.layoutSubtreeIfNeeded()
@@ -1211,7 +1249,9 @@ extension ShellChecks {
                     if glass {
                         try check(ends.min()! > 32 && ends.max()! < 230 && abs(ends[0] - ends[1]) > 6,
                                   "flat or opaque glass \(ends)")
-                        try check((layer.backgroundColor?.alpha ?? 1) <= 0.15, "dense tint covers the glass")
+                        try check(ends.max()! <= 52 && ends[0] != ends[1], "stacked tint on the drawer \(ends)")
+                        let center = CGPoint(x: panel.bounds.midX, y: panel.bounds.midY)
+                        try check(panel.layer?.shadowPath?.contains(center) == false, "drawer shadow fills the glass")
                     } else {
                         try check(ends == [255, 255], "solid panel leaked artwork")
                     }
@@ -1241,7 +1281,7 @@ extension ShellChecks {
         let floor = view.status.frame.minY, edge = view.sidebar.frame.maxX
         let path = host.rootView.shape.path(in: frame)
         let tint = host.rootView.washColors.map(\.alphaComponent)
-        try check(glass ? (tint.count == 2 && tint[0] < 0.42 && tint[0] > tint[1] && tint[1] >= 0.24)
+        try check(glass ? (tint.count == 2 && tint[0] <= 0.20 && tint[0] > tint[1] && tint[1] > 0.15)
                         : tint == [1, 1], "navigation wash hides scenery or leaks in solid mode")
         func covered(_ x: CGFloat, _ y: CGFloat) -> Bool { path.contains(.init(x: x, y: y)) }
         try check(!host.isHiddenOrHasHiddenAncestor && host.window === view.window &&
@@ -1503,6 +1543,26 @@ extension ShellChecks {
         view.window?.makeFirstResponder(nil)
         try check(view.handle(key(49, " ")) && !view.look.motion && view.handle(key(49, " ")) && view.look.motion,
                   "lost scenery shortcuts outside controls")
+        for (keyCode, digit, id) in [(20, "3", "lujia"), (19, "2", "wulin"), (20, "3", "lujia")] {
+            try check(view.handle(key(UInt16(keyCode), digit)), "lost direct shortcut \(digit)")
+            view.layoutSubtreeIfNeeded()
+            let name = id == "lujia" ? "陆家村 · 夕照再会" : "庞镇夜雨"
+            try check(view.look.sceneID == id && preview.scene?.id == id &&
+                      inspector.host.rootView.appearance.scene?.label == name &&
+                      preview.accessibilityValue() as? String == name, "stale drawer scene \(id)")
+            try check(document.frame.width <= scroll.contentSize.width + 1 && picker.selectedSegment == 1,
+                      "long title widened the drawer or changed mode")
+            scenes.append(view.look.sceneID ?? "plain")
+        }
+        try await view.scenery.ready()
+        try check(view.look.clock.egg >= ArtClock.inactive && !view.handle(key(21, "4")), "stale effect or extra key")
+        inspector.host.rootView.appearance.clue()
+        try check(view.look.clock.egg == 0 && view.look.currentScene?.spell == "湖面流金", "missing lake interaction")
+        view.look.clock.reset()
+        for time in [1.0, 1.15, 1.3] { view.cat.tap(at: time) }
+        try check(view.look.clock.egg == 0 && view.editor.input.string == "保留我的草稿", "cat did not reveal the lake")
+        view.look.clock.reset()
+        try check(view.handle(key(14, "e")) && view.look.clock.egg == 0, "missing lake shortcut")
         for i in [0, 0, 1, 2] {
             let controls = switches()
             try check(controls.count == 3, "missing native switches")
@@ -1532,7 +1592,7 @@ extension ShellChecks {
                   !descendants(inspector.host).contains(where: { $0 is NSSwitch || $0 is ScenicButton }), "drawer overlap")
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
-        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "wulin",
+        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "lujia",
                   "lost state on drawer changes")
         let input = view.editor.input
         try check(view.window?.makeFirstResponder(input) == true, "focus before overlay")
@@ -1591,5 +1651,100 @@ extension ShellChecks {
             throw InspectionFailure("followed redirected model directory")
         } catch ClientError.unsafeProfile {}
         return [old.root.lastPathComponent, personal.root.lastPathComponent, personal.workspace.lastPathComponent]
+    }
+}
+
+extension ShellChecks {
+    static func sunsetTray(_ view: Workspace, welcome: Bool) async throws {
+        var model = try state()
+        if !welcome { model.selected = "A"; model.rights = .edit }
+        view.update(model)
+        resize(view, welcome ? 1160 : 1440, welcome ? 760 : 900)
+        let scene = view.scenery, editor = view.editor
+        guard let rim = editor.subviews.compactMap({ $0 as? GlassRimView }).first,
+              let surfaces = scene.surfaces else { throw InspectionFailure("missing sunlight surfaces") }
+        try await scene.ready()
+        try await rim.ready()
+        let box = editor.convert(editor.bounds, to: scene)
+        try check(surfaces.editor == box && rim.outer == welcome && rim.frame == editor.bounds &&
+                  surfaces.rail == view.sidebar.frame.maxX, "unregistered sunset geometry")
+        let warm = try Pixels.capture(rim)
+        let leading = CGRect(x: 0, y: 0, width: 180, height: rim.bounds.height)
+        let facing = warm.count(leading) { i in Int(warm.bytes[i+2]) - Int(warm.bytes[i]) > 7 }
+        let text = CGRect(x: 26, y: 23, width: rim.bounds.width-52, height: rim.bounds.height-46)
+        try check(facing > 90 && warm.count(text) { warm.bytes[$0+3] > 0 } == 0, "sunlight missing or over text")
+        let background = try Pixels.capture(scene)
+        let input = editor.input.convert(editor.input.bounds, to: scene).intersection(scene.bounds)
+        try check(!input.isEmpty, "empty editor sample")
+        try check(background.highlights(input, ink: view.look.palette.ink).contrast >= 4.5, "sunlit draft lost contrast")
+    }
+
+    // Sample Metal immediately before native glass and glyph compositing.
+    static func lighting(_ view: Workspace) async throws -> [String] {
+        let scene = view.scenery
+        view.look.select("lujia")
+        try await sunsetTray(view, welcome: true)
+        try await sunsetTray(view, welcome: false)
+        view.look.select("wulin")
+        view.look.toggleMotion()
+        var chat = try state()
+        chat.selected = "A"
+        chat.rights = .edit
+        view.update(chat)
+        resize(view, 1440, 900)
+        let code = String(repeating: "    print(1) // 仅供取样\n", count: 10)
+        let text = String(repeating: "灯下读书\n", count: 9) + "```swift\n" + code + "```"
+        view.transcript.render([.init(id: "lighting", role: "assistant", text: text, thinking: nil)], conversation: "A", streamingID: nil)
+        view.layoutSubtreeIfNeeded()
+        try await scene.ready()
+        func copyButton(_ root: NSView) -> NSButton? {
+            if let button = root as? NSButton, button.toolTip == "复制代码" { return button }
+            for child in root.subviews {
+                if let button = copyButton(child) { return button }
+            }
+            return nil
+        }
+        guard let button = copyButton(view.transcript) else { throw InspectionFailure("missing code header") }
+        let copy = button.convert(button.bounds, to: scene)
+        let rail = view.sidebar.convert(view.sidebar.bounds, to: scene)
+        let send = view.editor.send.convert(view.editor.send.bounds, to: scene)
+        let editor = view.editor.convert(view.editor.bounds, to: scene)
+        let regions = [
+            ("新建会话", CGRect(x: rail.midX - 36, y: rail.minY + GlassMetrics.gutter + 6, width: 72, height: 25)),
+            ("复制代码", copy.insetBy(dx: 2, dy: 1)),
+            ("代码行尾", CGRect(x: copy.maxX - 64, y: copy.maxY, width: 64, height: 130)),
+            ("发送", CGRect(x: send.maxX - 114, y: send.midY - 17, width: 114, height: 32))
+        ]
+        let reading = try Pixels.capture(scene)
+        scene.toggleImmersive()
+        let open = try Pixels.capture(scene)
+        scene.toggleImmersive()
+        var samples = [(String, Int, Int, Double)]()
+        for (name, region) in regions {
+            try check(scene.bounds.contains(region) && !region.isEmpty, "invalid \(name) sample \(region)")
+            let raw = open.highlights(region, ink: view.look.palette.ink)
+            let lit = reading.highlights(region, ink: view.look.palette.ink)
+            samples.append((name, raw.peak, lit.peak, lit.contrast))
+        }
+        FileHandle.standardError.write(Data("雨夜 P95 原景/控件下/文字对比 \(samples)\n".utf8))
+        for (name, raw, lit, contrast) in samples {
+            try check(lit < raw && lit <= 110, "\(name) highlight \(lit) of \(raw)")
+            try check(contrast >= 4.5, "\(name) text contrast \(contrast)")
+        }
+        let windows = CGRect(x: editor.maxX + 82, y: copy.minY, width: 86, height: 250)
+        let puddle = CGRect(x: editor.maxX + 3, y: send.minY, width: 108, height: 30)
+        for region in [windows, puddle] {
+            try check(open.highlights(region, ink: view.look.palette.ink).peak > 120 &&
+                      reading.difference(open, region, threshold: 3) == 0, "exterior lights lost \(region)")
+        }
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        let collapsed = try Pixels.capture(scene)
+        let oldSend = CGRect(x: send.midX - 5, y: send.midY - 5, width: 10, height: 10)
+        try check(view.sidebar.isHidden && !view.editor.frame.intersects(oldSend), "unchanged rail or editor geometry")
+        for vacated in [regions[0].1, oldSend] {
+            try check(collapsed.difference(open, vacated, threshold: 3) == 0, "light stayed under old panel \(vacated)")
+        }
+        return regions.map(\.0)
     }
 }

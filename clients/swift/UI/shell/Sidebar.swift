@@ -190,7 +190,7 @@ struct SidebarContent: View {
             heading("项目").padding(.top, 17)
             HStack(spacing: 9) {
                 Image(systemName: "folder").frame(width: 16)
-                Text(workspace).truncationMode(.middle)
+                Text(workspace).font(.glass(.bodyStrong)).foregroundStyle(ink).truncationMode(.middle)
             }
             .padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
             .help(workspace)
