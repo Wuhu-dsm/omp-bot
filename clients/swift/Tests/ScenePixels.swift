@@ -54,7 +54,7 @@ struct Pixels {
 
 extension Pixels {
     // The strongest channel also detects saturated red light which a luma-only test misses.
-    func highlights(_ rect: CGRect, ink: NSColor) -> (peak: Int, contrast: Double) {
+    func highlights(_ rect: CGRect, ink: NSColor, dark: Bool = true) -> (peak: Int, contrast: Double) {
         func light(_ r: Float, _ g: Float, _ b: Float) -> Double {
             func linear(_ c: Float) -> Double {
                 c < 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4)
@@ -68,6 +68,8 @@ extension Pixels {
             return true
         }
         let p = peaks.count * 95 / 100, rgb = ink.rgba
-        return (Int(peaks.sorted()[p]), (light(rgb.x, rgb.y, rgb.z) + 0.05) / (brightness.sorted()[p] + 0.05))
+        let foreground = light(rgb.x, rgb.y, rgb.z) + 0.05
+        let background = brightness.sorted()[dark ? p : brightness.count / 20] + 0.05
+        return (Int(peaks.sorted()[p]), dark ? foreground / background : background / foreground)
     }
 }

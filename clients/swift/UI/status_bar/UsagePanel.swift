@@ -182,7 +182,7 @@ struct UsageRing: View {
     }
 }
 
-final class UsageOverlay: Plane {
+final class UsageOverlay: GlassOverlay {
     let surface: Panel
     private(set) lazy var host = NSHostingView(rootView: content())
     private weak var anchor: NSView?
@@ -244,6 +244,7 @@ final class UsageOverlay: Plane {
         }
         layer?.backgroundColor = anchored ? nil : theme.palette.scrim.cgColor
         surface.place(x, y, width, height)
+        revealScenery(behind: surface)
         host.frame = surface.bounds
     }
 

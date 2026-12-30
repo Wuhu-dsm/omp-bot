@@ -24,6 +24,7 @@ public struct MentionPage: Decodable, Sendable {
         public let facts: Facts?
     }
     public let scope: String
+    public let typed: String?
     public let items: [Item]
     public let protection: Protection?
 }

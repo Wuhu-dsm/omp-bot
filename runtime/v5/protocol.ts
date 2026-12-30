@@ -380,7 +380,7 @@ const results = {
   "asides.save": z.strictObject({ saved: z.literal(true) }),
   "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
   "editor.mentions": z.strictObject({
-    scope, items: z.array(mention).max(60),
+    scope, typed: z.string().min(1).max(512).optional(), items: z.array(mention).max(60),
     protection: z.strictObject({ input: z.string().max(64), id: z.string().min(1).max(64) }).optional(),
   }),
   "editor.sentence": z.strictObject({

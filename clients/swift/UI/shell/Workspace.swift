@@ -23,7 +23,7 @@ final class Workspace: Plane {
     private var fullScreen = false
     private var titleTravel: CGFloat = 0 { didSet { needsLayout = true } }
     private var lightsEdge: CGFloat = 0
-    private let backdrop = WorkspaceChrome()
+    let backdrop = WorkspaceChrome()
     private let veil = NSButton()
     private let strip: ConversationHeading
     private let sky = Wash()
@@ -234,7 +234,7 @@ final class Workspace: Plane {
         sky.gradient.startPoint = CGPoint(x: 0, y: 0)
         sky.gradient.endPoint = CGPoint(x: look.hasScenery ? 0 : 0.8, y: 1)
         sky.gradient.colors = look.hasScenery ?
-            [p.stock.withAlphaComponent(0.7).cgColor, p.stock.withAlphaComponent(0).cgColor] :
+            [p.stock.withAlphaComponent(look.isDark ? 0.70 : 0.46).cgColor, p.stock.withAlphaComponent(0).cgColor] :
             [p.prism[2].withAlphaComponent(look.isDark ? 0.065 : 0.085).cgColor,
              p.stock.withAlphaComponent(0).cgColor,
              p.prism[1].withAlphaComponent(look.isDark ? 0.065 : 0.055).cgColor]
@@ -518,6 +518,11 @@ final class Workspace: Plane {
         card.place(origin, promptY, col, card.height)
         for layer in [outbox as NSView, connectionLine] { layer.alphaValue = completions.isHidden ? 1 : 0 }
         let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
+        scenery.panels = [inspector, content, card, outbox].compactMap { (view: NSView?) in
+            guard let view, !view.isHidden, !view.bounds.isEmpty, view.alphaValue > 0 else { return nil }
+            let radius = view === card || view === outbox ? Panel.Kind.notice.radius : GlassMetrics.railRadius
+            return .init(frame: scenery.convert(view.bounds, from: view), radius: radius, opacity: view.alphaValue)
+        } + completions.panes
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
         transcript.place(origin, head + (atTop ? notice : 0), col, inputY - queueHeight - notice - head - progressHeight - 9)

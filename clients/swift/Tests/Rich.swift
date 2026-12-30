@@ -3,6 +3,53 @@ import SwiftUI
 import OmpClient
 
 @MainActor
+private func inspectStreamOrder() throws {
+    var reveal = StreamReveal()
+    let text = NSTextStorage()
+    let layout = NSLayoutManager()
+    text.addLayoutManager(layout)
+    func append(_ part: String, at time: TimeInterval) {
+        let previous = text.string
+        text.append(NSAttributedString(string: part, attributes: [.foregroundColor: NSColor.black]))
+        reveal.update(text.string, replacing: previous, at: 0, time: time)
+    }
+    func frame(_ time: TimeInterval) -> [CGFloat] {
+        reveal.draw(at: time, storage: text, layout: layout)
+        return (0..<text.length).map { i in
+            let color = layout.temporaryAttribute(.foregroundColor, atCharacterIndex: i, effectiveRange: nil)
+            return (color as? NSColor)?.alphaComponent ?? 1
+        }
+    }
+
+    append("甲乙丙丁戊己庚辛", at: 0)
+    var previous = frame(0.016)
+    append("壬癸", at: 0.016)
+    for (step, ms) in stride(from: 36, through: 260, by: 16).enumerated() {
+        let time = Double(ms) / 1000
+        let ink = frame(time)
+        try check(zip(ink, ink.dropFirst()).allSatisfy { $0 >= $1 },
+                  "later text overtook earlier text at \(ms) ms: \(ink.prefix(10))")
+        try check(zip(previous, ink).allSatisfy { $0 <= $1 }, "stream dimmed visible text at \(ms) ms")
+        if step > 0 && step.isMultiple(of: 2) {
+            let emoji = ink.suffix("👩🏽‍💻".utf16.count)
+            try check(emoji.allSatisfy { $0 == emoji.first }, "stream split a composed character")
+        }
+        if ms >= 240 { try check(ink.prefix(8).allSatisfy { $0 == 1 }, "burst stalled the first text") }
+        previous = ink
+        append(step.isMultiple(of: 2) ? "字" : "连续追加一段中文👩🏽‍💻", at: time)
+    }
+    let end = frame(0.5)
+    try check(!reveal.isActive && end.allSatisfy { $0 == 1 }, "stream exceeded the 240 ms reveal limit")
+
+    // A display link supplies the next presentation timestamp. Layout between
+    // callbacks uses the current media time, which can still be earlier.
+    append("停顿后继续", at: 1)
+    let presented = frame(1.032)
+    append("。", at: 1.024)
+    try check(zip(presented, frame(1.024)).allSatisfy { $0 <= $1 }, "layout reversed the last display frame")
+}
+
+@MainActor
 func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
@@ -45,6 +92,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     }
     switch action {
     case "markdown":
+        try inspectStreamOrder()
         let question = TranscriptLine(id: "q", role: "user", text: "**原文**", thinking: nil)
         let start = "# 标题\n**加粗**与[链接](https://example.org/path)\n> 引用\n|甲|乙|\n|---|---|\n|A|B|\n```python\n"
         show([question, answer(start)], live: true)
@@ -70,6 +118,8 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         }
         show([question, answer(body)], live: true)
         show([question, answer(body)])
+        try check(doc.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: try offset("尾段"),
+                                                       effectiveRange: nil) == nil, "completed text stayed faded")
         try check(doc.selectedRange() == selection, "stream cleared selection")
         doc.copy(nil)
         try check(board.string(forType: .string) == "加粗", "copied delimiters")

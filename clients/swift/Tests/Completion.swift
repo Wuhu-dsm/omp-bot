@@ -27,13 +27,13 @@ extension ShellChecks {
             try await Task.sleep(for: .milliseconds(250))
             body.layoutSubtreeIfNeeded()
         }
-        func page(_ scope: String, _ items: [(String, String, String)]) throws -> MentionPage {
+        func page(_ scope: String, _ items: [(String, String, String)], typed: String = "") throws -> MentionPage {
             let rows: [[String: Any]] = items.map { title, detail, value in
                 ["title": title, "detail": detail, "value": value, "kind": scope,
                  "directory": false, "replacement": value + " "]
             }
             return try JSONDecoder().decode(MentionPage.self, from: JSONSerialization.data(
-                withJSONObject: ["scope": scope, "items": rows]))
+                withJSONObject: ["scope": scope, "items": rows, "typed": typed]))
         }
         switch action {
         case "completion-placement":
@@ -128,6 +128,17 @@ extension ShellChecks {
                         let list = surface.subviews.compactMap { $0 as? NSHostingView<ChoiceList> }.first
                         try check(list?.rootView.palette.usesGlass == glass, "stale candidate highlight")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")
+                        if glass {
+                            let scene = body.scenery
+                            try await scene.ready()
+                            let picture = try Pixels.capture(scene)
+                            for part in panel.subviews where !part.isHidden {
+                                let area = scene.convert(part.bounds, from: part).insetBy(dx: 14, dy: 11)
+                                try check(!area.isEmpty && scene.bounds.contains(area), "popup sampling outside scene")
+                                let sample = picture.highlights(area, ink: body.look.palette.secondary, dark: body.look.isDark)
+                                try check(sample.contrast >= 4.5, "\(symbol) popup contrast \(id ?? "plain") \(sample)")
+                            }
+                        }
                         if symbol == "@" {
                             guard let host = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
                                 throw InspectionFailure("reference controls are missing")
@@ -359,8 +370,11 @@ extension ShellChecks {
             panel.resolve = { token, lock in
                 try? await Task.sleep(for: .milliseconds(15))
                 if lock == "s" || token == "@s:工作" { return try page("s", [("工作", "", "@s:工作")]) }
-                if token == "@s:未配置" { return try page("s", []) }
-                if token == "@int:browser" { return try page("int", [("Browser use", "", "help://eval/browser")]) }
+                if token == "@s:未配置" { return try page("s", [], typed: "未配置") }
+                if token == "@doc" {
+                    return try page("file", [("doc1", "", "@doc1"), ("doc2", "", "@doc2")], typed: "doc")
+                }
+                if token == "@int:browser" { return try page("int", [("Browser use", "", "help://eval/browser")], typed: "browser") }
                 return try page("file", [("中文 1.md", "子目录", "@\"子目录/中文 1.md\"")])
             }
             body.editor.completionSecretNames = { ["工作"] }
@@ -430,11 +444,27 @@ extension ShellChecks {
             type("@int:browser")
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try check(panel.rows.first?.value == "help://eval/browser", "no built-in integration")
-            try tap(36)
-            try check(input.string == "help://eval/browser " && input.chipRanges().count == 1, "integration not atomic")
+            try tap(48)
+            try check(input.string == "help://eval/browser " && input.chipRanges().count == 1, "Tab switched category during search")
             input.deleteBackward(nil)
+            type("@int:browser")
+            try await frame(body, "missing reference for right arrow") { !panel.rows.isEmpty }
+            try tap(124)
+            try check(input.string == "help://eval/browser " && input.chipRanges().count == 1, "right arrow did not accept at line end")
+            input.deleteBackward(nil)
+            type("@doc")
+            try await frame(body, "missing search results") { panel.rows.count == 2 }
+            try tap(126)
+            try check(bar.rootView.typed == "doc" && bar.rootView.highlighted?.title == "doc2", "preview did not wrap up")
+            try tap(125)
+            try check(bar.rootView.highlighted?.title == "doc1" && input.string == "@doc", "preview did not wrap down")
+            try tap(53)
+            body.editor.replace("")
             type("@s:未配置")
             try await frame(body, "no empty state") { panel.list.rootView.feedback.contains("没有可用") }
+            try tap(48)
+            try check(bar.rootView.typed == "未配置" && panel.scope == "s" && !panel.list.rootView.feedback.contains("文件"),
+                      "empty search changed scope or blamed Files")
             try tap(36)
             body.editor.send.perform?()
             try check(sends == 0 && !panel.isHidden && panel.rows.isEmpty &&

@@ -203,7 +203,7 @@ class ArtView: NSView {
             do {
                 let pipeline = try await renderer.pipeline(next)
                 guard !Task.isCancelled, let self else { return }
-                self.source = try image.map(renderer.texture)
+                self.source = try image.map { try renderer.texture($0, backdrop: self.keepsBackdrop) }
                 self.program = pipeline
                 self.rendererDidChange()
                 self.redraw()

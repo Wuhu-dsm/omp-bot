@@ -34,7 +34,13 @@ test("complete a local word and suggest once in the Kimi desktop editor", () =>
       const [id, draft] = await windowCase<[string, string]>("prediction", lab.p.root);
       expect(draft).toBe("继续查看细节");
       expect(requests).toHaveLength(2);
-      expect(rawTurns(lab, id).map(m => m.content[0]?.text)).toEqual(["桌面建议测试"]);
+      const users = rawTurns(lab, id);
+      const expected = "^kimi-code/k3.2-flash 桌面建议测试";
+      expect(users.map(m => m.content[0]?.text)).toEqual([expected]);
+      expect(users[0]!.richText?.filter(p => typeof p !== "string")).toMatchObject([
+        { type: "model", selector: "kimi-code/k3.2-flash" },
+      ]);
+      expect(JSON.stringify(JSON.parse(requests[0]!.body).messages.at(-1))).toContain(expected);
       const peer = await attach(lab.options, id);
       try {
         const suggest = (turn: string) => peer.rpc("editor.sentence", { conversation: id, turn, allowCharge: true });

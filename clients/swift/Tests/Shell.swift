@@ -232,6 +232,10 @@ struct ShellChecks {
             throw InspectionFailure("missing workspace and conversation title")
         }
         let hosts = strip.subviews.compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
+        if view.look.usesGlass {
+            try check(hosts.allSatisfy { (0.35...0.6).contains($0.rootView.role.opacity) && $0.alphaValue == 1 },
+                      "header glass overpowers its title or dims the host")
+        }
         try check(hosts.count == 2 && hosts.allSatisfy { $0.rootView.glass == view.look.usesGlass } &&
                   hosts.contains { $0.frame.contains(path.frame) && $0.frame.width <= path.intrinsicContentSize.width + 24 &&
                       $0.hitTest(path.frame.origin) == nil } &&
@@ -1223,8 +1227,14 @@ extension ShellChecks {
                           let layer = panel.subviews.last(where: { $0 !== real })?.layer else { throw InspectionFailure("lost backdrop or tint") }
                     try check(real.isHidden != glass, "transparency override")
                     if glass {
+                        try check(real.rootView.role.opacity == 1, "drawer was dimmed like a small control")
                         try check(real.rootView.glass && real.rootView.radius == 20 && real.frame == panel.bounds,
                                   "wrong source or incomplete backdrop")
+                        try await view.scenery.ready()
+                        let picture = try Pixels.capture(view.scenery)
+                        let area = view.scenery.convert(panel.bounds, from: panel).insetBy(dx: 28, dy: 54)
+                        let drawer = picture.highlights(area, ink: view.look.palette.secondary, dark: view.look.isDark)
+                        try check(drawer.contrast >= 4.5, "drawer contrast \(id ?? "plain") \(drawer)")
                     }
                     let w = Int(panel.bounds.width), h = Int(panel.bounds.height)
                     let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
@@ -1655,6 +1665,43 @@ extension ShellChecks {
 }
 
 extension ShellChecks {
+    static func daylight(_ view: Workspace) async throws {
+        view.look.select("toussaint")
+        view.update(try state())
+        resize(view, 1440, 900)
+        let scene = view.scenery
+        try await scene.ready()
+        let rail = scene.convert(view.sidebar.bounds, from: view.sidebar)
+        let draft = scene.convert(view.editor.bounds, from: view.editor).insetBy(dx: 28, dy: 16)
+        let names = rail.insetBy(dx: 32, dy: 142)
+        let regions = [
+            ("会话", names), ("输入", draft),
+            ("底栏", scene.convert(view.status.bounds, from: view.status).insetBy(dx: 14, dy: 10)),
+            ("新建", CGRect(x: rail.minX + 25, y: rail.minY + 20, width: 100, height: 18))
+        ]
+        let pane = try Pixels.capture(scene)
+        scene.toggleImmersive()
+        let raw = try Pixels.capture(scene)
+        scene.toggleImmersive()
+        for (name, region) in regions {
+            try check(!region.isEmpty && scene.bounds.contains(region), "missing daylight sample \(name)")
+            let sample = pane.highlights(region, ink: view.look.palette.secondary, dark: false)
+            FileHandle.standardError.write(Data("陶森特 \(name) \(sample)\n".utf8))
+            try check(sample.contrast >= 4.5, "daylight \(name) text contrast \(sample.contrast)")
+            try check(sample.peak < 230, "daylight \(name) glare \(sample.peak)")
+        }
+        let color = pane.count(names) { i in abs(Int(pane.bytes[i]) - Int(pane.bytes[i+2])) > 16 }
+        try check(color > 2000, "flat daylight wash")
+        let outside = CGRect(x: draft.midX, y: draft.maxY + 52, width: 220, height: 190)
+        try check(pane.difference(raw, outside, threshold: 2) == 0, "daylight escaped the glass")
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+        try check(view.sidebar.isHidden && Pixels.capture(scene).difference(raw, names, threshold: 2) == 0,
+                  "daylight remained after collapse")
+        view.toggleSidebar()
+        view.layoutSubtreeIfNeeded()
+    }
+
     static func sunsetTray(_ view: Workspace, welcome: Bool) async throws {
         var model = try state()
         if !welcome { model.selected = "A"; model.rights = .edit }
@@ -1682,6 +1729,7 @@ extension ShellChecks {
     // Sample Metal immediately before native glass and glyph compositing.
     static func lighting(_ view: Workspace) async throws -> [String] {
         let scene = view.scenery
+        try await daylight(view)
         view.look.select("lujia")
         try await sunsetTray(view, welcome: true)
         try await sunsetTray(view, welcome: false)

@@ -7,6 +7,7 @@ var<private> pointer: vec2<f32>;
 var<private> resolution: vec2<f32>;
 var<private> click: vec3<f32>;
 var<private> crop: vec4<f32>;
+var<private> scene_lod: f32;
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
     let rect = u_rune.tex[0].atlas_uv;
@@ -14,7 +15,7 @@ fn scene(uv: vec2<f32>) -> vec3<f32> {
     let p = vec2<f32>(1.0-abs(1.0-uv.x), uv.y);
     let pos = rect.xy + clamp(p*rect.zw, vec2<f32>(0.5), rect.zw-0.5);
     let tc = pos / vec2<f32>(textureDimensions(t_tex0, 0));
-    return rune_linear_to_srgb(textureSampleLevel(t_tex0, s_src, tc, 0.0).rgb);
+    return rune_linear_to_srgb(textureSampleLevel(t_tex0, s_src, tc, scene_lod).rgb);
 }
 
 fn hash21(p: vec2<f32>) -> f32 {

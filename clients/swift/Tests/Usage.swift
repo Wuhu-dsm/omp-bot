@@ -174,7 +174,29 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
                   abs(ink.midX - content.width / 2) <= 2 && abs(ink.midY - content.height / 2) <= 3,
                   "context empty state is not centered \(ink) in \(content.size)")
     }
+    guard let chrome = body.editor.superview as? WorkspaceChrome else { throw InspectionFailure("missing workspace") }
+    for id in ["toussaint", "wulin", "lujia"] {
+        body.look.select(id)
+        for width in [640, 1160] {
+            ShellChecks.resize(body, width, 760)
+            empty.frame = body.bounds
+            empty.layoutSubtreeIfNeeded()
+            let area = chrome.convert(empty.surface.bounds, from: empty.surface)
+            guard let cutout = chrome.layer?.mask as? CAShapeLayer, let path = cutout.path else {
+                throw InspectionFailure("workspace still visible behind context \(id)")
+            }
+            try check(cutout.fillRule == .evenOdd && !path.contains(CGPoint(x: area.midX, y: area.midY), using: .evenOdd)
+                      && path.contains(CGPoint(x: 6, y: 8), using: .evenOdd), "context masks the wrong region")
+        }
+    }
+    body.look.toggleTransparency()
+    empty.layoutSubtreeIfNeeded()
+    try check(chrome.layer?.mask == nil && body.scenery.overlay == nil, "context cutout on solid surface")
+    body.look.toggleTransparency()
+    empty.layoutSubtreeIfNeeded()
+    try check(chrome.layer?.mask != nil && body.scenery.overlay != nil, "missing restored context glass")
     status.closeUsage()
+    try check(chrome.layer?.mask == nil && body.window?.firstResponder === body.editor.input, "stale context mask or focus")
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]
 }
 

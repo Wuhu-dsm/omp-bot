@@ -7,6 +7,39 @@ final class Wash: Plane {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// Leave scenery under a floating window, without showing a second set of labels through it.
+class GlassOverlay: Plane {
+    func revealScenery(behind panel: Panel) {
+        guard let workspace = superview as? Workspace else { return }
+        let chrome = workspace.backdrop
+        guard workspace.look.usesGlass, !panel.bounds.isEmpty else {
+            clearCutout(in: workspace)
+            return
+        }
+        let rect = chrome.convert(panel.bounds, from: panel)
+        let path = CGMutablePath()
+        path.addRect(chrome.bounds)
+        path.addRoundedRect(in: rect, cornerWidth: panel.radius, cornerHeight: panel.radius)
+        let mask = CAShapeLayer()
+        mask.frame = chrome.bounds
+        mask.fillRule = .evenOdd
+        mask.path = path
+        chrome.layer?.mask = mask
+        workspace.scenery.overlay = .init(frame: workspace.scenery.convert(panel.bounds, from: panel),
+                                          radius: panel.radius, opacity: 1)
+    }
+
+    private func clearCutout(in workspace: Workspace) {
+        workspace.backdrop.layer?.mask = nil
+        workspace.scenery.overlay = nil
+    }
+
+    override func viewWillMove(toSuperview next: NSView?) {
+        if let workspace = superview as? Workspace { clearCutout(in: workspace) }
+        super.viewWillMove(toSuperview: next)
+    }
+}
+
 final class Panel: Plane {
     enum Kind {
         case right, tray, editor, notice
@@ -31,7 +64,7 @@ final class Panel: Plane {
     var focused = false { didSet { if oldValue != focused { outline() } } }
     var embedded = false { didSet { if oldValue != embedded { apply() } } }
     private var rail: Bool { kind == .right }
-    private var radius: CGFloat { kind.radius }
+    fileprivate var radius: CGFloat { kind.radius }
 
     init(_ theme: DesktopAppearance, _ kind: Kind = .editor) {
         self.theme = theme
@@ -116,7 +149,7 @@ final class Panel: Plane {
             shade.gradient.borderWidth = 0
             return
         }
-        if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
+        if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius, role: .panel) }
         let gradient = shade.gradient
         let fill = rail ? p.chrome : kind == .tray ? p.popover : !theme.hasScenery && !theme.isDark ? p.popover :
             kind == .editor && theme.hasScenery ? p.stock : p.control

@@ -118,7 +118,7 @@ final class ReadingScopes: Plane {
     }
 }
 
-final class ReadingSearch: Plane, NSTextFieldDelegate {
+final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
     let scopes: ReadingScopes
     let header: SearchHeader
     var field: NSTextField { header.field }
@@ -173,11 +173,13 @@ final class ReadingSearch: Plane, NSTextFieldDelegate {
         scopes.apply()
         layer?.backgroundColor = theme.palette.scrim.cgColor
         list.rootView = rows()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         header.arrange(panel, in: bounds, results: list, footer: linksOnly ? nil : scopes)
+        revealScenery(behind: panel)
     }
 
     override func mouseDown(with event: NSEvent) {

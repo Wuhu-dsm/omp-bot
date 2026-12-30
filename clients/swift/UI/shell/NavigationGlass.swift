@@ -52,7 +52,7 @@ struct NavigationGlass: View {
         let wash = LinearGradient(colors: washColors.map { Color(nsColor: $0) },
                                   startPoint: .top, endPoint: .bottom)
         ZStack {
-            if glass { shape.systemGlass() }
+            if glass { shape.systemGlass(.panel) }
             shape.fill(wash)
             if !glass && !palette.hasScenery {
                 shape.fill(LinearGradient(colors: dark ? [.white.opacity(0.075), .clear,

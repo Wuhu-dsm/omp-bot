@@ -11,7 +11,11 @@ extension NSColor {
 }
 
 struct ArtFrame {
-    var params = Array(repeating: ArtVector.zero, count: 9)
+    // Each additional pane has a bounds vector and a radius/visibility vector.
+    static let paneStart = 9
+    static let paneCapacity = 7
+    static let parameterCount = paneStart + paneCapacity * 2
+    var params = Array(repeating: ArtVector.zero, count: parameterCount)
 
     init() {}
 
@@ -71,14 +75,16 @@ final class ArtRenderer {
         return d
     }
 
-    func texture(_ image: NSImage) throws -> MTLTexture {
+    func texture(_ image: NSImage, backdrop: Bool = false) throws -> MTLTexture {
         let w = Int(image.size.width), h = Int(image.size.height)
+        let descriptor = Self.descriptor(width: w, height: h)
+        if backdrop, min(w, h) >= 32 { descriptor.mipmapLevelCount = 6 }
         let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                                       bytesPerRow: w * 4, space: space, bitmapInfo: format),
               let data = context.data,
-              let texture = device.makeTexture(descriptor: Self.descriptor(width: w, height: h))
+              let texture = device.makeTexture(descriptor: descriptor)
         else { throw DesktopAssetError("纹理") }
         let bounds = NSRect(origin: .zero, size: image.size)
         NSGraphicsContext.saveGraphicsState()
@@ -86,6 +92,13 @@ final class ArtRenderer {
         image.draw(in: bounds, from: bounds, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: data, bytesPerRow: w * 4)
+        if texture.mipmapLevelCount > 1 {
+            guard let work = queue.makeCommandBuffer(), let blit = work.makeBlitCommandEncoder()
+            else { throw DesktopAssetError("风景纹理") }
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            work.commit()
+        }
         return texture
     }
 

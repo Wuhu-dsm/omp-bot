@@ -82,6 +82,7 @@ struct ReferenceTabs: View {
     let glass: Bool
     let dark: Bool
     let selected: Int
+    let typed: String?
     let highlighted: CompletionItem?
     let pick: (Int) -> Void
     let confirm: () -> Void
@@ -94,12 +95,12 @@ struct ReferenceTabs: View {
         let tint = Color(nsColor: palette.accent)
         let edge = Color(nsColor: palette.line)
         return capsule.fill(
-            LinearGradient(colors: [light.opacity(dark ? 0.09 : 0.30), tint.opacity(dark ? 0.06 : 0.025)],
+            LinearGradient(colors: [light.opacity(glass ? 0.08 : dark ? 0.09 : 0.30), tint.opacity(dark ? 0.06 : 0.025)],
                            startPoint: .top, endPoint: .bottom)
         )
         .overlay {
             capsule.strokeBorder(
-                LinearGradient(colors: [light.opacity(dark ? 0.32 : 0.85), edge.opacity(dark ? 0.45 : 0.65)],
+                LinearGradient(colors: [light.opacity(glass ? 0.26 : dark ? 0.32 : 0.85), edge.opacity(dark ? 0.45 : 0.65)],
                                startPoint: .top, endPoint: .bottom),
                 lineWidth: GlassStroke.selection
             )
@@ -121,16 +122,26 @@ struct ReferenceTabs: View {
             .allowsHitTesting(false)
     }
 
+    private var otherScopes: [Int] {
+        guard typed == "" else { return [] }
+        return (1..<Self.keys.count).map { (selected + $0) % Self.keys.count }
+    }
+
     private func rail(diameter: CGFloat, spacing: CGFloat) -> some View {
-        let title = highlighted?.title ?? Self.labels[selected]
+        let searching = typed != ""
+        let title = highlighted?.title ?? (searching ? "" : Self.labels[selected])
         return HStack(spacing: spacing) {
-            Button { if highlighted != nil { confirm() } else { pick(selected) } } label: {
+            Button { if searching || highlighted != nil { confirm() } else { pick(selected) } } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: Self.icons[selected])
+                    Image(systemName: searching ? "magnifyingglass" : Self.icons[selected])
                         .symbolRenderingMode(.monochrome)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color(nsColor: palette.accent))
+                    if let typed, !typed.isEmpty {
+                        Text(typed).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                    }
                     Text(title).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(Color(nsColor: searching ? palette.secondary : palette.ink))
                     Spacer(minLength: 0)
                     if let price = highlighted?.status, !price.isEmpty {
                         Text(price).monospacedDigit().lineLimit(1)
@@ -145,12 +156,13 @@ struct ReferenceTabs: View {
                 .background { shape(diameter, active: true) }
             }
             .buttonStyle(GlassPress(motion: motion, radius: diameter / 2))
-            .accessibilityLabel(Self.labels[selected])
-            .accessibilityValue(highlighted?.title ?? "")
-            .accessibilityHint(highlighted == nil ? "锁定当前分类" : "插入所选引用")
+            .disabled(searching && highlighted == nil)
+            .accessibilityLabel(searching ? "搜索引用" : Self.labels[selected])
+            .accessibilityValue([typed, highlighted?.title, highlighted?.status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "))
+            .accessibilityHint(highlighted == nil ? (searching ? "" : "锁定当前分类") : "插入所选引用")
             .accessibilityAddTraits(.isSelected)
             .help(title)
-            ForEach((1..<Self.keys.count).map { (selected + $0) % Self.keys.count }, id: \.self) { index in
+            ForEach(otherScopes, id: \.self) { index in
                 Button { pick(index) } label: {
                     Image(systemName: Self.icons[index])
                         .symbolRenderingMode(.monochrome)

@@ -93,6 +93,7 @@ export class Predictions extends LocalWorker {
 type Lookup = Extract<Request, { method: "editor.mentions" }>["params"];
 type Page = {
   scope: string;
+  typed?: string;
   items: { kind: string; value: string; path?: string; directory: boolean }[];
   protection?: { input: string; id: string };
 };

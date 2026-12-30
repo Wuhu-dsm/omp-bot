@@ -43,7 +43,7 @@
 | `asides.list` | 可选游标 `before` | 桌面端按最新话题分页，返回绑定的主会话、标题、便笺、分支状态与隔离配置的 `steeringTarget` 是否为 aside。 |
 | `asides.save` | `id`、`conversation`、`title`、`note`、`branch` | 限主会话编辑方，已绑定的话题不能改归属。分支沿用独立 SDK 会话。便笺仅留在产品库，确认转交走以侧问回复任务 ID 去重的 `runs.submit`。 |
 | `editor.complete` | `scope` 为 file、git 或 chat，`query` | 文件返回工作区相对名字，Git 返回 SDK 本地引用 URI，拒绝路径越界和隐藏文件，不读正文。chat 按选中产品会话 ID 查该域现有绑定，仅返回 `session://<sdk id>` 或空数组，不读会话正文、不启动 Runner。 |
-| `editor.mentions` | `token` 为光标前的 @ 片段，`scope` 为可选分类锁，`sessions` 仅含可见会话 ID 和安全标题，`aliases` 仅为别名，`protectAlias` 传安全名称或为空以申请匿名别名 | 返回 SDK 当前分类与至多 60 项的类型、标题、说明、可用的 SDK 模型指标、原文、补全结果和目录标记。保护提交另返回请求名称及 SDK 规范 ID，原文不进入补全接口。服务端核对会话绑定，执行前复核所选目标。只读、无模型调用。 |
+| `editor.mentions` | `token` 为光标前的 @ 片段，`scope` 为可选分类锁，`sessions` 仅含可见会话 ID 和安全标题，`aliases` 仅为别名，`protectAlias` 传安全名称或为空以申请匿名别名 | 返回 SDK 当前分类、非空查询词 `typed` 和至多 60 项的类型、标题、说明、可用的 SDK 模型指标、原文、补全结果和目录标记。保护提交另返回请求名称及 SDK 规范 ID，原文不进入补全接口。服务端核对会话绑定，执行前复核所选目标。只读、无模型调用。 |
 | `editor.predict` | `before`、`prefix` | 本地原生词预测。无匹配返回空对象。 |
 | `editor.sentence` | `conversation`、`turn` 和 `allowCharge: true` | 仅在用户显式启用后对最新已完成轮次请求一次 OMP 临时预测。要求编辑权与驻留会话，不写主历史。当前仅支持隔离回环，Kimi 的凭据域禁用模型侧流。 |
 | `editor.feedback` | `ticket`、`accepted` | 只承认本连接最近一个预测的票据一次，本机词预测反馈持久化，整句只确认本次采纳或拒绝。 |

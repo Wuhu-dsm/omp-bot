@@ -1,21 +1,49 @@
-// 在面板实际轮廓内压缩强光。保留暗部和画面色相，不额外叠加玻璃。
-fn surface_light(p: vec2<f32>, rgb: vec3<f32>) -> vec3<f32> {
-    let edges = u_rune.params[8];
-    if (edges.w < 0.5) { return rgb; }
-    let box = u_rune.params[7];
-    let r = min(edges.y,min(box.z,box.w));
+fn panel_distance(p: vec2<f32>, box: vec4<f32>, radius: f32) -> f32 {
+    let r = min(radius,min(box.z,box.w));
     let q = abs(p-box.xy)-box.zw+r;
-    let d = length(max(q,vec2<f32>(0.0))) + min(max(q.x,q.y),0.0)-r;
+    return length(max(q,vec2<f32>(0.0))) + min(max(q.x,q.y),0.0)-r;
+}
+
+// 合并重叠轮廓，保留左栏、底栏和托盘各自的迎光位置。
+fn surface_coverage(p: vec2<f32>) -> vec4<f32> {
+    let edges = u_rune.params[8];
+    if (edges.w < 0.5) { return vec4<f32>(0.0); }
+    let d = panel_distance(p,u_rune.params[7],edges.y);
     let editor = 1.0-smoothstep(-9.0,0.0,d);
     let rail = 1.0-smoothstep(edges.x-16.0,edges.x,p.x);
     let footer = smoothstep(0.0,9.0,p.y-u_rune.size.y+edges.z);
-    let coverage = max(editor,max(rail,footer));
+    var coverage = max(editor,max(rail,footer));
+    for (var i = 0; i < i32(edges.w)-1; i = i+1) {
+        let box = u_rune.params[9+2*i];
+        let style = u_rune.params[10+2*i];
+        let edge = panel_distance(p,box,style.x);
+        coverage = max(coverage,style.y*(1.0-smoothstep(-8.0,0.0,edge)));
+    }
+    return vec4<f32>(coverage,rail,footer,d);
+}
+
+fn surface_light(p: vec2<f32>, rgb: vec3<f32>, surfaces: vec4<f32>) -> vec3<f32> {
+    let coverage = surfaces.x;
+    if (coverage <= 0.0) { return rgb; }
+    if (u_rune.params[4].w < 0.5) {
+        // 日景同时压住白云和抬起树影，保留冷暖色差。
+        let paper = u_rune.params[5].rgb;
+        let scene = clamp(rgb,vec3<f32>(0.0),vec3<f32>(1.0));
+        let glare = smoothstep(0.36,1.0,dot(scene,vec3<f32>(0.2126,0.7152,0.0722)));
+        return mix(rgb,0.61*paper+0.34*scene-0.10*glare,coverage);
+    }
     let peak = max(rgb.r,max(rgb.g,rgb.b));
     let over = max(peak-0.19,0.0);
     let rolloff = over-over/(1.0+4.8*over);
     let base = rgb*(1.0-coverage*rolloff/max(peak,0.001));
     let sun = u_rune.params[0].x;
-    if (sun <= 0.0 || coverage <= 0.0) { return base; }
+    if (sun <= 0.0) { return base; }
+    let edges = u_rune.params[8];
+    let box = u_rune.params[7];
+    let rail = surfaces.y;
+    let footer = surfaces.z;
+    let d = surfaces.w;
+    let editor = 1.0-smoothstep(-9.0,0.0,d);
 
     // 将原景的光柱投到真实面板边界，收起侧栏、移动托盘时光斑随之离开。
     let art = p/u_rune.size*crop.xy+crop.zw;
@@ -33,9 +61,9 @@ fn surface_light(p: vec2<f32>, rgb: vec3<f32>) -> vec3<f32> {
     return base+(1.0-base)*champagne*champagne*bounce;
 }
 
-fn reading_light(screen: vec2<f32>, rgb: vec3<f32>) -> vec3<f32> {
+fn reading_light(screen: vec2<f32>, rgb: vec3<f32>, surfaces: vec4<f32>) -> vec3<f32> {
     let p = screen*u_rune.size;
-    let base = surface_light(p,rgb);
+    let base = surface_light(p,rgb,surfaces);
     let reading = u_rune.params[4];
     if (reading.y <= 0.0) { return base; }
     let distance_x = abs(p.x - reading.x - 0.5*reading.y);

@@ -62,7 +62,7 @@ struct ShortcutRows: View {
     }
 }
 
-final class ShortcutPanel: Plane, NSTextFieldDelegate {
+final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
     enum Page: String { case history = "搜索输入历史", sessions = "切换会话", model = "选择会话模型", help = "快捷键" }
     struct Row {
         let key: String
@@ -123,11 +123,13 @@ final class ShortcutPanel: Plane, NSTextFieldDelegate {
         layer?.backgroundColor = theme.palette.scrim.cgColor
         header.apply()
         rows.rootView = content()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         header.arrange(surface, in: bounds, results: rows)
+        revealScenery(behind: surface)
     }
 
     var hasLoadedHistory: Bool { loading == nil }

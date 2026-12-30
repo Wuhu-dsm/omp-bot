@@ -92,7 +92,20 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         editor.replace("")
         input.insertText("/p", replacementRange: input.selectedRange())
         try check(first.body.handle(key(36, "")) && panel.sentences && input.string.isEmpty, "Kimi opt in")
-        try enter(first, "桌面建议测试")
+        for letter in "@kimi" { input.insertText(String(letter), replacementRange: input.selectedRange()) }
+        try await wait { !panel.rows.isEmpty || panel.list.rootView.feedback.contains("没有可用") }
+        guard let row = panel.rows.first,
+              let bar = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
+            throw InspectionFailure("@kimi lost the configured model: \(panel.list.rootView.feedback)")
+        }
+        try check(panel.scope == "m" && bar.rootView.typed == "kimi" && row.title == "K3.2 Flash" && row.detail == "kimi-code/k3.2-flash" &&
+                  row.context == "1.0M" && !row.status.isEmpty && bar.rootView.highlighted?.title == row.title,
+                  "incomplete Kimi mention or stale selection")
+        try check(input.string == "@kimi" && first.body.handle(key(48, "")) && panel.isHidden &&
+                  input.string == "^kimi-code/k3.2-flash " && input.chipRanges().count == 1 &&
+                  first.session.active == nil, "Tab did not accept exactly one SDK model mention")
+        input.insertText("桌面建议测试", replacementRange: input.selectedRange())
+        input.keyDown(with: key(36, "\r"))
         try await wait { first.session.active?.state == .completed && first.session.canSend }
         try await wait { !panel.ghost.isHidden }
         let suggestion = editor.usage.prediction

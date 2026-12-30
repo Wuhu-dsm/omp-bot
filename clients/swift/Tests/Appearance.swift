@@ -569,6 +569,16 @@ private struct AppearanceTests {
         try require((image.colorAt(x: 320, y: 180)?.alphaComponent ?? 0) > 0.99 &&
                     image.colorAt(x: 160, y: 180) != image.colorAt(x: 480, y: 180),
                     "missing scenic backing before first presentation")
+        let samples = [60, 300, 530].map { image.colorAt(x: $0, y: 180) }
+        scenery.surfaces = .init(editor: CGRect(x: 200, y: 125, width: 230, height: 110), radius: 26, rail: 120)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        scenery.draw(scenery.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        try require(image.colorAt(x: 60, y: 180) != samples[0], "unprotected startup sidebar")
+        try require(image.colorAt(x: 300, y: 180) != samples[1], "unprotected startup composer")
+        try require(image.colorAt(x: 530, y: 180) == samples[2], "startup tint escaped glass")
+        scenery.surfaces = nil
         let plain = try Pixels.capture(scenery)
         scenery.frames.removeAll()
         scenery.workspaceRight = 600

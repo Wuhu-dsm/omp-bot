@@ -53,6 +53,16 @@ class SceneryView: ArtView, NSPopoverDelegate {
         let radius, rail: CGFloat
     }
     var surfaces: Surfaces? { didSet { if surfaces != oldValue { needsLayout = true } } }
+    struct Pane: Equatable {
+        let frame: CGRect
+        let radius, opacity: CGFloat
+    }
+    var panels = [Pane]() { didSet { if panels != oldValue { needsLayout = true } } }
+    var overlay: Pane? { didSet { if overlay != oldValue { needsLayout = true } } }
+    private var visiblePanes: [Pane] {
+        guard let overlay else { return panels }
+        return panels + [overlay]
+    }
     private var pendingReveal = false
     private var picker: NSPopover?
     private var controls: ImmersiveControls?
@@ -97,14 +107,30 @@ class SceneryView: ArtView, NSPopoverDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         super.draw(dirtyRect)
         // Match scene() where the drawer shifts the right edge past the original image.
         let frame = fallbackFrame
-        guard frame.maxX < bounds.maxX, let context = NSGraphicsContext.current?.cgContext else { return }
+        if frame.maxX < bounds.maxX {
+            context.saveGState()
+            context.translateBy(x: 2 * frame.maxX, y: 0)
+            context.scaleBy(x: -1, y: 1)
+            super.draw(dirtyRect)
+            context.restoreGState()
+        }
+        // The still is visible only until Metal presents its first opaque frame.
+        guard !immersive, look.usesGlass, let surfaces else { return }
+        let path = CGMutablePath()
+        path.addRect(CGRect(x: 0, y: 0, width: surfaces.rail, height: bounds.height))
+        path.addRect(CGRect(x: 0, y: bounds.height - GlassMetrics.footer, width: bounds.width, height: GlassMetrics.footer))
+        path.addRoundedRect(in: surfaces.editor, cornerWidth: surfaces.radius, cornerHeight: surfaces.radius)
+        for pane in visiblePanes where pane.opacity > 0 {
+            path.addRoundedRect(in: pane.frame, cornerWidth: pane.radius, cornerHeight: pane.radius)
+        }
         context.saveGState()
-        context.translateBy(x: 2 * frame.maxX, y: 0)
-        context.scaleBy(x: -1, y: 1)
-        super.draw(dirtyRect)
+        context.addPath(path)
+        context.setFillColor(look.palette.stock.withAlphaComponent(look.isDark ? 0.72 : 0.64).cgColor)
+        context.fillPath()
         context.restoreGState()
     }
 
@@ -135,10 +161,18 @@ class SceneryView: ArtView, NSPopoverDelegate {
             data.params[0].x = clock.sunlight
             data.params[6].w = Float(sun)
         }
-        if !immersive, look.usesGlass, current.isDark, let surfaces {
+        if !immersive, look.usesGlass, let surfaces {
             let box = surfaces.editor
             data.params[7] = ArtVector(Float(box.midX), Float(box.midY), Float(box.width / 2), Float(box.height / 2))
-            data.params[8] = ArtVector(Float(surfaces.rail), Float(surfaces.radius), Float(GlassMetrics.footer), 1)
+            let visible = visiblePanes
+            let count = min(visible.count, ArtFrame.paneCapacity)
+            data.params[8] = ArtVector(Float(surfaces.rail), Float(surfaces.radius), Float(GlassMetrics.footer), Float(1 + count))
+            for (i, pane) in visible.prefix(count).enumerated() {
+                let slot = ArtFrame.paneStart + 2 * i
+                let rect = pane.frame
+                data.params[slot] = ArtVector(Float(rect.midX), Float(rect.midY), Float(rect.width / 2), Float(rect.height / 2))
+                data.params[slot + 1] = ArtVector(Float(pane.radius), Float(pane.opacity), 0, 0)
+            }
         }
         return data
     }

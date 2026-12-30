@@ -48,12 +48,12 @@ enum ArtShader: String, CaseIterable {
         #include <metal_stdlib>
         using namespace metal;
         struct Uniforms {
-            float4 params[9];
+            float4 params[\(ArtFrame.parameterCount)];
             float2 size;
             float2 pixel_size;
         };
         struct RuneShaderIn { float2 uv; };
-        constexpr sampler s_src(filter::linear, address::clamp_to_edge);
+        constexpr sampler s_src(filter::linear, mip_filter::linear, address::clamp_to_edge);
         template <typename T> T choose(T a, T b, bool flag) { return flag ? b : a; }
         uint2 textureDimensions(texture2d<float> tex, int level) {
             return uint2(tex.get_width(level), tex.get_height(level));

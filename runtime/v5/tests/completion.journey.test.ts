@@ -6,6 +6,7 @@ import { attach, launch, redirectSdk, streamReply, start, withModel } from "./ho
 
 type MentionPage = {
   scope: string;
+  typed?: string;
   items: { kind: string; value: string; replacement: string; title: string; detail: string; directory: boolean; facts?: { context: string; price: string } }[];
 };
 
@@ -62,8 +63,9 @@ test("list only safe workspace references without opening sessions", () =>
         kind: "file", directory: true, value: '@"图文 样例/', replacement: '@"图文 样例/',
       });
       expect((await mentions(peer, "@m:")).items).toEqual([]);
+      expect((await mentions(peer, "@kimi")).items).toEqual([]);
       const quoted = await mentions(peer, '@"笔记 甲');
-      expect(quoted).toEqual({ scope: "file", items: [{
+      expect(quoted).toEqual({ scope: "file", typed: '"笔记 甲', items: [{
         kind: "file", directory: false, title: "笔记 甲.md", detail: "子目录",
         value: '@"子目录/笔记 甲.md"', replacement: '@"子目录/笔记 甲.md" ',
       }] });
@@ -170,12 +172,12 @@ test("scope SSH aliases and reject mismatched mention targets before admission",
       writeFileSync(path, "{");
       expect(await list()).toEqual(empty);
       writeFileSync(path, data);
-      expect(await list("@ssh:NO")).toEqual(empty);
+      expect(await list("@ssh:NO")).toEqual({ ...empty, typed: "NO" });
       expect(await list()).toEqual({ scope: "ssh", items: [{
         kind: "ssh", title: "demo-local", detail: "", directory: false,
         value: "ssh://demo-local/", replacement: "ssh://demo-local/ ",
       }] });
-      expect(await mentions(peer, "@demo", "ssh")).toEqual(await list());
+      expect(await mentions(peer, "@demo", "ssh")).toEqual({ ...await list(), typed: "demo" });
       expect((await mentions(peer, "@m:")).items.map(item => item.value)).toEqual(["^validation/loopback"]);
       writeFileSync(path, "{}");
       expect(await list()).toEqual(empty);
@@ -226,6 +228,20 @@ test("preserve the exact model selector with SDK effort on a Kimi turn", () =>
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const peer = await attach(lab.options, "a");
       try {
+        const explicit = await mentions(peer, "@m:kimi");
+        expect(explicit.items.map(item => item.value)).toEqual(["^kimi-code/k3.2-flash"]);
+        for (const token of ["@kimi", "@ki", "@KiMi"]) {
+          const found = await mentions(peer, token);
+          expect(found.items, token).toEqual(explicit.items);
+          expect(found.scope).toBe(explicit.scope);
+          expect(found).toMatchObject({ typed: token.slice(1) });
+        }
+        expect((await mentions(peer, "@kimi", "file")).items).toEqual([]);
+        expect((await mentions(peer, "@")).items.map(item => item.value)).toEqual(["@note.txt"]);
+        expect((await mentions(peer, "@notavailable")).items).toEqual([]);
+        writeFileSync(join(lab.p.workspace, "kimi.md"), "private");
+        expect((await mentions(peer, "@kimi")).items.map(item => item.value)).toEqual(["@kimi.md"]);
+        expect((await mentions(peer, "@m:kimi")).items).toEqual(explicit.items);
         const page = await mentions(peer, "@m:k3.2-flash:h");
         const selected = page.items.find(item => item.value === "^kimi-code/k3.2-flash:high");
         expect(selected, JSON.stringify(page)).toBeDefined();

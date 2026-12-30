@@ -6,11 +6,9 @@ final class Completions: Plane {
     private var input: InputText { body.editor.input }
     private let surface: Panel
     private(set) var rows = [CompletionItem]()
-    private var index = 0
-    private var active = 0
+    private var index = 0, active = 0
     private let roles = ReferenceTabs.keys
-    private var start = 0
-    private var capacity = 10
+    private var start = 0, capacity = 10
     private var submenu: DesktopCommand?
     private var generation = 0
     private var references: Bool { token.hasPrefix("@") }
@@ -29,6 +27,8 @@ final class Completions: Plane {
     private(set) var once: String?
     private(set) var sentences = false
     private var locked: String?
+    private var typed: String? = ""
+    private var navigated = false
     private var candidates = [MentionPage.Item]()
     var resolve: ((String, String?) async throws -> MentionPage)?
     var predict: ((String, String, Bool) async throws -> (String, String)?)?
@@ -108,10 +108,9 @@ final class Completions: Plane {
 
     private func categories() -> ReferenceTabs {
         let theme = body.look
-        let highlighted = candidates.indices.contains(index) && rows.indices.contains(index) &&
-            candidates[index].kind == scope ? rows[index] : nil
+        let highlighted = rows.indices.contains(index) ? rows[index] : nil
         return ReferenceTabs(palette: theme.palette, motion: theme.animatesControls,
-                             glass: theme.usesGlass, dark: theme.isDark, selected: active, highlighted: highlighted,
+                             glass: theme.usesGlass, dark: theme.isDark, selected: active, typed: typed, highlighted: highlighted,
                              pick: { [weak self] in self?.category($0) },
                              confirm: { [weak self, generation] in
                                  guard let self, self.generation == generation else { return }
@@ -146,6 +145,16 @@ final class Completions: Plane {
     }
     private var controlsHeight: CGFloat { references ? Self.referenceControlsHeight : 0 }
 
+    var panes: [SceneryView.Pane] {
+        guard !isHidden, alphaValue > 0 else { return [] }
+        return [surface, tabs].compactMap { (part: NSView) in
+            guard !part.isHidden else { return nil }
+            return .init(frame: body.scenery.convert(part.bounds, from: part),
+                         radius: part === surface ? GlassMetrics.railRadius : part.bounds.height / 2,
+                         opacity: alphaValue)
+        }
+    }
+
     var minimumHeight: CGFloat {
         if references { return Self.referenceReserve - Self.editorGap }
         let visible = min(2, CGFloat(max(1, rows.count)))
@@ -175,6 +184,7 @@ final class Completions: Plane {
         rows = items
         message = references && items.isEmpty ? empty + "  ·  Esc 收起" : empty
         index = 0
+        navigated = false
         start = 0
         isHidden = false
         body.resizeForCompletions()
@@ -261,6 +271,7 @@ final class Completions: Plane {
     private func lookup() {
         task?.cancel()
         candidates = []
+        typed = token == "@" ? "" : nil
         guard let resolve, token.utf16.count <= 512 else { show([], "引用服务不可用"); return }
         show([], "正在查找…")
         let version = body.editor.inputVersion
@@ -271,6 +282,7 @@ final class Completions: Plane {
                 guard !Task.isCancelled, let self, generation == self.generation, !isHidden,
                       version == body.editor.inputVersion, input.isEditable, !input.hasMarkedText(),
                       origin == input.selectedRange() else { return }
+                typed = page.typed ?? ""
                 if let selected = roles.firstIndex(of: page.scope) { active = selected }
                 candidates = page.items.filter { roles.contains($0.kind) && !ProtectedPaste.matches($0.value) &&
                     !ProtectedPaste.matches($0.title) && !ProtectedPaste.matches($0.detail) }
@@ -280,7 +292,8 @@ final class Completions: Plane {
                         title: item.title, status: item.directory ? "进入目录" : item.facts?.price ?? "",
                         context: item.facts?.context ?? "")
                 }
-                show(choices, "没有可用的" + ReferenceTabs.labels[active] + "匹配项")
+                let category = typed == "" ? ReferenceTabs.labels[active] : ""
+                show(choices, "没有可用的" + category + "匹配项")
             } catch {
                 if !Task.isCancelled { self?.show([], "读取失败，请重新输入") }
             }
@@ -376,10 +389,17 @@ final class Completions: Plane {
         guard !isHidden && (flags.isEmpty || flags == .shift) else { return false }
         switch event.keyCode {
         case 126, 125:
-            index = max(0, min(rows.count - 1, index + (event.keyCode == 125 ? 1 : -1)))
+            guard !rows.isEmpty else { return true }
+            navigated = true
+            let next = index + (event.keyCode == 125 ? 1 : -1)
+            index = references ? (next + rows.count) % rows.count : max(0, min(rows.count - 1, next))
             revealSelection()
         case 123, 124:
-            if token.hasPrefix("^"), flags == .shift {
+            if references, event.keyCode == 124, flags.isEmpty, !rows.isEmpty,
+               let caret = Range(origin, in: input.string)?.lowerBound,
+               input.string[caret...].first?.isNewline ?? true {
+                if !event.isARepeat { select(index, execute: false) }
+            } else if token.hasPrefix("^"), flags == .shift {
                 if rows.indices.contains(index) {
                     rows[index].status = "无其他档位"
                     list.rootView = content()
@@ -395,8 +415,9 @@ final class Completions: Plane {
                       let parent = DesktopCommand(rawValue: rows[index].value), parent.hasChildren {
                 select(index, execute: false)
             } else { return false }
-        case 48 where references:
+        case 48 where references && typed == "" && (!navigated || flags == .shift):
             category((active + (flags == .shift ? roles.count - 1 : 1)) % roles.count)
+        case 48 where references && flags == .shift: return true
         case 48:
             if !event.isARepeat { select(index, execute: token.hasPrefix("/") && rows.count == 1) }
         case 36, 76: return event.isARepeat || submit()

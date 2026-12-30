@@ -27,7 +27,7 @@ type Item = {
 type Source = { id: string; label: string; querySync(query: Query): unknown };
 type Engine = {
   queryAsync(lines: string[], line: number, col: number, signal?: AbortSignal, partial?: undefined, lock?: string):
-    Promise<{ items: Item[]; prefix: string; mention: { lockedScope?: string } } | null>;
+    Promise<{ items: Item[]; prefix: string; mention: { lockedScope?: string; typed: string } } | null>;
   applyCompletion(lines: string[], line: number, col: number, item: Item, prefix: string): { lines: string[] };
 };
 
@@ -59,7 +59,7 @@ export type MentionSDK = ModelSource & {
     source: unknown;
     registry: { getAll(): object[]; getAvailable(): object[]; getError(): undefined; retryUnavailableDiscovery(): undefined };
     scopedModels(): object[];
-  }) => Source;
+  }) => Source & { hasProviderPrefix(head: string): boolean };
   SecretsMentionSource: new (host: {
     isEnabled(): boolean; listPersisted(): Promise<{ id: string; createdAt: number; updatedAt: number }[]>;
   }) => Source;
@@ -158,7 +158,14 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
   const access = await mentionAccess(root, token, api);
   const sources = localSources(api, getBasePath, input, access, lock);
   const engine = new api.UnifiedMentionEngine({ getBasePath, sources });
-  const result = await engine.queryAsync([token], 0, token.length, undefined, undefined, lock);
+  const lookup = (category?: string) => engine.queryAsync([token], 0, token.length, undefined, undefined, category);
+  let result = await lookup(lock);
+  // Unscoped SDK search omits provider-only matches. Keep every normal hit and explicit scope.
+  if (!lock && result?.items.length === 0 && result.mention.typed) {
+    const { typed } = result.mention;
+    const models = sources.find(source => source instanceof api.ModelsMentionSource && source.hasProviderPrefix(typed));
+    if (models) result = await lookup(models.id);
+  }
   const scope = key(scopes.find(s => s.category === (result?.mention.lockedScope ?? lock)));
   if (!result) return { scope, items: [] };
   const items = await Promise.all(result.items.slice(0, 60).map(async item => {
@@ -195,7 +202,8 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
       ...(file ? { path: item.description } : {}),
     };
   }));
-  return { scope, items: items.filter(item => item !== undefined) };
+  const { typed } = result.mention;
+  return { scope, ...(typed && { typed }), items: items.filter(item => item !== undefined) };
 }
 
 // Recheck selected objects without opening a session or trusting a display name as a URL.

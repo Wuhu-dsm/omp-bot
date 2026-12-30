@@ -148,15 +148,23 @@ struct GlassFeedback: ViewModifier {
     }
 }
 
-// One wash for large surfaces. Small controls use the clear material alone.
+// Keep the light grain of the scene behind the glass.
 extension Palette {
     var glassWash: [NSColor] { [0.195, 0.16].map { chrome.withAlphaComponent($0) } }
 }
 
+enum GlassRole {
+    case panel, control
+
+    // Only attenuate the second glint on a control. Text and icons stay opaque.
+    var opacity: Double { self == .panel ? 1 : 0.48 }
+}
+
 extension Shape {
-    @ViewBuilder func systemGlass() -> some View {
+    @ViewBuilder func systemGlass(_ role: GlassRole = .control) -> some View {
         if #available(macOS 26, *) {
             fill(.clear).glassEffect(.clear, in: self)
+                .opacity(role.opacity)
         } else {
             fill(.thinMaterial)
         }
@@ -170,6 +178,7 @@ struct GlassSurface: View {
     let radius: CGFloat
     let solid: NSColor
     let border: NSColor
+    var role = GlassRole.control
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -187,7 +196,7 @@ struct GlassSurface: View {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
             } else {
-                shape.systemGlass()
+                shape.systemGlass(role)
                 if #unavailable(macOS 26) {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
@@ -264,9 +273,9 @@ final class GlassHost: NSHostingView<GlassSurface> {
 }
 
 extension GlassSurface {
-    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat) {
+    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat, role: GlassRole = .control) {
         self.init(glass: theme.usesGlass, dark: theme.isDark, radius: radius,
-                  solid: theme.palette.control, border: theme.palette.border)
+                  solid: theme.palette.control, border: theme.palette.border, role: role)
     }
 }
 
