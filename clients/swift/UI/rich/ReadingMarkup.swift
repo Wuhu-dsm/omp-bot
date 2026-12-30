@@ -30,7 +30,7 @@ final class ReadingMarkup {
     private let width: CGFloat
     private let relativeTo: URL?
     private var palette: Palette { theme.palette }
-    private var lineHeight: CGFloat { theme.hasScenery ? 25 : 22 }
+    private var lineHeight: CGFloat { GlassTextRole.readingBody.lineHeight }
 
     init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>,
          relativeTo: URL? = nil, streaming: Bool = false) {
@@ -39,7 +39,7 @@ final class ReadingMarkup {
         self.width = width
         if let title = line.category.title {
             append(NSAttributedString(string: title, attributes: [
-                .foregroundColor: palette.accent, .font: theme.font(13, weight: .semibold)
+                .foregroundColor: palette.accent, .font: theme.font(.labelStrong)
             ]), height: 26)
         }
         if !line.text.isEmpty {
@@ -72,7 +72,7 @@ final class ReadingMarkup {
         style.headIndent = indent
         style.tailIndent = -indent
         text.append(body)
-        text.append(NSAttributedString(string: "\n", attributes: [.font: theme.font(14)]))
+        text.append(NSAttributedString(string: "\n", attributes: [.font: theme.font(.readingBody)]))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: text.length - start))
     }
 
@@ -196,7 +196,7 @@ final class ReadingMarkup {
                 continue
             }
             if trimmed.lowercased().hasPrefix("<iframe") {
-                let prompt = NSMutableAttributedString(string: "打开链接", attributes: [.font: theme.font(14), .foregroundColor: palette.secondary])
+                let prompt = NSMutableAttributedString(string: "打开链接", attributes: [.font: theme.font(.body), .foregroundColor: palette.secondary])
                 if let range = trimmed.range(of: #"(?i)\bsrc\s*=\s*["'][^"']+["']"#, options: .regularExpression),
                    let src = trimmed[range].split(whereSeparator: { $0 == "\"" || $0 == "'" }).last,
                    let url = URL(string: String(src)), Self.accept(url) {
@@ -208,7 +208,7 @@ final class ReadingMarkup {
             if trimmed.contains("|"), i < lines.count, let table = TranscriptTable(lines, start: i - 1) {
                 let start = text.length
                 let rows = table.append(to: text, width: width) { value, heading in
-                    inline(value, weight: heading ? .semibold : .regular)
+                    inline(value, role: heading ? .readingStrong : .readingBody)
                 }
                 parts.append((NSRange(location: start, length: text.length - start), .table(rows)))
                 i = table.end
@@ -216,10 +216,15 @@ final class ReadingMarkup {
             }
             let heading = raw.prefix(while: { $0 == "#" }).count
             if (1...6).contains(heading), raw.dropFirst(heading).first == " " {
-                let size = CGFloat(max(15, 23 - 2 * heading))
-                append(inline(String(raw.dropFirst(heading + 1)), size: size, weight: .bold), height: size + 11, gap: 4)
+                let roles: [GlassTextRole] = [.readingTitle1, .readingTitle2, .readingTitle3,
+                                              .readingTitle4, .readingTitle5, .readingTitle6]
+                let role = roles[heading - 1]
+                append(inline(String(raw.dropFirst(heading + 1)), role: role), height: role.lineHeight, gap: 4)
             } else if raw.hasPrefix("> ") {
-                append(inline("▏ " + raw.dropFirst(2)), height: lineHeight, indent: 8)
+                let quote = NSMutableAttributedString(attributedString: inline(String(raw.dropFirst(2))))
+                quote.addAttribute(.foregroundColor, value: palette.secondary,
+                                   range: NSRange(location: 0, length: quote.length))
+                append(quote, height: lineHeight, indent: 16)
             } else if raw.hasPrefix("- ") || raw.hasPrefix("* ") {
                 append(inline("•  " + raw.dropFirst(2)), height: lineHeight, indent: 6)
             } else if raw.contains("\u{1b}[") {
@@ -254,12 +259,15 @@ final class ReadingMarkup {
         return result as String
     }
 
-    private func inline(_ source: String, size: CGFloat = 14, weight: NSFont.Weight = .regular) -> NSAttributedString {
-        MathText.inline(source, size: size, ink: palette.ink) { markdown($0, size: size, weight: weight) }
+    private func inline(_ source: String, role: GlassTextRole = .readingBody) -> NSAttributedString {
+        MathText.inline(source, size: role.size, ink: palette.ink) { markdown($0, role: role) }
     }
 
-    private func markdown(_ source: String, size: CGFloat, weight: NSFont.Weight) -> NSAttributedString {
-        let normal: [NSAttributedString.Key: Any] = [.font: theme.font(size, weight: weight), .foregroundColor: palette.ink]
+    private func markdown(_ source: String, role: GlassTextRole) -> NSAttributedString {
+        let normal: [NSAttributedString.Key: Any] = [
+            .font: theme.font(role), .foregroundColor: palette.ink,
+            .kern: role == .readingBody || role == .readingStrong ? 0.3 : 0,
+        ]
         let input = explicitLinks(source)
         guard input.contains(where: { "*_[~`<\\".contains($0) }),
               let markup = try? AttributedString(markdown: input, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
@@ -269,12 +277,13 @@ final class ReadingMarkup {
             var attrs = normal
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
-                attrs[.font] = theme.font(size - 1, mono: true)
+                let size = role == .readingBody || role == .readingStrong ? GlassTextRole.code.size : max(12, role.size - 2)
+                attrs[.font] = theme.font(size, mono: true)
                 attrs[.backgroundColor] = palette.hover
             } else {
-                var face = theme.font(size, weight: intent.contains(.stronglyEmphasized) ? .bold : weight)
-                if intent.contains(.emphasized) { face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask) }
-                attrs[.font] = face
+                let strong = intent.contains(.stronglyEmphasized)
+                attrs[.font] = theme.font(strong && role == .readingBody ? .readingStrong : role)
+                if intent.contains(.emphasized) { attrs[.foregroundColor] = palette.secondary }
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             var visible = String(markup[run.range].characters)
@@ -293,6 +302,6 @@ final class ReadingMarkup {
 
     private func formula(_ source: String) -> NSAttributedString {
         MathText.render(source, size: 19, ink: palette.ink)
-            ?? NSAttributedString(string: source, attributes: [.font: theme.font(13, mono: true), .foregroundColor: palette.ink])
+            ?? NSAttributedString(string: source, attributes: [.font: theme.font(.code), .foregroundColor: palette.ink])
     }
 }

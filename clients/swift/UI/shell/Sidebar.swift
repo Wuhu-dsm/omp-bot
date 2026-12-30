@@ -16,6 +16,73 @@ extension RunState {
         case .resolved: "已处理"
         }
     }
+
+    var statusSymbol: String? {
+        switch self {
+        case .queued: "clock"
+        case .preparing: "circle.dotted"
+        case .waiting: "hand.raised.fill"
+        case .cancelling: "stop.circle"
+        case .failed: "exclamationmark.circle.fill"
+        case .cancelled: "slash.circle"
+        case .uncertain: "questionmark.circle.fill"
+        case .running, .completed, .resolved: nil
+        }
+    }
+}
+
+struct RunStatusMark: View {
+    static let slotWidth: CGFloat = 16
+    let state: RunState
+    let palette: Palette
+    let motion: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var pulsing = State(initialValue: false)
+
+    private var animate: Bool { motion && !reduceMotion && contrast != .increased }
+    private var tint: NSColor {
+        if contrast == .increased { return palette.ink }
+        return switch state {
+        case .waiting, .uncertain: palette.warning
+        case .failed: palette.error
+        case .running: palette.accent
+        case .preparing, .cancelling: palette.secondary
+        default: palette.muted
+        }
+    }
+
+    var body: some View {
+        Group {
+            switch state {
+            case .preparing:
+                if animate {
+                    ProgressView().controlSize(.small).scaleEffect(0.55)
+                } else {
+                    Image(systemName: state.statusSymbol!)
+                }
+            case .running:
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Circle().frame(width: 3, height: 3)
+                            .opacity(pulsing.wrappedValue ? 1 : 0.32)
+                            .animation(animate ? .easeInOut(duration: 0.575).repeatForever(autoreverses: true)
+                                .delay(Double(index) * 0.13) : nil, value: pulsing.wrappedValue)
+                    }
+                }
+                .onAppear { pulsing.wrappedValue = true }
+                .onDisappear { pulsing.wrappedValue = false }
+            case .completed, .resolved:
+                EmptyView()
+            default:
+                if let symbol = state.statusSymbol { Image(systemName: symbol) }
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Color(nsColor: tint))
+        .frame(width: Self.slotWidth, height: Self.slotWidth)
+        .accessibilityHidden(true)
+    }
 }
 
 final class Sidebar: Plane {
@@ -24,6 +91,7 @@ final class Sidebar: Plane {
     private var runs = [Run]()
     private var current: String?
     private var titles = [String: String]()
+    private var focused = false
     private(set) lazy var host = NSHostingView(rootView: content())
     var onCreate, onSettings: (() -> Void)?
     var onSelect, onTitle: ((String) -> Void)?
@@ -45,7 +113,7 @@ final class Sidebar: Plane {
         SidebarContent(workspace: workspace, runs: runs, current: current, names: titles,
                        settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
                        palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass,
-                       motion: theme.animatesControls,
+                       motion: theme.animatesControls && focused,
                        create: { [weak self] in self?.onCreate?() },
                        settings: { [weak self] in self?.onSettings?() },
                        select: { [weak self] in self?.onSelect?($0) },
@@ -61,6 +129,12 @@ final class Sidebar: Plane {
         runs = list
         self.current = current
         titles = names
+        host.rootView = content()
+    }
+
+    func setFocused(_ value: Bool) {
+        guard focused != value else { return }
+        focused = value
         host.rootView = content()
     }
 
@@ -93,7 +167,7 @@ struct SidebarContent: View {
     private var highlight: some View {
         let tint = glass ? Color(nsColor: palette.picked) : accent.opacity(dark ? 0.16 : 0.12)
         return tile.fill(tint)
-            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: 1.5) } }
+            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: GlassStroke.contrast) } }
     }
 
     private var createFace: some View {
@@ -103,8 +177,9 @@ struct SidebarContent: View {
         let light = shine.opacity(darkGlass ? 0 : dark ? 0.34 : 0.58)
         return tile.fill(base.opacity(glass ? 0.72 : 1))
             .overlay(tile.fill(LinearGradient(colors: [light, .clear], startPoint: .top, endPoint: .bottom)))
-            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: 1.5) } }
-            .shadow(color: Color(nsColor: palette.shadow).opacity(darkGlass ? 0.07 : 0.11), radius: 2, y: 1)
+            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: GlassStroke.contrast) } }
+            .shadow(color: Color(nsColor: palette.shadow).opacity(darkGlass ? 0.07 : !palette.hasScenery && !dark ? 0.06 : 0.11),
+                        radius: 2, y: 1)
     }
 
     var body: some View {
@@ -114,7 +189,7 @@ struct SidebarContent: View {
                     Image(systemName: "plus").frame(width: 16).foregroundStyle(accent)
                     Text("新建会话")
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .font(.glass(.labelStrong))
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
             }
@@ -147,14 +222,14 @@ struct SidebarContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, GlassMetrics.gutter)
         .foregroundStyle(ink)
-        .font(.system(size: 13))
+        .font(.glass(.label))
         .lineLimit(1)
         .buttonStyle(GlassPress(motion: motion))
         .environment(\.colorScheme, dark ? .dark : .light)
     }
 
     private func heading(_ label: String) -> some View {
-        Text(label).font(.system(size: 12, weight: .medium))
+        Text(label).font(.glass(.captionStrong))
             .foregroundStyle(contrast == .increased ? ink : Color(nsColor: palette.muted))
             .padding(.horizontal, 10).frame(height: 26)
             .accessibilityAddTraits(.isHeader)
@@ -168,7 +243,7 @@ struct SidebarContent: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if runs.isEmpty {
-                            Text("暂无会话").font(.system(size: 12)).foregroundStyle(secondary)
+                            Text("暂无会话").font(.glass(.caption)).foregroundStyle(secondary)
                                 .padding(.horizontal, 10).frame(height: 32)
                         }
                         ForEach(runs, id: \.conversation) { run in
@@ -208,12 +283,12 @@ struct SidebarContent: View {
                     }
                 }
                 .frame(width: 16)
-                Text(name).fontWeight(selected ? (dark && glass ? .medium : .semibold) : .regular)
+                Text(name).font(.glass(selected ? .labelStrong : .label))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if run.state != .completed {
-                    Text(run.state.label).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(activity(run.state)).fixedSize()
-                }
+                RunStatusMark(state: run.state, palette: palette, motion: motion)
+                    .id(run.state)
+                    .transition(.opacity)
+                    .animation(motion ? GlassMotion.hover : nil, value: run.state)
             }
             .padding(.horizontal, 10).frame(height: 34)
             .foregroundStyle(selected ? ink : secondary)
@@ -227,13 +302,4 @@ struct SidebarContent: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func activity(_ state: RunState) -> Color {
-        if contrast == .increased { return ink }
-        switch state {
-        case .waiting, .uncertain: return Color(nsColor: palette.warning)
-        case .failed: return Color(nsColor: palette.error)
-        case .running: return accent
-        default: return Color(nsColor: palette.muted)
-        }
-    }
 }

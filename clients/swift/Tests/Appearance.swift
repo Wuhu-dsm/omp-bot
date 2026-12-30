@@ -17,6 +17,20 @@ private func hex(_ color: NSColor) -> String {
     return String(format: "#%02x%02x%02x", Int(rgb.x.rounded()), Int(rgb.y.rounded()), Int(rgb.z.rounded()))
 }
 
+private func luminance(_ color: NSColor) -> Double {
+    let rgb = color.rgba
+    func linear(_ component: Float) -> Double {
+        let value = Double(component)
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
+}
+
+private func contrast(_ foreground: NSColor, _ background: NSColor) -> Double {
+    let high = max(luminance(foreground), luminance(background)), low = min(luminance(foreground), luminance(background))
+    return (high + 0.05) / (low + 0.05)
+}
+
 @MainActor
 private struct Pixels {
     let width: Int
@@ -128,7 +142,47 @@ private struct AppearanceTests {
         var character: UniChar = 0x666f, glyph: CGGlyph = 0
         try require(CTFontGetGlyphsForCharacters(fallback, &character, &glyph, 1) && glyph != 0, "CJK font")
         let fonts = [look.font(13).fontName, look.font(13, weight: .semibold).fontName, look.font(12, mono: true).fontName]
+        for role in GlassTextRole.allCases {
+            let font = look.font(role)
+            try require(font.fontName == role.fontName && font.pointSize == role.size, "AppKit type role \(role)")
+            try require(NSFont(name: role.fontName, size: role.size)?.fontName == role.fontName,
+                        "SwiftUI cannot resolve type role \(role)")
+            if role != .micro { try require(role.size >= 12, "undersized ordinary type role \(role)") }
+        }
+        try require(look.font(.label).fontName == "Geist-Regular" &&
+                    look.font(.labelStrong).fontName == "Geist-Medium" &&
+                    look.font(.code).fontName == "Ioskeley-Mono", "type role family or emphasis")
+        try require(look.font(.readingBody).fontName == "TsangerJinKai02-W04" &&
+                    look.font(.readingStrong).fontName == "TsangerJinKai02-W05" &&
+                    look.font(.readingTitle1).fontName == "TsangerJinKai02-W05" &&
+                    look.font(.readingBody).pointSize == 16 && GlassTextRole.readingBody.lineHeight == 25 &&
+                    GlassTextRole.readingTitle1.lineHeight == 34 && GlassTextRole.code.lineHeight == 20,
+                    "Kami reading roles or line heights")
+        let mixed = CTFontCreateForString(look.font(.readingBody), "Read 阅读 2026" as CFString,
+                                          CFRange(location: 0, length: 2)) as NSFont
+        let codeCJK = CTFontCreateForString(look.font(.code), "景" as CFString, CFRange(location: 0, length: 1)) as NSFont
+        try require(mixed.fontName == "TsangerJinKai02-W04" && codeCJK.fontName == "TsangerJinKai02-W04",
+                    "mixed reading or code CJK silently fell back")
+        try require(look.motion, "fresh appearance must enable motion")
+        let legacyDomain = "legacy.\(UUID())"
+        let legacy = UserDefaults(suiteName: legacyDomain)!
+        defer { legacy.removePersistentDomain(forName: legacyDomain) }
+        let old = #"{"dark":false,"scenery":false,"motion":false,"reduceTransparency":false,"lightScene":"toussaint","darkScene":"unity"}"#
+        legacy.set(Data(old.utf8), forKey: "desktop.appearance")
+        let migrated = try DesktopAppearance(directory: look.directory, defaults: legacy)
+        try require(migrated.motion, "legacy motion preference did not migrate to enabled")
+        migrated.toggleMotion()
+        let persisted = try DesktopAppearance(directory: look.directory, defaults: legacy)
+        try require(!persisted.motion, "explicit motion opt-out did not survive versioned reload")
         let light = look.palette
+        try require(contrast(light.ink, light.stock) >= 7 && contrast(light.secondary, light.stock) >= 4.5 &&
+                    contrast(light.muted, light.stock) >= 4.5 && contrast(light.faint, light.stock) >= 3,
+                    "plain light text contrast")
+        try require(luminance(light.popover) > luminance(light.chrome) &&
+                    luminance(light.chrome) > luminance(light.stock) &&
+                    luminance(light.stock) > luminance(light.statusBar) &&
+                    luminance(light.stock) > luminance(light.control), "plain light surface hierarchy")
+        try require(hex(light.shadow) == "#2e3338", "plain light shadow remains warm")
         look.toggleTheme()
         let dark = look.palette
         try require(!look.hasScenery && light.statusBar.alphaComponent == 1 && dark.statusBar.alphaComponent == 1, "plain")
@@ -136,7 +190,8 @@ private struct AppearanceTests {
             _ = try DesktopAppearance(directory: look.directory.appendingPathComponent("previews"), defaults: prefs)
             throw Failure("accepted incomplete assets")
         } catch is DesktopAssetError {}
-        return fonts + [hex(light.stock), hex(light.statusBar), hex(dark.stock), hex(dark.statusBar)]
+        return fonts + [look.font(.readingBody).fontName, look.font(.readingStrong).fontName,
+                        hex(light.stock), hex(light.statusBar), hex(dark.stock), hex(dark.statusBar)]
     }
 
     static func tileBitmap(_ tile: SceneTile, _ renderer: ArtRenderer) throws -> Pixels {

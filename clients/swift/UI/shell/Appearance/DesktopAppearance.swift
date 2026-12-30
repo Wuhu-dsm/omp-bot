@@ -46,7 +46,7 @@ struct Palette {
             return try NSColor(hex: color.srgb, alpha: color.alpha)
         }
         shine = try NSColor(hex: dark ? "#ffe4c9" : "#ffffff", alpha: dark ? 0.21 : 0.94)
-        shadow = try NSColor(hex: dark ? "#05080f" : "#301f22")
+        shadow = try NSColor(hex: dark ? "#05080f" : colors == nil ? "#2e3338" : "#301f22")
         error = try NSColor(hex: dark ? "#ffaaa0" : "#aa352d")
         warning = try NSColor(hex: dark ? "#f5c779" : "#885309")
         success = try NSColor(hex: dark ? "#83e1b1" : "#226746")
@@ -89,7 +89,7 @@ struct Palette {
             glassFocus = try swatch("glass_focus")
             primary = try swatch("primary")
             sendForeground = try swatch("send_fg")
-            statusBar = try NSColor(hex: dark ? "#17191e" : "#eee5d8")
+            statusBar = try NSColor(hex: dark ? "#17191e" : "#e9e7e2")
             prism = try [swatch("pink"), swatch("violet"), swatch("cyan")]
         }
     }
@@ -159,6 +159,8 @@ protocol AppearancePreferences: AnyObject {
 @MainActor
 final class DesktopAppearance {
     private struct Settings: Codable {
+        static let currentVersion = 1
+        var version = Settings.currentVersion
         var dark = false
         var scenery = false
         var motion = true
@@ -166,6 +168,19 @@ final class DesktopAppearance {
         var lightScene = "toussaint"
         var darkScene = "unity"
         var lastID: String { dark ? darkScene : lightScene }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 0
+            dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
+            scenery = try values.decodeIfPresent(Bool.self, forKey: .scenery) ?? false
+            motion = try values.decodeIfPresent(Bool.self, forKey: .motion) ?? true
+            reduceTransparency = try values.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? false
+            lightScene = try values.decodeIfPresent(String.self, forKey: .lightScene) ?? "toussaint"
+            darkScene = try values.decodeIfPresent(String.self, forKey: .darkScene) ?? "unity"
+        }
     }
 
     private static let key = "desktop.appearance"
@@ -224,8 +239,9 @@ final class DesktopAppearance {
         wordmark.isTemplate = true
 
         var descriptors: [String: CTFontDescriptor] = [:]
-        for name in ["Geist.ttf", "IoskeleyMono.ttf"] {
+        for name in ["Geist.ttf", "IoskeleyMono.ttf", "TsangerJinKai02-W04.ttf", "TsangerJinKai02-W05.ttf"] {
             let url = directory.appendingPathComponent(name)
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             guard let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
             else { throw DesktopAssetError(name) }
             for face in faces {
@@ -233,7 +249,8 @@ final class DesktopAppearance {
                 descriptors[CTFontCopyPostScriptName(font) as String] = face
             }
         }
-        for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Bold", "Ioskeley-Mono"]
+        for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Bold", "Ioskeley-Mono",
+                     "TsangerJinKai02-W04", "TsangerJinKai02-W05"]
             where descriptors[name] == nil { throw DesktopAssetError(name) }
         fonts = descriptors
 
@@ -257,15 +274,29 @@ final class DesktopAppearance {
         } ?? Settings()
         if !scenes.contains(where: { !$0.isDark && $0.id == restored.lightScene }) { restored.lightScene = "toussaint" }
         if !scenes.contains(where: { $0.isDark && $0.id == restored.darkScene }) { restored.darkScene = "unity" }
+        if restored.version < Settings.currentVersion {
+            restored.version = Settings.currentVersion
+            restored.motion = true
+            defaults.set(try? JSONEncoder().encode(restored), forKey: Self.key)
+        }
         settings = restored
         clock.motion = motion
     }
 
-    func font(_ size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool = false) -> NSFont {
+    func font(_ size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool = false, reading: Bool = false) -> NSFont {
         let style = weight >= .bold ? "Bold" : weight >= .semibold ? "SemiBold" : weight >= .medium ? "Medium" : "Regular"
-        let name = mono ? "Ioskeley-Mono" : "Geist-\(style)"
+        let name = mono ? "Ioskeley-Mono" : reading ? "TsangerJinKai02-\(weight >= .medium ? "W05" : "W04")" : "Geist-\(style)"
         guard let face = fonts[name] else { return NSFont.systemFont(ofSize: size, weight: weight) }
+        if mono, let fallback = fonts["TsangerJinKai02-W04"] {
+            let attributes = [kCTFontCascadeListAttribute: [fallback]]
+            let descriptor = CTFontDescriptorCreateCopyWithAttributes(face, attributes as CFDictionary)
+            return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
+        }
         return CTFontCreateWithFontDescriptor(face, size, nil) as NSFont
+    }
+
+    func font(_ role: GlassTextRole, mono: Bool = false) -> NSFont {
+        font(role.size, weight: role.weight, mono: mono || role == .code, reading: role.isReading)
     }
 
     func preview(_ id: String) -> NSImage? { scenes.first { $0.id == id }?.preview }

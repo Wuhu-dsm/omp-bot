@@ -47,7 +47,7 @@ struct SearchRows: View {
                         let current = hits[i]
                         VStack(alignment: .leading, spacing: 0) {
                             if i == 0 || hits[i - 1].group != current.group {
-                                Text(current.group).font(.system(size: 12, weight: .medium))
+                                Text(current.group).font(.glass(.captionStrong))
                                     .foregroundStyle(Color(nsColor: p.secondary))
                                     .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
                             }
@@ -67,7 +67,7 @@ struct SearchRows: View {
             }
             .id(query)
         }
-        .font(.system(size: 13))
+        .font(.glass(.label))
         .foregroundStyle(Color(nsColor: p.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
@@ -79,7 +79,7 @@ private struct ScopeBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) { tabs.padding(.horizontal, 6) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { Color(nsColor: tabs.palette.line).frame(height: 1) }
+            .overlay(alignment: .top) { Color(nsColor: tabs.palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
             .environment(\.colorScheme, dark ? .dark : .light)
     }
 }

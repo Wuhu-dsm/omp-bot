@@ -14,18 +14,19 @@ struct ChoiceList: View {
         let p = palette
         let item = items[index]
         let content = HStack(spacing: 9) {
-            Image(systemName: item.icon).font(.system(size: CommandMenu.iconSize)).frame(width: 20)
+            Image(systemName: item.icon).symbolRenderingMode(.monochrome)
+                .font(.system(size: CommandMenu.iconSize)).frame(width: 20)
                 .foregroundStyle(Color(nsColor: p.accent))
-            Text(item.title).fontWeight(.medium).layoutPriority(1)
+            Text(item.title).font(.glass(.labelStrong)).layoutPriority(1)
             Text(item.detail).foregroundStyle(Color(nsColor: p.secondary)).truncationMode(.middle)
             Spacer(minLength: 0)
             if !item.context.isEmpty {
                 Text(item.context).monospacedDigit().frame(minWidth: 52, alignment: .trailing)
-                    .font(.system(size: 12)).foregroundStyle(Color(nsColor: p.muted))
+                    .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
             if !item.status.isEmpty {
                 Text(item.status).monospacedDigit().frame(minWidth: item.context.isEmpty ? 0 : 74, alignment: .trailing)
-                    .font(.system(size: 12)).foregroundStyle(Color(nsColor: p.muted))
+                    .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
         }
         .lineLimit(1).padding(.horizontal, 9).frame(height: CommandMenu.rowHeight)
@@ -68,7 +69,7 @@ struct ChoiceList: View {
                     .allowsHitTesting(false)
             }
         }
-        .font(.system(size: 13)).foregroundStyle(Color(nsColor: p.ink))
+        .font(.glass(.label)).foregroundStyle(Color(nsColor: p.ink))
     }
 }
 
@@ -79,7 +80,6 @@ struct ReferenceTabs: View {
     static let height: CGFloat = 34
     let palette: Palette
     let motion: Bool
-    let glass: Bool
     let dark: Bool
     let selected: Int
     let highlighted: CompletionItem?
@@ -101,24 +101,23 @@ struct ReferenceTabs: View {
             capsule.strokeBorder(
                 LinearGradient(colors: [light.opacity(dark ? 0.32 : 0.85), edge.opacity(dark ? 0.45 : 0.65)],
                                startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.75
+                lineWidth: GlassStroke.selection
             )
         }
     }
 
     private func shape(_ diameter: CGFloat, active: Bool) -> some View {
-        GlassSurface(glass: glass, dark: dark, radius: diameter / 2,
-                     solid: palette.control, border: active ? .clear : palette.border)
+        let capsule = Capsule()
+        let edge = active ? palette.accent.withAlphaComponent(0.68) : palette.ink.withAlphaComponent(0.30)
+        return capsule.fill(Color(nsColor: palette.popover).opacity(0.98))
             .overlay {
-                if active && contrast != .increased {
-                    selectionFinish
-                } else if contrast == .increased {
-                    Capsule().strokeBorder(Color(nsColor: palette.ink), lineWidth: 1.5)
-                } else {
-                    Capsule().strokeBorder(Color(nsColor: palette.line).opacity(0.65), lineWidth: 0.5)
-                }
+                if active && contrast != .increased { selectionFinish }
             }
-            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.24 : 0.15), radius: 4, y: 2)
+            .overlay {
+                capsule.strokeBorder(Color(nsColor: edge),
+                                     lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
+            }
+            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.32 : 0.18), radius: 4, y: 2)
             .allowsHitTesting(false)
     }
 
@@ -128,6 +127,8 @@ struct ReferenceTabs: View {
             Button { if highlighted != nil { confirm() } else { pick(selected) } } label: {
                 HStack(spacing: 7) {
                     Image(systemName: Self.icons[selected])
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color(nsColor: palette.accent))
                     Text(title).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
@@ -136,7 +137,7 @@ struct ReferenceTabs: View {
                             .foregroundStyle(Color(nsColor: palette.accent))
                     }
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.glass(.labelStrong))
                 .foregroundStyle(Color(nsColor: palette.ink))
                 .padding(.horizontal, 10)
                 .frame(minWidth: diameter * 2.6, maxWidth: .infinity)
@@ -152,6 +153,7 @@ struct ReferenceTabs: View {
             ForEach((1..<Self.keys.count).map { (selected + $0) % Self.keys.count }, id: \.self) { index in
                 Button { pick(index) } label: {
                     Image(systemName: Self.icons[index])
+                        .symbolRenderingMode(.monochrome)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color(nsColor: palette.ink))
                         .frame(width: diameter, height: diameter)
@@ -172,14 +174,8 @@ struct ReferenceTabs: View {
     }
 
     var body: some View {
-        Group {
-            if #available(macOS 26, *), glass {
-                GlassEffectContainer(spacing: 0) { controls }
-            } else {
-                controls
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .animation(motion && !reduceMotion ? GlassMotion.selection : nil, value: selected)
+        controls
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(motion && !reduceMotion ? GlassMotion.selection : nil, value: selected)
     }
 }

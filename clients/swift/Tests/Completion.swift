@@ -128,9 +128,24 @@ extension ShellChecks {
                             }
                             let bar = host.rootView
                             try check(!host.isHidden && host.bounds.height == ReferenceTabs.height &&
-                                      bar.dark == body.look.isDark && bar.glass == glass &&
+                                      bar.dark == body.look.isDark &&
                                       bar.palette.accent.rgba == body.look.palette.accent.rgba,
                                       "selection capsule did not follow the open panel theme")
+                            guard let pixels = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                                throw InspectionFailure("missing reference icon pixels")
+                            }
+                            host.cacheDisplay(in: host.bounds, to: pixels)
+                            let scale = CGFloat(pixels.pixelsWide) / host.bounds.width
+                            let ink = body.look.palette.ink.rgba
+                            var strong = 0
+                            for x in Int(max(0, host.bounds.width - 220) * scale)..<pixels.pixelsWide {
+                                for y in 0..<pixels.pixelsHigh {
+                                    guard let color = pixels.colorAt(x: x, y: y), color.alphaComponent > 0.8 else { continue }
+                                    let diff = color.rgba - ink
+                                    if (diff * diff).sum() < 0.025 { strong += 1 }
+                                }
+                            }
+                            try check(strong > 24, "reference icons faded into the glass: \(strong) full-strength pixels")
                         }
                         checked += 1
                         body.look.toggleTransparency()

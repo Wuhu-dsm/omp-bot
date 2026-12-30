@@ -27,7 +27,7 @@ struct AppearanceDrawer: View {
                 .font(Font(NSFont(name: "STSongti-SC-Bold", size: 22) ?? look.font(21, weight: .bold)))
                 .padding(.top, 12)
             Text([scene?.game, dark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · "))
-                .font(Font(look.font(12))).foregroundStyle(secondary)
+                .font(Font(look.font(.caption))).foregroundStyle(secondary)
                 .padding(.top, 3)
             swatches.padding(.top, 12)
             HStack {
@@ -42,14 +42,11 @@ struct AppearanceDrawer: View {
             }
             .padding(.top, 15)
 
-            Text("场景互动").fontWeight(.semibold).accessibilityAddTraits(.isHeader).padding(.top, 19)
-            Text(scene?.landmark.interaction ?? "点顶栏的山景图标选择风景。")
-                .font(Font(look.font(12))).foregroundStyle(secondary)
-                .lineSpacing(4).fixedSize(horizontal: false, vertical: true).padding(.top, 7)
             if let scene {
+                Text("场景互动").font(.glass(.labelStrong)).accessibilityAddTraits(.isHeader).padding(.top, 19)
                 Button(action: clue) {
                     Label(scene.spell, systemImage: "sparkles")
-                        .font(Font(look.font(12, weight: .medium)))
+                        .font(Font(look.font(.captionStrong)))
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background(GlassInset(palette: palette))
                 }
@@ -66,13 +63,6 @@ struct AppearanceDrawer: View {
             }
             option("播放动效", \.motion, look.toggleMotion)
             option("减少透明度", \.reduceTransparency, look.toggleTransparency)
-            rule.padding(.top, 9).padding(.bottom, 14)
-            Grid(alignment: .leading, horizontalSpacing: 15, verticalSpacing: 6) {
-                GridRow { Text("← → 切换"); Text("G 全部风景") }
-                GridRow { Text("空格 播放或暂停"); Text("E 彩蛋") }
-                GridRow { Text("F 纯风景"); Text("Esc 返回") }
-            }
-            .font(Font(look.font(11))).foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.muted))
         }
         .animation(motion ? GlassMotion.selection : nil, value: scene?.id)
     }
@@ -91,7 +81,7 @@ struct AppearanceDrawer: View {
 
     private var rule: some View {
         Rectangle().fill(Color(nsColor: contrast == .increased ? palette.secondary : palette.line))
-            .opacity(contrast == .increased ? 1 : 0.4).frame(height: 1)
+            .opacity(contrast == .increased ? 1 : 0.4).frame(height: GlassStroke.separator)
     }
 
     private var swatches: some View {
@@ -143,7 +133,7 @@ private struct Swatch: View {
             copied.wrappedValue = NSPasteboard.general.setString(hex, forType: .string) ? hex : ""
         } label: {
             shape.fill(Color(nsColor: color))
-                .overlay { if contrast == .increased { shape.strokeBorder(Color(nsColor: palette.ink), lineWidth: 1.5) } }
+                .overlay { if contrast == .increased { shape.strokeBorder(Color(nsColor: palette.ink), lineWidth: GlassStroke.contrast) } }
                 .shadow(color: Color(nsColor: palette.shadow).opacity(0.13), radius: 2, y: 1)
                 .frame(height: 29)
         }

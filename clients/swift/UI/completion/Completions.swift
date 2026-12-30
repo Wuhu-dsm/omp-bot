@@ -111,7 +111,7 @@ final class Completions: Plane {
         let highlighted = candidates.indices.contains(index) && rows.indices.contains(index) &&
             candidates[index].kind == scope ? rows[index] : nil
         return ReferenceTabs(palette: theme.palette, motion: theme.animatesControls,
-                             glass: theme.usesGlass, dark: theme.isDark, selected: active, highlighted: highlighted,
+                             dark: theme.isDark, selected: active, highlighted: highlighted,
                              pick: { [weak self] in self?.category($0) },
                              confirm: { [weak self, generation] in
                                  guard let self, self.generation == generation else { return }

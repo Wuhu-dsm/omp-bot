@@ -141,9 +141,9 @@ final class ConversationHeading: TitleStrip {
 
     private func updateTitle() {
         let p = look.palette
-        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(13), .foregroundColor: p.secondary])
-        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(13), .foregroundColor: p.faint]))
-        text.append(NSAttributedString(string: page, attributes: [.font: look.font(13, weight: .medium), .foregroundColor: p.ink]))
+        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(.caption), .foregroundColor: p.secondary])
+        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(.caption), .foregroundColor: p.faint]))
+        text.append(NSAttributedString(string: page, attributes: [.font: look.font(.bodyStrong), .foregroundColor: p.ink]))
         breadcrumb.attributedStringValue = text
         breadcrumb.lineBreakMode = .byTruncatingMiddle
         breadcrumb.toolTip = text.string

@@ -126,7 +126,7 @@ enum Diagram {
                 let bar = NSRect(x: 12 + w * CGFloat(i), y: 10, width: w - 6, height: value / max * 150)
                 NSBezierPath(roundedRect: bar, xRadius: 4, yRadius: 4).fill()
                 String(value).draw(at: NSPoint(x: bar.minX, y: bar.maxY + 4),
-                                   withAttributes: [.font: theme.font(11), .foregroundColor: theme.palette.ink])
+                                   withAttributes: [.font: theme.font(.micro), .foregroundColor: theme.palette.ink])
             }
             image.unlockFocus()
             return image
@@ -194,7 +194,7 @@ enum Diagram {
             p.accent.setStroke()
             path.stroke()
             if !label.isEmpty {
-                let attrs: [NSAttributedString.Key: Any] = [.font: theme.font(12), .foregroundColor: p.ink, .backgroundColor: p.stock]
+                let attrs: [NSAttributedString.Key: Any] = [.font: theme.font(.caption), .foregroundColor: p.ink, .backgroundColor: p.stock]
                 let length = label.size(withAttributes: attrs).width
                 label.draw(at: NSPoint(x: (start.x + end.x - length) / 2, y: (start.y + end.y) / 2 - 7), withAttributes: attrs)
             }
@@ -206,7 +206,7 @@ enum Diagram {
             style.alignment = .center
             style.lineBreakMode = .byTruncatingTail
             (names[key] ?? key).draw(in: box.insetBy(dx: 4, dy: 12),
-                                      withAttributes: [.font: theme.font(14), .foregroundColor: p.ink, .paragraphStyle: style])
+                                      withAttributes: [.font: theme.font(.body), .foregroundColor: p.ink, .paragraphStyle: style])
         }
         return image
     }

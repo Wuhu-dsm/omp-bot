@@ -84,13 +84,13 @@ final class DecisionCard: Plane {
     func apply() {
         let p = theme.palette
         surface.apply()
-        heading.font = theme.font(13, weight: .semibold)
+        heading.font = theme.font(.labelStrong)
         heading.textColor = p.ink
-        hint.font = theme.font(11)
+        hint.font = theme.font(.caption)
         hint.textColor = p.muted
         icon.contentTintColor = p.accent
         preview.textColor = p.ink
-        preview.font = theme.font(13, mono: state?.token != nil)
+        preview.font = theme.font(state?.token != nil ? .code : .label)
         document.backgroundColor = p.hover
         for button in buttons { button.needsDisplay = true }
     }

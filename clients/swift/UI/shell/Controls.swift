@@ -124,7 +124,7 @@ class Action: MotionButton {
         let color = isEnabled || style == .primary || style == .line ? tint : p.muted
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
-        let body = NSAttributedString(string: title, attributes: [.font: font ?? theme.font(13),
+        let body = NSAttributedString(string: title, attributes: [.font: font ?? theme.font(.label),
             .foregroundColor: color, .paragraphStyle: para])
         let width = image?.size.width ?? 0
         let available = max(0, bounds.width - decoration)

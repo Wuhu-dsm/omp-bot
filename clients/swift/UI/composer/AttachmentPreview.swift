@@ -39,7 +39,7 @@ final class AttachmentPreview: NSPanel {
         badge.place(16, 14, headerWidth, 27)
         let note = caption(reference == nil ? "\(PasteStyle.lines(body)) 行" : "仅引用")
         note.textColor = p.secondary
-        note.font = theme.font(12)
+        note.font = theme.font(.caption)
         note.alignment = .right
         note.place(badge.frame.maxX + 8, 20, width - badge.frame.maxX - 28, 18)
         let background = NSHostingView(rootView: GlassInset(palette: p))
@@ -57,7 +57,7 @@ final class AttachmentPreview: NSPanel {
         field.drawsBackground = false
         field.textColor = p.ink
         field.insertionPointColor = p.accent
-        field.font = theme.font(14)
+        field.font = theme.font(.body)
         field.textContainerInset = NSSize(width: 5, height: 6)
         field.isVerticallyResizable = true
         field.autoresizingMask = [.width]

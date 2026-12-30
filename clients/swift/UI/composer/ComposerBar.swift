@@ -54,7 +54,7 @@ struct ComposerBar: View {
                 }
             }
             .foregroundStyle(Color(nsColor: palette.secondary))
-            .font(.system(size: 12, weight: .medium))
+            .font(.glass(.captionStrong))
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
@@ -93,7 +93,7 @@ struct AttachmentStrip: View {
                         Button("移除失败项") { shelf.removeFailed() }
                             .padding(.horizontal, 6).buttonStyle(GlassPress(motion: motion))
                     }
-                }.font(.caption).foregroundStyle(.secondary).frame(height: 18)
+                }.font(.glass(.caption)).foregroundStyle(.secondary).frame(height: 18)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -121,7 +121,7 @@ struct AttachmentStrip: View {
                                 Image(systemName: "xmark").frame(width: 23, height: 27)
                             }.help("移除第 \(item.id) 项")
                         }
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.glass(.captionStrong))
                         .buttonStyle(GlassPress(motion: motion, radius: 10))
                         .background { GlassInset(palette: palette) }
                     }

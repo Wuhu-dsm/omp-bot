@@ -101,7 +101,7 @@ struct InspectorContent: View {
         VStack(spacing: 0) {
             HStack {
                 Text(showingAppearance ? "外观设置" : "会话与服务")
-                    .font(Font(appearance.look.font(14, weight: .semibold)))
+                    .font(.glass(.title))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 let name = showingAppearance ? "关闭外观设置" : "关闭详情"
@@ -127,7 +127,7 @@ struct InspectorContent: View {
         }
         .padding(.bottom, 9)
         .animation(animateSwitch ? GlassMotion.selection : nil, value: showingAppearance)
-        .font(Font(appearance.look.font(13)))
+        .font(.glass(.label))
         .foregroundStyle(Color(nsColor: palette.ink))
         .tint(Color(nsColor: palette.accent))
         .environment(\.colorScheme, appearance.dark ? .dark : .light)
@@ -145,10 +145,10 @@ struct InspectorContent: View {
                     .disabled(!details.canForget).opacity(details.canForget ? 1 : 0.5)
             }
             Rectangle().fill(Color(nsColor: contrast == .increased ? palette.secondary : palette.line))
-                .opacity(contrast == .increased ? 1 : 0.4).frame(height: 1).padding(.vertical, 10)
-            Text("后台服务").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                .opacity(contrast == .increased ? 1 : 0.4).frame(height: GlassStroke.separator).padding(.vertical, 10)
+            Text("后台服务").font(.glass(.labelStrong)).accessibilityAddTraits(.isHeader)
             row("desktopcomputer", details.service)
-            Text(details.queue).font(Font(appearance.look.font(12)))
+            Text(details.queue).font(.glass(.caption))
                 .foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.muted)).padding(.bottom, 6)
             if details.connected {
                 action("停止后台服务", "stop.circle", stop)

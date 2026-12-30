@@ -103,9 +103,18 @@ final class RichControls {
             NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: card.header).fill()
             p.ink.withAlphaComponent(contrast ? 0.1 : 0.045).setFill()
             for band in card.stripes where band.intersects(dirty) { band.fill() }
-            (contrast ? p.ink : p.shine.withAlphaComponent(theme.isDark ? 0.13 : 0.48)).setStroke()
-            body.lineWidth = contrast ? 2 : 1
-            body.stroke()
+            if contrast {
+                p.ink.setStroke()
+                body.lineWidth = GlassStroke.contrast
+                body.stroke()
+            } else {
+                let edge = NSBezierPath()
+                edge.move(to: NSPoint(x: rect.minX + radius, y: rect.minY + GlassStroke.hairline))
+                edge.line(to: NSPoint(x: rect.maxX - radius, y: rect.minY + GlassStroke.hairline))
+                p.shine.withAlphaComponent(theme.isDark ? 0.13 : 0.48).setStroke()
+                edge.lineWidth = GlassStroke.hairline
+                edge.stroke()
+            }
             NSGraphicsContext.restoreGraphicsState()
         }
     }
@@ -171,7 +180,7 @@ final class RichControls {
                 cards.append(Card(rect: NSRect(x: x, y: y, width: width, height: height), header: 35, stripes: []))
                 let title = language == "chart" ? "图表" : language == "svg" ? "SVG" : language == "mermaid" ? "Mermaid" : language.isEmpty ? "代码" : language
                 let label = caption(title)
-                label.font = theme.font(12, weight: .semibold)
+                label.font = theme.font(.captionStrong)
                 label.textColor = theme.palette.secondary
                 label.lineBreakMode = .byTruncatingTail
                 add(label, NSRect(x: x + 14, y: y + 10, width: max(0, width - (key == nil ? 96 : 154)), height: 18))

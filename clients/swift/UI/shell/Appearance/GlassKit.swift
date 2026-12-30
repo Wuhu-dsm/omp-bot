@@ -1,5 +1,86 @@
 import SwiftUI
 
+enum GlassTextRole: CaseIterable {
+    case panelTitle, title, body, bodyStrong, label, labelStrong, caption, captionStrong, micro, code
+    case emphasis
+    case readingBody, readingStrong, readingTitle1, readingTitle2, readingTitle3, readingTitle4, readingTitle5, readingTitle6
+    case readingMetric, readingCompactMetric
+
+    var size: CGFloat {
+        switch self {
+        case .panelTitle: 15
+        case .title, .body, .bodyStrong: 14
+        case .label, .labelStrong, .code: 13
+        case .caption, .captionStrong: 12
+        case .micro: 11
+        case .readingMetric: 27
+        case .readingCompactMetric: 23
+        case .emphasis: 16
+        case .readingBody, .readingStrong, .readingTitle6: 16
+        case .readingTitle1: 28
+        case .readingTitle2: 24
+        case .readingTitle3: 21
+        case .readingTitle4: 19
+        case .readingTitle5: 17
+        }
+    }
+
+    var weight: NSFont.Weight {
+        switch self {
+        case .panelTitle, .title, .emphasis: .semibold
+        case .bodyStrong, .labelStrong, .captionStrong, .readingStrong,
+             .readingTitle1, .readingTitle2, .readingTitle3, .readingTitle4, .readingTitle5, .readingTitle6,
+             .readingMetric, .readingCompactMetric: .medium
+        default: .regular
+        }
+    }
+
+    var isReading: Bool {
+        switch self {
+        case .readingBody, .readingStrong, .readingTitle1, .readingTitle2, .readingTitle3,
+             .readingTitle4, .readingTitle5, .readingTitle6, .readingMetric, .readingCompactMetric: true
+        default: false
+        }
+    }
+
+    var lineHeight: CGFloat {
+        switch self {
+        case .readingBody, .readingStrong, .readingTitle6: 25
+        case .readingTitle1: 34
+        case .readingTitle2: 30
+        case .readingTitle3: 27
+        case .readingTitle4: 25
+        case .readingTitle5: 22
+        case .readingMetric: 32
+        case .readingCompactMetric: 28
+        case .code: 20
+        default: size
+        }
+    }
+
+    var fontName: String {
+        if self == .code { return "Ioskeley-Mono" }
+        if isReading { return weight == .medium ? "TsangerJinKai02-W05" : "TsangerJinKai02-W04" }
+        let style = weight >= .semibold ? "SemiBold" : weight >= .medium ? "Medium" : "Regular"
+        return "Geist-\(style)"
+    }
+}
+
+extension Font {
+    static func glass(_ role: GlassTextRole, size: CGFloat? = nil) -> Font {
+        .custom(role.fontName, size: size ?? role.size)
+    }
+}
+
+enum GlassStroke {
+    static let none: CGFloat = 0
+    static let hairline: CGFloat = 0.5
+    static let separator: CGFloat = 0.5
+    static let selection: CGFloat = 0.75
+    static let focus: CGFloat = 1.5
+    static let contrast: CGFloat = 1.5
+}
+
 /// Geometry shared by the AppKit container and SwiftUI surfaces, in points.
 enum GlassMetrics {
     static let footer: CGFloat = 30
@@ -19,6 +100,7 @@ enum GlassMotion {
     static let panelDuration: TimeInterval = 0.30
     static let inputDuration: TimeInterval = 0.21
     static let hoverDuration: TimeInterval = 0.14
+    static let hover = Animation.easeOut(duration: hoverDuration)
 }
 
 /// Quiet controls on a shared pane. A highlight replaces a second pane of glass.
@@ -61,7 +143,7 @@ struct GlassFeedback: ViewModifier {
             }
             .scaleEffect(animate && down ? 1 - GlassMotion.compression : 1)
             .animation(animate ? GlassMotion.press : nil, value: down)
-            .animation(animate ? .easeOut(duration: GlassMotion.hoverDuration) : nil, value: active)
+            .animation(animate ? GlassMotion.hover : nil, value: active)
             .onHover { hover.wrappedValue = $0 }
             .onDisappear { hover.wrappedValue = false }
     }
@@ -85,15 +167,22 @@ struct GlassSurface: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let rim = LinearGradient(colors: [Color(nsColor: border).opacity(dark ? 0.08 : 0.18),
+                                          Color(nsColor: border).opacity(0.16),
+                                          Color(nsColor: border).opacity(dark ? 0.20 : 0.08)],
+                                 startPoint: .top, endPoint: .bottom)
         ZStack {
             if !glass {
                 shape.fill(Color(nsColor: solid))
-                    .overlay(shape.strokeBorder(contrast == .increased ? Color.primary : Color(nsColor: border).opacity(0.6),
-                                                lineWidth: contrast == .increased ? 1.5 : 0.5))
+                if contrast == .increased {
+                    shape.strokeBorder(Color.primary, lineWidth: GlassStroke.contrast)
+                } else {
+                    shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
+                }
             } else {
                 shape.systemGlass()
                 if #unavailable(macOS 26) {
-                    shape.strokeBorder(Color(nsColor: border).opacity(0.6), lineWidth: 0.5)
+                    shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
             }
         }
@@ -121,8 +210,9 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
     field.layer?.cornerCurve = .continuous
     field.layer?.cornerRadius = GlassMetrics.controlRadius
     field.layer?.backgroundColor = p.hover.cgColor
-    field.layer?.borderColor = p.line.cgColor
-    field.layer?.borderWidth = 0.5
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    field.layer?.borderColor = (contrast ? p.ink : p.line).cgColor
+    field.layer?.borderWidth = contrast ? GlassStroke.contrast : GlassStroke.none
     field.textColor = p.ink
     field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: p.muted])
 }
@@ -157,18 +247,20 @@ private struct InsetFinish<Tile: InsettableShape>: View {
         let dark = scheme == .dark
         if contrast == .increased || reduceTransparency {
             tile.fill(Color(nsColor: palette.control))
-                .overlay(tile.strokeBorder(Color(nsColor: contrast == .increased ? palette.ink : palette.border),
-                                           lineWidth: contrast == .increased ? 1.5 : 0.5))
+                .overlay {
+                    if contrast == .increased {
+                        tile.strokeBorder(Color(nsColor: palette.ink), lineWidth: GlassStroke.contrast)
+                    }
+                }
         } else if dark && palette.hasScenery {
             tile.fill(badge ? Color(nsColor: palette.control).opacity(0.40) : Color(nsColor: palette.hover))
-                .overlay(tile.strokeBorder(Color(nsColor: palette.line), lineWidth: 0.5))
         } else {
-            let light = Color.white.opacity(dark ? 0.065 : palette.hasScenery ? 0.22 : 0.52)
+            let light = Color.white.opacity(dark ? 0.065 : palette.hasScenery ? 0.22 : 0.36)
             let base = Color(nsColor: palette.control).opacity(palette.hasScenery ? 0.34 : 1)
-            let tint = Color(nsColor: palette.accent).opacity(badge ? 0.035 : 0.085)
+            let tint = Color(nsColor: palette.accent).opacity(badge ? palette.hasScenery ? 0.035 : 0.025 :
+                palette.hasScenery ? 0.085 : 0.035)
             tile.fill(base)
                 .overlay(tile.fill(LinearGradient(colors: [light, tint], startPoint: .top, endPoint: .bottom)))
-                .overlay(tile.strokeBorder(Color(nsColor: palette.line).opacity(0.65), lineWidth: 0.5))
                 .shadow(color: Color(nsColor: palette.shadow).opacity(badge ? 0 : dark ? 0.22 : 0.075),
                         radius: 2, y: 1)
         }
@@ -201,7 +293,7 @@ struct GlassBadge: View {
             Image(systemName: symbol).foregroundStyle(Color(nsColor: palette.accent))
             Text(title).lineLimit(1).truncationMode(.middle)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(inline ? .system(size: 12, weight: .medium) : .glass(.captionStrong))
         .foregroundStyle(Color(nsColor: palette.ink))
         .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? Self.inlineHeight : 27)
         .background {

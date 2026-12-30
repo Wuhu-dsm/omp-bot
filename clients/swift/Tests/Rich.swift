@@ -46,7 +46,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     switch action {
     case "markdown":
         let question = TranscriptLine(id: "q", role: "user", text: "**原文**", thinking: nil)
-        let start = "# 标题\n**加粗**与[链接](https://example.org/path)\n|甲|乙|\n|---|---|\n|A|B|\n```python\n"
+        let start = "# 标题\n**加粗**与[链接](https://example.org/path)\n> 引用\n|甲|乙|\n|---|---|\n|A|B|\n```python\n"
         show([question, answer(start)], live: true)
         try check(doc.subviews.contains { ($0 as? NSTextField)?.stringValue == "python" },
                   "missing code card before any fenced text")
@@ -80,7 +80,13 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   !doc.string.contains("# 标题") && !doc.string.contains("|---") && !doc.string.contains("https:"),
                   "lost literal or visible markdown")
         let title = try font("标题"), bold = try font("加粗"), code = try font("print")
-        try check((title?.pointSize ?? 0) > 14 && bold != theme.font(14) && code != bold, "rich faces missing")
+        try check(title?.fontName == "TsangerJinKai02-W05" && title?.pointSize == 28 &&
+                  bold?.fontName == "TsangerJinKai02-W05" && bold?.pointSize == 16 &&
+                  code?.fontName == "Ioskeley-Mono" && code?.pointSize == 13, "Kami rich faces or sizes")
+        let bodyFont = try font("与")
+        try check(bodyFont?.fontName == "TsangerJinKai02-W04" && bodyFont?.pointSize == 16,
+                  "assistant body did not use TsangerJinKai02")
+        try check(!doc.string.contains("▏"), "quote retained a decorative side bar")
         try follow("链接")
         try click("复制代码")
         show([], name: "two")

@@ -85,9 +85,15 @@ final class StatusBar: Plane {
         // Tint the same continuous surface. A soft bevel distinguishes the footer from navigation.
         let p = theme.palette, dark = theme.isDark
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let light = NSColor.white.withAlphaComponent(dark ? 0.09 : 0.35)
-        let base = (dark ? NSColor.black : p.stock).withAlphaComponent(dark ? 0.20 : 0.38)
-        tint.colors = [light.cgColor, p.statusBar.withAlphaComponent(0.15).cgColor, base.cgColor]
+        if !theme.hasScenery && !dark {
+            let top = p.statusBar.blended(withFraction: 0.20, of: .white) ?? p.statusBar
+            let bottom = p.statusBar.blended(withFraction: 0.36, of: p.stock) ?? p.statusBar
+            tint.colors = [top.cgColor, p.statusBar.cgColor, bottom.cgColor]
+        } else {
+            let light = NSColor.white.withAlphaComponent(dark ? 0.09 : 0.35)
+            let base = (dark ? NSColor.black : p.stock).withAlphaComponent(dark ? 0.20 : 0.38)
+            tint.colors = [light.cgColor, p.statusBar.withAlphaComponent(0.15).cgColor, base.cgColor]
+        }
         tint.locations = [0, 0.32, 1]
         let edge = contrast ? p.ink : NSColor.white
         gleam.colors = [0.06, dark ? 0.24 : 0.66, 0.14, 0.03].map { edge.withAlphaComponent($0).cgColor }
@@ -165,7 +171,7 @@ final class Banner: Plane {
         layer?.shadowColor = theme.palette.shadow.cgColor
         layer?.shadowRadius = 7
         layer?.shadowOpacity = 0.12
-        text.font = theme.font(13)
+        text.font = theme.font(.label)
         text.textColor = theme.palette.error
         dismiss.needsDisplay = true
     }

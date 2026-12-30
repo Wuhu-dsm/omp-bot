@@ -37,7 +37,7 @@ final class ReplyProgress: Plane {
         let muted = NSColor.black.withAlphaComponent(0.64).cgColor
         let strong = NSColor.black.cgColor
         sweep.colors = theme.isDark ? [muted, strong, muted] : [strong, muted, strong]
-        title.font = theme.font(14, weight: .medium)
+        title.font = theme.font(.bodyStrong)
         title.textColor = theme.isDark ? theme.palette.ink : theme.palette.secondary
         title.layer?.mask = animate ? sweep : nil
         if animate, sweep.animation(forKey: "shine") == nil {

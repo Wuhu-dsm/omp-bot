@@ -25,13 +25,13 @@ struct QueueCard: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(editing == nil ? "待发消息" : "编辑待发消息").fontWeight(.medium)
+            Text(editing == nil ? "待发消息" : "编辑待发消息").font(.glass(.labelStrong))
             if let editing {
                 if editing.images > 0 { Text("已有 \(editing.images) 张图片，可继续添加").foregroundStyle(.secondary) }
                 Spacer()
                 button("取消编辑", "xmark", .cancel, nil)
             } else {
-                Text(String(rows.count)).font(.caption.weight(.medium))
+                Text(String(rows.count)).font(.glass(.captionStrong))
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Color(nsColor: palette.picked), in: Capsule())
                 Text(rows.first?.mode == .steer ? "本轮插话" : "当前轮次结束后发送")
@@ -55,9 +55,9 @@ struct QueueCard: View {
             }
             Spacer(minLength: 2)
             if item.images > 0 {
-                Label(String(item.images), systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+                Label(String(item.images), systemImage: "photo").font(.glass(.caption)).foregroundStyle(.secondary)
             }
-            if item.mode == .steer { Text("插话").font(.caption).foregroundStyle(.secondary) }
+            if item.mode == .steer { Text("插话").font(.glass(.caption)).foregroundStyle(.secondary) }
             button("提前发送", "arrow.up.to.line", .advance, item.id).disabled(item.mode == .steer)
             button("编辑", "pencil", .edit, item.id)
             button("撤回", "trash", .remove, item.id)
@@ -90,7 +90,7 @@ struct QueueCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 12)
-        .font(.system(size: 13))
+        .font(.glass(.label))
         .foregroundStyle(Color(nsColor: palette.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
@@ -144,7 +144,7 @@ private struct QueuePrompt: NSViewRepresentable {
         paragraph.minimumLineHeight = GlassBadge.inlineHeight
         paragraph.maximumLineHeight = GlassBadge.inlineHeight
         paragraph.lineBreakMode = .byTruncatingTail
-        span.addAttributes([.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink, .paragraphStyle: paragraph],
+        span.addAttributes([.font: theme.font(.label), .foregroundColor: ink, .paragraphStyle: paragraph],
                            range: NSRange(location: 0, length: span.length))
         view.textStorage?.setAttributedString(span)
         view.badges.update(in: view, ranges: PromptChips.ranges(span), theme: theme, layout: layout)

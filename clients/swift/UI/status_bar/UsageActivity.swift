@@ -59,7 +59,7 @@ struct UsageActivity: View {
         Canvas { ctx, _ in
             let fontSize = min(11, pitch + 1), labelColor = secondary
             func draw(_ label: String, _ x: CGFloat, _ y: CGFloat) {
-                let text = Text(label).font(.system(size: fontSize)).foregroundColor(labelColor)
+                let text = Text(label).font(.glass(.micro, size: fontSize)).foregroundColor(labelColor)
                 ctx.draw(text, at: CGPoint(x: x, y: y), anchor: .leading)
             }
             for (row, name) in [(0, "一"), (2, "三"), (4, "五")] {
@@ -79,7 +79,7 @@ struct UsageActivity: View {
                 }
                 let tile = Path(roundedRect: rect, cornerRadius: min(2.5, pitch / 5))
                 ctx.fill(tile, with: .color(tint(day.level)))
-                if focus == i { ctx.stroke(tile, with: .color(secondary), lineWidth: 1) }
+                if focus == i { ctx.stroke(tile, with: .color(secondary), lineWidth: GlassStroke.focus) }
             }
         }
         .frame(height: 19 + 7 * pitch)
@@ -94,9 +94,9 @@ struct UsageActivity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("活动").fontWeight(.semibold)
+                Text("活动").font(.glass(.title))
                 Spacer()
-                Text(dateLabel).font(.system(size: 12)).foregroundStyle(secondary)
+                Text(dateLabel).font(.glass(.caption)).foregroundStyle(secondary)
             }
             calendar
             HStack(spacing: 4) {
@@ -107,7 +107,7 @@ struct UsageActivity: View {
                     RoundedRectangle(cornerRadius: 2.5).fill(tint(level)).frame(width: 13, height: 13)
                 }
                 Text("多")
-            }.foregroundStyle(secondary).font(.system(size: 12))
+            }.foregroundStyle(secondary).font(.glass(.caption))
         }
     }
 }

@@ -9,7 +9,7 @@ struct UsageOverview: View {
     private var compact: Bool { width < 720 }
     private var report: UsageDashboard? { meter.dashboard }
     private var secondary: Color { Color(nsColor: palette.secondary) }
-    private var line: some View { Color(nsColor: palette.line).frame(height: 1) }
+    private var line: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -27,7 +27,7 @@ struct UsageOverview: View {
                     Spacer()
                     Text("\(prediction.total.formatted()) Token")
                     if let cost = prediction.cost { Text(UsageFigures.money(cost)) }
-                }.font(.system(size: 12))
+                }.font(.glass(.caption))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,7 +48,7 @@ struct UsageOverview: View {
                     }
                 } else { Text("暂无记录") }
             }
-            .font(.system(size: 12)).foregroundStyle(secondary).lineLimit(1)
+            .font(.glass(.caption)).foregroundStyle(secondary).lineLimit(1)
             Button {
                 meter.refresh()
             } label: {
@@ -66,19 +66,19 @@ struct UsageOverview: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.title).foregroundStyle(secondary)
                     HStack(spacing: 6) {
-                        Text(item.value).font(.system(size: compact ? 19 : 23, weight: .semibold))
+                        Text(item.value).font(.glass(compact ? .readingCompactMetric : .readingMetric)).monospacedDigit()
                             .layoutPriority(1)
                         if i == 2, let report {
                             UsageTrend(report: report, palette: palette).frame(height: 21)
                         }
                     }.frame(height: 28)
-                    Text(item.detail).font(.system(size: 12)).foregroundStyle(secondary)
+                    Text(item.detail).font(.glass(.caption)).foregroundStyle(secondary)
                 }
                 .lineLimit(1).minimumScaleFactor(0.78).help(item.detail)
                 .padding(.horizontal, compact ? 10 : 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .leading) {
-                    if i % columns != 0 { Color(nsColor: palette.line).frame(width: 1) }
+                    if i % columns != 0 { Color(nsColor: palette.line).opacity(0.65).frame(width: GlassStroke.separator) }
                 }
             }
         }
@@ -89,7 +89,7 @@ struct UsageOverview: View {
         let providers = report?.providers ?? []
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("模型额度").fontWeight(.semibold)
+                Text("模型额度").font(.glass(.title))
                 Spacer()
                 if !providers.isEmpty { Text("\(providers.count) 个服务商").foregroundStyle(secondary) }
             }
@@ -109,7 +109,7 @@ struct UsageOverview: View {
                     HStack(spacing: 7) {
                         Circle().fill(Color(nsColor: status.map { $0 >= 1 ? palette.warning : palette.success } ?? palette.muted))
                             .frame(width: 7, height: 7)
-                        Text(UsageFigures.provider(provider.name)).fontWeight(.medium).lineLimit(1)
+                        Text(UsageFigures.provider(provider.name)).font(.glass(.labelStrong)).lineLimit(1)
                     }.frame(width: compact ? nil : 194, height: 20, alignment: .leading)
                     VStack(spacing: 8) {
                         ForEach(provider.windows.indices, id: \.self) { j in
@@ -141,10 +141,10 @@ struct UsageOverview: View {
                 TimelineView(.periodic(from: .now, by: 60)) { time in
                     Text(UsageFigures.reset(reset, at: time.date))
                 }
-                .font(.system(size: 12)).foregroundStyle(secondary)
+                .font(.glass(.caption)).foregroundStyle(secondary)
                 .frame(width: 124, alignment: .trailing)
             } else {
-                Text("未报告重置时间").foregroundStyle(secondary).font(.system(size: 12))
+                Text("未报告重置时间").foregroundStyle(secondary).font(.glass(.caption))
                     .frame(width: 124, alignment: .trailing)
             }
         }
@@ -156,7 +156,7 @@ struct UsageOverview: View {
         let unit = max(78, (width - 40 - 60) / 7)
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("模型用量").fontWeight(.semibold)
+                Text("模型用量").font(.glass(.title))
                 Spacer()
                 Text("共 \(models.reduce(0) { $0 + $1.total }.formatted()) Token").foregroundStyle(secondary)
             }

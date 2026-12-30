@@ -173,9 +173,9 @@ struct UsageRing: View {
         let value = usage?.formatted(.percent.precision(.fractionLength(1))) ?? "暂无报告"
         Button { meter.onContext?() } label: {
             ZStack {
-                Circle().stroke(Color(nsColor: palette.secondary).opacity(0.45), lineWidth: 2)
+                Circle().stroke(Color(nsColor: palette.secondary).opacity(0.30), lineWidth: 1.5)
                 Circle().trim(from: 0, to: usage ?? 0).stroke(Color(nsColor: palette.accent),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
             }.frame(width: 14, height: 14).frame(width: 26, height: 26)
         }.buttonStyle(GlassPress(motion: !reduced))
             .accessibilityLabel("查看上下文").accessibilityValue(value).help("上下文 · " + value)
@@ -260,7 +260,7 @@ struct UsagePanel: View {
     private var context: Bool { meter.section == .context }
     var title: String { context ? "上下文" : "模型用量" }
     private var secondary: Color { Color(nsColor: palette.secondary) }
-    private var rule: some View { Color(nsColor: palette.line).frame(height: 1) }
+    private var rule: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
 
     var footer: String {
         if context, let report = meter.report {
@@ -278,7 +278,7 @@ struct UsagePanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: context ? "square.3.layers.3d" : "gauge.with.dots.needle.50percent")
-                Text(title).fontWeight(.semibold).fixedSize()
+                Text(title).font(.glass(.panelTitle)).fixedSize()
                 if context, let model = meter.report?.model {
                     Text("· " + model).foregroundStyle(secondary).lineLimit(1).truncationMode(.middle)
                 }
@@ -286,7 +286,7 @@ struct UsagePanel: View {
                 Button(action: dismiss) { Image(systemName: "xmark").font(.body).frame(width: 30, height: 30) }
                     .help("关闭").accessibilityLabel("关闭" + title)
             }
-            .font(.system(size: 15)).padding(.horizontal, 16).frame(height: 49)
+            .font(.glass(.panelTitle)).padding(.horizontal, 16).frame(height: 49)
             rule
             GeometryReader { geometry in
                 ScrollView {
@@ -307,15 +307,15 @@ struct UsagePanel: View {
             }
             rule
             HStack {
-                if !footer.isEmpty { Text(footer).font(.system(size: 12)).foregroundStyle(secondary).lineLimit(2) }
+                if !footer.isEmpty { Text(footer).font(.glass(.caption)).foregroundStyle(secondary).lineLimit(2) }
                 Spacer(minLength: 6)
                 Button(action: dismiss) {
-                    Text("关闭").fontWeight(.medium).padding(.horizontal, 13).frame(height: 29)
+                    Text("关闭").font(.glass(.captionStrong)).padding(.horizontal, 13).frame(height: 29)
                         .background(GlassInset(palette: palette))
                 }.fixedSize()
             }.padding(.horizontal, 16).frame(height: 50)
         }
-        .font(.system(size: 13)).monospacedDigit()
+        .font(.glass(.label)).monospacedDigit()
         .foregroundStyle(Color(nsColor: palette.ink))
         .buttonStyle(GlassPress(motion: motion))
         .environment(\.colorScheme, dark ? .dark : .light)

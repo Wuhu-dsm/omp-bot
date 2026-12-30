@@ -45,22 +45,24 @@ struct NavigationGlass: View {
     var body: some View {
         let tint = Color(nsColor: palette.chrome)
         let foot = Color(nsColor: palette.statusBar)
-        let wash = LinearGradient(colors: [tint.opacity(glass ? (dark ? 0.38 : 0.24) : 1),
-                                           foot.opacity(glass ? (dark ? 0.22 : 0.12) : 1)],
+        let wash = LinearGradient(colors: glass || dark ? [tint.opacity(glass ? dark ? 0.38 : 0.24 : 1),
+                                                        foot.opacity(glass ? dark ? 0.22 : 0.12 : 1)] : [tint, tint],
                                   startPoint: .top, endPoint: .bottom)
         ZStack {
             if glass { shape.systemGlass() }
             shape.fill(wash)
             if !glass && !palette.hasScenery {
-                shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.075 : 0.44), .clear,
-                                                   Color(nsColor: palette.alternate).opacity(0.04)],
-                                          startPoint: .topLeading, endPoint: .bottomLeading))
+                shape.fill(LinearGradient(colors: dark ? [.white.opacity(0.075), .clear,
+                                                          Color(nsColor: palette.alternate).opacity(0.04)] :
+                                              [.white.opacity(0.12), .clear], startPoint: dark ? .topLeading : .top,
+                                          endPoint: dark ? .bottomLeading : .bottom))
             }
-            shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(0.42), .clear,
-                                                Color(nsColor: palette.line).opacity(0.55)],
-                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.5)
+            shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(glass || dark ? 0.42 : 0.32), .clear,
+                                                Color(nsColor: palette.line).opacity(glass || dark ? 0.42 : 0.16)],
+                                        startPoint: .top, endPoint: .bottom), lineWidth: GlassStroke.hairline)
         }
-        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : dark ? 0.24 : 0.095), radius: 12, x: 3)
+        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.16 : dark ? 0.24 : 0.055),
+                radius: glass || dark ? 12 : 8, x: 3)
         .environment(\.colorScheme, dark ? .dark : .light)
         .accessibilityHidden(true)
         .allowsHitTesting(false)

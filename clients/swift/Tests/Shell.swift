@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import OmpClient
 
 struct InspectionFailure: Error, CustomStringConvertible {
@@ -99,8 +100,38 @@ struct ShellChecks {
         case "review": return try review(body)
         case "panels": return try await panels(body)
         case "stage": return try await stage(body)
+        case "run-states": return try runStates(body)
         default: throw InspectionFailure("unknown window check")
         }
+    }
+
+    static func runStates(_ view: Workspace) throws -> [String] {
+        let states: [RunState] = [.queued, .preparing, .running, .waiting, .cancelling, .completed,
+                                  .failed, .cancelled, .uncertain, .resolved]
+        var result: [String] = []
+        for state in states {
+            let mark = RunStatusMark(state: state, palette: view.look.palette, motion: false)
+            let host = NSHostingView(rootView: mark)
+            host.frame = NSRect(x: 0, y: 0, width: RunStatusMark.slotWidth, height: RunStatusMark.slotWidth)
+            host.layoutSubtreeIfNeeded()
+            guard let pixels = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                throw InspectionFailure("missing status bitmap \(state.rawValue)")
+            }
+            host.cacheDisplay(in: host.bounds, to: pixels)
+            var ink = 0
+            for x in 0..<pixels.pixelsWide {
+                for y in 0..<pixels.pixelsHigh where (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.2 { ink += 1 }
+            }
+            let quiet = state == .completed || state == .resolved
+            try check((ink > 8) != quiet, "missing or noisy status mark \(state.rawValue): \(ink)")
+            result.append("\(state.rawValue):\(state.statusSymbol ?? (state == .running ? "dots" : "blank"))")
+        }
+        try check(RunStatusMark.slotWidth == 16, "status slot changes row geometry")
+        view.sidebar.setFocused(true)
+        try check(view.sidebar.host.rootView.motion == view.look.animatesControls, "focused status motion did not resume")
+        view.sidebar.setFocused(false)
+        try check(!view.sidebar.host.rootView.motion, "background status motion did not pause")
+        return result
     }
 
     static func state(_ configured: Bool = true) throws -> WorkspaceState {
@@ -227,7 +258,8 @@ struct ShellChecks {
                       let colors = tint.colors as? [CGColor], colors.count > 1 else {
                     throw InspectionFailure("status has no separate translucent finish")
                 }
-                try check(colors.allSatisfy { $0.alpha < 0.6 } && colors.first != colors.last &&
+                let opaque = !view.look.hasScenery && !view.look.isDark
+                try check(colors.allSatisfy { opaque ? $0.alpha == 1 : $0.alpha < 0.6 } && colors.first != colors.last &&
                           layers.contains { $0.frame.width == floor.bounds.width && (0.5...1).contains($0.frame.height) } &&
                           layers.contains { $0.frame.width == 1 && $0.frame.height > 8 &&
                               $0.frame.minX > floor.model.frame.maxX && $0.frame.maxX < floor.memory.frame.minX },
@@ -1015,6 +1047,11 @@ extension ShellChecks {
                     try check(layer.cornerRadius == 20 && layer.cornerCurve == .continuous &&
                               (panel.layer?.shadowOpacity ?? 0) > 0 && panel.layer?.shadowPath != nil,
                               "no continuous corners or lifted shadow")
+                    if !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                        try check(layer.borderWidth == GlassStroke.none &&
+                                  layer.sublayers?.contains { !$0.isHidden && $0.borderWidth == GlassStroke.hairline } == true,
+                                  "solid outer border or missing inner light")
+                    }
                     try check([alpha(0, 0), alpha(0, h-1), alpha(w-1, 0), alpha(w-1, h-1)].allSatisfy { $0 == 0 },
                               "square corner leaks tint")
                     try check(alpha(w/2, h/2) > 32 && alpha(2, 2) == 0, "empty tint or insufficient rounding")

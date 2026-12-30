@@ -50,7 +50,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         setAccessibilityLabel("阅读抽屉")
         panel.install(tabs, outline, source, scroll)
         tabs.isBordered = false
-        tabs.font = theme.font(14, weight: .medium)
+        tabs.font = theme.font(.bodyStrong)
         tabs.setAccessibilityLabel("已打开的文档")
         tabs.target = self
         tabs.action = #selector(pick)
@@ -197,7 +197,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
                 outline.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "")
             }
         } else {
-            text.font = theme.font(13, mono: raw)
+            text.font = theme.font(raw ? .code : .label)
             text.textColor = theme.palette.ink
             text.string = content ?? "未授权或文档已失效"
         }

@@ -35,7 +35,7 @@ struct ContextChart: View {
     private var ink: Color { Color(nsColor: palette.ink) }
     private var secondary: Color { Color(nsColor: palette.secondary) }
     private var muted: Color { Color(nsColor: palette.muted) }
-    private var rule: some View { Color(nsColor: palette.line).frame(height: 1) }
+    private var rule: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -56,19 +56,19 @@ struct ContextChart: View {
             }
             rule
             HStack(alignment: .firstTextBaseline) {
-                Text("本会话").fontWeight(.semibold)
+                Text("本会话").font(.glass(.title))
                 Spacer()
-                Text("截至上轮结束，不含草稿").font(.system(size: 12)).foregroundStyle(muted)
+                Text("截至上轮结束，不含草稿").font(.glass(.caption)).foregroundStyle(muted)
             }.frame(minHeight: 20).padding(.top, 10)
             metrics.padding(.top, 10)
         }
-        .font(.system(size: 13))
+        .font(.glass(.label))
         .foregroundStyle(ink)
     }
 
     private var occupancy: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Text("已用 \(map.share(report.used))").font(.system(size: 16, weight: .semibold))
+            Text("已用 \(map.share(report.used))").font(.glass(.emphasis))
             Text("\(ContextMap.short(report.used)) / \(ContextMap.short(report.capacity)) Token")
                 .foregroundStyle(secondary)
         }
@@ -77,8 +77,8 @@ struct ContextChart: View {
     }
 
     private var remaining: some View {
-        Text("\(report.threshold == nil ? "可用空间" : "距自动压缩还可用") \(Text(ContextMap.short(map.free)).bold())")
-            .foregroundStyle(secondary).font(.system(size: 12.5)).fixedSize()
+        Text("\(report.threshold == nil ? "可用空间" : "距自动压缩还可用") \(Text(ContextMap.short(map.free)).font(.glass(.captionStrong)))")
+            .foregroundStyle(secondary).font(.glass(.caption)).fixedSize()
             .help("\(map.free.formatted()) Token")
     }
 
@@ -152,7 +152,7 @@ struct ContextChart: View {
             .clipShape(shape)
             .overlay { if lit { shape.strokeBorder(secondary, lineWidth: 1) } }
             .opacity(opacity)
-            .animation(motion ? .easeOut(duration: GlassMotion.hoverDuration) : nil, value: opacity)
+            .animation(motion ? GlassMotion.hover : nil, value: opacity)
             .help("\(categories.joined(separator: " · ")) · \(cell.lower.formatted()) 至 \(cell.upper.formatted())")
             .onHover { selection.track(cell.owner, inside: $0) }
             .onTapGesture { selection.toggle(cell.owner) }
@@ -161,8 +161,8 @@ struct ContextChart: View {
     private var caption: some View {
         let (key, hint) = map.caption(selection.index)
         return VStack(spacing: 3) {
-            Text(key).font(.system(size: 12.5, weight: .semibold))
-            Text(hint).font(.system(size: 12)).foregroundStyle(muted)
+            Text(key).font(.glass(.captionStrong))
+            Text(hint).font(.glass(.caption)).foregroundStyle(muted)
         }.multilineTextAlignment(.center).frame(minHeight: 41)
     }
 
@@ -174,7 +174,7 @@ struct ContextChart: View {
                 Text("Token").frame(width: 54, alignment: .trailing)
                 Text("占窗口").frame(width: 48, alignment: .trailing)
             }
-            .font(.system(size: 12)).foregroundStyle(muted).frame(height: 26).padding(.horizontal, 4)
+            .font(.glass(.caption)).foregroundStyle(muted).frame(height: 26).padding(.horizontal, 4)
             ForEach(ContextMap.labels.indices, id: \.self) { i in
                 if i == 10 { rule.padding(.vertical, 6) }
                 category(i)
@@ -213,13 +213,13 @@ struct ContextChart: View {
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: count), spacing: 10) {
             ForEach(values.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(values[i].0).font(.system(size: 12)).foregroundStyle(secondary)
-                    Text(values[i].1).font(.system(size: compact ? 14 : 15, weight: .semibold))
+                    Text(values[i].0).font(.glass(.caption)).foregroundStyle(secondary)
+                    Text(values[i].1).font(.glass(compact ? .bodyStrong : .panelTitle))
                 }
                 .lineLimit(1).minimumScaleFactor(0.72)
                 .padding(.leading, i % count == 0 ? 0 : 14).frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .leading) {
-                    if i % count != 0 { Color(nsColor: palette.line).frame(width: 1) }
+                    if i % count != 0 { Color(nsColor: palette.line).opacity(0.65).frame(width: GlassStroke.separator) }
                 }
                 .help(i == 4 ? "缓存读取 \(report.cacheRead.formatted()) / 输入 \(report.prompt.formatted())" :
                       values[i].0 + " · " + values[i].1)

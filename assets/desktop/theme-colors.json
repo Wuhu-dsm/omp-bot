@@ -96,63 +96,63 @@
     },
     "light": {
       "ink": {
-        "srgb": "#3b2f25",
+        "srgb": "#292d32",
         "alpha": 1.0
       },
       "secondary": {
-        "srgb": "#685444",
+        "srgb": "#535b63",
         "alpha": 1.0
       },
       "muted": {
-        "srgb": "#77604d",
+        "srgb": "#686f76",
         "alpha": 1.0
       },
       "faint": {
-        "srgb": "#887460",
+        "srgb": "#818890",
         "alpha": 1.0
       },
       "stock": {
-        "srgb": "#f6eee2",
+        "srgb": "#f4f3f0",
         "alpha": 1.0
       },
       "foil": {
-        "srgb": "#705f50",
+        "srgb": "#686f76",
         "alpha": 1.0
       },
       "chrome": {
-        "srgb": "#f8efe2",
+        "srgb": "#faf9f7",
         "alpha": 1.0
       },
       "hover": {
-        "srgb": "#3b2f25",
-        "alpha": 0.052
+        "srgb": "#292d32",
+        "alpha": 0.045
       },
       "control": {
-        "srgb": "#efe7da",
+        "srgb": "#e9e8e4",
         "alpha": 1.0
       },
       "popover": {
-        "srgb": "#fbf2e6",
+        "srgb": "#fffefb",
         "alpha": 1.0
       },
       "line": {
-        "srgb": "#43331f",
-        "alpha": 0.07
+        "srgb": "#39434a",
+        "alpha": 0.08
       },
       "border": {
-        "srgb": "#43331f",
-        "alpha": 0.1
+        "srgb": "#39434a",
+        "alpha": 0.12
       },
       "glass_focus": {
-        "srgb": "#796e63",
+        "srgb": "#6b756f",
         "alpha": 1.0
       },
       "primary": {
-        "srgb": "#3b2f25",
+        "srgb": "#343a40",
         "alpha": 1.0
       },
       "send_fg": {
-        "srgb": "#f1e9dc",
+        "srgb": "#f7f8f6",
         "alpha": 1.0
       },
       "pink": {
@@ -168,15 +168,15 @@
         "alpha": 1.0
       },
       "cta_ink": {
-        "srgb": "#f6eee2",
+        "srgb": "#f4f3f0",
         "alpha": 1.0
       },
       "picked": {
-        "srgb": "#3b2f25",
-        "alpha": 0.09
+        "srgb": "#337772",
+        "alpha": 0.10
       },
       "rule": {
-        "srgb": "#dfd6c8",
+        "srgb": "#dcd9d3",
         "alpha": 1.0
       },
       "active": {

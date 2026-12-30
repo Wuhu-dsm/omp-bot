@@ -279,6 +279,7 @@ final class Workspace: Plane {
             layer?.removeAnimation(forKey: "palette")
         }
         state = value
+        sidebar.setFocused(value.focused)
         aside.update(value)
         transcript.isHidden = value.welcome
         let request = value.card(expanded: expanded)

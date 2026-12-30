@@ -21,7 +21,9 @@ SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-a
              'packages/natives/package.json', 'packages/natives/THIRD-PARTY-NOTICES.txt')
 ASSETS = (
     'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg',
-    'Geist.ttf', 'IoskeleyMono.ttf', 'theme-colors.json', 'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
+    'Geist.ttf', 'IoskeleyMono.ttf', 'TsangerJinKai02-W04.ttf', 'TsangerJinKai02-W05.ttf',
+    'TsangerJinKai02-LICENSE.txt', 'TsangerJinKai02.sha256', 'theme-colors.json',
+    'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
     'landscape.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
 )
 SCENES = ('toussaint', 'commonwealth', 'wulin', 'unity', 'neon', 'lunar', 'rooftops',

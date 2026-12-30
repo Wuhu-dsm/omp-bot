@@ -196,7 +196,7 @@ private struct GalleryView: View {
             }
         }
         .padding(margins)
-        .font(.system(size: 13, weight: .medium))
+        .font(.glass(.labelStrong))
         .buttonStyle(GlassPress(motion: theme.animatesControls, radius: GlassMetrics.railRadius))
         .foregroundStyle(Color(nsColor: theme.palette.ink))
         .background(Color(nsColor: theme.palette.stock))

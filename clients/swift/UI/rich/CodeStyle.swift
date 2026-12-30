@@ -9,7 +9,7 @@ enum CodeStyle {
 
     static func attributed(_ source: String, language: String, theme: DesktopAppearance) -> NSAttributedString {
         let p = theme.palette
-        let attrs: [NSAttributedString.Key: Any] = [.font: theme.font(13, mono: true), .foregroundColor: p.ink]
+        let attrs: [NSAttributedString.Key: Any] = [.font: theme.font(.code), .foregroundColor: p.ink]
         let result = NSMutableAttributedString(string: source, attributes: attrs)
         let range = NSRange(location: 0, length: result.length)
         if source.contains("\u{1b}[") {
@@ -25,7 +25,7 @@ enum CodeStyle {
                     let n = Int(code) ?? 0
                     switch n {
                     case 0: current = attrs
-                    case 1: current[.font] = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold)
+                    case 1: current[.font] = NSFontManager.shared.convert(theme.font(.code), toHaveTrait: .boldFontMask)
                     case 30...37, 90...97: current[.foregroundColor] = colors[n % 10]
                     case 39: current[.foregroundColor] = p.ink
                     default: break

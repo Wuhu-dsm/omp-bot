@@ -40,7 +40,7 @@ final class Panel: Plane {
         shade.gradient.cornerRadius = radius
         innerEdge.cornerCurve = .continuous
         innerEdge.cornerRadius = radius - 1
-        innerEdge.borderWidth = 0.5
+        innerEdge.borderWidth = GlassStroke.hairline
         shade.gradient.addSublayer(innerEdge)
         install(material, shade)
         if kind == .editor || kind == .tray {
@@ -80,8 +80,11 @@ final class Panel: Plane {
         layer.shadowColor = shadow.cgColor
         layer.shadowOpacity = opacity
         layer.shadowOffset = .init(width: 0, height: glow ? 2 : 5)
-        shade.gradient.borderWidth = highContrast ? (glow ? 2 : 1.5) : 0.5
+        shade.gradient.borderWidth = highContrast ? (glow ? 2 : GlassStroke.contrast) : GlassStroke.none
         shade.gradient.borderColor = border.cgColor
+        innerEdge.borderWidth = highContrast ? GlassStroke.none : glow ? GlassStroke.focus : GlassStroke.hairline
+        innerEdge.borderColor = (glow ? p.accent.withAlphaComponent(theme.isDark ? 0.42 : 0.30) :
+            p.shine.withAlphaComponent(theme.isDark ? 0.10 : 0.30)).cgColor
     }
 
     func apply() {
@@ -97,7 +100,8 @@ final class Panel: Plane {
         }
         if !material.isHidden { material.rootView = GlassSurface(theme, radius: radius) }
         let gradient = shade.gradient
-        let fill = rail || kind == .tray ? p.chrome : kind == .editor && theme.hasScenery ? p.stock : p.control
+        let fill = rail || kind == .tray ? p.chrome : !theme.hasScenery && !theme.isDark ? p.popover :
+            kind == .editor && theme.hasScenery ? p.stock : p.control
         let tint: CGFloat
         switch kind {
         case .right: tint = theme.isDark ? 0.31 : 0.165
@@ -122,8 +126,7 @@ final class Panel: Plane {
             gradient.colors = glass && rail ? [p.stock.withAlphaComponent(0.17).cgColor,
                                                p.stock.withAlphaComponent(0).cgColor] : nil
         }
-        innerEdge.isHidden = !plain
-        innerEdge.borderColor = NSColor.white.withAlphaComponent(theme.isDark ? 0.045 : 0.34).cgColor
+        innerEdge.isHidden = highContrast
         layer?.shadowRadius = nightScene ? 13 : rail ? 16 : 12
         outline()
         needsLayout = true

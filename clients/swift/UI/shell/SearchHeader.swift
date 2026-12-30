@@ -17,10 +17,10 @@ final class SearchHeader: Plane {
         self.close = Action(theme, "关闭", icon: "xmark")
         super.init(frame: .zero)
         title.stringValue = name
-        title.font = theme.font(14, weight: .semibold)
+        title.font = theme.font(.title)
         title.isHidden = prompt != nil
         field.isHidden = prompt == nil
-        field.font = theme.font(14)
+        field.font = theme.font(.body)
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -103,7 +103,7 @@ struct SearchResult: View {
                 label.lineLimit(lines).multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 if !detail.isEmpty {
-                    Text(detail).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Text(detail).font(.glass(.caption)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Color(nsColor: palette.secondary)).frame(maxWidth: 120, alignment: .trailing)
                 } else if selected {
                     Image(systemName: "return").foregroundStyle(Color(nsColor: palette.secondary))
@@ -135,7 +135,7 @@ struct PanelTabs: View {
         HStack(spacing: 1) {
             ForEach(names.indices, id: \.self) { index in
                 Button { select(index) } label: {
-                    Text(names[index]).font(.system(size: 13, weight: index == selected ? .medium : .regular))
+                    Text(names[index]).font(.glass(index == selected ? .labelStrong : .label))
                         .foregroundStyle(Color(nsColor: index == selected ? palette.ink : palette.secondary))
                         .fixedSize().padding(.horizontal, 12).frame(height: 30)
                         .background {

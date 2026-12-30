@@ -137,7 +137,7 @@ final class TranscriptDocument: NSTextView {
         let p = theme.palette
         linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                               .cursor: NSCursor.pointingHand]
-        let font = theme.font(14)
+        let font = theme.font(.body)
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 2
         shadow.shadowOffset = NSSize(width: 0, height: -1)
@@ -192,7 +192,7 @@ final class TranscriptDocument: NSTextView {
             style.firstLineHeadIndent = style.headIndent
             span.append(NSAttributedString(string: "\n"))
             span.addAttributes([
-                .font: kind == .summary ? theme.font(13.5) : font,
+                .font: kind == .summary ? theme.font(.label) : font,
                 .foregroundColor: kind == .summary ? p.secondary : p.ink, .paragraphStyle: style
             ], range: NSRange(location: 0, length: span.length))
             if scenic && !user && !control {
@@ -277,7 +277,7 @@ final class TranscriptDocument: NSTextView {
                     let expanded = open.contains(row.id)
                     button = Action(theme, "思考过程", text: "思考过程", size: 14)
                     button.leading = true
-                    button.font = theme.font(14, weight: .medium)
+                    button.font = theme.font(.bodyStrong)
                     let angle: CGFloat = expanded ? 1 : 0
                     button.image = chevron(angle)
                     if animate, visibleRect.intersects(frame) {
@@ -419,7 +419,8 @@ final class TranscriptDocument: NSTextView {
         let p = theme.palette
         let solid = theme.hasScenery ? !theme.usesGlass :
             theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let bubble = p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.54 : 0.73)
+        let bubble = !theme.hasScenery && !theme.isDark ? p.popover :
+            p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.54 : 0.73)
         for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
             let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 21, yRadius: 21)
             NSGraphicsContext.saveGraphicsState()

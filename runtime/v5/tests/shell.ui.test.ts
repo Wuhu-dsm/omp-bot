@@ -161,6 +161,14 @@ test("reverse moving panels and block approval behind the narrow overlay", async
   expect(await windowCase("panels")).toEqual([252, 1028, 0]);
 });
 
+test("render symbolic run states without status copy", async () => {
+  expect(await windowCase("run-states")).toEqual([
+    "queued:clock", "preparing:circle.dotted", "running:dots", "waiting:hand.raised.fill",
+    "cancelling:stop.circle", "completed:blank", "failed:exclamationmark.circle.fill",
+    "cancelled:slash.circle", "uncertain:questionmark.circle.fill", "resolved:blank",
+  ]);
+});
+
 test("restore the editor after reversing welcome and immersive transitions", async () => {
   expect(await windowCase("stage")).toEqual(["首行\n次行", "欢迎", "会话"]);
 });

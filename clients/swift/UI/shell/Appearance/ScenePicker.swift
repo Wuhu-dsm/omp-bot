@@ -20,7 +20,7 @@ final class ScenePicker: NSView {
         wantsLayer = true
         layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.88 : 1).cgColor
         let title = NSTextField(labelWithString: "全部风景")
-        title.font = look.font(14, weight: .semibold)
+        title.font = look.font(.title)
         title.textColor = look.palette.ink
         title.frame = NSRect(x: 17, y: 13, width: 320, height: 22)
         addSubview(title)
@@ -118,7 +118,7 @@ final class SceneTile: MotionButton {
         }
         let color = selected || focused || rollover > 0.2 ? palette.accent : palette.ink
         (title as NSString).draw(at: NSPoint(x: 6, y: 91), withAttributes: [
-            .font: theme.font(12, weight: selected ? .semibold : .regular), .foregroundColor: color
+            .font: theme.font(selected ? .captionStrong : .caption), .foregroundColor: color
         ])
         if let scene {
             symbol(scene.isDark ? "moon" : "sun.max",
@@ -182,7 +182,7 @@ final class ImmersiveControls: NSView {
         layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.87 : 1).cgColor
         subviews.compactMap { $0 as? NSButton }.forEach { $0.contentTintColor = look.palette.ink }
         choice.attributedTitle = NSAttributedString(string: look.currentScene?.label ?? "", attributes: [
-            .font: look.font(13), .foregroundColor: look.palette.ink
+            .font: look.font(.label), .foregroundColor: look.palette.ink
         ])
         let title = look.motion ? "暂停动效 (空格)" : "播放动效 (空格)"
         play.image = NSImage(systemSymbolName: look.motion ? "pause" : "play", accessibilityDescription: title)

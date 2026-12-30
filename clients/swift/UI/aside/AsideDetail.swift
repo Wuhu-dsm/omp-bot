@@ -96,7 +96,7 @@ final class AsideDetail: Plane {
             guard text.utf16.count <= 32768 else { inform("回答太长，请复制后摘录需要的部分。"); return }
             confirmation = (text, request)
             original.string = text
-            original.font = look.font(14)
+            original.font = look.font(.body)
             original.textColor = look.palette.ink
             original.scrollToBeginningOfDocument(nil)
             inform("确认后会将下文发给主会话模型")
@@ -112,8 +112,8 @@ final class AsideDetail: Plane {
         editor.apply()
         transcript.apply()
         status.textColor = look.palette.secondary
-        status.font = look.font(12)
-        heading.font = look.font(14, weight: .medium)
+        status.font = look.font(.caption)
+        heading.font = look.font(.bodyStrong)
         heading.textColor = look.palette.ink
         styleInsetField(note, in: look, placeholder: "本地便笺 · 不会发给模型")
         for control in subviews where control is Action { control.needsDisplay = true }

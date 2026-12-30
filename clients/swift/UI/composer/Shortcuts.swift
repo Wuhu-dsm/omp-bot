@@ -28,7 +28,7 @@ struct ShortcutRows: View {
                     if let message {
                         Text(message).foregroundStyle(Color(nsColor: p.secondary)).padding(10)
                     } else if !items.isEmpty && page != .help {
-                        Text(page.rawValue).font(.system(size: 12, weight: .medium))
+                        Text(page.rawValue).font(.glass(.captionStrong))
                             .foregroundStyle(Color(nsColor: p.muted)).padding(10).id("head")
                     }
                     ForEach(items.indices, id: \.self) { index in
@@ -38,7 +38,7 @@ struct ShortcutRows: View {
                             HStack {
                                 Text(pair[0])
                                 Spacer()
-                                Text(pair[1]).fontWeight(.medium).foregroundStyle(Color(nsColor: p.secondary))
+                                Text(pair[1]).font(.glass(.labelStrong)).foregroundStyle(Color(nsColor: p.secondary))
                             }.padding(.horizontal, 10).frame(height: 35)
                         } else {
                             SearchResult(icon: symbol, title: item, detail: "", query: query, lines: 1,
@@ -57,7 +57,7 @@ struct ShortcutRows: View {
             }
             .id(query)
         }
-        .font(.system(size: 13)).foregroundStyle(Color(nsColor: p.ink))
+        .font(.glass(.label)).foregroundStyle(Color(nsColor: p.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }

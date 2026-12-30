@@ -43,7 +43,7 @@ final class AsidePanel: ContentDrawer {
 
     override func apply() {
         super.apply()
-        header.font = theme.font(14, weight: .medium)
+        header.font = theme.font(.bodyStrong)
         header.textColor = theme.palette.ink
         blank.textColor = theme.palette.secondary
         for control in [home, new, back] + rows.subviews { control.needsDisplay = true }

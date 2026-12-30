@@ -30,7 +30,8 @@ async function appearance(action: string) {
 
 test("load native icons fonts and both plain palettes", async () => {
   expect(await appearance("assets")).toEqual([
-    "Geist-Regular", "Geist-SemiBold", "Ioskeley-Mono", "#f6eee2", "#eee5d8", "#1b1d20", "#17191e",
+    "Geist-Regular", "Geist-SemiBold", "Ioskeley-Mono", "TsangerJinKai02-W04", "TsangerJinKai02-W05",
+    "#f4f3f0", "#e9e7e2", "#1b1d20", "#17191e",
   ]);
 }, 95000);
 
