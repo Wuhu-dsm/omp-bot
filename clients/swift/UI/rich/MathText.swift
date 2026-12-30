@@ -45,7 +45,7 @@ struct MathText {
 
     private func put(_ value: String, _ face: Face, variable: Bool = false, at location: Int? = nil) {
         let family = variable && !face.roman ? "STIXTwoText-Italic" : "STIXTwoMath-Regular"
-        let font = NSFont(name: family, size: face.size) ?? NSFont.systemFont(ofSize: face.size)
+        let font = NSFont(name: family, size: face.size) ?? NSFont(name: "TsangerJinKai02-W04", size: face.size)!
         text.insert(NSAttributedString(string: value, attributes: [
             .font: font, .baselineOffset: face.shift, .foregroundColor: ink
         ]), at: location ?? text.length)
@@ -142,7 +142,7 @@ extension MathText {
     }
 
     // Protect delimiters before Markdown interprets backslashes, underscores or emphasis.
-    static func inline(_ source: String, size: CGFloat, ink: NSColor,
+    static func inline(_ source: String, size: CGFloat, ink: NSColor, code: NSFont,
                        markdown: (String) -> NSAttributedString) -> NSAttributedString {
         guard source.contains("$") || source.contains("\\(") || source.contains("\\["),
               !source.contains("\u{fffc}") else { return markdown(source) }
@@ -170,7 +170,7 @@ extension MathText {
                     let fallback = raw.substring(with: NSRange(location: pair.range.location, length: end - pair.range.location))
                     let formula = render(literal, size: size + 2, ink: ink)
                     spans.append(formula ?? NSAttributedString(string: fallback, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular), .foregroundColor: ink
+                        .font: code, .foregroundColor: ink
                     ]))
                     masked += raw.substring(with: NSRange(location: cursor, length: pair.range.location - cursor)) + "\u{fffc}"
                     cursor = end

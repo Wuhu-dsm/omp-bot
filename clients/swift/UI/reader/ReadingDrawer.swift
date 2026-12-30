@@ -51,6 +51,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         panel.install(tabs, outline, source, scroll)
         tabs.isBordered = false
         tabs.font = theme.font(.bodyStrong)
+        outline.font = theme.font(.label)
         tabs.setAccessibilityLabel("已打开的文档")
         tabs.target = self
         tabs.action = #selector(pick)
@@ -187,12 +188,8 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
             if span.string.contains("\u{fffc}") { attachmentWidth = columnWidth }
             if span.length > 0 { span.deleteCharacters(in: NSRange(location: span.length - 1, length: 1)) }
             text.textStorage?.setAttributedString(span)
-            span.enumerateAttribute(.font, in: NSRange(location: 0, length: span.length)) { value, range, _ in
-                guard let font = value as? NSFont, font.pointSize >= 15,
-                      font.fontDescriptor.symbolicTraits.contains(.bold) else { return }
-                let row = (span.string as NSString).paragraphRange(for: range)
-                if headings.last == row { return }
-                headings.append(row)
+            headings = markup.headings
+            for row in headings {
                 let title = (span.string as NSString).substring(with: row).trimmingCharacters(in: .whitespacesAndNewlines)
                 outline.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "")
             }

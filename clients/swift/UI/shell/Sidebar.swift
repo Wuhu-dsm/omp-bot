@@ -165,21 +165,25 @@ struct SidebarContent: View {
     private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
     private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous) }
     private var highlight: some View {
-        let tint = glass ? Color(nsColor: palette.picked) : accent.opacity(dark ? 0.16 : 0.12)
-        return tile.fill(tint)
-            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: GlassStroke.contrast) } }
+        let fill = LinearGradient(colors: [accent.opacity(dark ? 0.22 : 0.15), accent.opacity(0.055)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        return tile.fill(fill)
+            .overlay {
+                tile.strokeBorder(contrast == .increased ? ink : accent.opacity(0.24),
+                                  lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
+            }
     }
 
     private var createFace: some View {
-        let base = Color(nsColor: glass ? palette.stock : palette.control)
-        let shine = Color(nsColor: palette.shine)
-        let darkGlass = dark && glass
-        let light = shine.opacity(darkGlass ? 0 : dark ? 0.34 : 0.58)
-        return tile.fill(base.opacity(glass ? 0.72 : 1))
-            .overlay(tile.fill(LinearGradient(colors: [light, .clear], startPoint: .top, endPoint: .bottom)))
-            .overlay { if contrast == .increased { tile.strokeBorder(ink, lineWidth: GlassStroke.contrast) } }
-            .shadow(color: Color(nsColor: palette.shadow).opacity(darkGlass ? 0.07 : !palette.hasScenery && !dark ? 0.06 : 0.11),
-                        radius: 2, y: 1)
+        let base = Color(nsColor: palette.popover)
+        return tile.fill(base.opacity(glass ? 0.78 : 1))
+            .overlay(tile.fill(LinearGradient(colors: [accent.opacity(0.075), accent.opacity(0.015)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay {
+                tile.strokeBorder(contrast == .increased ? ink : Color(nsColor: palette.ink).opacity(0.16),
+                                  lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.hairline)
+            }
+            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.14 : 0.07), radius: 3, y: 1)
     }
 
     var body: some View {
@@ -189,7 +193,7 @@ struct SidebarContent: View {
                     Image(systemName: "plus").frame(width: 16).foregroundStyle(accent)
                     Text("新建会话")
                 }
-                .font(.glass(.labelStrong))
+                .font(.glass(.bodyStrong))
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
             }
@@ -222,16 +226,16 @@ struct SidebarContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, GlassMetrics.gutter)
         .foregroundStyle(ink)
-        .font(.glass(.label))
+        .font(.glass(.body))
         .lineLimit(1)
         .buttonStyle(GlassPress(motion: motion))
         .environment(\.colorScheme, dark ? .dark : .light)
     }
 
     private func heading(_ label: String) -> some View {
-        Text(label).font(.glass(.captionStrong))
-            .foregroundStyle(contrast == .increased ? ink : Color(nsColor: palette.muted))
-            .padding(.horizontal, 10).frame(height: 26)
+        Text(label).font(.glass(.title))
+            .foregroundStyle(contrast == .increased ? ink : Color(nsColor: palette.secondary))
+            .padding(.horizontal, 10).frame(height: 32)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -283,7 +287,7 @@ struct SidebarContent: View {
                     }
                 }
                 .frame(width: 16)
-                Text(name).font(.glass(selected ? .labelStrong : .label))
+                Text(name).font(.glass(selected ? .bodyStrong : .body))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 RunStatusMark(state: run.state, palette: palette, motion: motion)
                     .id(run.state)

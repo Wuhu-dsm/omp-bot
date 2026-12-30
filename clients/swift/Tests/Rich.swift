@@ -97,6 +97,29 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try follow("封面")
         let literal = try offset("https://example.org/code")
         try check(store.attribute(.link, at: literal, effectiveRange: nil) == nil, "inline code turned into a link")
+        show([answer("- **本周进展：**已完成，详见**「里程碑」**清单\n**跨行\n重点")], live: true)
+        show([answer("- **本周进展：**已完成，详见**「里程碑」**清单\n**跨行\n重点**")], live: true)
+        try check(doc.string == "•  本周进展：已完成，详见「里程碑」清单\n跨行\n重点\n", "中文标点或跨行强调残留 \(doc.string)")
+        for word in ["本周进展", "里程碑", "跨行", "重点"] {
+            try check(try font(word)?.fontName == "TsangerJinKai02-W05", "missing emphasis \(word)")
+        }
+        try check(try font("清单")?.fontName == "TsangerJinKai02-W04", "bold leaked into prose")
+        show([answer(#"\*\*字面\*\* 和 `**原样：**code代码` 与 **未闭合"# + "\n&#x6765;&amp;去")])
+        try check(doc.string == "**字面** 和 **原样：**code代码 与 **未闭合\n来&去\n", "literal, escape or entity lost \(doc.string)")
+        try check(try font("code")?.fontName == "Ioskeley-Mono", "inline Latin code lost its face")
+        let cjk = try font("代码")
+        try check(cjk?.fontName == "TsangerJinKai02-W04" && cjk?.pointSize == 13,
+                  "inline code CJK fallback \(String(describing: cjk))")
+        try check(store.attribute(.backgroundColor, at: try offset("代码"), effectiveRange: nil) == nil,
+                  "unexpected rectangular highlight on inline code")
+        show([answer("说明**重点:**后续。参见**[文档](https://example.org/read)**原文")])
+        let target = store.attribute(.link, at: try offset("文档"), effectiveRange: nil) as? URL
+        try check(doc.string == "说明重点:后续。参见文档原文\n" && target?.absoluteString == "https://example.org/read" &&
+                  (try font("文档"))?.fontName == "TsangerJinKai02-W05", "adjacent bold link lost target or emphasis")
+        show([answer("**结果：**见[附件](https://example.org/**a**.md) 和 `**示例：**代码`")])
+        let path = store.attribute(.link, at: try offset("附件"), effectiveRange: nil) as? URL
+        try check(path?.absoluteString == "https://example.org/**a**.md" &&
+                  doc.string == "结果：见附件 和 **示例：**代码\n", "emphasis changed literal URL or code")
         return links + [board.string(forType: .string) ?? ""]
     case "diagrams":
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect width="98" height="54" fill="red"/></svg>"#
@@ -287,7 +310,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   visible.contains("Δ") && visible.components(separatedBy: "W合").count == 3,
                   "raw TeX in block or list: \(visible)")
         let heading = try font("动能定理公式：")
-        try check(!visible.contains("**") && heading != theme.font(14), "emphasis lost beside equation")
+        try check(!visible.contains("**") && heading == theme.font(.readingStrong), "emphasis lost beside equation")
         let sub = store.attribute(.baselineOffset, at: try offset("合"), effectiveRange: nil) as? NSNumber
         try check((sub?.doubleValue ?? 0) < 0, "Chinese subscript has no baseline shift")
         try check(visible.components(separatedBy: "⁄").count == 5, "fractions missing in one notation")

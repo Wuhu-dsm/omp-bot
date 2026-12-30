@@ -69,7 +69,7 @@ struct TranscriptTable {
     }
 
     @MainActor
-    func append(to text: NSMutableAttributedString, width: CGFloat,
+    func append(to text: NSMutableAttributedString, width: CGFloat, header: NSColor, rule: NSColor,
                 cell: (String, Bool) -> NSAttributedString) -> [Int] {
         let table = NSTextTable()
         table.numberOfColumns = alignment.count
@@ -85,11 +85,14 @@ struct TranscriptTable {
                 block.setWidth(pad, type: .absolute, for: .padding)
                 block.setWidth(8, type: .absolute, for: .padding, edge: .minY)
                 block.setWidth(8, type: .absolute, for: .padding, edge: .maxY)
+                block.backgroundColor = r == 0 ? header : .clear
+                block.setBorderColor(rule, for: .maxY)
+                block.setWidth(GlassStroke.separator, type: .absolute, for: .border, edge: .maxY)
                 if r == 0 { block.setWidth(Self.before, type: .absolute, for: .margin, edge: .minY) }
                 if r + 1 == rows.count { block.setWidth(Self.after, type: .absolute, for: .margin, edge: .maxY) }
                 let style = NSMutableParagraphStyle()
                 style.textBlocks = [block]
-                style.minimumLineHeight = 21
+                style.minimumLineHeight = 25
                 style.alignment = alignment[c]
                 let start = text.length
                 text.append(cell(source, r == 0))

@@ -208,10 +208,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         envelope.apply()
         card.apply()
         let scenic = theme.hasScenery
-        prompt.font = theme.font(scenic ? 15 : 14)
+        let role: GlassTextRole = scenic ? .input : .body
+        prompt.font = theme.font(role)
         prompt.textColor = p.muted.withAlphaComponent(scenic ? 1 : 0.9)
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = scenic ? 23 : 22
+        style.minimumLineHeight = role.lineHeight
         style.maximumLineHeight = style.minimumLineHeight
         input.defaultParagraphStyle = style
         input.typingAttributes[.paragraphStyle] = style
@@ -382,9 +383,9 @@ final class ActionLabel: Plane {
     }
 
     func apply(_ theme: DesktopAppearance) {
-        label.font = theme.font(theme.hasScenery ? 13 : 14)
+        label.font = theme.font(.label)
         label.textColor = theme.palette.secondary
-        glyph.contentTintColor = theme.palette.accent.blended(withFraction: 0.42, of: theme.palette.secondary)
+        glyph.contentTintColor = theme.palette.accent
     }
 
     override func layout() {

@@ -240,7 +240,7 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
           let doc = pane.documentView as? TranscriptDocument else { throw InspectionFailure("no transcript") }
     let url = URL(string: "local://selected/guide.md")!
     let other = URL(string: "local://selected/more.md")!
-    reader.localText = { $0 == url ? "# 手册\n[下一节](more.md)" : $0 == other ? "# 附录" : nil }
+    reader.localText = { $0 == url ? "# 手册\n**内容**\n[下一节](more.md)" : $0 == other ? "# 附录" : nil }
     switch action {
     case "drawer-switch":
         view.update(WorkspaceState(selected: "test", connected: true, rights: .edit))
@@ -515,6 +515,10 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         let drawer = reader.drawer
         try check(!drawer.isHidden && drawer.frame.minX >= transcript.frame.maxX && drawer.frame.width >= 320 &&
                   drawer.text.string.contains("手册"), "native preview overlapped transcript")
+        let outline = drawer.tabs.superview?.subviews.compactMap { $0 as? NSPopUpButton }
+            .first { $0 !== drawer.tabs }
+        try check(outline?.isHidden == false && outline?.itemTitles == ["目录", "手册"],
+                  "missing book-weight heading from outline: \(String(describing: outline?.itemTitles))")
         func checkSurface(_ surface: NSView) throws {
             guard let panel = surface.subviews.compactMap({ $0 as? Panel }).first,
                   let shade = panel.subviews.compactMap({ $0 as? Wash }).first,

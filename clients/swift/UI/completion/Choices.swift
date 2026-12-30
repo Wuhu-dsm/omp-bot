@@ -80,6 +80,7 @@ struct ReferenceTabs: View {
     static let height: CGFloat = 34
     let palette: Palette
     let motion: Bool
+    let glass: Bool
     let dark: Bool
     let selected: Int
     let highlighted: CompletionItem?
@@ -107,17 +108,17 @@ struct ReferenceTabs: View {
     }
 
     private func shape(_ diameter: CGFloat, active: Bool) -> some View {
-        let capsule = Capsule()
-        let edge = active ? palette.accent.withAlphaComponent(0.68) : palette.ink.withAlphaComponent(0.30)
-        return capsule.fill(Color(nsColor: palette.popover).opacity(0.98))
+        let edge = active ? palette.accent.withAlphaComponent(0.30) : palette.ink.withAlphaComponent(0.12)
+        return GlassSurface(glass: glass, dark: dark, radius: diameter / 2, solid: palette.popover, border: edge)
             .overlay {
                 if active && contrast != .increased { selectionFinish }
             }
             .overlay {
-                capsule.strokeBorder(Color(nsColor: edge),
-                                     lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
+                if contrast == .increased {
+                    Capsule().strokeBorder(Color(nsColor: palette.ink), lineWidth: GlassStroke.contrast)
+                }
             }
-            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.32 : 0.18), radius: 4, y: 2)
+            .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.16 : 0.08), radius: 4, y: 2)
             .allowsHitTesting(false)
     }
 

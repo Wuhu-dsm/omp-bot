@@ -283,20 +283,16 @@ final class DesktopAppearance {
         clock.motion = motion
     }
 
-    func font(_ size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool = false, reading: Bool = false) -> NSFont {
-        let style = weight >= .bold ? "Bold" : weight >= .semibold ? "SemiBold" : weight >= .medium ? "Medium" : "Regular"
-        let name = mono ? "Ioskeley-Mono" : reading ? "TsangerJinKai02-\(weight >= .medium ? "W05" : "W04")" : "Geist-\(style)"
-        guard let face = fonts[name] else { return NSFont.systemFont(ofSize: size, weight: weight) }
-        if mono, let fallback = fonts["TsangerJinKai02-W04"] {
+    func font(_ role: GlassTextRole, size: CGFloat? = nil, mono: Bool = false) -> NSFont {
+        let size = size ?? role.size
+        let name = mono ? GlassTextRole.code.fontName : role.fontName
+        guard let face = fonts[name] else { preconditionFailure("unregistered font \(name)") }
+        if name == GlassTextRole.code.fontName, let fallback = fonts[GlassTextRole.body.fontName] {
             let attributes = [kCTFontCascadeListAttribute: [fallback]]
             let descriptor = CTFontDescriptorCreateCopyWithAttributes(face, attributes as CFDictionary)
             return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
         }
         return CTFontCreateWithFontDescriptor(face, size, nil) as NSFont
-    }
-
-    func font(_ role: GlassTextRole, mono: Bool = false) -> NSFont {
-        font(role.size, weight: role.weight, mono: mono || role == .code, reading: role.isReading)
     }
 
     func preview(_ id: String) -> NSImage? { scenes.first { $0.id == id }?.preview }

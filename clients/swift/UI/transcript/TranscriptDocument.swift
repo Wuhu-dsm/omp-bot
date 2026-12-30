@@ -195,7 +195,7 @@ final class TranscriptDocument: NSTextView {
                 .font: kind == .summary ? theme.font(.label) : font,
                 .foregroundColor: kind == .summary ? p.secondary : p.ink, .paragraphStyle: style
             ], range: NSRange(location: 0, length: span.length))
-            if scenic && !user && !control {
+            if scenic && !control && (!user || theme.usesGlass) {
                 span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length))
             }
             let start = startAt + doc.length
@@ -275,7 +275,7 @@ final class TranscriptDocument: NSTextView {
                     button.perform = { [weak self] in self?.onEarlier?() }
                 } else {
                     let expanded = open.contains(row.id)
-                    button = Action(theme, "思考过程", text: "思考过程", size: 14)
+                    button = Action(theme, "思考过程", text: "思考过程", role: .body)
                     button.leading = true
                     button.font = theme.font(.bodyStrong)
                     let angle: CGFloat = expanded ? 1 : 0
@@ -417,24 +417,24 @@ final class TranscriptDocument: NSTextView {
 
     private func drawRows(_ dirtyRect: NSRect) {
         let p = theme.palette
-        let solid = theme.hasScenery ? !theme.usesGlass :
-            theme.reduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let bubble = !theme.hasScenery && !theme.isDark ? p.popover :
-            p.control.withAlphaComponent(solid ? 1 : theme.hasScenery ? 0.54 : 0.73)
-        for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
-            let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 21, yRadius: 21)
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowBlurRadius = 6
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
-            shadow.set()
-            bubble.setFill()
-            shape.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-                p.ink.setStroke()
-                shape.stroke()
+        if !theme.usesGlass {
+            let bubble = !theme.hasScenery && !theme.isDark ? p.popover : p.control.withAlphaComponent(1)
+            for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
+                let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5),
+                                         xRadius: GlassMetrics.bubbleRadius, yRadius: GlassMetrics.bubbleRadius)
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowBlurRadius = 6
+                shadow.shadowOffset = NSSize(width: 0, height: -2)
+                shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
+                shadow.set()
+                bubble.setFill()
+                shape.fill()
+                NSGraphicsContext.restoreGraphicsState()
+                if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                    p.ink.setStroke()
+                    shape.stroke()
+                }
             }
         }
         for row in blocks where row.frame.intersects(dirtyRect) {

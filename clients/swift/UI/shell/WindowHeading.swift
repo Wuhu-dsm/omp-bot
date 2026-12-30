@@ -141,9 +141,9 @@ final class ConversationHeading: TitleStrip {
 
     private func updateTitle() {
         let p = look.palette
-        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(.caption), .foregroundColor: p.secondary])
-        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(.caption), .foregroundColor: p.faint]))
-        text.append(NSAttributedString(string: page, attributes: [.font: look.font(.bodyStrong), .foregroundColor: p.ink]))
+        let text = NSMutableAttributedString(string: workspace, attributes: [.font: look.font(.label), .foregroundColor: p.secondary])
+        text.append(NSAttributedString(string: "   /   ", attributes: [.font: look.font(.label), .foregroundColor: p.faint]))
+        text.append(NSAttributedString(string: page, attributes: [.font: look.font(.title), .foregroundColor: p.ink]))
         breadcrumb.attributedStringValue = text
         breadcrumb.lineBreakMode = .byTruncatingMiddle
         breadcrumb.toolTip = text.string
@@ -158,6 +158,6 @@ final class ConversationHeading: TitleStrip {
         }
         tools.place(x - 4, 3, width - x - 11, 30)
         breadcrumb.isHidden = covered
-        breadcrumb.place(leading, height > 44 ? 39 : 9, x - leading - 14, 21)
+        breadcrumb.place(leading, height > 44 ? 39 : 9, x - leading - 14, 24)
     }
 }

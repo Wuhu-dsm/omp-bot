@@ -243,6 +243,7 @@ final class Workspace: Plane {
         completions.apply()
         outbox.redraw()
         status.apply()
+        connectionLine.title.font = look.font(.captionStrong)
         connectionLine.title.textColor = p.ink
         inspector.apply()
         aside.apply()
@@ -505,7 +506,7 @@ final class Workspace: Plane {
         let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
-        transcript.place(left, head + (atTop ? notice : 0), area, inputY - queueHeight - notice - head - progressHeight - 9)
+        transcript.place(origin, head + (atTop ? notice : 0), col, inputY - queueHeight - notice - head - progressHeight - 9)
         scenery.readingRect = state.welcome ? .zero : scenery.convert(transcript.readingRect, from: transcript)
     }
 }

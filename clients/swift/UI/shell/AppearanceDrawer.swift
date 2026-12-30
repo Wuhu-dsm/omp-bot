@@ -24,7 +24,7 @@ struct AppearanceDrawer: View {
             Postcard(look: look, scene: scene, action: preview)
                 .aspectRatio(1.98, contentMode: .fit)
             Text(scene?.label ?? "纯色背景")
-                .font(Font(NSFont(name: "STSongti-SC-Bold", size: 22) ?? look.font(21, weight: .bold)))
+                .font(Font(look.font(.panelTitle)))
                 .padding(.top, 12)
             Text([scene?.game, dark ? "深色" : "浅色"].compactMap { $0 }.joined(separator: " · "))
                 .font(Font(look.font(.caption))).foregroundStyle(secondary)
@@ -64,6 +64,7 @@ struct AppearanceDrawer: View {
             option("播放动效", \.motion, look.toggleMotion)
             option("减少透明度", \.reduceTransparency, look.toggleTransparency)
         }
+        .font(.glass(.body))
         .animation(motion ? GlassMotion.selection : nil, value: scene?.id)
     }
 

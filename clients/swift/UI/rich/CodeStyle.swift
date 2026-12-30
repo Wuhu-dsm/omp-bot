@@ -25,7 +25,7 @@ enum CodeStyle {
                     let n = Int(code) ?? 0
                     switch n {
                     case 0: current = attrs
-                    case 1: current[.font] = NSFontManager.shared.convert(theme.font(.code), toHaveTrait: .boldFontMask)
+                    case 1: break
                     case 30...37, 90...97: current[.foregroundColor] = colors[n % 10]
                     case 39: current[.foregroundColor] = p.ink
                     default: break

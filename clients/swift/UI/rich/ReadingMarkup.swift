@@ -25,6 +25,7 @@ final class ReadingMarkup {
         case gallery([Data], Range<Int>, CGSize, [String], [Int?], alignedRight: Bool)
     }
     let text = NSMutableAttributedString()
+    private(set) var headings: [NSRange] = []
     private(set) var parts: [(NSRange, Part)] = []
     private let theme: DesktopAppearance
     private let width: CGFloat
@@ -77,7 +78,7 @@ final class ReadingMarkup {
     }
 
     private func reserved(_ height: CGFloat, gap: CGFloat = 0) {
-        append(NSAttributedString(string: "\u{200b}", attributes: [.font: theme.font(10)]), height: height, gap: gap)
+        append(NSAttributedString(string: "\u{200b}", attributes: [.font: theme.font(.micro)]), height: height, gap: gap)
     }
 
     private func gallery(_ line: TranscriptLine) {
@@ -143,6 +144,14 @@ final class ReadingMarkup {
 
     private func parse(_ source: String, id: String, sources: Set<String>, streaming: Bool) {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // Give Foundation complete paragraphs, including soft line breaks. A structural
+        // boundary ends inline emphasis even when the streamed paragraph is incomplete.
+        var prose: [String] = []
+        func flushProse() {
+            guard !prose.isEmpty else { return }
+            append(inline(prose.joined(separator: "\n")), height: lineHeight)
+            prose.removeAll(keepingCapacity: true)
+        }
         var i = 0
         while i < lines.count {
             let raw = lines[i]
@@ -153,12 +162,14 @@ final class ReadingMarkup {
                 if let end = endOfBlock(lines, from: i - 1, closing: close) {
                     let source = lines[(i - 1)...end].joined(separator: "\n").trimmingCharacters(in: .whitespaces)
                     let literal = String(source.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    flushProse()
                     append(formula(literal), height: 32, indent: 12)
                     i = end + 1
                     continue
                 }
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                flushProse()
                 let marker = String(trimmed.prefix { $0 == trimmed.first })
                 let language = String(trimmed.dropFirst(marker.count).split(whereSeparator: \.isWhitespace).first ?? "").lowercased()
                 let start = i
@@ -180,6 +191,7 @@ final class ReadingMarkup {
             }
             if trimmed.first == "<",
                trimmed.range(of: #"(?i)^<(?:!doctype\s+html|html)(?=\s|>|$)"#, options: .regularExpression) != nil {
+                flushProse()
                 let start = i - 1
                 while i < lines.count && lines[i - 1].range(of: #"(?i)</html\s*>"#, options: .regularExpression) == nil {
                     i += 1
@@ -190,12 +202,14 @@ final class ReadingMarkup {
             }
             if trimmed.hasPrefix("<svg") || trimmed.hasPrefix("<?xml "),
                let end = endOfBlock(lines, from: i - 1, closing: "</svg>") {
+                flushProse()
                 let literal = lines[(i - 1)...end].joined(separator: "\n")
                 fence(literal, language: "svg", key: "\(id):\(i - 1)", sources: sources)
                 i = end + 1
                 continue
             }
             if trimmed.lowercased().hasPrefix("<iframe") {
+                flushProse()
                 let prompt = NSMutableAttributedString(string: "打开链接", attributes: [.font: theme.font(.body), .foregroundColor: palette.secondary])
                 if let range = trimmed.range(of: #"(?i)\bsrc\s*=\s*["'][^"']+["']"#, options: .regularExpression),
                    let src = trimmed[range].split(whereSeparator: { $0 == "\"" || $0 == "'" }).last,
@@ -206,8 +220,9 @@ final class ReadingMarkup {
                 continue
             }
             if trimmed.contains("|"), i < lines.count, let table = TranscriptTable(lines, start: i - 1) {
+                flushProse()
                 let start = text.length
-                let rows = table.append(to: text, width: width) { value, heading in
+                let rows = table.append(to: text, width: width, header: palette.hover, rule: palette.line) { value, heading in
                     inline(value, role: heading ? .readingStrong : .readingBody)
                 }
                 parts.append((NSRange(location: start, length: text.length - start), .table(rows)))
@@ -216,23 +231,33 @@ final class ReadingMarkup {
             }
             let heading = raw.prefix(while: { $0 == "#" }).count
             if (1...6).contains(heading), raw.dropFirst(heading).first == " " {
+                flushProse()
                 let roles: [GlassTextRole] = [.readingTitle1, .readingTitle2, .readingTitle3,
                                               .readingTitle4, .readingTitle5, .readingTitle6]
                 let role = roles[heading - 1]
-                append(inline(String(raw.dropFirst(heading + 1)), role: role), height: role.lineHeight, gap: 4)
+                let title = inline(String(raw.dropFirst(heading + 1)), role: role)
+                if title.length > 0 { headings.append(NSRange(location: text.length, length: title.length)) }
+                append(title, height: role.lineHeight, gap: 4)
             } else if raw.hasPrefix("> ") {
+                flushProse()
                 let quote = NSMutableAttributedString(attributedString: inline(String(raw.dropFirst(2))))
                 quote.addAttribute(.foregroundColor, value: palette.secondary,
                                    range: NSRange(location: 0, length: quote.length))
                 append(quote, height: lineHeight, indent: 16)
             } else if raw.hasPrefix("- ") || raw.hasPrefix("* ") {
+                flushProse()
                 append(inline("•  " + raw.dropFirst(2)), height: lineHeight, indent: 6)
             } else if raw.contains("\u{1b}[") {
+                flushProse()
                 append(CodeStyle.attributed(raw, language: "ansi", theme: theme), height: lineHeight)
-            } else {
+            } else if trimmed.isEmpty {
+                flushProse()
                 append(inline(raw), height: raw.isEmpty ? 11 : lineHeight)
+            } else {
+                prose.append(raw)
             }
         }
+        flushProse()
     }
 
     static func accept(_ url: URL) -> Bool {
@@ -260,7 +285,43 @@ final class ReadingMarkup {
     }
 
     private func inline(_ source: String, role: GlassTextRole = .readingBody) -> NSAttributedString {
-        MathText.inline(source, size: role.size, ink: palette.ink) { markdown($0, role: role) }
+        MathText.inline(source, size: role.size, ink: palette.ink, code: theme.font(.code)) { markdown($0, role: role) }
+    }
+
+    // Foundation treats punctuation against a word as a delimiter boundary. A temporary
+    // word joiner lets it resolve strong intent beside CJK punctuation without visible spaces.
+    private static let strongBoundary = try! NSRegularExpression(
+        pattern: #"(?<=[\p{P}&&[^*\\]])(?=(\*\*[^\s*\\]))|(?<=([^\s*\\]\*\*))(?=[\p{P}&&[^*\\]])"#
+    )
+
+    private static let joiner = "\u{2060}"
+
+    private static func parseInline(_ input: String) throws -> (AttributedString, Bool) {
+        let range = NSRange(location: 0, length: input.utf16.count)
+        let boundaries = input.contains("**") ? strongBoundary.matches(in: input, range: range) : []
+        let original = try AttributedString(markdown: input, options: .init(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace, appliesSourcePositionAttributes: !boundaries.isEmpty
+        ))
+        guard !boundaries.isEmpty, !original.characters.contains(Character(joiner)) else { return (original, false) }
+
+        // Only touch visible prose. Link destinations and code can themselves contain "**".
+        let prose = NSMutableIndexSet()
+        var unresolved = false
+        for run in original.runs where run.link == nil && run.imageURL == nil &&
+            run.inlinePresentationIntent?.contains(.code) != true {
+            guard let position = run.markdownSourcePosition, let span = Range(position, in: input) else { continue }
+            prose.add(in: NSRange(span, in: input))
+            if !unresolved { unresolved = String(original[run.range].characters).contains("**") }
+        }
+        guard unresolved else { return (original, false) }
+        let prepared = NSMutableString(string: input)
+        for match in boundaries.reversed() {
+            let adjacent = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
+            if prose.intersects(in: adjacent) { prepared.insert(joiner, at: match.range.location) }
+        }
+        let corrected = try AttributedString(markdown: prepared as String,
+                                             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return (corrected, true)
     }
 
     private func markdown(_ source: String, role: GlassTextRole) -> NSAttributedString {
@@ -269,17 +330,20 @@ final class ReadingMarkup {
             .kern: role == .readingBody || role == .readingStrong ? 0.3 : 0,
         ]
         let input = explicitLinks(source)
-        guard input.contains(where: { "*_[~`<\\".contains($0) }),
-              let markup = try? AttributedString(markdown: input, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        else { return NSAttributedString(string: source, attributes: normal) }
+        guard input.contains(where: { "*_[~`<\\&".contains($0) }) else {
+            return NSAttributedString(string: source, attributes: normal)
+        }
+        guard let (markup, joined) = try? Self.parseInline(input) else {
+            return NSAttributedString(string: source, attributes: normal)
+        }
         let line = NSMutableAttributedString()
         for run in markup.runs {
             var attrs = normal
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
                 let size = role == .readingBody || role == .readingStrong ? GlassTextRole.code.size : max(12, role.size - 2)
-                attrs[.font] = theme.font(size, mono: true)
-                attrs[.backgroundColor] = palette.hover
+                attrs[.font] = theme.font(.code, size: size)
+                attrs[.kern] = 0
             } else {
                 let strong = intent.contains(.stronglyEmphasized)
                 attrs[.font] = theme.font(strong && role == .readingBody ? .readingStrong : role)
@@ -287,6 +351,7 @@ final class ReadingMarkup {
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             var visible = String(markup[run.range].characters)
+            if joined { visible = visible.replacingOccurrences(of: Self.joiner, with: "") }
             if let url = run.link ?? run.imageURL {
                 if Self.accept(url) { attrs[.link] = url }
                 else if let relativeTo, PreviewPolicy.relative(url.relativeString, to: relativeTo),

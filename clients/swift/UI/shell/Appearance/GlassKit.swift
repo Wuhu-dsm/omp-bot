@@ -1,21 +1,23 @@
 import SwiftUI
 
 enum GlassTextRole: CaseIterable {
-    case panelTitle, title, body, bodyStrong, label, labelStrong, caption, captionStrong, micro, code
+    case panelTitle, title, body, bodyStrong, input, label, labelStrong, caption, captionStrong, micro, code
     case emphasis
     case readingBody, readingStrong, readingTitle1, readingTitle2, readingTitle3, readingTitle4, readingTitle5, readingTitle6
     case readingMetric, readingCompactMetric
 
     var size: CGFloat {
         switch self {
-        case .panelTitle: 15
-        case .title, .body, .bodyStrong: 14
+        case .panelTitle: 20
+        case .title: 17
+        case .input: 15
+        case .body, .bodyStrong: 14
         case .label, .labelStrong, .code: 13
         case .caption, .captionStrong: 12
         case .micro: 11
         case .readingMetric: 27
         case .readingCompactMetric: 23
-        case .emphasis: 16
+        case .emphasis: 20
         case .readingBody, .readingStrong, .readingTitle6: 16
         case .readingTitle1: 28
         case .readingTitle2: 24
@@ -27,19 +29,11 @@ enum GlassTextRole: CaseIterable {
 
     var weight: NSFont.Weight {
         switch self {
-        case .panelTitle, .title, .emphasis: .semibold
+        case .panelTitle, .title, .emphasis: .medium
         case .bodyStrong, .labelStrong, .captionStrong, .readingStrong,
              .readingTitle1, .readingTitle2, .readingTitle3, .readingTitle4, .readingTitle5, .readingTitle6,
              .readingMetric, .readingCompactMetric: .medium
         default: .regular
-        }
-    }
-
-    var isReading: Bool {
-        switch self {
-        case .readingBody, .readingStrong, .readingTitle1, .readingTitle2, .readingTitle3,
-             .readingTitle4, .readingTitle5, .readingTitle6, .readingMetric, .readingCompactMetric: true
-        default: false
         }
     }
 
@@ -53,16 +47,20 @@ enum GlassTextRole: CaseIterable {
         case .readingTitle5: 22
         case .readingMetric: 32
         case .readingCompactMetric: 28
+        case .panelTitle, .emphasis: 26
+        case .title: 23
+        case .body, .bodyStrong: 22
+        case .input: 23
+        case .label, .labelStrong: 18
+        case .caption, .captionStrong: 16
+        case .micro: 14
         case .code: 20
-        default: size
         }
     }
 
     var fontName: String {
         if self == .code { return "Ioskeley-Mono" }
-        if isReading { return weight == .medium ? "TsangerJinKai02-W05" : "TsangerJinKai02-W04" }
-        let style = weight >= .semibold ? "SemiBold" : weight >= .medium ? "Medium" : "Regular"
-        return "Geist-\(style)"
+        return weight == .regular ? "TsangerJinKai02-W04" : "TsangerJinKai02-W05"
     }
 }
 
@@ -87,6 +85,7 @@ enum GlassMetrics {
     static let gutter: CGFloat = 10
     static let controlRadius: CGFloat = 12
     static let railRadius: CGFloat = 20
+    static let bubbleRadius: CGFloat = 21
     static let editorRadius: CGFloat = 23
     static let trayRadius: CGFloat = 26
 }
@@ -213,8 +212,9 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     field.layer?.borderColor = (contrast ? p.ink : p.line).cgColor
     field.layer?.borderWidth = contrast ? GlassStroke.contrast : GlassStroke.none
+    field.font = theme.font(.body)
     field.textColor = p.ink
-    field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: p.muted])
+    field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.font: theme.font(.body), .foregroundColor: p.muted])
 }
 
 /// Only the backing is hosted here. The AppKit text, focus and scroll views stay mounted.
@@ -290,10 +290,10 @@ struct GlassBadge: View {
 
     var body: some View {
         HStack(spacing: inline ? 4 : 6) {
-            Image(systemName: symbol).foregroundStyle(Color(nsColor: palette.accent))
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).foregroundStyle(Color(nsColor: palette.accent))
             Text(title).lineLimit(1).truncationMode(.middle)
         }
-        .font(inline ? .system(size: 12, weight: .medium) : .glass(.captionStrong))
+        .font(.glass(inline ? .captionStrong : .labelStrong))
         .foregroundStyle(Color(nsColor: palette.ink))
         .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? Self.inlineHeight : 27)
         .background {

@@ -211,6 +211,7 @@ extension Composer {
         alert.messageText = "检测到可能的敏感内容"
         alert.informativeText = ProtectedPaste.mask(text) + "\n保护只插入引用，原文不会发送或保存。"
         let field = NSTextField(frame: .init(x: 0, y: 0, width: 292, height: 26))
+        field.font = theme.font(.body)
         field.placeholderString = "可选名称，留空使用临时引用"
         alert.accessoryView = field
         alert.addButton(withTitle: "保护")

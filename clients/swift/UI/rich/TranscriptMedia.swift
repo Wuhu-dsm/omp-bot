@@ -188,7 +188,7 @@ final class RichControls {
                 add(copy, NSRect(x: x + max(0, width - 74), y: y + 4, width: min(67, width), height: 26))
                 if let key {
                     let label = preview == nil ? "预览 \(title)" : "查看 \(title) 代码"
-                    let toggle = Action(theme, label, text: preview == nil ? "预览" : "代码", size: 12)
+                    let toggle = Action(theme, label, text: preview == nil ? "预览" : "代码", role: .caption)
                     toggle.perform = { [weak doc] in doc?.toggleSource(key) }
                     add(toggle, NSRect(x: x + max(0, width - 126), y: y + 4, width: 50, height: 26))
                 }

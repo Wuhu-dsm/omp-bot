@@ -18,7 +18,6 @@ final class ConnectionLine: Plane {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        title.font = .systemFont(ofSize: 12, weight: .medium)
         isHidden = true
         install(spinner, title)
     }

@@ -6,16 +6,18 @@
 
 ## 视觉令牌
 
-字体、边缘与动效先取 `GlassTextRole`、`GlassStroke` 和 `GlassMotion`，页面不得另起一套字号、字重或常态描边。排版遵循 Kami 的「衬线承载阅读、无衬线承载操作、等宽承载代码」：AppKit 用 `DesktopAppearance.font(_:)`，SwiftUI 用 `Font.glass(_:)`。阅读统一使用内置仓耳今楷02 W04/W05，操作使用 Geist 和系统中文无衬线回退，代码使用 Ioskeley Mono，代码中的中文回退到 仓耳今楷02。SF Symbol 保留系统字体。TextKit 行内胶囊保留 12 pt Medium 系统字体，以原生基线和插入点为准。
+字体、边缘与动效先取 `GlassTextRole`、`GlassStroke` 和 `GlassMotion`，页面不得另起一套字号、字重或常态描边。Kami 排版在全窗使用同一套仓耳今楷02。AppKit 通过 `DesktopAppearance.font(_:)` 与 SwiftUI 的 `Font.glass(_:)` 共用文字角色。标题、选中和强调用 W05，常规文字用 W04。中英文和数字统一，正文保留 0.3 pt 字距。代码使用 Ioskeley Mono，中文回退今楷。系统菜单、SF Symbol 与数学符号沿用原生专用字形。TextKit 行内胶囊使用 12 pt 的 `captionStrong`，以原生基线和插入点为准。
 
 | 文字角色 | 字族、字号与字重 | 用途 |
 | --- | --- | --- |
-| `panelTitle` | Geist 15 pt / SemiBold | 弹层与抽屉主标题，一个面板一个 |
-| `title` | Geist 14 pt / SemiBold | 搜索标题、内容分区标题 |
-| `body`、`bodyStrong` | Geist 14 pt / Regular、Medium | 用户正文、输入与强调正文 |
-| `label`、`labelStrong` | Geist 13 pt / Regular、Medium | 会话行、按钮、列表与选中态；选中态不得升到 Bold |
-| `caption`、`captionStrong` | Geist 12 pt / Regular、Medium | 辅助说明、状态、徽标与分组标题 |
-| `micro` | Geist 11 pt / Regular | 仅限密集图表坐标和确无空间的读数，不用于普通说明或操作 |
+| `panelTitle` | 仓耳今楷02 20 pt / W05 500 | 弹层与抽屉主标题，一个面板一个，与阅读标题同族 |
+| `title` | 仓耳今楷02 17 pt / W05 500 | 窗口会话名、搜索标题和内容分区标题 |
+| `emphasis` | 仓耳今楷02 20 pt / W05 500 | 局部需要编辑感的重点标题，不用于普通按钮 |
+| `body`、`bodyStrong` | 仓耳今楷02 14 pt / W04、W05 | 侧栏会话与操作、用户正文与强调正文，固定 22 pt 行高 |
+| `input` | 仓耳今楷02 15 pt / W04 | 风景输入框，固定 23 pt 行高；非风景输入仍用 `body` |
+| `label`、`labelStrong` | 仓耳今楷02 13 pt / W04、W05 | 工作区路径、按钮、列表与选中态；选中态不得升到 Bold |
+| `caption`、`captionStrong` | 仓耳今楷02 12 pt / W04、W05 | 辅助说明、状态、徽标与分组标题 |
+| `micro` | 仓耳今楷02 11 pt / W04 | 仅限密集图表坐标和确无空间的读数，不用于普通说明或操作 |
 | `readingBody`、`readingStrong` | 仓耳今楷02 16 pt / W04 400、W05 500 | 助手正文、列表、引用与阅读抽屉，固定 25 pt 行高 |
 | `readingTitle1` 至 `readingTitle6` | 仓耳今楷02 28、24、21、19、17、16 pt / W05 500 | Markdown 六级标题，行高依次 34、30、27、25、22、25 pt，以书刻感与明确阶梯建立阅读节奏，不用合成粗体 |
 | `readingMetric`、`readingCompactMetric` | 仓耳今楷02 27、23 pt / W05 500 | 用量关键读数，配合等宽数字特性，不用于普通按钮 |
@@ -69,13 +71,13 @@
 ### 对话里的表面与热区
 
 - [编辑工具栏](../clients/swift/UI/composer/ComposerBar.swift)只为已连接的操作提供按钮、键盘入口与悬停反馈。只读的模型名称使用徽标，侧问不借用主会话的用量或队列操作。内嵌编辑器首次挂载和重新挂载后都须遵守空稿禁发、有效输入可发、生成可中断的约定。
-- [候选层](../clients/swift/UI/completion/Choices.swift)与编辑器一起布局，借用输入托盘的实际宽度与上边缘。玻璃沿用外观快照，图标、悬停和选中行都从当前主题取色。引用面板用一列等高行，辅助说明区分同名目标。模型名和标识靠左，SDK 返回的上下文与价格分列靠右。列表下方同宽的分类区复用 GlassPress 和不透明 `palette.popover` 实底胶囊与圆钮，不进入 GlassEffectContainer。当前项用强调色细边与柔和高光，其他项用完整墨色细边，确保图标和边框在实际风景上都清晰。局部强调色用于当前分类图标和价格，其余分类图标使用完整 `palette.ink` 单色前景，玻璃不得降低其不透明度；实际合成背景上的图标对比目标至少 3:1，文字至少 4.5:1，高对比度模式保留清晰描边。其他六类为独立圆形控件。分类区下边缘锚定在托盘上方，切换候选数量时只改变上方列表高度。短窗欢迎页在计算空稿位置时为分类区、至少一行候选和可辨认的猫咪字标预留空间。选中底色沿用 GlassMotion.selection，减少动态效果时不平移。输入 `/btw` 只筛选，选择后才成标签。仅用量有二级列表，预测直接切换。禁止拿草稿存导航状态。
+- [候选层](../clients/swift/UI/completion/Choices.swift)与编辑器一起布局，借用输入托盘的实际宽度与上边缘。玻璃沿用外观快照，图标、悬停和选中行都从当前主题取色。引用面板用一列等高行，辅助说明区分同名目标。模型名和标识靠左，SDK 返回的上下文与价格分列靠右。列表下方同宽的分类区复用 GlassSurface 和 GlassPress，保留独立液态玻璃胶囊与圆钮，不进入 GlassEffectContainer。当前项用弱化强调色细边与柔和高光，其他项用发丝级墨色细边，图标直接以完整主题色绘制，避免玻璃容器淡化前景。局部强调色用于当前分类图标和价格，其余分类图标使用完整 `palette.ink` 单色前景，玻璃不得降低其不透明度；实际合成背景上的图标对比目标至少 3:1，文字至少 4.5:1，高对比度模式保留清晰描边。其他六类为独立圆形控件。分类区下边缘锚定在托盘上方，切换候选数量时只改变上方列表高度。短窗欢迎页在计算空稿位置时为分类区、至少一行候选和可辨认的猫咪字标预留空间。选中底色沿用 GlassMotion.selection，减少动态效果时不平移。输入 `/btw` 只筛选，选择后才成标签。仅用量有二级列表，预测直接切换。禁止拿草稿存导航状态。
 - [行内标签](../clients/swift/UI/composer/PromptChips.swift)在输入区、待发列表、队列编辑和用户气泡复用 `GlassBadge`，仅占位标签使用 `GlassSurface` 圆边液态玻璃，保留强调色图标和 12 pt 中等字重，按正文行高收紧内距。行内标签标题与同一行正文共用文字基线，图标在胶囊内居中。按实际排版逐行定位，换行、换肤、气泡入场中段和落定后均保持对齐。沿用有景、纯色和辅助功能的材质切换规则。附件显示类型和序号，侧问显示 `/btw`，引用显示可读名称或安全别名。点击气泡标签打开对应本地预览，保护标签仅展示别名。TextKit 保留原文与选区，整块换行和删除。标签排版后的原生插入点必须对齐可见胶囊边缘。正文示例不套样式。
 - [内容抽屉](../clients/swift/UI/shell/ContentDrawer.swift)负责阅读和侧问的外框、缩放与关闭。窄窗与放大态保留窗口标题操作区。退场时正文与外框一起淡出，立即归还焦点并停止响应。切会话或撤销文件时立即清除旧内容。顶栏保留外观操作。
 - [公式](../clients/swift/UI/rich/MathText.swift)在正文、列表、表格与块级表达式里共用原生排版。核对中文下标、分数、幂和复合分母的分组。无法解析的表达式保留原文。金额和反引号内的示例保留字面值。
-- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)和[表格](../clients/swift/UI/rich/TranscriptTable.swift)使用 TextKit 的实际文字范围绘制轻底。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
+- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)使用 TextKit 的实际文字范围绘制轻底；[表格](../clients/swift/UI/rich/TranscriptTable.swift)以留白为主、细分隔线为辅，只有表头保留极轻底色，行高与阅读正文一致。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
 - [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。阅读列右侧容不下回到底部按钮时，将它固定在复制热区左侧，与滚动条分开。悬停、聚焦和滚动不改变按钮横向位置。
-- [会话正文](../clients/swift/UI/multi_window/Conversation.swift)按消息归属衔接流式回复与历史。主答已保存时，插话下方只显示插话的增量。核对同文消息、同轮连续追加、切回后补图和真正损坏的记录，见 [M67](manual-acceptance/m67.md)。
+- [会话正文](../clients/swift/UI/multi_window/Conversation.swift)与编辑框共用 `Workspace` 的列宽和中心线。风景下每个可见用户气泡用一片 21 pt 圆角的清透液态玻璃，边缘高光跟随系统材质。与正文同帧移动，不再绘制独立描边或叠加实底。旧系统用原生模糊材质，纯色、减少透明度与高对比度下回到实底。助手正文和行内代码保持通透。主答已保存时，插话下方只显示插话的增量。核对同文消息、同轮连续追加、切回后补图和真正损坏的记录，见 [M67](manual-acceptance/m67.md)。
 
 ## 加一个面板内操作
 

@@ -276,10 +276,12 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
             // A line fragment can include leading and paragraph spacing. Anchor the SwiftUI
             // title to the TextKit baseline, rounding both metrics to the same whole-point grid.
             let line = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil)
+            item.host.layoutSubtreeIfNeeded()
             let baseline = origin.y + line.minY + layout.location(forGlyphAt: first).y
-            let top = baseline.rounded() - item.host.firstBaselineOffsetFromTop.rounded()
+            let top = baseline - item.host.firstBaselineOffsetFromTop - 0.5
             item.host.restingY = top
             item.host.place(origin.x + box.minX + 2, top, item.width - 4, GlassBadge.inlineHeight)
+            item.host.setFrameOrigin(NSPoint(x: item.host.frame.minX, y: top))
             item.host.isHidden = clipped && (box.width < item.width - 1 || item.host.frame.maxX > input.bounds.maxX ||
                 item.host.frame.maxY > input.bounds.maxY)
             item.host.alphaValue = 1

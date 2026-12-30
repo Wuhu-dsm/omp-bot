@@ -56,7 +56,7 @@ final class SearchHeader: Plane {
         field.textColor = p.ink
         (field.currentEditor() as? NSTextView)?.insertionPointColor = p.ink
         if let prompt {
-            field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [.foregroundColor: p.muted])
+            field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [.font: theme.font(.body), .foregroundColor: p.muted])
         }
         rule.layer?.backgroundColor = p.line.cgColor
         close.needsDisplay = true
@@ -93,7 +93,7 @@ struct SearchResult: View {
 
     private var label: Text {
         guard !query.isEmpty, let match = title.range(of: query, options: .caseInsensitive) else { return Text(title) }
-        return Text("\(Text(title[..<match.lowerBound]))\(Text(title[match]).bold())\(Text(title[match.upperBound...]))")
+        return Text("\(Text(title[..<match.lowerBound]))\(Text(title[match]).font(.glass(.labelStrong)))\(Text(title[match.upperBound...]))")
     }
 
     var body: some View {

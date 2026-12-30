@@ -57,12 +57,12 @@ class Action: MotionButton {
     private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap }
 
     init(_ theme: DesktopAppearance, _ label: String, icon: String? = nil,
-         text: String = "", style: Look = .plain, size: CGFloat = 13) {
+         text: String = "", style: Look = .plain, role: GlassTextRole = .label) {
         self.style = style
         super.init(theme)
         title = text
         if let icon { image = symbol(icon, 13) }
-        font = theme.font(size, weight: style == .primary ? .medium : .regular)
+        font = theme.font(style == .primary ? .labelStrong : role)
         setButtonType(.momentaryChange)
         focusRingType = .exterior
         target = self

@@ -31,7 +31,7 @@ final class TranscriptCopy: Action {
     var onFocus: ((Bool) -> Void)?
 
     init(_ theme: DesktopAppearance, _ label: String, text: String = "", source: String, board: NSPasteboard) {
-        super.init(theme, label, icon: "doc.on.doc", text: text, size: 12)
+        super.init(theme, label, icon: "doc.on.doc", text: text, role: .caption)
         perform = { [weak self] in
             board.clearContents()
             guard board.setString(source, forType: .string) else { return }

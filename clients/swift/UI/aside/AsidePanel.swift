@@ -45,6 +45,7 @@ final class AsidePanel: ContentDrawer {
         super.apply()
         header.font = theme.font(.bodyStrong)
         header.textColor = theme.palette.ink
+        blank.font = theme.font(.label)
         blank.textColor = theme.palette.secondary
         for control in [home, new, back] + rows.subviews { control.needsDisplay = true }
         topics.forEach { $0.apply() }

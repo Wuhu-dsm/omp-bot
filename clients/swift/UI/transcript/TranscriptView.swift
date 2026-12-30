@@ -154,8 +154,7 @@ final class TranscriptView: Plane {
     }
 
     private let theme: DesktopAppearance
-    private let glass = NSVisualEffectView()
-    private let bubbles = CAShapeLayer()
+    private var bubbleSurfaces: [NSView] = []
     private let pane = ReadingPane()
     private let document: TranscriptDocument
     private let rail: ScrollRail
@@ -199,12 +198,9 @@ final class TranscriptView: Plane {
         document = TranscriptDocument(theme, pasteboard: pasteboard)
         jump = Action(theme, "回到底部", icon: "arrow.down", style: .subtle)
         super.init(frame: .zero)
-        glass.state = .active
-        glass.blendingMode = .withinWindow
-        glass.material = .headerView
-        glass.wantsLayer = true
-        glass.layer?.mask = bubbles
-        glass.isHidden = true
+        wantsLayer = true
+        layer?.masksToBounds = true
+        pane.borderType = .noBorder
         pane.drawsBackground = false
         pane.hasVerticalScroller = false
         pane.hasHorizontalScroller = false
@@ -216,7 +212,7 @@ final class TranscriptView: Plane {
         pane.onReachTop = { [weak self] in
             if self?.hasEarlier == true, self?.visibleRows.lowerBound == 0 { self?.onEarlier?() }
         }
-        document.onBubbleMoved = { [weak self] in self?.maskBubbles() }
+        document.onBubbleMoved = { [weak self] in self?.positionBubbles() }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
         document.onEmptyClick = { [weak self] point in
             guard let self else { return }
@@ -228,7 +224,7 @@ final class TranscriptView: Plane {
         jump.perform = { [weak self] in self?.returnToTail() }
         rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
         rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
-        install(glass, pane, rail, jump)
+        install(pane, rail, jump)
         apply()
     }
 
@@ -294,7 +290,6 @@ final class TranscriptView: Plane {
         rebuilding = true
         let anchor = conversation.flatMap { reading[$0] }
         let reflow = pane.frame.width != bounds.width
-        glass.frame = bounds
         pane.frame = bounds
         pane.layoutSubtreeIfNeeded()
         rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
@@ -416,25 +411,50 @@ final class TranscriptView: Plane {
         pane.reflectScrolledClipView(pane.contentView)
     }
 
-    private func maskBubbles() {
-        guard theme.usesGlass else { glass.isHidden = true; return }
-        let path = CGMutablePath()
-        let visible = pane.documentVisibleRect
-        for row in document.blocks where row.bubbleWidth > 0 && row.frame.intersects(visible) {
-            let frame = document.bubbleFrame(row)
-            path.addRoundedRect(in: glass.convert(frame, from: document), cornerWidth: 21, cornerHeight: 21)
+    private func makeBubbleSurface() -> NSView {
+        let surface: NSView
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = GlassMetrics.bubbleRadius
+            surface = glass
+        } else {
+            let material = NSVisualEffectView()
+            material.blendingMode = .withinWindow
+            material.material = .underWindowBackground
+            material.state = .active
+            material.wantsLayer = true
+            material.layer?.cornerRadius = GlassMetrics.bubbleRadius
+            material.layer?.masksToBounds = true
+            surface = material
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        bubbles.frame = glass.bounds
-        bubbles.path = path
-        glass.isHidden = path.isEmpty
-        CATransaction.commit()
+        surface.wantsLayer = true
+        surface.setAccessibilityElement(false)
+        addSubview(surface, positioned: .below, relativeTo: pane)
+        return surface
+    }
+
+    // Keep the material and its edge in one AppKit frame, including during a send animation.
+    private func positionBubbles() {
+        let visible = pane.documentVisibleRect
+        var count = 0
+        if theme.usesGlass {
+            for row in document.blocks where row.bubbleWidth > 0 {
+                let frame = document.bubbleFrame(row)
+                guard frame.intersects(visible) else { continue }
+                if count == bubbleSurfaces.count { bubbleSurfaces.append(makeBubbleSurface()) }
+                let surface = bubbleSurfaces[count]
+                let rect = convert(frame, from: document)
+                if surface.frame != rect { surface.frame = rect }
+                count += 1
+            }
+        }
+        while bubbleSurfaces.count > count { bubbleSurfaces.removeLast().removeFromSuperview() }
     }
 
     private func positionChanged() {
         guard !rebuilding && !dirty else { return }
-        maskBubbles()
+        positionBubbles()
         let y = pane.contentView.bounds.minY
         let atLast = visibleRows.upperBound == lines.count
         let bottom = atLast && limit - y <= 5

@@ -191,18 +191,59 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     theme.restoreScene()
     reader.view.apply()
     reader.view.layoutSubtreeIfNeeded()
-    let effects = reader.view.subviews.compactMap { $0 as? NSVisualEffectView }
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-        guard let glass = effects.first, !glass.isHidden, let mask = (glass.layer?.mask as? CAShapeLayer)?.path,
-              mask.contains(glass.convert(try reader.point("用户提问", atEnd: false), from: nil)),
-              !mask.contains(glass.convert(try reader.point("第一段", atEnd: false), from: nil))
-        else { throw ReadingFailure("glass missing or covering reply") }
+    guard let transcript = doc as? TranscriptDocument else { throw ReadingFailure("missing transcript") }
+    func materials() -> [NSView] {
+        reader.view.subviews.filter {
+            if #available(macOS 26, *) { return $0 is NSGlassEffectView }
+            return $0 is NSVisualEffectView
+        }
+    }
+    func inspectGlass() throws {
+        let visible = reader.pane.documentVisibleRect
+        let rows = transcript.blocks.filter { $0.bubbleWidth > 0 && $0.frame.intersects(visible) }
+        let surfaces = materials()
+        try check(!rows.isEmpty && surfaces.count == rows.count, "glass count \(surfaces.count) expected \(rows.count)")
+        for (row, glass) in zip(rows, surfaces) {
+            let expected = reader.view.convert(transcript.bubbleFrame(row), from: doc)
+            try check(glass.frame == expected && !glass.isHidden && glass.layer?.borderWidth == 0,
+                      "bubble detached from text: \(glass.frame) vs \(expected)")
+            if #available(macOS 26, *) {
+                let effect = glass as? NSGlassEffectView
+                try check(effect?.style == .clear && effect?.cornerRadius == 21, "opaque or square glass")
+            } else {
+                try check(glass.layer?.cornerRadius == 21, "square backdrop on older macOS")
+            }
+        }
+    }
+    if theme.usesGlass {
+        try inspectGlass()
+        guard let bubble = transcript.blocks.first, let store = doc.textStorage,
+              let font = store.attribute(.font, at: bubble.range.location, effectiveRange: nil) as? NSFont else {
+            throw ReadingFailure("missing user text")
+        }
+        try check(font.fontName == "TsangerJinKai02-W04", "user message font")
+        let sample = NSRect(x: bubble.frame.midX, y: bubble.frame.minY + 3, width: 1, height: 1)
+        guard let rep = doc.bitmapImageRepForCachingDisplay(in: sample) else { throw ReadingFailure("bubble bitmap") }
+        doc.cacheDisplay(in: sample, to: rep)
+        try check(rep.colorAt(x: 0, y: 0)?.alphaComponent == 0, "extra fill over the glass")
+        let history = (0..<14).flatMap { i in
+            [TranscriptLine(id: "q\(i)", role: "user", text: "第\(i)次提问", thinking: nil),
+             TranscriptLine(id: "r\(i)", role: "assistant", text: "第一段\n第二段", thinking: nil)]
+        }
+        reader.show(history)
+        try inspectGlass()
+        reader.view.reveal("q3")
+        try inspectGlass()
+        reader.show([lines[1]], in: "other")
+        try check(materials().isEmpty, "ghost bubbles on assistant-only conversation")
+        reader.show(lines)
+        try inspectGlass()
     }
     theme.toggleTransparency()
     reader.view.apply()
     reader.view.layoutSubtreeIfNeeded()
-    guard effects.allSatisfy(\.isHidden) else { throw ReadingFailure("glass ignored transparency setting") }
+    try check(materials().isEmpty, "glass ignored transparency setting")
+    try reader.inspectBubble()
     return ["forward": forward, "backward": backward, "expanded": expanded, "collapsed": collapsed]
 }
 

@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,23 @@ class GateChecksTest(unittest.TestCase):
         git('add', '.')
         git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Synthetic test baseline')
+
+    def test_font_roles_closed(self):
+        banned = {
+            'NSFont system fallback': r'NSFont\.systemFont|NSFont\.monospacedSystemFont|\.systemFont\(ofSize',
+            'hard-coded CJK face': r'STSongti|Songti',
+            'font descriptor bypass': r'Font\(NSFont\(name:',
+            'numeric type role bypass': r'(?:theme|look)\.font\(\s*\d',
+            'synthetic text weight': r'\.(?:bold|fontWeight)\s*\(',
+            'system text face': r'Text\([^\n]*\.font\(\s*\.system',
+        }
+        failures = []
+        for path in (gate.ROOT / 'clients/swift/UI').rglob('*.swift'):
+            source = path.read_text(encoding='utf-8')
+            for label, pattern in banned.items():
+                if re.search(pattern, source):
+                    failures.append(f'{path.relative_to(gate.ROOT)}: {label}')
+        self.assertEqual(failures, [])
 
     def test_mac_assets(self):
         from gate_lib import macos

@@ -138,25 +138,36 @@ private struct AppearanceTests {
             let ink = mark.count(CGRect(x: x, y: 0, width: 44, height: 81)) { mark.bytes[$0 + 3] > 100 }
             try require(ink > 200, "missing wordmark ink near \(x)")
         }
-        let fallback = CTFontCreateForString(look.font(13), "景" as CFString, CFRange(location: 0, length: 1))
+        let fallback = CTFontCreateForString(look.font(.label), "景" as CFString, CFRange(location: 0, length: 1))
         var character: UniChar = 0x666f, glyph: CGGlyph = 0
         try require(CTFontGetGlyphsForCharacters(fallback, &character, &glyph, 1) && glyph != 0, "CJK font")
-        let fonts = [look.font(13).fontName, look.font(13, weight: .semibold).fontName, look.font(12, mono: true).fontName]
+        let fonts = ["Geist-Regular", "Geist-SemiBold"].compactMap { NSFont(name: $0, size: 13)?.fontName }
+            + [look.font(.code).fontName]
         for role in GlassTextRole.allCases {
             let font = look.font(role)
             try require(font.fontName == role.fontName && font.pointSize == role.size, "AppKit type role \(role)")
             try require(NSFont(name: role.fontName, size: role.size)?.fontName == role.fontName,
                         "SwiftUI cannot resolve type role \(role)")
+            if role != .code {
+                let expected = role.weight == .regular ? "TsangerJinKai02-W04" : "TsangerJinKai02-W05"
+                for sample in ["景", "A", "8"] {
+                    let face = CTFontCreateForString(font, sample as CFString, CFRange(location: 0, length: 1))
+                    try require(CTFontCopyPostScriptName(face) as String == expected, "mixed UI face \(role) / \(sample)")
+                }
+            }
             if role != .micro { try require(role.size >= 12, "undersized ordinary type role \(role)") }
         }
-        try require(look.font(.label).fontName == "Geist-Regular" &&
-                    look.font(.labelStrong).fontName == "Geist-Medium" &&
+        try require(look.font(.label).fontName == "TsangerJinKai02-W04" &&
+                    look.font(.labelStrong).fontName == "TsangerJinKai02-W05" &&
                     look.font(.code).fontName == "Ioskeley-Mono", "type role family or emphasis")
         try require(look.font(.readingBody).fontName == "TsangerJinKai02-W04" &&
                     look.font(.readingStrong).fontName == "TsangerJinKai02-W05" &&
                     look.font(.readingTitle1).fontName == "TsangerJinKai02-W05" &&
                     look.font(.readingBody).pointSize == 16 && GlassTextRole.readingBody.lineHeight == 25 &&
-                    GlassTextRole.readingTitle1.lineHeight == 34 && GlassTextRole.code.lineHeight == 20,
+                    GlassTextRole.readingTitle1.lineHeight == 34 && GlassTextRole.code.lineHeight == 20 &&
+                    look.font(.input).fontName == "TsangerJinKai02-W04" && GlassTextRole.input.lineHeight == 23 &&
+                    look.font(.panelTitle).fontName == "TsangerJinKai02-W05" && GlassTextRole.panelTitle.lineHeight == 26 &&
+                    look.font(.captionStrong).fontName == "TsangerJinKai02-W05" && GlassTextRole.captionStrong.lineHeight == 16,
                     "Kami reading roles or line heights")
         let mixed = CTFontCreateForString(look.font(.readingBody), "Read 阅读 2026" as CFString,
                                           CFRange(location: 0, length: 2)) as NSFont

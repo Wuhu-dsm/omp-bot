@@ -218,6 +218,11 @@ struct ShellChecks {
             try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip == path.stringValue &&
                       path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
         }
+        let label = path.attributedStringValue
+        let project = label.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let title = label.attribute(.font, at: label.length - 1, effectiveRange: nil) as? NSFont
+        try check(project?.fontName == "TsangerJinKai02-W04" && title?.fontName == "TsangerJinKai02-W05" &&
+                  title?.pointSize == 17, "workspace or title face")
         let box = path.convert(path.bounds, to: view)
         let header = view.heading.convert(view.heading.bounds, to: view)
         if view.bounds.width < 840 {
@@ -297,6 +302,8 @@ struct ShellChecks {
         // A scenery change alters the font without a resize or a new service sample.
         view.look.select("wulin")
         resize(view, 1160, 760)
+        try check(view.transcript.frame.width == view.editor.frame.width &&
+                  view.transcript.frame.minX == view.editor.frame.minX, "transcript and editor columns are not aligned")
         let bar = view.status
         for scene: String? in ["wulin", nil, "wulin"] {
             view.look.select(scene)
@@ -305,6 +312,7 @@ struct ShellChecks {
                 guard let text = item.subviews.compactMap({ $0 as? NSTextField }).first else {
                     throw InspectionFailure("missing status label")
                 }
+                try check(text.font?.fontName == "TsangerJinKai02-W04", "status face")
                 try check(item.frame.width == item.idealWidth && text.bounds.width >= text.intrinsicContentSize.width,
                           "status truncated after scenery change: \(item.frame.width) vs \(item.idealWidth)")
             }
@@ -386,7 +394,8 @@ struct ShellChecks {
             input.replace(String(repeating: "编辑框\n", count: 20))
             view.layoutSubtreeIfNeeded()
             let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
-            try check(input.input.font?.pointSize == (scenery ? 15 : 14) && line.height == (scenery ? 23 : 22),
+            try check(input.input.font?.fontName == "TsangerJinKai02-W04" &&
+                      input.input.font?.pointSize == (scenery ? 15 : 14) && line.height == (scenery ? 23 : 22),
                       "draft font or line height \(String(describing: input.input.font)) \(line.height)")
             try check(scroll.contentSize.height >= 100 && scroll.contentSize.height <= min(256, floor(view.bounds.height * 0.26)),
                       "long draft covered the conversation")
@@ -484,6 +493,8 @@ struct ShellChecks {
             let hint = conversation == nil ? "输入你的问题…" : "输入后续问题…"
             guard let label = editor.subviews.flatMap(\.subviews).compactMap({ $0 as? NSTextField })
                 .first(where: { $0.stringValue == hint }) else { throw InspectionFailure("missing \(hint)") }
+            try check(label.font?.fontName == "TsangerJinKai02-W04" && label.font == input.font,
+                      "prompt and editor type differ")
             editor.replace("切换的草稿")
             try check(label.isHidden, "prompt covered existing draft")
             editor.replace("")
