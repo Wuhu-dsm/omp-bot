@@ -1,23 +1,5 @@
 import AppKit
 
-private final class ReadingPane: NSScrollView {
-    var onScroll: (() -> Void)?
-    var onReachTop: (() -> Void)?
-    var onUserScroll: (() -> Void)?
-
-    override func reflectScrolledClipView(_ cView: NSClipView) {
-        super.reflectScrolledClipView(cView)
-        onScroll?()
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let previous = contentView.bounds.minY
-        super.scrollWheel(with: event)
-        if event.scrollingDeltaY != 0 { onUserScroll?() }
-        if previous > 0, contentView.bounds.minY <= 0 { onReachTop?() }
-    }
-}
-
 private final class ScrollRail: Plane {
     let thumb = Plane()
     private let theme: DesktopAppearance
@@ -164,6 +146,8 @@ final class TranscriptView: Plane {
     var visibleSources: Set<String> { document.sources }
     var onLinesChanged: (() -> Void)?
     private var visibleRows = 0..<0
+    private var firstBlock = 0
+    private var orderedBlocks = true
     private static let capacity = 384
     private var rendered: [TranscriptLine] = []
     private var conversation: String?
@@ -178,6 +162,7 @@ final class TranscriptView: Plane {
     var selectedImageNumbers: [Int?] { document.selectedImageNumbers }
     var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
     var onEarlier: (() -> Void)?
+    var onReadingLayout: (() -> Void)?
     var onBackdrop: ((NSPoint) -> Void)?
     var hasEarlier = false {
         didSet {
@@ -251,11 +236,20 @@ final class TranscriptView: Plane {
             rendered.removeLast()
         }
         if self.conversation != conversation || submitted != nil { document.beginEntrance(submitted) }
+        // An append below a retained history window only changes the scroll fraction.
+        // Prepending, switching, reaching the tail or any change to this slice still lays it out.
+        let keepWindow = !dirty && !rebuilding && self.conversation == conversation && submitted == nil
+            && visibleRows.upperBound < lines.count && visibleRows.upperBound < items.count
+            && items[visibleRows].elementsEqual(rendered)
         self.conversation = conversation
         self.streamingID = streamingID
         self.awaiting = awaiting
         lines = items
         onLinesChanged?()
+        if keepWindow {
+            positionChanged()
+            return
+        }
         dirty = true
         needsLayout = true
     }
@@ -285,15 +279,34 @@ final class TranscriptView: Plane {
         needsLayout = true
     }
 
+    var panelTarget: CGFloat? {
+        didSet { if panelTarget != oldValue { needsLayout = true } }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit === self, panelTarget != nil, NSApp.currentEvent?.type == .scrollWheel { return pane }
+        return hit
+    }
+
     override func layout() {
         super.layout()
-        guard !bounds.isEmpty, !rebuilding, dirty || pane.frame != bounds else { return }
+        guard !bounds.isEmpty, !rebuilding else { return }
+        // Keep the narrower layout while the panels travel. Rewrap once before
+        // a squeeze, or when the full width is available again after expansion.
+        var viewport = bounds
+        if let panelTarget, !pane.frame.isEmpty {
+            viewport.size.width = min(bounds.width, pane.frame.width, panelTarget)
+            viewport.origin.x = floor((bounds.width - viewport.width) / 2)
+        }
+        let railX = bounds.width - 13
+        guard dirty || pane.frame != viewport || rail.frame.minX != railX else { return }
         rebuilding = true
         let anchor = conversation.flatMap { reading[$0] }
-        let reflow = pane.frame.width != bounds.width
-        pane.frame = bounds
+        let reflow = pane.frame.width != viewport.width
+        pane.frame = viewport
         pane.layoutSubtreeIfNeeded()
-        rail.place(bounds.width - 13, 4, 12, bounds.height - 8)
+        rail.place(railX, 4, 12, bounds.height - 8)
         if dirty || reflow {
             let index = anchor.flatMap { saved in lines.firstIndex { $0.id == saved.id } } ?? lines.count
             var first = max(0, min(lines.count - Self.capacity, index - 128))
@@ -310,6 +323,13 @@ final class TranscriptView: Plane {
             document.load(slice, open: open[conversation ?? ""] ?? [], earlier: hasEarlier && first == 0,
                           size: pane.contentSize, keeping: prefix, streamingID: atEnd ? streamingID : nil,
                           awaiting: atEnd && awaiting)
+            // Bounds can overlap or be empty after rich text layout. Only skip whole runs
+            // when both edges are monotone in the new TextKit geometry.
+            let blocks = document.blocks
+            orderedBlocks = blocks.indices.dropFirst().allSatisfy { i in
+                let a = blocks[i - 1].frame, b = blocks[i].frame
+                return a.minY <= b.minY && a.maxY <= b.maxY
+            }
             restore?()
             rendered = slice
         } else {
@@ -333,6 +353,7 @@ final class TranscriptView: Plane {
         dirty = false
         rebuilding = false
         positionChanged()
+        onReadingLayout?()
     }
 
     private func selectedSpan() -> (() -> Void)? {
@@ -413,10 +434,20 @@ final class TranscriptView: Plane {
     }
 
     private func positionGlass() {
+        guard !rebuilding else { return }
         let visible = pane.documentVisibleRect
+        let blocks = document.blocks
+        if orderedBlocks {
+            let top = min(visible.minY, pane.contentView.bounds.minY)
+            firstBlock = min(firstBlock, blocks.count)
+            while firstBlock > 0 && blocks[firstBlock - 1].frame.maxY >= top { firstBlock -= 1 }
+            while firstBlock < blocks.count && blocks[firstBlock].frame.maxY < top { firstBlock += 1 }
+        } else { firstBlock = 0 }
         var bubbles = [NSRect](), code = [NSRect]()
         if theme.usesGlass {
-            for row in document.blocks {
+            // A sent bubble can still be entering just below its final position.
+            for row in blocks[max(0, firstBlock - 1)...] {
+                if orderedBlocks && row.frame.minY >= visible.maxY { break }
                 if row.bubbleWidth > 0 {
                     let frame = document.bubbleFrame(row)
                     if frame.intersects(visible) { bubbles.append(convert(frame, from: document)) }
@@ -446,7 +477,7 @@ final class TranscriptView: Plane {
             rail.thumb.place(4, fraction * (rail.bounds.height - height), 5, height)
         }
         guard let conversation, !lines.isEmpty else { return }
-        if !bottom, let block = document.blocks.first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
+        if !bottom, let block = document.blocks[firstBlock...].first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
             reading[conversation] = Anchor(id: block.id, kind: block.kind, offset: y - block.frame.minY)
             if limit > 10 && ((y < 5 && visibleRows.lowerBound > 0) || (limit - y < 5 && !atLast)) {
                 dirty = true

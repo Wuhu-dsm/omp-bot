@@ -65,14 +65,28 @@ class ContentDrawer: Plane {
         presented ? super.hitTest(point) : nil
     }
 
-    func position(left: CGFloat, width: CGFloat, bottom: CGFloat, progress: CGFloat, zoomLevel: CGFloat) -> CGFloat {
+    private func sideWidth(in width: CGFloat) -> CGFloat {
+        width < 710 ? 0 : min(540, max(370, (width * 0.42).rounded()))
+    }
+
+    func settledInset(in width: CGFloat) -> CGFloat {
+        presented && !expanded ? sideWidth(in: width) : 0
+    }
+
+    func position(left: CGFloat, rail: CGFloat, width: CGFloat, bottom: CGFloat,
+                  progress: CGFloat, zoomLevel: CGFloat) -> CGFloat {
         if !presented && progress == 0 { isHidden = true; return 0 }
-        compact = width < 710
+        // If the sidebar forces an overlay, move both edges on the same slide.
+        // Switching modes only at the width threshold would squeeze the text twice.
+        let full = width + left
+        let crossing = rail > 0 && sideWidth(in: full - rail) == 0 && sideWidth(in: full) > 0
+        let side = sideWidth(in: crossing ? full : width)
+        let slide = crossing ? left / rail : 0
+        let overlay = side == 0 ? 1 : max(zoomLevel, slide)
+        compact = side == 0 || slide > 0
         zoom.isHidden = compact
-        zooming = zoomLevel > 0 && zoomLevel < 1
-        let overlay = compact ? 1 : zoomLevel
+        zooming = overlay > 0 && overlay < 1
         let gap = GlassMetrics.gutter
-        let side = min(540, max(370, (width * 0.42).rounded()))
         let inset = side * (1 - overlay)
         let top = gap + ((left == 0 ? 66 : 44) - gap) * overlay
         let span = inset + (width - gap) * overlay

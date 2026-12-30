@@ -1,5 +1,23 @@
 import AppKit
 
+final class ReadingPane: NSScrollView {
+    var onScroll: (() -> Void)?
+    var onReachTop: (() -> Void)?
+    var onUserScroll: (() -> Void)?
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        onScroll?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let previous = contentView.bounds.minY
+        super.scrollWheel(with: event)
+        if event.scrollingDeltaY != 0 { onUserScroll?() }
+        if previous > 0, contentView.bounds.minY <= 0 { onReachTop?() }
+    }
+}
+
 final class DisclosureShortcut: Plane {
     let theme: DesktopAppearance
 

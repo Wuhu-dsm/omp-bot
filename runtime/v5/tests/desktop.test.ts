@@ -265,12 +265,19 @@ test("keep Swift transcript reads bound to one selection and version", async () 
   let delayed = 0,
     histories = 0, refresh = 0;
   const pages: unknown[] = [];
+  const order: string[] = [], terminalOrder: string[] = [];
+  let draining = false, completed = false;
+  let releaseFocus: (() => void) | undefined;
   const a = { id: "r2", conversation: "a", state: "completed", seq: 2 };
   const b = { ...a, id: "r1", conversation: "b", seq: 1 };
   const value = await peer("browse", (q, send) => {
     const reply = (result: unknown, id = q.id) => send({ jsonrpc: "2.0", id, result });
     const fail = (message: string) => send({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } });
     const conversation = q.params.conversation;
+    const first = conversation === "a" && histories === 0;
+    const second = conversation === "b";
+    if (first && q.method !== "sessions.history") order.push(q.method);
+    if (second) terminalOrder.push(q.method);
     switch (q.method) {
       case "sessions.page":
         pages.push(q.params.cursor);
@@ -279,13 +286,38 @@ test("keep Swift transcript reads bound to one selection and version", async () 
         if (pages.length === 3) return reply({ items: [a], revision: 2, next: "next" });
         return reply({ items: [b], revision: 2, next: null });
       case "service.info":
+        if (draining) draining = false;
+        else releaseFocus?.();
         return reply({ configured: true, active: 0, running: false, stopping: false });
       case "sessions.edit":
         return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus":
+        if (first || second) {
+          draining = second;
+          // Release a serial client too, so the failure identifies the incorrect request order.
+          const fallback = setTimeout(() => releaseFocus?.(), 2000);
+          releaseFocus = () => {
+            clearTimeout(fallback);
+            releaseFocus = undefined;
+            (first ? order : terminalOrder).push("focus reply");
+            reply({ conversation });
+          };
+          return;
+        }
         return reply({ conversation });
       case "runs.list":
-        return reply(conversation === "a" ? [a] : [b]);
+        if (first) {
+          reply([a]);
+          return send({ jsonrpc: "2.0", method: "sessions.access", params: { conversation, access: "locked" } });
+        }
+        if (second) {
+          const terminal = { ...b, id: "b-finished", seq: 4 };
+          if (completed) return reply([terminal]);
+          completed = true;
+          reply([b]);
+          return send({ ...frames.changed, params: terminal });
+        }
+        return reply([a]);
       case "sessions.snapshot":
         const old = { id: "prior", role: "assistant", text: "previous" };
         const more = { id: "next", role: "user", text: "next" };
@@ -310,6 +342,8 @@ test("keep Swift transcript reads bound to one selection and version", async () 
         return reply({ items: [], next: null, version: "current" });
     }
   });
+  expect(order).toEqual(["sessions.edit", "approvals.focus", "runs.list", "focus reply", "sessions.snapshot"]);
+  expect(terminalOrder).toEqual(["sessions.edit", "approvals.focus", "runs.list", "focus reply", "runs.list", "sessions.snapshot"]);
   expect(refresh).toBe(4);
   expect(pages).toEqual([undefined, "stale", undefined, "next"]);
   expect(value).toEqual({ names: ["a", "b"], hits: 0, send: true });

@@ -916,7 +916,102 @@ struct ShellChecks {
         view.window?.sendEvent(key(51, "\u{7f}"))
         try check(view.editor.input.string == "留", "editor did not receive Delete")
         edges.append(Int(left.frame.maxX))
+        try await panelReflow(view)
         return edges
+    }
+
+    @MainActor private final class ReflowCounter: NSObject {
+        var count = 0
+        @objc func edited(_ notice: Notification) {
+            if let storage = notice.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) {
+                count += 1
+            }
+        }
+    }
+
+    private static func panelReflow(_ view: Workspace) async throws {
+        var chat = try state()
+        chat.selected = "阅读"
+        chat.rights = .edit
+        view.update(chat)
+        resize(view, 960, 680)
+        if view.sidebar.isHidden { view.toggleSidebar() }
+        let transcript = view.transcript
+        let lines = (0..<36).map { i in
+            TranscriptLine(id: String(i), role: i.isMultiple(of: 2) ? "user" : "assistant",
+                           text: String(repeating: "确认折展中保持 `代码` 与选区。", count: 4), thinking: nil)
+        }
+        transcript.render(lines, conversation: chat.selected, streamingID: nil)
+        transcript.reveal("12")
+        chat.focused = true
+        view.update(chat)
+        view.layoutSubtreeIfNeeded()
+        guard let pane = transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let doc = pane.documentView as? TranscriptDocument, let storage = doc.textStorage,
+              let row = doc.blocks.first(where: { $0.id == "12" }), let anchor = transcript.readingID
+        else { throw InspectionFailure("missing panel transcript or reading anchor") }
+        let selection = NSRange(location: row.range.location, length: 3)
+        doc.setSelectedRange(selection)
+        let observer = ReflowCounter()
+        NotificationCenter.default.addObserver(observer, selector: #selector(ReflowCounter.edited),
+                                               name: NSTextStorage.willProcessEditingNotification, object: storage)
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for side in [false, true] {
+            func toggle() { if side { view.toggleSidebar() } else { view.toggleInspector() } }
+            let start = transcript.frame.width
+            observer.count = 0
+            toggle()
+            try await frame(view, "missing middle column") {
+                transcript.frame.width != start && (side ? !view.sidebar.isHidden : transcript.frame.width > 420)
+            }
+            try check(transcript.frame.width == view.editor.frame.width && pane.frame.width <= transcript.bounds.width &&
+                      abs(view.editor.frame.midX - pane.convert(pane.bounds, to: view).midX) <= 1,
+                      "reading column drifted from input")
+            try await frame(view, "reading column did not settle") {
+                (side ? view.sidebar.isHidden : transcript.frame.width == 420) && pane.frame.width == transcript.bounds.width
+            }
+            try check(observer.count <= 1, "panel slide rewrote fixed history \(observer.count) times")
+            try check(doc.selectedRange() == selection && transcript.readingID == anchor, "reflow lost selection or anchor")
+            observer.count = 0
+            if !side {
+                toggle()
+                try await frame(view, "missed panel reversal") {
+                    transcript.frame.width > 420 && transcript.frame.width < start
+                }
+                toggle()
+                try await frame(view, "reversal missed the narrow column") { transcript.frame.width == 420 }
+                try check(observer.count == 0, "reversal rebuilt an unchanged narrow column")
+            }
+            toggle()
+            try await frame(view, "reading width not restored") {
+                transcript.frame.width == start && pane.frame.width == start
+            }
+            try check(observer.count <= 1, "reverse slide rewrote fixed history \(observer.count) times")
+            try check(doc.selectedRange() == selection && transcript.readingID == anchor, "return lost selection or anchor")
+        }
+        view.toggleSidebar()
+        try await frame(view, "sidebar remained visible") { view.sidebar.isHidden }
+        let drawer = view.reading.drawer
+        drawer.present()
+        try await frame(view, "reading drawer never docked") { drawer.alphaValue == 1 && !drawer.coversInput }
+        let docked = pane.frame.width
+        for opening in [true, false] {
+            observer.count = 0
+            view.toggleSidebar()
+            try await frame(view, "missing intermediate drawer width") {
+                view.sidebar.frame.maxX > 0 && view.sidebar.frame.maxX < 252
+            }
+            try check(pane.frame.width >= docked && drawer.coversInput && view.editor.covered,
+                      "drawer over-compressed the transcript or left a covered editor active")
+            try await frame(view, "drawer did not change modes with sidebar") {
+                (opening ? view.sidebar.frame.maxX == 252 : view.sidebar.isHidden) &&
+                    drawer.coversInput == opening && pane.frame.width == transcript.bounds.width
+            }
+            try check(observer.count <= 1, "drawer threshold rewrote fixed history \(observer.count) times")
+            try check((opening ? pane.frame.width > docked : pane.frame.width == docked) &&
+                      doc.selectedRange() == selection && transcript.readingID == anchor,
+                      "drawer mode change lost column, selection or anchor")
+        }
     }
 
     static func stage(_ view: Workspace) async throws -> [String] {

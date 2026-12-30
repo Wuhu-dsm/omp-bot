@@ -67,6 +67,11 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.editor.bindAliases(session) { [weak body] in body?.error.present($0) }
         transcript.restoreTitles(defaults)
         session.onChange = { [weak self] in self?.render() }
+        session.onStream = { [weak self] in
+            guard let self, !closed else { return }
+            updateProgress()
+            transcript.render(session, in: body.transcript)
+        }
         session.onActivityChange = { [weak self] in
             self?.act { try await $0.session.refreshService() }
         }
@@ -352,11 +357,16 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                                    focused: session.focused, canApprove: session.canApprove,
                                    waitingForReceipt: pending != nil))
         body.status.setUsage(session.snapshot.usage, for: name)
-        let active = session.connected && request == nil && session.active?.conversation == name ? session.active : nil
-        body.connectionLine.update(active, bytes: session.streaming.utf8.count)
+        updateProgress()
         if session.connected { sideQuestions.sync() } else { sideQuestions.disconnect() }
         listMain()
         transcript.render(session, in: body.transcript, sending: intent)
+    }
+
+    private func updateProgress() {
+        let active = session.connected && session.approval == nil && session.active?.conversation == displayed
+            ? session.active : nil
+        body.connectionLine.update(active, bytes: session.streaming.utf8.count)
     }
 
     func listMain() { body.list(sideQuestions.visible(session.displayedRuns), titles: titles) }

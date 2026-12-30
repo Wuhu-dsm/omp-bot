@@ -380,13 +380,21 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         pane.reflectScrolledClipView(pane.contentView)
         let anchor = transcript.readingID
         items.append(.init(id: "stream", role: "assistant", text: "新消息", thinking: nil))
+        var layouts = 0
+        let updateMask = transcript.onReadingLayout
+        transcript.onReadingLayout = { layouts += 1; updateMask?() }
         show(items, live: true)
+        transcript.onReadingLayout = updateMask
+        try check(layouts == 0, "offscreen delta laid out unchanged history")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         try check(anchor != nil && transcript.readingID == anchor && doc.writeSelection(to: board, type: .string),
                   "stream moved a selected anchor")
         let copied = board.string(forType: .string)?.components(separatedBy: "\n\n") ?? []
         try check(copied == (5000...5102).map { "第 \($0) 条" }, "non-contiguous selection")
+        items[4999] = .init(id: "id5000", role: "assistant", text: "更新的正文", thinking: nil)
+        show(items, live: true)
+        try check(doc.string.contains("更新的正文"), "changed visible text skipped layout")
         transcript.returnToTail()
         items[10000] = .init(id: "stream", role: "assistant", text: "新消息继续", thinking: nil)
         show(items, live: true)

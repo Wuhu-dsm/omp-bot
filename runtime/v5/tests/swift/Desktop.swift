@@ -139,10 +139,27 @@ struct Desktop {
         let session = DesktopSession()
         try await session.connect(root: root)
         let names = session.conversations.map(\.conversation)
-        try await session.select("a")
+        let selecting = Task { try await session.select("a") }
+        try await until { session.access == .locked }
+        guard !session.canSend else { throw Failure.mismatch("granted revoked access") }
+        try await session.refreshService() // Release the held focus reply.
+        try await selecting.value
+        guard session.access == .locked, !session.canSend, session.snapshot.version == "current" else {
+            throw Failure.mismatch("focus reply lost the access revocation or discarded the read-only page")
+        }
         let delayed = Task { try await session.history() }
         try await until { session.conversations.contains { $0.conversation == "marker" } }
-        try await session.select("b")
+        let selectingB = Task { try await session.select("b") }
+        try await until { session.active?.id == "b-finished" }
+        try await session.refreshService() // Drain messages while B still has edit access but no focus reply.
+        guard session.access == .edit, session.loading, !session.historyReady, !session.canSend else {
+            throw Failure.mismatch("terminal event bypassed pending focus")
+        }
+        try await session.refreshService()
+        try await selectingB.value
+        guard session.active?.id == "b-finished", session.snapshot.version == "current", session.canSend else {
+            throw Failure.mismatch("lost terminal update after focus")
+        }
         try await session.select("a")
         do { _ = try await delayed.value; throw Failure.unexpected }
         catch ClientError.staleSelection {}

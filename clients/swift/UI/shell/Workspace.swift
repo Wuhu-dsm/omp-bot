@@ -49,6 +49,7 @@ final class Workspace: Plane {
     private var exposure: CGFloat = 0 { didSet { needsLayout = true } }
     private var enlargement: CGFloat = 0 { didSet { needsLayout = true } }
     private var suggestions: CGFloat = 0 { didSet { needsLayout = true } }
+    private var preferredPanelWidth: CGFloat { inspector.showingAppearance ? 286 : 252 }
     private var panelWidth: CGFloat = 252 { didSet { needsLayout = true } }
     private var welcome: CGFloat = 1 { didSet { needsLayout = true } }
     private var arrival: CGFloat = 1 { didSet { transcript.alphaValue = arrival } }
@@ -183,7 +184,7 @@ final class Workspace: Plane {
         exposure = content?.presented == true ? 1 : 0
         enlargement = content?.expanded == true ? 1 : 0
         suggestions = completions.isHidden ? 0 : 1
-        panelWidth = inspector.showingAppearance ? 286 : 252
+        panelWidth = preferredPanelWidth
         welcome = state.welcome ? 1 : 0
         arrival = 1
         draftHeight = editor.preferredHeight
@@ -343,7 +344,7 @@ final class Workspace: Plane {
         protectControls()
         if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
         animate(GlassMotion.panelDuration, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
-                (\.panelWidth, inspector.showingAppearance ? 286 : 252))
+                (\.panelWidth, preferredPanelWidth))
     }
 
     func resizeForCompletions() {
@@ -432,11 +433,14 @@ final class Workspace: Plane {
         let rail = min(286, max(252, (w * 0.183 / 2).rounded() * 2))
         let visibleSide = (rail * side).rounded()
         let left = narrow ? 0 : visibleSide
-        let panel = min(panelWidth, max(0, w - left - 416))
+        func panelSize(_ requested: CGFloat, left: CGFloat) -> CGFloat {
+            min(requested, max(0, w - left - 416))
+        }
+        let panel = panelSize(panelWidth, left: left)
         let inset = (panel * drawer).rounded()
         let floor = h - GlassMetrics.footer
-        let right = inset + (content?.position(left: left, width: w - left - inset, bottom: floor,
-                                              progress: exposure, zoomLevel: enlargement) ?? 0)
+        let right = inset + (content?.position(left: left, rail: narrow ? 0 : rail, width: w - left - inset,
+                                              bottom: floor, progress: exposure, zoomLevel: enlargement) ?? 0)
         let area = w - left - right
         backdrop.frame = bounds
         scenery.frame = bounds
@@ -469,6 +473,12 @@ final class Workspace: Plane {
         let homeWidth = look.hasScenery ? min(746, max(600, available * 0.76)) : 746
         let chatWidth: CGFloat = look.hasScenery ? 800 : 736
         let col = min(available, chatWidth + (homeWidth - chatWidth) * welcome).rounded()
+        let finalLeft = narrow || !showSidebar ? 0 : rail
+        let finalRight = showInspector ? panelSize(preferredPanelWidth, left: finalLeft) : 0
+        let roomAfterSlide = w - finalLeft - finalRight
+        let textArea = roomAfterSlide - (content?.settledInset(in: roomAfterSlide) ?? 0)
+        let finalColumn = min(chatWidth, max(0, textArea - 2 * padding)).rounded()
+        transcript.panelTarget = !state.welcome && finalColumn != col ? finalColumn : nil
         let origin = left + (area - col) / 2
         let collapsedTitle = leading + compact + 16
         let titleLeft = narrow ? padding : (collapsedTitle + (rail + padding - collapsedTitle) * side).rounded()

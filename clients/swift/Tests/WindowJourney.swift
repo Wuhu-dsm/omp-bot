@@ -395,6 +395,13 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         let session = first.session
         var fragments = [String](), queued = [[String]]()
         let changed = session.onChange
+        let linesChanged = first.body.transcript.onLinesChanged
+        first.body.transcript.onLinesChanged = { [weak first] in
+            linesChanged?()
+            if let end = first?.body.transcript.lines.last, end.role == "assistant", end.text != fragments.last {
+                fragments.append(end.text)
+            }
+        }
         session.onChange = { [weak first] in
             guard let first else { return }
             let wasQueued = first.body.state.active?.state == .queued
@@ -404,7 +411,6 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
                 let text = lines.map(\.text)
                 if !wasQueued || text != queued.last { queued.append(text) }
             }
-            if let end = lines.last, end.role == "assistant", end.text != fragments.last { fragments.append(end.text) }
         }
         try await session.select("a")
         try check(fragments == ["示例"], "lost the first delta while waiting for the snapshot")
@@ -647,8 +653,17 @@ private func feedback(_ client: ChatWindow) async throws -> [String] {
     try check(working(client), "live task lost waiting state when reopened")
     try await inspectSentBubble(doc, animates: false)
     guard let id = session.active?.id, let connection = session.connection else { throw InspectionFailure("lost task") }
+    let previous = view.transcript.onLinesChanged
+    var fullLayout: Bool?
+    view.transcript.onLinesChanged = { [weak view] in
+        if let view, view.transcript.lines.last?.text == " \n示例" { fullLayout = view.needsLayout }
+        previous?()
+    }
+    view.layoutSubtreeIfNeeded()
     _ = try await connection.run(id)
     try await wait { client.transcript.lines.last?.text == " \n示例" }
+    view.transcript.onLinesChanged = previous
+    try check(fullLayout == false, "stream delta invalidated the whole workspace")
     try check(!working(client), "first visible delta did not replace waiting state")
     let render = session.onChange
     var cancelling: String?

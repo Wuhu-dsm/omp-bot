@@ -271,8 +271,10 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
     // Hold the first paint after selection until the SDK has moved beyond that snapshot.
     func appendBeforePaint(_ signal: String, until appended: () -> Bool) async throws {
         try await session.select(nil)
+        let stream = session.onStream
         session.onChange = nil
-        defer { session.onChange = paint }
+        session.onStream = nil
+        defer { session.onChange = paint; session.onStream = stream }
         try await session.select(selected)
         let before = session.snapshot.version
         try Data().write(to: root.appendingPathComponent(signal))
@@ -280,6 +282,7 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
         try check(before != nil && session.snapshot.version == before && session.active?.id == owner,
                   "changed writer or snapshot before preview")
         session.onChange = paint
+        session.onStream = stream
         paint()
         try await wait {
             !errors.isEmpty || (session.snapshot.version != before && hasPhoto(first, original))

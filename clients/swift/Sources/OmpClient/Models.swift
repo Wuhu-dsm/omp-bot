@@ -126,6 +126,14 @@ public struct Approval: Sendable {
     public let expires: Int64
 
     public var expired: Bool { Date().timeIntervalSince1970 * 1_000 >= Double(expires) }
+
+    public func canApprove(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        !expired && Self.guardElapsed(visibleSince: visibleSince, now: now)
+    }
+
+    public static func guardElapsed(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        visibleSince.duration(to: now) >= .milliseconds(500)
+    }
 }
 
 public struct Review: Decodable, Sendable {

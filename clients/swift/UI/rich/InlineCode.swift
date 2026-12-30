@@ -5,14 +5,20 @@ import AppKit
 final class TextGlass {
     private let radius: CGFloat
     private var surfaces = [NSView]()
+    // Keep a few detached views for reversals, independent of the length of a code-heavy reply.
+    private var spare = [NSView]()
 
     init(radius: CGFloat) { self.radius = radius }
 
     func position(_ frames: [NSRect], below pane: NSView) {
-        while surfaces.count > frames.count { surfaces.removeLast().removeFromSuperview() }
+        while surfaces.count > frames.count {
+            let surface = surfaces.removeLast()
+            surface.removeFromSuperview()
+            if spare.count < 8 { spare.append(surface) }
+        }
         for (index, frame) in frames.enumerated() {
             if index == surfaces.count {
-                let surface = makeSurface()
+                let surface = spare.popLast() ?? makeSurface()
                 pane.superview?.addSubview(surface, positioned: .below, relativeTo: pane)
                 surfaces.append(surface)
             }

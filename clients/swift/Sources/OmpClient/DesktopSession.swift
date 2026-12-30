@@ -3,6 +3,8 @@ import Foundation
 @MainActor
 public final class DesktopSession {
     public var onChange: (() -> Void)?
+    /// Contiguous text on a ready page. Falls back to onChange.
+    public var onStream: (() -> Void)?
     public var onQueueChange: (() -> Void)?
     public var onActivityChange: (() -> Void)?
     public var onError: ((Error) -> Void)?
@@ -27,9 +29,9 @@ public final class DesktopSession {
     public private(set) var active: Run?
     public var streaming: String { replies[active] }
     public private(set) var access = Access.observe
-    private enum Content { case loading, ready, stale }
+    private enum Content { case selecting, loading, ready, stale }
     private var content = Content.stale
-    public var loading: Bool { content == .loading }
+    public var loading: Bool { content == .selecting || content == .loading }
     public var historyReady: Bool { connected && selection != nil && content == .ready }
     public private(set) var focused = true
     public private(set) var approval: Approval?
@@ -147,21 +149,18 @@ public final class DesktopSession {
         access = .observe
         active = conversations.first { $0.conversation == conversation }.map(displayed)
         if let active { replies.observe(active) }
-        content = .loading
+        content = .selecting
         onChange?()
         do {
             let version = rightsChanges
             let rights = try await connection.edit(conversation)
             guard here == visit else { return }
             if version == rightsChanges { access = rights }
-            try await connection.focus(focused && access == .edit ? conversation : nil)
+            if conversation != nil { return try await reload(syncFocus: true) }
+            try await connection.focus(nil)
             guard here == visit else { return }
-            if conversation == nil {
-                content = .ready
-                onChange?()
-            } else {
-                try await reload()
-            }
+            content = .ready
+            onChange?()
         } catch {
             guard here == visit else { return }
             content = .stale
@@ -215,12 +214,21 @@ public final class DesktopSession {
         onChange?()
     }
 
-    private func reload() async throws {
+    private func reload(syncFocus: Bool = false) async throws {
         guard let connection, let selection else { return }
         read += 1
+        guard syncFocus || content != .selecting else { return }
         let here = visit, at = read, before = selectedChanges
+        async let pendingRun = connection.currentRun(selection)
+        if syncFocus {
+            try await connection.focus(focused && access == .edit ? selection : nil)
+            guard visit == here else { return }
+            content = .loading
+            // Coalesce refreshes that arrived while focus was pending, then read the final state.
+            if read != at { return try await reload() }
+        }
         do {
-            let current = try await connection.currentRun(selection)
+            let current = try await pendingRun
             guard visit == here, read == at else { return }
             if selectedChanges == before {
                 if let current, current.state.inFlight, current.state != .queued,
@@ -246,6 +254,7 @@ public final class DesktopSession {
 
     private func reloadAfterEvent() {
         read += 1
+        guard content != .selecting else { return }
         let here = visit, scheduled = read
         content = .loading
         Task { [weak self] in
@@ -347,6 +356,10 @@ public final class DesktopSession {
         case .delta(let id, let number, let text):
             let update = replies.append(text, to: id, number: number)
             guard active?.id == id, update != .ignored else { return }
+            if update == .appended, historyReady, let onStream {
+                onStream()
+                return
+            }
             if update == .interrupted { reloadAfterEvent() }
         case .stopping(let info):
             service = info
@@ -481,15 +494,5 @@ public final class DesktopSession {
         else { throw ClientError.invalidFrame }
         if unconfirmed[selection]?.request == receipt.request { unconfirmed[selection] = nil }
         if visit == here { try await reload() }
-    }
-}
-
-extension Approval {
-    public func canApprove(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
-        !expired && Self.guardElapsed(visibleSince: visibleSince, now: now)
-    }
-
-    public static func guardElapsed(visibleSince: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
-        visibleSince.duration(to: now) >= .milliseconds(500)
     }
 }

@@ -82,6 +82,15 @@ private struct Pixels {
     }
 }
 
+@MainActor
+private final class ReadingScene: SceneryView {
+    var frames: [ArtVector] = []
+    override func redraw() {
+        frames.append(frameData().params[4])
+        super.redraw()
+    }
+}
+
 @main @MainActor
 private struct AppearanceTests {
     static func main() async {
@@ -425,7 +434,7 @@ private struct AppearanceTests {
     }
 
     static func commands(_ look: DesktopAppearance) async throws -> [String] {
-        let scenery = SceneryView(look), rim = GlassRimView(look)
+        let scenery = ReadingScene(look), rim = GlassRimView(look)
         scenery.setFrameSize(NSSize(width: 640, height: 360))
         rim.setFrameSize(NSSize(width: 400, height: 90))
         var selected: [String] = []
@@ -452,8 +461,19 @@ private struct AppearanceTests {
         try await rim.ready()
         try await scenery.ready()
         try require(scenery.prior == nil, "paused scene blended")
+        scenery.layoutSubtreeIfNeeded()
         let plain = try Pixels.capture(scenery)
-        scenery.readingRect = NSRect(x: 142, y: 8, width: 360, height: 105)
+        scenery.frames.removeAll()
+        scenery.workspaceRight = 600
+        scenery.readingRect = NSRect(x: 80, y: 8, width: 360, height: 320)
+        scenery.workspaceRight = nil
+        let readingRect = NSRect(x: 142, y: 8, width: 360, height: 105)
+        scenery.readingRect = readingRect
+        scenery.layoutSubtreeIfNeeded()
+        try require(scenery.frames == [ArtVector(142, 360, 113, 0)], "redundant scenery redraws \(scenery.frames)")
+        scenery.readingRect = readingRect
+        scenery.layoutSubtreeIfNeeded()
+        try require(scenery.frames.count == 1, "unchanged mask redrew scenery")
         let scrim = try Pixels.capture(scenery)
         let near = scrim.difference(plain, CGRect(x: 180, y: 55, width: 280, height: 55), threshold: 20)
         let tail = scrim.difference(plain, CGRect(x: 180, y: 300, width: 280, height: 55), threshold: 20)

@@ -247,8 +247,39 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
         try inspectGlass()
         reader.view.reveal("q3")
         try inspectGlass()
+        reader.show([
+            .init(id: "plain", role: "assistant", text: String(repeating: "正文\n", count: 40), thinking: nil),
+            .init(id: "bubble", role: "user", text: "示例", thinking: nil),
+            .init(id: "code", role: "assistant", text: "代码 `let`", thinking: nil)
+        ], in: "mixed")
+        let end = reader.pane.contentView.bounds.origin
+        let original = materials()
+        guard end.y > 0, original.count == 2, let bubbleRow = transcript.blocks.first(where: { $0.id == "bubble" }),
+              let codeRect = transcript.blocks.last?.inlineCode.first else { throw ReadingFailure("missing mixed glass") }
+        reader.pane.contentView.scroll(to: .zero)
+        reader.pane.reflectScrolledClipView(reader.pane.contentView)
+        try check(materials().isEmpty, "offscreen glass still attached")
+        reader.pane.contentView.scroll(to: end)
+        reader.pane.reflectScrolledClipView(reader.pane.contentView)
+        try check(materials().count == 2, "lost glass on reverse scroll")
+        for frame in [bubbleRow.frame, codeRect] {
+            let expected = reader.view.convert(frame, from: doc)
+            guard let surface = original.first(where: { $0.frame == expected }) else {
+                throw ReadingFailure("mixed glass detached from text")
+            }
+            try check(surface.superview === reader.view, "recreated glass on reverse scroll at \(expected)")
+        }
+        let dense = TranscriptLine(id: "dense", role: "assistant",
+                                   text: String(repeating: " `let` ", count: 15), thinking: nil)
+        reader.show([dense], in: "dense")
+        let crowded = materials()
+        try check(crowded.count > 8, "dense code did not exercise the glass limit")
         reader.show([lines[1]], in: "other")
         try check(materials().isEmpty, "ghost bubbles on assistant-only conversation")
+        reader.show([dense], in: "dense")
+        let retained = crowded.filter { $0.superview === reader.view }
+        try check(materials().count == crowded.count && (1...8).contains(retained.count),
+                  "unbounded or lost glass reuse: \(retained.count) of \(crowded.count)")
         reader.show(lines)
         try inspectGlass()
     }

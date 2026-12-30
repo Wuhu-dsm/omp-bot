@@ -43,11 +43,13 @@ struct SceneCrop {
 }
 
 @MainActor
-final class SceneryView: ArtView, NSPopoverDelegate {
+class SceneryView: ArtView, NSPopoverDelegate {
     var onImmersiveChange: ((Bool) -> Void)?
     weak var pickerAnchor: NSView?
-    var readingRect: NSRect = .zero { didSet { if readingRect != oldValue { redraw() } } }
-    var workspaceRight: CGFloat? { didSet { if workspaceRight != oldValue { redraw() } } }
+    // Workspace updates the crop and the reading mask separately. ArtView.layout
+    // submits one frame with the final geometry, including when motion is paused.
+    var readingRect: NSRect = .zero { didSet { if readingRect != oldValue { needsLayout = true } } }
+    var workspaceRight: CGFloat? { didSet { if workspaceRight != oldValue { needsLayout = true } } }
     private var current: Landscape?
     private var previousCrop = ArtVector.zero
     private var fade: TimeInterval = 1
