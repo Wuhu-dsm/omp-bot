@@ -10,7 +10,7 @@ struct QueueIntent {
     var text = ""
     var images: [SelectedImage] = []
     var mode = Delivery.followUp
-    var model: String?
+    var model, effort, taskModel: String?
     var chips: [PromptChip] = []
     var keepImages: [Int]?
 }
@@ -27,11 +27,13 @@ final class Outbox: Plane {
     private var editing: QueueItem?
     private var selection: String?
     private var identity: String?
+    private var selectionVersion: UInt64 = 0
     private(set) var draft: Composer?
     private(set) var items = [QueueItem]()
     private(set) var busy = false
     var commit: ((QueueIntent) async throws -> [QueueItem])?
     var reload: (() -> Void)?
+    weak var imageTitles: ImageTitles?
     private var motion: Bool { body.look.animatesControls }
 
     init(_ owner: Workspace) {
@@ -39,6 +41,7 @@ final class Outbox: Plane {
         surface = Panel(owner.look, .notice)
         super.init(frame: .zero)
         isHidden = true
+        owner.editor.onFollowUp = { [weak self] in self?.change(.add) }
         owner.editor.onSteer = { [weak self] in self?.change(.add, mode: .steer) }
         install(surface)
         host.matchContainer()
@@ -87,6 +90,7 @@ final class Outbox: Plane {
         let next = allowed ? state.selected : nil
         let changed = selection != next
         if changed {
+            selectionVersion &+= 1
             selection = next
             items = []
             collapsed = false
@@ -122,9 +126,13 @@ final class Outbox: Plane {
         body.completions.dismiss()
         editing = item
         let field = Composer(body.look, workspace: URL(fileURLWithPath: "/"), branch: "")
+        let capability = body.completions.modelsMenu.vision(item.model)
+        field.protectPaste = body.editor.protectPaste
+        field.attachments.project = body.state.service?.project == true
+        field.attachments.visionUnknown = capability == nil
+        field.attachments.vision = capability == true
         field.resolveAlias = body.editor.resolveAlias
         field.aliasError = body.editor.aliasError
-        field.attachments.vision = body.state.service?.vision == true
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
                      chatOnly: body.state.service?.chatOnly == true, model: "保存到待发消息", placeholder: "编辑消息…")
         field.useParentSurface()
@@ -207,8 +215,8 @@ final class Outbox: Plane {
     func change(_ kind: QueueIntent.Kind, id: String? = nil, mode: Delivery = .followUp) {
         guard let conversation = selection, conversation == body.state.selected, !busy, let commit,
               body.editor.input.isEditable, !body.editor.input.hasMarkedText() else { return }
-        if kind == .add && (DesktopCommand.isAction(body.editor.input.string) ||
-            (!body.completions.isHidden && body.editor.input.string.hasPrefix("/"))) { return }
+        if kind == .add && !body.editor.literalDraft && (DesktopCommand.isAction(body.editor.input.string) ||
+            body.completions.projectMenu.isUnavailable(body.editor.input.string) || (!body.completions.isHidden && body.editor.input.string.hasPrefix("/"))) { return }
         var intent = QueueIntent(kind: kind, conversation: conversation, id: id, mode: mode)
         let editor = kind == .edit ? draft : body.editor
         let version = editor?.inputVersion
@@ -217,6 +225,10 @@ final class Outbox: Plane {
         case .add, .edit:
             guard let editor, !editor.input.hasMarkedText(), !editor.attachments.blocked,
                   kind == .edit ? editing?.id == id : body.state.interruptible else { return }
+            if editor.interpreterBlocked {
+                body.error.present("此项目未授权直接执行命令，已保留草稿。")
+                return
+            }
             var kept = [Int]()
             if kind == .edit, let editing {
                 // Only tagged images can be removed from the editor. Legacy untagged images must survive.
@@ -234,21 +246,42 @@ final class Outbox: Plane {
                 body.error.present("消息太长，请分段发送。")
                 return
             }
+            if (kind == .edit ? editing?.mode : mode) == .steer,
+               content.chips.contains(where: { $0.reference?.grant != nil }) {
+                body.error.present("保护引用只用于独立轮次，请改用轮后发送。")
+                return
+            }
+            imageTitles?.record(editor.attachments.items.orderedImages.map(\.name), conversation: conversation,
+                                chips: intent.chips, offset: kept.count)
             if kind == .edit { editor.covered = true }
-            else { intent.model = body.completions.once ?? body.completions.sessionModel }
+            else {
+                guard editor.modelReady else { return }
+                let menu = body.completions.modelsMenu
+                if mode == .steer {
+                    guard menu.permitsSteer(body.state.active, withImages: !intent.images.isEmpty) else {
+                        body.error.present("插话沿用正在执行的模型和档位。请改用轮后发送。")
+                        return
+                    }
+                } else {
+                    intent.model = menu.once?.model
+                    intent.effort = menu.once?.effort
+                    intent.taskModel = menu.taskModel
+                }
+            }
         case .advance, .remove:
-            guard items.contains(where: { $0.id == id }) else { return }
+            guard let item = items.first(where: { $0.id == id }), kind != .advance || item.canAdvance else { return }
         case .retry:
             guard let id, retry == id, retried.insert(id).inserted else { return }
         }
         busy = true
         identity = intent.request
+        let origin = selectionVersion
         redraw()
         Task { [weak self, weak editor] in
             do {
                 let list = try await commit(intent)
                 guard let self, identity == intent.request else { return }
-                if selection == conversation {
+                if selection == conversation && selectionVersion == origin {
                     if kind == .add, let editor, editor.inputVersion == version,
                        attachmentIDs == editor.attachments.items.map(\.id) {
                         editor.attachments.items = []
@@ -265,7 +298,7 @@ final class Outbox: Plane {
                     if reason == "unsafe_retry" { retry = nil }
                     else { retried.remove(id) }
                 }
-                if selection == conversation {
+                if selection == conversation && selectionVersion == origin {
                     body.error.present(error as? ClientError == .service("unsafe_retry")
                         ? "原消息已过期或已清除，无法再次发送。" : "待发操作未确认，请核对最新状态。未自动重发。")
                     if kind == .edit { editor?.covered = false }

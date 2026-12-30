@@ -7,6 +7,7 @@ public struct QueueItem: Decodable, Identifiable, Equatable, Sendable {
     public let text: String
     public let images: Int
     public let mode: Delivery
+    public let model, effort: String?
     public let chips: [PromptChip]?
 }
 
@@ -22,19 +23,21 @@ extension Connection {
     }
 
     public func enqueue(_ text: String, conversation: String, request: String, images: [SelectedImage],
-                        mode: Delivery, model: String?, version: String?, chips: [PromptChip] = []) async throws -> QueuePage {
+                        mode: Delivery, model: String?, effort: String? = nil, taskModel: String? = nil, version: String?,
+                        chips: [PromptChip] = []) async throws -> QueuePage {
         struct Params: Encodable {
             let conversation, request, text: String
             let images: [String]?
             let mode: Delivery
-            let model, version: String?
+            let model, effort, taskModel, version: String?
             let chips: [PromptChip]?
         }
-        guard supportsQueue else { throw ClientError.incompatible }
+        guard supportsQueue, taskModel == nil || supportsModelCenter else { throw ClientError.incompatible }
         let manifest = try await upload(images, conversation: conversation, request: request)
         try Task.checkCancellation()
         return try await call("queue.add", Params(conversation: conversation, request: request, text: text,
-                                                  images: manifest, mode: mode, model: model, version: version,
+                                                  images: manifest, mode: mode, model: model, effort: effort,
+                                                  taskModel: taskModel, version: version,
                                                   chips: chips.isEmpty ? nil : chips))
     }
 

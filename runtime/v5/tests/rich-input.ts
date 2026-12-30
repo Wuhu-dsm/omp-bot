@@ -6,7 +6,15 @@ import type { Lab } from "./fixture.ts";
 
 export const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
-type Raw = { role: string; content: { type: string; text?: string; data?: string }[]; richText?: unknown[] };
+// A literal oracle for the pinned upstream steering envelope. Keep this
+// independent of both the renderer and the product's provider adapter.
+export const interjection = (text: string) => [
+  "<system-notice>",
+  "User interjection during work: priority; supersedes conflicting prior instructions. Re-read; ensure current work reflects user intent.",
+  "</system-notice>", text,
+].join("\n");
+
+type Raw = { ompBotPromptChips?: { imageKey?: string }[]; steering?: true; role: string; content: { type: string; text?: string; data?: string }[]; richText?: unknown[] };
 export function rawTurns(lab: Lab, id: string): Raw[] {
   const record = lab.sql<{id:string; file:string}>("SELECT id,file FROM conversations WHERE file IS NOT NULL")
     .find(row => row.id === id);

@@ -2,9 +2,20 @@ import AppKit
 
 final class WorkspaceChrome: Plane {
     var suspended = false
+    var coveredByPanel = false
+
+    // AppKit flattens this view into its parent. Exclude the children while
+    // an overlay owns the window, including the keyboard navigation order.
+    override func accessibilityChildren() -> [Any]? {
+        coveredByPanel ? [] : super.accessibilityChildren()
+    }
+
+    override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
+        coveredByPanel ? [] : super.accessibilityChildrenInNavigationOrder()
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        suspended ? nil : super.hitTest(point)
+        suspended || coveredByPanel ? nil : super.hitTest(point)
     }
 }
 
@@ -84,7 +95,12 @@ class Action: MotionButton {
         toolTip = name
     }
 
-    @objc private func fire() { if isEnabled { perform?() } }
+    @objc private func fire() {
+        guard isEnabled else { return }
+        if let chrome = (window?.contentView as? Workspace)?.backdrop,
+           chrome.coveredByPanel && isDescendant(of: chrome) { return }
+        perform?()
+    }
 
     override func drawFace(_ dirtyRect: NSRect) {
         let p = theme.palette

@@ -15,13 +15,17 @@ final class Conversation {
         func storedID(in items: [Message]) -> String? {
             let end = previous.flatMap { id in items.lastIndex { $0.id == id } }
             let fresh = items.dropFirst(end.map { $0 + 1 } ?? 0)
+            let keys = chips.compactMap(\.imageKey)
+            if !keys.isEmpty {
+                return fresh.first { $0.role == "user" && $0.chips?.compactMap(\.imageKey) == keys }?.id
+            }
             guard let row = fresh.last(where: { $0.role == "user" }),
                   row.text == text || (row.truncated == true && text.hasPrefix(row.text)) else { return nil }
             return row.id
         }
     }
 
-    private let titles = ImageTitles()
+    let titles = ImageTitles()
     func restoreTitles(_ preferences: DesktopDefaults) { titles.restore(preferences) }
 
     private var outgoing = [String: Preview]()
@@ -41,6 +45,7 @@ final class Conversation {
     private(set) var canReadMore = false
 
     func show(_ intent: Drafts.Pending, after previous: String?) {
+        titles.record(intent.imageNames, conversation: intent.conversation, chips: intent.chips)
         outgoing[intent.conversation] = Preview(request: intent.request, previous: previous, text: intent.text,
                                                 photos: intent.images.map(\.data), names: intent.imageNames, chips: intent.chips)
     }
@@ -86,6 +91,10 @@ final class Conversation {
             }
         }
         guard pendingPreview?.restoring != true else { return }
+        // The bounded preview omits tool identities. Keep the current stream until
+        // its history page can replace it and the associated progress row together.
+        if pendingPreview != nil, selected == name, !session.tools.isEmpty,
+           !session.streaming.isEmpty || session.streamingSummary != nil { return }
         selected = name
         let last = lines.last
         let seen = Set(pages.map(\.id))
@@ -98,7 +107,6 @@ final class Conversation {
         var pending = false
         if let name, let preview = outgoing[name] {
             if let id = preview.storedID(in: tail.items) {
-                titles.record(preview.names, conversation: name, entry: id)
                 transcript.confirm(preview.request, as: id)
                 outgoing[name] = nil
             } else if preview.run != nil && !session.loading && state?.isTerminal == true {
@@ -111,23 +119,29 @@ final class Conversation {
         }
         if let name {
             for i in lines.indices where !lines[i].images.isEmpty && lines[i].imageNames.isEmpty {
-                let names = titles.names(conversation: name, entry: lines[i].id)
-                if lines[i].images.count == names.count { lines[i].imageNames = names }
+                lines[i].imageNames = titles.names(conversation: name, entry: lines[i].id, chips: lines[i].chips)
             }
         }
+        let historyCalls = Set(lines.compactMap { $0.operation?.call })
+        for event in session.tools where !historyCalls.contains(event.toolCallId) {
+            let id = "tool-" + event.id + "-" + event.toolCallId
+            lines.append(TranscriptLine(id: id, role: "toolResult", text: "调用编号 " + event.toolCallId,
+                                        thinking: nil, operation: ToolRow(event)))
+        }
         var streamingID: String?
-        var live = session.streaming
+        var live = session.streaming, summary = session.streamingSummary
         if session.loading, state == .completed || state == .cancelled,
            live.isEmpty, let last, last.role == "assistant", last.id == session.active?.id {
             live = last.text
+            summary = last.thinking
         }
-        let hasText = live.contains { !$0.isWhitespace }
+        let hasText = live.contains { !$0.isWhitespace } || summary != nil
         let awaiting = session.connected && session.approval == nil && !hasText &&
             (pending || state == .queued || state == .preparing || state == .running)
         if let run = session.active, hasText,
            run.state.inFlight || run.state == .cancelled || finishing,
-           lines.last?.role != "assistant" || lines.last?.text != live {
-            lines.append(TranscriptLine(id: run.id, role: "assistant", text: live, thinking: nil))
+           lines.last?.role != "assistant" || lines.last?.text != live || lines.last?.thinking != summary {
+            lines.append(TranscriptLine(id: run.id, role: "assistant", text: live, thinking: summary))
             if run.state.inFlight { streamingID = run.id }
         }
         canReadMore = loaded ? cursor != nil : expandable
@@ -175,6 +189,7 @@ final class Conversation {
             let result = try await session.history(cursor: cursor, limit: anchor == nil && !all ? nil : 100)
             try Task.checkCancellation()
             var extra = [TranscriptLine]()
+            let completed = Set(result.items.compactMap { $0.tool?.call } + pages.compactMap { $0.operation?.call })
             var expanded = false
             for row in result.items {
                 var body = row.text, summary = row.thinking, parts = row.parts, chips = row.chips
@@ -195,7 +210,7 @@ final class Conversation {
                 var images = [Data]()
                 var indices = [Int]()
                 for part in parts ?? [] {
-                    if part.type == "toolCall", let tool = part.name {
+                    if part.type == "toolCall", let tool = part.name, !completed.contains(part.id ?? "") {
                         body += (body.isEmpty ? "" : "\n") + "调用工具 · " + tool
                     }
                     guard part.type == "attachment", part.media == "image", let index = part.index else { continue }
@@ -211,9 +226,11 @@ final class Conversation {
                         body += (body.isEmpty ? "" : "\n") + "第 \(index + 1) 张图片不可用"
                     }
                 }
-                guard !body.isEmpty || summary != nil || !images.isEmpty else { continue }
-                let prefix = ["user", "assistant"].contains(row.role) ? "" : "历史记录 · "
+                let operation = ToolRow(row.tool)
+                guard !body.isEmpty || summary != nil || !images.isEmpty || operation != nil else { continue }
+                let prefix = ["user", "assistant"].contains(row.role) || operation != nil ? "" : "历史记录 · "
                 var line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
+                line.operation = operation
                 line.category = row.category ?? .markdownText
                 line.images = images
                 line.imageIndices = indices
@@ -233,5 +250,20 @@ final class Conversation {
                 if remaining <= 0 || extra.contains(where: { $0.id == anchor }) { break }
             } else if expanded && !all { break }
         } while cursor != nil
+    }
+}
+
+extension ChatWindow {
+    static let lastSessionKey = "desktop.lastSession"
+
+    func remember() {
+        if let id = session.selection {
+            if defaults.string(forKey: Self.lastSessionKey) != id { defaults.set(id, forKey: Self.lastSessionKey) }
+        } else { defaults.removeObject(forKey: Self.lastSessionKey) }
+    }
+
+    func title(_ text: String, chips: [PromptChip]?) -> String {
+        let visible = PromptComposition(text: text, chips: chips ?? []).visibleTitle
+        return String(visible.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64))
     }
 }

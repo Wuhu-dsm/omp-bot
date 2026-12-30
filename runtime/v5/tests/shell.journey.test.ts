@@ -8,9 +8,44 @@ import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
 import { alive, linkedRepository, run, until } from "./fixture.ts";
-import { attach, errorReply, instance, launch, redirectSdk, start, streamReply, withModel } from "./host.ts";
+import { attach, errorReply, instance, launch, redirectSdk, start, stopPrivateService, streamReply, withModel, withPrivateProfile } from "./host.ts";
 
 beforeAll(compileShell, 360000);
+
+test("M5.2 select a private session effort from the native catalog without submitting a display name", () =>
+  withPrivateProfile(async opts => {
+    const answer = crypto.randomUUID(), posts: object[] = [];
+    const local = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      posts.push(await req.json() as object);
+      return streamReply(answer);
+    } });
+    try {
+      const sdkRoot = redirectSdk(opts, local.url, false);
+      writeFileSync(join(opts.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
+      async function open() {
+        const child = launch({ ...opts, port: 0, sdkRoot }, ["--personal", "kimi-code/k3.1-pro"]);
+        expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+      }
+      await open();
+      const peer = await attach(opts, undefined, ["desktop", "models"]);
+      let selection: string[];
+      try {
+        const status = await peer.rpc("service.info");
+        expect(status).toMatchObject({ model: "Kimi K3.1 Pro", chatOnly: true });
+        selection = await windowCase<string[]>("private-picker", opts.p.root);
+        expect(selection).toEqual([expect.any(String), "k3.1-pro", "low"]);
+        expect(posts).toHaveLength(1);
+        expect(posts[0]).toMatchObject({ model: "k3.1-pro", output_config: { effort: "low" } });
+        expect((await peer.page()).items.at(-1)?.text).toBe(answer);
+        const saved = await peer.rpc("models.list", { conversation: "a" });
+        expect(saved).toMatchObject({ model: "k3.1-pro", effort: "low", source: "session" });
+      } finally { peer.close(); }
+      await stopPrivateService(opts);
+      await open();
+      expect(await windowCase<string[]>("private-picker-reopen", opts.p.root)).toEqual(selection);
+      expect(posts).toHaveLength(1);
+    } finally { local.stop(true); }
+  }), 30000);
 
 test("complete a local word and suggest once in the Kimi desktop editor", () =>
   run(async lab => {
@@ -29,7 +64,7 @@ test("complete a local word and suggest once in the Kimi desktop editor", () =>
     const sdkRoot = redirectSdk(lab.options, local.url, false);
     writeFileSync(join(lab.p.root, "kimi.key"), key, { mode: 0o600 });
     try {
-      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--kimi"]);
+      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--personal"]);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const [id, draft] = await windowCase<[string, string]>("prediction", lab.p.root);
       expect(draft).toBe("继续查看细节");
@@ -319,8 +354,11 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const cold = await lab.connect();
     const user = (await history(cold, conversation)).find(item => item.role === "user")!;
     expect(user.text).toBe(expected);
+    const imageKey = rawTurns(lab, conversation)[0]?.ompBotPromptChips?.[0]?.imageKey;
+    expect(imageKey).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(JSON.stringify(lab.model.posts).includes(imageKey!)).toBe(false);
     expect(user.chips).toEqual([
-      { offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0 },
+      { offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0, imageKey },
       { offset: 9, length: 9, label: "〔引用 #2〕", reference: { kind: "s", title: "sample" } },
       { offset: 19, length: 5, label: "〔引用 #3〕", reference: { kind: "s", title: "db" } },
       { offset: 25, length: uri.length + 1, label: "〔引用 #4〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
@@ -392,10 +430,31 @@ test("edit one same-title queued message through the window and dispatch its ima
     let data = readFileSync(file);
     const resumed = await attach(lab.options);
     try {
+      const index = await resumed.rpc<{ items: { conversation: string }[] }>("sessions.page");
+      const conversation = index.items[0]!.conversation;
+      const writer = await attach(lab.options, conversation, ["desktop", "queue"]);
+      try {
+        const interrupted = await writer.submit("V5_HOLDLOST67", conversation);
+        await writer.event("message.delta", f => f.params?.id === interrupted.id);
+        // Exactly one full page of terminal runs is newer than the unresolved owner.
+        for (let i = 0; i < 100; ++i) {
+          const page = await writer.rpc<{ items: { id: string }[] }>("queue.add", { conversation,
+            request: crypto.randomUUID(), text: "V5_RETRACTED67", mode: "followUp" });
+          expect(page.items).toHaveLength(1);
+          await writer.rpc("queue.remove", { conversation, id: page.items[0]!.id });
+        }
+        await lab.stopRunner(instance(lab.options, "runner").pid);
+        await writer.wait(interrupted.id, "uncertain");
+        expect(lab.model.posts).toHaveLength(5);
+      } finally {
+        lab.model.release("V5_HOLDLOST67");
+        writer.close();
+      }
       const [banner] = await Promise.all([
         windowCase<string[]>("queue-reopen", lab.p.root),
         (async () => {
-          await resumed.event("run.changed", f => f.params?.reason === "steer_queued");
+          const first = await resumed.event("run.changed", f => f.params?.reason === "steer_queued");
+          await resumed.event("run.changed", f => f.params?.reason === "steer_queued" && f.params?.id !== first.params?.id);
           writeFileSync(join(lab.p.root, "joined"), "");
           await until(() => existsSync(join(lab.p.root, "restored")), 12000, "cold image");
           data = readFileSync(file);
@@ -404,8 +463,10 @@ test("edit one same-title queued message through the window and dispatch its ima
         })(),
       ]);
       expect(banner).toEqual(["记录不可用或已变化，请重新打开会话。"]);
-      expect(lab.model.posts).toHaveLength(5);
+      expect(lab.model.posts).toHaveLength(6);
       expect(JSON.stringify(lab.model.posts.at(-1)?.messages)).not.toContain("V5_PENDING67");
+      expect(JSON.stringify(lab.model.posts)).not.toContain("V5_RETRACTED67");
+      expect(JSON.stringify(lab.model.posts)).not.toContain("V5_SECOND67");
     } finally {
       resumed.close();
       lab.model.release("V5_HOLDSTOP67");

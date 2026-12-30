@@ -11,6 +11,7 @@ final class ConnectionLine: Plane {
     private struct Progress: Equatable {
         let run: Run
         let bytes: Int
+        let sequence: Int
     }
 
     override init(frame frameRect: NSRect) {
@@ -24,8 +25,8 @@ final class ConnectionLine: Plane {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(_ run: Run?, bytes: Int, now: ContinuousClock.Instant = .now) {
-        let next = run.flatMap { $0.state.inFlight ? Progress(run: $0, bytes: bytes) : nil }
+    func update(_ run: Run?, bytes: Int, sequence: Int = 0, now: ContinuousClock.Instant = .now) {
+        let next = run.flatMap { $0.state.inFlight ? Progress(run: $0, bytes: bytes, sequence: sequence) : nil }
         if next != progress {
             progress = next
             wake?.cancel()
@@ -35,14 +36,19 @@ final class ConnectionLine: Plane {
                     do { try await Task.sleep(until: deadline, clock: .continuous) }
                     catch { return }
                     guard self?.deadline == deadline else { return }
-                    self?.update(run, bytes: bytes)
+                    self?.update(run, bytes: bytes, sequence: sequence)
                 }
             }
         }
-        let show = deadline.map { now >= $0 } ?? false
-        guard show == isHidden else { return }
+        let summary = run?.state == .completed ? run?.maintenanceStatus : nil
+        let show = summary != nil || (deadline.map { now >= $0 } ?? false)
+        guard show == isHidden || show && !title.stringValue.isEmpty else { return }
         isHidden = !show
-        if show, let run {
+        if let summary {
+            if title.stringValue == summary { return }
+            title.stringValue = summary
+            spinner.stopAnimation(nil)
+        } else if show, let run {
             title.stringValue = run.state.label + " · 已有 60 秒未收到新进展"
             spinner.startAnimation(nil)
         } else {

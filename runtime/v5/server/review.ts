@@ -1,4 +1,3 @@
-import type { Pending, Key } from "../execution.ts";
 import { unpack, type Uploads } from "./uploads.ts";
 import { randomUUID } from "node:crypto";
 import { current, project, sessionPath } from "@omp-bot/omp-adapter/history";
@@ -26,15 +25,6 @@ export type Client = Owner & {
   blocked?: string;
   send: (data: unknown) => boolean;
 };
-export type Route = {
-  key: Key;
-  conversation: string;
-  prompt: Pending;
-  owner?: Client;
-  token?: string;
-  visible?: number;
-};
-
 // One short-lived review per authenticated connection. No pending capability survives a
 // focus change, disconnect or Server restart. The decision, once committed, is durable.
 export class Reviews {
@@ -93,7 +83,8 @@ export class Reviews {
       validForMs: Math.max(0, Math.floor(ticket.deadline - performance.now())),
       version: page.version,
       recentIds: page.items.map((i) => i.id),
-      input: task.kind === "prompt" && task.input ? unpack(task.input).input : undefined,
+      input: task.kind === "prompt" && task.input ? unpack(task.input).input :
+        (task.kind === "maintenance" || task.kind === "local") && task.input ? "/" + JSON.parse(task.input as string).operation : undefined,
       target: task.kind === "checkout" ? JSON.parse(task.input as string).target : undefined,
       ...this.ledger.audit(id, task.attempt),
       hasCompletionEvidence,

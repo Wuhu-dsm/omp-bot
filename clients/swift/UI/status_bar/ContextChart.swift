@@ -184,12 +184,13 @@ struct ContextChart: View {
 
     private func category(_ i: Int) -> some View {
         let amount = map.amounts[i]
-        let pinned = selection.pin == i
-        let selected = selection.index == i || pinned
+        let active = map.active(i)
+        let pinned = active && selection.pin == i
+        let selected = active && (selection.index == i || pinned)
         let shape = RoundedRectangle(cornerRadius: 2.5)
         return Button { selection.toggle(i) } label: {
             HStack(spacing: 6) {
-                swatch(i).frame(width: 9, height: 9).clipShape(shape)
+                swatch(i).opacity(active ? 1 : 0).frame(width: 9, height: 9).clipShape(shape)
                     .overlay { if pinned { shape.inset(by: -2).stroke(secondary, lineWidth: 1) } }
                 Text(ContextMap.labels[i]).foregroundStyle(selected ? ink : secondary)
                 Spacer(minLength: 0)
@@ -203,7 +204,8 @@ struct ContextChart: View {
         }
         .buttonStyle(GlassPress(motion: motion, radius: 5))
         .accessibilityAddTraits(pinned ? [.isSelected] : [])
-        .onHover { selection.track(i, inside: $0) }
+        .disabled(!active)
+        .onHover { selection.track(i, inside: active && $0) }
         .help(map.caption(i).0)
     }
 

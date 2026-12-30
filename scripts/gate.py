@@ -45,10 +45,14 @@ def fast(root: Path, args: argparse.Namespace, data: dict):
     m1 = milestone.mapping((specs / 'm1.md').read_text(encoding='utf-8'), plan)
     m2 = milestone.conversation((specs / 'm2.md').read_text(encoding='utf-8'), plan)
     data['target'] = args.target
-    data['review_plan'] = m2 if args.target == 'm2' else m1
     report = data['m3_0'] = parity.inspect(root, plan, sources)
+    data['m5'] = milestone.models((specs / 'm5.md').read_text(encoding='utf-8'), plan, data['inventory']['ui']['m5'])
     if args.target == 'M3.0':
         data['review_plan'] = parity.review_plan(report)
+    elif args.target == 'M5':
+        data['review_plan'] = milestone.model_reviews(data['m5'])
+    else:
+        data['review_plan'] = m2 if args.target == 'm2' else m1
     data['case_scope'] = cases.scope(root, args.base, plan, args.cases, args.no_behavior,
                                      args.case_reason, development=args.mode == 'dev')
     before = data['case_scope']['base']
@@ -150,7 +154,7 @@ class Run:
         print(f'[{self.data["result"]}] {result}', flush=True)
 
 
-GROUP_TIMEOUT = 900
+GROUP_TIMEOUT = 1350
 
 
 def evidence(run, plan, phase, compared, actual, partial):
@@ -164,13 +168,7 @@ def evidence(run, plan, phase, compared, actual, partial):
         phase.update(executed=subset['executed'], compared=compared)
     else:
         parity.execution(phase, plan, actual, compared)
-    if 'm5' in run.data:
-        report = run.data['m5']
-        selected = {k: {ref: row for ref, row in entries.items() if ref in plan}
-                    for k, entries in report['bindings'].items()}
-        scoped = dict(report, bindings=selected) if partial else report
-        milestone.model_execution(scoped, actual)
-        report['executed'] = scoped['executed']
+    milestone.model_execution(run.data['m5'], actual, selected=plan if partial else None)
 
 
 def run_pr(run, env, sdk, plan, args):
@@ -280,7 +278,7 @@ def arguments(argv=None) -> argparse.Namespace:
     modes = parser.add_mutually_exclusive_group(required=True)
     for mode, hint in (('fast', 'static checks only'), ('dev', 'development impact tests'),
                        ('pr', 'static, Python, TypeScript, Swift and Bun'),
-                       ('milestone', 'macOS M1, M2 or M3.0: PR, signed app and L3; exit 2 until reviewed')):
+                       ('milestone', 'macOS M1, M2, M3.0 or M5: PR, signed app and L3; exit 2 until reviewed')):
         modes.add_argument('--' + mode, action='store_const', const=mode, dest='mode', help=hint)
     parser.add_argument('--base', default='HEAD', help='commit recorded at task start')
     parser.add_argument('--cases', default='', help='comma-separated IDs of reused executable cases')
@@ -291,13 +289,15 @@ def arguments(argv=None) -> argparse.Namespace:
     targets.add_argument('--target', choices=['m1', 'm2'], default='m1', help='select the macOS review plan')
     targets.add_argument('--m3-0', action='store_const', dest='target', const='M3.0',
                          help='require M3.0 evidence for --milestone')
+    targets.add_argument('--m5', action='store_const', dest='target', const='M5',
+                         help='require M5.1–M5.5 and F15 evidence for --milestone')
     parser.add_argument('--review', type=Path, help='independent review.json for a previous milestone package')
     parser.add_argument('--since', help='development delta from an earlier local --fast run ID')
     parser.add_argument('--fresh', action='store_true', help='invalidate the matching functional receipt')
     args = parser.parse_args(argv)
     if args.since and args.mode != 'dev':
         parser.error('--since is restricted to --dev')
-    if args.target == 'M3.0' and args.mode != 'milestone':
+    if args.target in ('M3.0', 'M5') and args.mode != 'milestone':
         parser.error('--' + args.target.lower().replace('.', '-') + ' requires --milestone')
     if args.review and (args.mode != 'milestone' or args.skip_bench):
         parser.error('--review requires --milestone without --skip-bench')

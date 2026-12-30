@@ -27,21 +27,22 @@ public struct MentionPage: Decodable, Sendable {
     public let typed: String?
     public let items: [Item]
     public let protection: Protection?
+    public let generation: String?
 }
 
 extension Connection {
     public func mentions(token: String, scope: String?, aliases: [String], sessions: [String: String],
-                         protectAlias: String? = nil) async throws -> MentionPage {
+                         protectAlias: String? = nil, conversation: String? = nil) async throws -> MentionPage {
         guard supportsEditor else { throw ClientError.incompatible }
         struct Query: Encodable {
             let token: String
             let scope: String?
             let aliases: [String]
-            let protectAlias: String?
+            let protectAlias, conversation: String?
             let sessions: [[String: String]]
         }
         return try await call("editor.mentions", Query(token: token, scope: scope, aliases: aliases, protectAlias: protectAlias,
-            sessions: sessions.map { ["conversation": $0.key, "title": $0.value] }))
+            conversation: conversation, sessions: sessions.map { ["conversation": $0.key, "title": $0.value] }))
     }
 
     public func predict(before: String, prefix: String, after turn: String? = nil,
@@ -68,5 +69,26 @@ extension Connection {
         struct Result: Decodable { let saved: Bool }
         let result: Result = try await call("editor.feedback", Feedback(ticket: ticket, accepted: accepted))
         guard result.saved else { throw ClientError.staleSelection }
+    }
+}
+
+public struct ProtectedEntry: Decodable, Sendable {
+    public let title, grant: String
+}
+
+public struct ProtectedEntries: Decodable, Sendable {
+    public let enabled: Bool
+    public let items: [ProtectedEntry]
+}
+
+extension Connection {
+    public func protect(_ value: String, title: String, conversation: String) async throws -> ProtectedEntry {
+        guard supportsEditor, value.utf16.count <= 16384, title.utf16.count <= 48 else { throw ClientError.invalidFrame }
+        return try await call("editor.protect", ["conversation": conversation, "title": title, "value": value])
+    }
+
+    public func protectedEntries(_ conversation: String?) async throws -> ProtectedEntries {
+        guard supportsEditor else { throw ClientError.incompatible }
+        return try await call("editor.protected", conversation.map { ["conversation": $0] } ?? [:])
     }
 }

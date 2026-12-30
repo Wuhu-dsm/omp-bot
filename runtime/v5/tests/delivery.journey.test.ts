@@ -1,4 +1,4 @@
-import { rawTurns, richTurn } from "./rich-input.ts";
+import { interjection, rawTurns, richTurn } from "./rich-input.ts";
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -271,6 +271,7 @@ async function deliveryWindow(lab: Lab, mode: "beforeDelta" | "afterDelta" | "ad
     await until(() => lab.model.posts.length === 2);
     const atSecond = await peer.get(active.id);
     const last = JSON.stringify(lab.model.posts[1]!.messages.at(-1));
+    expect(last.includes("User interjection during work")).toBe(mode !== "followUp");
     expect(last.split(next)).toHaveLength(2);
     expect(last).not.toContain(child.id);
     lab.model.release(next);
@@ -390,9 +391,11 @@ test("project edited follow ups and active steering through SDK rich text", () =
     expect(lab.model.posts).toHaveLength(3);
     const users = rawTurns(lab, conversation);
     expect(users).toHaveLength(3);
+    expect(users[1]?.steering).toBe(true);
+    expect(users[2]?.steering).toBeUndefined();
     richTurn(users[1]!, lab.model.posts[1]!, "插 话",
       ["插", { type: "image", n: 1, ref: 1, dims: { w: 40, h: 40 } }, " 话"],
-      '插<IMG id="1" size="40x40"/> 话', [b]);
+      interjection('插<IMG id="1" size="40x40"/> 话'), [b]);
     richTurn(users[2]!, lab.model.posts[2]!, "前 中 后修订",
       ["前", { type: "image", n: 1, ref: 2, dims: { w: 32, h: 32 } }, " 中",
         { type: "image", n: 2, ref: 3, dims: { w: 40, h: 40 } }, " 后修订"],

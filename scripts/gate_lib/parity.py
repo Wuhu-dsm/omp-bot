@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from hashlib import sha256
 from pathlib import Path
 import re
 
 from . import MILESTONES, acceptance_report, omp_inventory
-from .deps_checks import require, upstream_source
+from .deps_checks import load, require, upstream_source
 from .docs_checks import SPECS, rows, visible_markdown
 
 DIRECTORY = SPECS + 'm3.0/'
@@ -109,36 +110,54 @@ def lookback(text: str, originals: dict, plan: dict, items: dict) -> dict:
 # A budget is an upper bound for an existing restricted path. It is safe to delete it.
 ADAPTER = 'runtime/omp-adapter/src/'
 BUDGETS = (
-    ('B02', r'\b(?:Bun\s*\.\s*)?YAML\s*\.\s*parse\s*\(', 'runtime/v5/server/asides.ts', ['Bun.YAML.parse(']),
+    # Identity literals belong to the signed authorization data and synthetic
+    # fixtures. Code must compare with the SDK identity and the current grant.
+    ('B03', r"""(?:\b(?:model|request|selected|candidate)\??\.(?:provider|id)|\.\s*model)\s*[!=]==?\s*["'](?!string["'])[\w.-]+["']""",
+     '', []),
+    ('B03', r"""\.\s*title\s*===?\s*(?:id|target\.model)\b|\bregistry\.find\(\s*["']|["']--kimi(?:-pro)?["']""", '', []),
+    ('B03', r"""(?:\+\s*["']/\*["']|\$\{[^{}\n]+\}/\*`)""", '', []),
+    ('B03', r"""(?:\b(?:provider(?:\.id)?|\w+\.provider)\s*\+\s*["']/["']\s*\+"""
+            r"""|\$\{(?:provider(?:\.id)?|\w+\.provider)\}/\$\{)""", '', []),
+    ('B02', r'\b(?:Bun\s*\.\s*)?YAML\s*\??\.\s*parse\s*(?:\?\.\s*)?\(',
+     '', []),
     ('B04', r"""(?:thinkingLevel|reasoning_effort)\s*[:=]\s*["'](?:off|minimal|low|medium|high|xhigh|max)["']""",
-     ADAPTER + 'model.ts', ['thinkingLevel:"low"']),
-    ('B04', r'思考 · 低|无其他档位', 'clients/swift/UI/completion/Completions.swift', ['思考·低', '无其他档位']),
-    ('B05', r'\bvision\s*[:=]\s*(?:\w+\s*\?\s*)?true\b', 'runtime/v5/server/main.ts', ['vision:model?true']),
+     '', []),
+    ('B04', r'思考 · 低|无其他档位', '', []),
+    ('B05', r'\bvision\s*[:=]\s*(?:\w+\s*\?\s*)?true\b', '', []),
     ('B07', r"""\bsystemPrompt\s*[:=]\s*(?:\[\s*\]|["'])""", ADAPTER + 'model.ts', ['systemPrompt:[]']),
-    ('B07', r'\b(?:skills|contextFiles|promptTemplates|slashCommands)\s*:\s*\[\s*\]', ADAPTER + 'index.ts',
+    ('B07', r'\b(?:skills|contextFiles|promptTemplates|slashCommands)\s*:\s*\[\s*\]', ADAPTER + 'session-setup.ts',
      ['skills:[]', 'contextFiles:[]', 'promptTemplates:[]', 'slashCommands:[]']),
-    ('B09', r"""\bagent\s*(?:\.\s*(?:prompt|steer|followUp|continue)|\[\s*(?:mode|["']\w+["'])\s*\])\s*\(""",
+    ('B09', r'\bagent\s*!?\s*(?:\??\.\s*(?:prompt|steer|followUp|continue)'
+     r"""|(?:\?\.\s*)?\[\s*(?:mode|["']\w+["'])\s*\])\s*(?:\?\.\s*)?\(""",
      ADAPTER + 'delivery.ts', ['agent.prompt(', 'agent[mode](', 'agent.continue(', 'agent.steer(']),
     # Only the locked SDK renders submission atoms and side-question envelopes.
     ('B09', r'<(?:IMG|ATT|MDL|SEC)(?=[\s/>])|<btw>', '', []),
     ('B17', r"""["'\x60](?:@(?:m|git|s|int|chat|ssh):|(?:git|help|session|ssh)://)[^"'\x60\r\n]*?(?:\$\{|\\\(|["'\x60]\s*\+)""", '', []),
     ('B17', r"""["'\x60]@(?:\\\(|\$\{)(?:scope|kind|namespace)\b""", '', []),
     ('B11', r'\bmessage\s*\.\s*timestamp\s*=\s*Math\s*\.\s*max\s*\(',
-     ADAPTER + 'delivery.ts', ['message.timestamp=Math.max(']),
+     '', []),
     ('B11', r"""\bmessages\s*\.\s*filter\s*\(\s*\w+\s*=>\s*\w+\s*\.\s*message\?\.\s*role\s*===\s*["']user["']\s*\)\s*\.\s*length""",
-     ADAPTER + 'delivery.ts', ['messages.filter(row=>row.message?.role==="user").length']),
+     '', []),
     ('B12', r'\.\s*streamFn\s*=(?!=)', ADAPTER + 'model.ts', ['.streamFn=']),
     ('B13', r'\bcontrolledBash\s*\(', ADAPTER + 'index.ts', ['controlledBash('] * 2),
-    ('B13', r'\brestrictToolNames\s*:\s*true\b', ADAPTER + 'index.ts', ['restrictToolNames:true']),
+    ('B13', r'\brestrictToolNames\s*:\s*true\b', ADAPTER + 'session-setup.ts', ['restrictToolNames:true']),
 )
 
 
-def boundaries(text: str, items: dict, sources: dict) -> list[dict]:
+def boundaries(text: str, items: dict, sources: dict, identities=frozenset()) -> list[dict]:
     table = rows(text, 'B')
     require([r[0] for r in table] == [f'B{n:02}' for n in range(1, 26)], 'incomplete SDK ownership review')
+    require(len({r[1] for r in table}) == len(table), 'reused SDK ownership target')
     for key, target, kind, local, upstream, effect in table:
         require(target in items and kind in ('偏离', '受限', '待证', '保留') and local and upstream and effect,
                 f'{key}: incomplete SDK ownership decision')
+    # Compare standalone literals with this candidate's allowlist. An SDK
+    # settings key or a localized provider label is not a model selector.
+    if identities:
+        literal = re.compile(r"""(["'`])([\w./-]+)\1""")
+        for path, body in sources.items():
+            for match in literal.finditer(body):
+                require(match[2] not in identities, f'B03: hardcoded provider or model identity in {path}')
     active = []
     for key, expression, allowed, signatures in BUDGETS:
         pattern = re.compile(expression)
@@ -150,6 +169,30 @@ def boundaries(text: str, items: dict, sources: dict) -> list[dict]:
                         f'{key}: unreviewed SDK override in {path}')
                 active.append(dict(id=key, file=path, lines=[body.count('\n', 0, m.start()) + 1 for m in matches]))
     return active
+
+
+def ownership(root: Path, text: str) -> dict:
+    """Resolve the review's file/symbol references on this candidate, without inferring execution."""
+    link = re.compile(r'\[[^\]`]*`([\w.]+)`\]\(\.\./\.\./\.\./'
+                      r'((?:clients|runtime|scripts)/(?:[\w-]+/)*[\w.-]+\.(?:ts|swift|py))\)')
+    files, result = {}, {}
+    for key, target, kind, local, _, _ in rows(text, 'B'):
+        references = link.findall(local)
+        require(references and len(references) == local.count(']('), f'{key}: missing file or symbol')
+        sites = []
+        for symbol, name in references:
+            if name not in files:
+                path = root / name
+                require(path.is_file() and path.resolve() == root.resolve() / name, f'{key}: invalid source {name}')
+                data = path.read_bytes()
+                files[name] = (data.decode('utf-8').splitlines(), sha256(data).hexdigest())
+            lines, digest = files[name]
+            find = re.compile(r'(?<![\w$])' + re.escape(symbol) + r'(?![\w$])')
+            at = [i for i, line in enumerate(lines, 1) if find.search(line)]
+            require(at, f'{key}: missing {symbol} in {name}')
+            sites.append(dict(file=name, symbol=symbol, lines=at, sha256=digest))
+        result[key] = dict(target=target, classification=kind, sites=sites)
+    return result
 
 
 def handoffs(text: str, items: dict, plan: dict) -> dict:
@@ -176,7 +219,12 @@ def inspect(root: Path, plan: dict, sources: dict) -> dict:
                  for key, _, layers in rows(read(SPECS + f'm{n}.md'), 'M')}
     earlier = lookback(read(DIRECTORY + 'review.md'), originals, plan, items)
     owners = read(DIRECTORY + 'ownership.md')
-    risks = boundaries(owners, items, sources)
+    grant = load(root / 'runtime/v5/authorizations.json')
+    identities = set(grant['personal']['targets'])
+    for provider in grant['providers']:
+        identities.add(provider['id'])
+        identities.update(provider['models'])
+    risks = boundaries(owners, items, sources, identities)
     path = upstream_source(root)
     catalog = omp_inventory.compare(read(DIRECTORY + 'catalog.md'), set(items), slices | {'排除'},
                                     omp_inventory.extract(path) if path else None)
@@ -186,7 +234,7 @@ def inspect(root: Path, plan: dict, sources: dict) -> dict:
     pairs = [k for k, v in items.items() if v['method'] == '对照' and 'L2.5' in v['bindings']]
     bindings = {k: v['bindings'] for k, v in items.items() if v['bindings']}
     result = dict(requirements=len(items), inventory=catalog, lookback=earlier, overrides=risks,
-                  handoffs=handoffs(owners, items, plan),
+                  ownership=ownership(root, owners), handoffs=handoffs(owners, items, plan),
                   bindings=bindings, pending=pending, reviews=reviews, pairs=pairs, executed={}, compared={})
     state = rows(acceptance, 'M3.0 |')
     require(len(state) == 1 and len(state[0]) == 4, 'missing M3.0 status')

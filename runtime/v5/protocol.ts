@@ -1,11 +1,28 @@
+import { secretList, secretAction, secretTicket, secretChange } from "./secret-values.ts";
 import { z } from "zod";
+import { center, filter, modelChange, cycle } from "./model-center.ts";
+import {
+  settingsQuery, settingsEdit, settingsDecision, settingsPage, settingsTicket, settingsChange, shortcutQuery, shortcutMap,
+} from "./preference-values.ts";
+import {
+  name, count, positive, uuid, effort, model, localServer, catalog, commands, settingList, providerList, providerHandle,
+  scope, mention, chips, type PromptChip,
+  toolCallId, progress, tools, localCatalog, loginGroups, loginChoice, signedIn, signedOut,
+} from "./public-values.ts";
+import { dashboard } from "./usage-values.ts";
+export { dashboard };
+export { catalog, commands, settingList, type Catalog, type ToolSnapshot, type ToolProgress,
+  type LocalCatalog, type PromptChip } from "./public-values.ts";
+
 
 export type End = "completed" | "failed" | "cancelled" | "uncertain";
 export type State = z.infer<typeof state>;
-export type PromptChip = z.infer<typeof promptChip>;
+const operation = z.enum(["fresh", "clear", "reload", "shake", "compact", "handoff", "extended-context"]);
+export type SessionAction = { operation: z.infer<typeof operation>; argument: string; version: string };
 export type Submit = { conversation: string; request: string } & (
-  { text: string; version?: string; images?: string[]; mode?: "steer" | "followUp"; retryOf?: string; chips?: PromptChip[] }
-  | { target: string; version: string }
+  { text: string; taskModel?: string; working?: true; model?: string; effort?: string; version?: string; images?: string[]; mode?: "steer" | "followUp"; retryOf?: string; chips?: PromptChip[] }
+  | { target: string; version: string; summarize?: boolean; model?: string; effort?: string }
+  | (SessionAction & { model?: string; effort?: string })
 );
 export type Resolution = {
   id: string;
@@ -14,10 +31,9 @@ export type Resolution = {
   action: "confirm" | "abandon" | "retry";
   acceptReplayRisk?: boolean;
 };
-const decision = z.enum(["once", "deny"]);
+const decision = z.enum(["once", "deny", "session"]);
 export type Decision = z.infer<typeof decision>;
 
-const name = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const entry = z.string().min(1).max(256);
 const version = z.string().min(1).max(256);
 const page = {
@@ -37,30 +53,15 @@ function request<T extends string, U extends z.ZodRawShape>(method: T, params: U
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const scope = z.enum(["file", "m", "chat", "git", "int", "ssh", "s"]);
-const mention = z.strictObject({
-  kind: scope, title: z.string().min(1).max(512), detail: z.string().max(512),
-  facts: z.strictObject({ context: z.string().max(48), price: z.string().max(48) }).optional(),
-  value: z.string().min(1).max(1024), replacement: z.string().min(1).max(1025), directory: z.boolean(),
-});
-const promptChip = z.strictObject({
-  offset: z.number().int().min(0).max(32768),
-  length: z.number().int().min(0).max(32768),
-  label: z.string().regex(/^〔(?:图片|文档|粘贴|引用) #[1-9][0-9]{0,8}〕$/u),
-  imageIndex: z.number().int().min(0).max(15).optional(),
-  reference: z.strictObject({
-    kind: scope,
-    title: z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
-  }).optional(),
-});
-const chips = z.array(promptChip).min(1).max(64).optional();
 const deliveryMode = z.enum(["steer", "followUp"]);
+const choice = { model: model.optional(), effort: effort.optional() };
 const submitParams = {
+    taskModel: model.optional(),
     images: z.array(sha256).min(1).max(16).optional(),
     request: name,
     conversation: name,
     text: z.string().max(32768),
-    model: z.string().min(1).max(128).optional(),
+    ...choice,
     version: version.optional(),
     chips,
 };
@@ -68,6 +69,7 @@ const topic = {
   conversation: name, id: z.string().regex(/^side-[a-fA-F0-9-]{36}$/),
   note: z.string().max(1800), title: z.string().max(96), branch: z.boolean(),
 };
+const scopedServer = { conversation: name, server: localServer, generation: z.string().uuid() };
 const methods = z.discriminatedUnion("method", [
   request("hello", {
     version: z.literal(1),
@@ -84,7 +86,31 @@ const methods = z.discriminatedUnion("method", [
     mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     data: z.string().min(1).max(174764).base64(),
   }),
-  request("runs.submit", submitParams),
+  request("commands.list", {}),
+  request("settings.list", {}),
+  request("secrets.list", { conversation: name }),
+  request("secrets.stage", secretAction),
+  request("secrets.finish", settingsDecision),
+  request("settings.view", settingsQuery),
+  request("settings.shortcuts", shortcutQuery),
+  request("settings.stage", settingsEdit),
+  request("settings.finish", settingsDecision),
+  request("providers.methods", {}),
+  request("providers.login", loginChoice),
+  request("providers.logout", { ...loginChoice, scope: z.enum(["local", "remote"]) }),
+  request("providers.cancel", { conversation: name, account: providerHandle }),
+  request("providers.list", { conversation: name.optional() }),
+  request("providers.choose", { conversation: name, provider: providerHandle, account: providerHandle.optional(),
+    model: model.optional() }),
+  request("models.browse", filter),
+  request("models.configure", { conversation: name, revision: settingsChange.shape.revision,
+    confirm: z.boolean(), scope: z.enum(["session", "desktop"]).optional(), change: modelChange }),
+  request("models.cycle", cycle),
+  request("models.list", { conversation: name.optional() }),
+  request("models.choose", { conversation: name, model, effort: effort.optional(), role: name.optional(),
+    fromEffort: effort.optional() }),
+  request("models.reset", { conversation: name }),
+  request("runs.submit", { ...submitParams, working: z.literal(true).optional() }),
   request("runs.retry", { conversation: name, id: name, request: name, version: version.optional() }),
   request("queue.list", { conversation: name }),
   request("queue.add", { ...submitParams, mode: deliveryMode }),
@@ -102,7 +128,8 @@ const methods = z.discriminatedUnion("method", [
     action: z.enum(["confirm", "abandon", "retry"]),
     acceptReplayRisk: z.boolean().optional(),
   }),
-  request("sessions.checkout", { request: name, conversation: name, target: entry, version }),
+  request("sessions.checkout", { request: name, conversation: name, target: entry, version, summarize: z.boolean().optional() }),
+  request("sessions.manage", { request: name, conversation: name, operation, argument: z.string().max(4096), version }),
   request("runs.list", {
     conversation: name.optional(),
     before: z.number().int().positive().optional(),
@@ -112,6 +139,11 @@ const methods = z.discriminatedUnion("method", [
   request("runs.forget", { id: name }),
   request("runs.get", { id: name }),
   request("runs.cancel", { id: name }),
+  request("mcp.catalog", { conversation: name }),
+  request("mcp.reconnect", scopedServer),
+  request("mcp.prompt", { ...scopedServer, prompt: name, tokens: z.array(z.string().max(96)).max(4) }),
+  request("tools.revoke", { conversation: name }),
+  request("tools.list", { conversation: name }),
   request("approvals.focus", { conversation: name.nullable() }),
   request("sessions.list", {}),
   request("sessions.page", page),
@@ -127,18 +159,24 @@ const methods = z.discriminatedUnion("method", [
   request("sessions.branches", { ...page, conversation: name }),
   request("sessions.detail", part),
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
+  request("asides.routing", {}),
   request("asides.list", { before: z.number().int().positive().optional() }),
   request("asides.save", topic),
+  request("editor.protect", {
+    conversation: name, title: z.string().regex(/^[\p{L}\p{Nd}_-]{0,48}$/u).max(48),
+    value: z.string().min(1).max(16384),
+  }),
+  request("editor.protected", { conversation: name.optional() }),
   request("editor.complete", { scope: z.enum(["file", "git", "chat"]), query: z.string().max(512) }),
   request("editor.mentions", {
-    token: z.string().startsWith("@").max(512), scope: scope.optional(),
+    token: z.string().startsWith("@").max(512), scope: scope.optional(), conversation: name.optional(),
     aliases: z.array(z.string().max(64)).max(128), protectAlias: z.string().max(64).optional(),
     sessions: z.array(z.strictObject({ conversation: name, title: z.string().min(1).max(256) })).max(128),
   }),
   request("editor.predict", { before: z.string().max(20000), prefix: z.string().min(1).max(96) }),
   request("editor.sentence", { conversation: name, turn: name, allowCharge: z.literal(true) }),
   request("editor.feedback", { ticket: z.string().uuid(), accepted: z.boolean() }),
-  request("usage.dashboard", { refresh: z.boolean() }),
+  request("usage.dashboard", { refresh: z.boolean(), details: z.literal(true).optional() }),
   request("service.info", {}),
   request("service.stop", {}),
   request("service.status", {}),
@@ -159,9 +197,6 @@ export const api = z.union([
 ]);
 export type Request = z.infer<typeof api>;
 
-const count = z.number().int().nonnegative();
-const positive = z.number().int().positive();
-const uuid = z.string().uuid();
 const state = z.enum([
   "resolved",
   "queued",
@@ -175,6 +210,7 @@ const state = z.enum([
   "uncertain",
 ]);
 const task = z.strictObject({
+  ...choice,
   id: name,
   conversation: name,
   state,
@@ -210,6 +246,8 @@ const predictionUsage = z.strictObject({
 });
 export type PredictionUsage = z.infer<typeof predictionUsage>;
 const usage = z.strictObject({
+  budget: z.strictObject({ total: count.nullable(), spent: count, hard: z.boolean() }).optional(),
+  account: providerHandle.optional(), selectedEffort: effort.optional(), resolvedEffort: effort.optional(),
   model: z.string().min(1).max(128), capacity: positive, threshold: positive.optional(), used: count,
   context: z.strictObject({ tokens: z.array(count).length(10), free: count, reserve: count }).optional(),
   categories: z.array(count).length(6), input: count, output: count, cacheRead: count, cacheWrite: count,
@@ -252,7 +290,7 @@ const history = z.strictObject({
       firstKeptEntryId: entry.optional(),
       stop: z.string().optional(),
       tool: z
-        .strictObject({ name: z.string().optional(), call: z.string().optional(), isError: z.boolean() })
+        .strictObject({ name: z.string().optional(), call: z.string().optional(), isError: z.boolean(), unavailable: z.literal(true).optional() })
         .optional(),
       execution: z
         .strictObject({
@@ -271,7 +309,7 @@ const review = z.strictObject({
   id: name,
   conversation: name,
   reason: z.string().nullable(),
-  kind: z.enum(["prompt", "checkout"]),
+  kind: z.enum(["prompt", "checkout", "maintenance"]),
   token: uuid,
   validForMs: count,
   version,
@@ -305,6 +343,8 @@ export const errors = [
   "read_only",
   "runner_unavailable",
   "not_configured",
+  "unsupported_effort",
+  "quota_exceeded",
   "stopping",
   "capability_required",
   "forbidden",
@@ -316,31 +356,9 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard"] as const;
-const cost = z.number().nonnegative();
-const daily = z.strictObject({
-  day: z.string().date(), level: count.max(4), requests: count, cost,
-});
-const quotaWindow = z.strictObject({
-  label: z.string().min(1).max(100), windowTag: z.string().max(40).optional(),
-  status: z.enum(["ok", "warning", "exhausted", "unknown"]).optional(),
-  fraction: z.number().nonnegative().optional(), resetAt: positive.optional(), amount: z.string().max(100).optional(),
-});
-export const dashboard = z.strictObject({
-  generatedAt: positive, partial: z.boolean(), priced: z.boolean(),
-  quotaStatus: z.enum(["available", "unsupported", "unavailable"]),
-  providers: z.array(z.strictObject({
-    provider: name, name: z.string().max(100), windows: z.array(quotaWindow).max(64),
-  })).max(16),
-  days: z.array(daily).min(365).max(371), busiest: daily.optional(),
-  totalRequests: count, monthRequests: count, totalCost: cost, monthCost: cost, activeDays: count, longestStreak: count,
-  models: z.array(z.strictObject({
-    provider: z.string().max(96), model: z.string().max(128), requests: count, input: count, output: count,
-    cacheRead: count, cacheWrite: count, total: count, cost, missing: count,
-  })).max(512),
-});
+export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "tools", "models", "richReply", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter"] as const;
 const queue = z.strictObject({
-  items: z.array(z.strictObject({ id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
+  items: z.array(z.strictObject({ ...choice, id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
   active: task.optional(),
 });
 const results = {
@@ -351,6 +369,27 @@ const results = {
   }),
   "runs.submit": admitted,
   "runs.retry": admitted,
+  "commands.list": commands,
+  "settings.list": settingList,
+  "secrets.list": secretList,
+  "secrets.stage": secretTicket,
+  "secrets.finish": secretChange,
+  "settings.view": settingsPage,
+  "settings.shortcuts": shortcutMap,
+  "settings.stage": settingsTicket,
+  "settings.finish": settingsChange,
+  "providers.methods": z.strictObject({ revision: sha256, groups: loginGroups }),
+  "providers.login": signedIn,
+  "providers.logout": signedOut,
+  "providers.cancel": z.strictObject({ cancelled: z.boolean() }),
+  "providers.list": providerList,
+  "providers.choose": providerList,
+  "models.browse": center,
+  "models.configure": settingsChange,
+  "models.cycle": catalog,
+  "models.list": catalog,
+  "models.choose": catalog,
+  "models.reset": catalog,
   "queue.list": queue,
   "queue.add": queue,
   "queue.edit": queue,
@@ -363,12 +402,20 @@ const results = {
   "runs.forget": z.strictObject({ cleared: z.boolean() }),
   "runs.get": task,
   "runs.cancel": task,
+  "mcp.catalog": localCatalog,
+  "mcp.reconnect": localCatalog,
+  "mcp.prompt": z.strictObject({ text: z.string().min(1).max(512) }),
+  "tools.list": tools,
+  "tools.revoke": z.strictObject({ revoked: z.literal(true) }),
   "approvals.focus": z.strictObject({ conversation }),
   "sessions.edit": access,
   "sessions.checkout": admitted,
+  "sessions.manage": admitted,
   "sessions.list": sessions,
   "sessions.page": z.strictObject({ items: sessions, next: z.string().nullable(), revision: count }),
-  "sessions.snapshot": z.strictObject({ items: z.array(message), usage: usage.optional(), version: version.nullable(), hasEarlier: z.literal(true).optional() }),
+  "sessions.snapshot": z.strictObject({ items: z.array(message),
+    side: z.strictObject({ answer: name, branch: z.boolean(), mode: z.enum(["answer", "blocked", "suggestion"]),
+      text: z.string().min(1).max(16384).optional() }).optional(), usage: usage.optional(), version: version.nullable(), hasEarlier: z.literal(true).optional() }),
   "sessions.history": history,
   "sessions.search": history,
   "sessions.branches": history,
@@ -376,11 +423,14 @@ const results = {
   "attachments.read": chunk,
   "attachments.put": z.strictObject({ next: positive }),
   "service.stop": z.strictObject({ stopping: z.literal(true), active: count }),
+  "asides.routing": z.strictObject({ automatic: z.boolean(), files: z.array(z.string().max(160)).max(512) }),
   "asides.list": z.strictObject({ items: z.array(z.strictObject(topic)).max(32), next: positive.optional(), automatic: z.boolean() }),
   "asides.save": z.strictObject({ saved: z.literal(true) }),
+  "editor.protect": z.strictObject({ title: z.string().max(48), grant: z.uuidv4() }),
+  "editor.protected": z.strictObject({ enabled: z.boolean(), items: z.array(z.strictObject({ title: z.string().max(48), grant: z.uuidv4() })).max(32) }),
   "editor.complete": z.strictObject({ items: z.array(z.string().max(512)).max(60) }),
   "editor.mentions": z.strictObject({
-    scope, typed: z.string().min(1).max(512).optional(), items: z.array(mention).max(60),
+    scope, typed: z.string().min(1).max(512).optional(), items: z.array(mention).max(60), generation: z.uuidv4().optional(),
     protection: z.strictObject({ input: z.string().max(64), id: z.string().min(1).max(64) }).optional(),
   }),
   "editor.sentence": z.strictObject({
@@ -396,6 +446,8 @@ const results = {
     active: count,
     model: z.string().optional(),
     chatOnly: z.literal(true).optional(),
+    project: z.literal(true).optional(),
+    workspace: z.string().max(4096).optional(),
     vision: z.boolean().optional(),
     memoryMiB: count.optional(),
   }),
@@ -427,7 +479,9 @@ export const event = z.discriminatedUnion("method", [
   push("service.stopping", { ...results["service.info"].shape, stopping: z.literal(true) }),
   push("sessions.access", access.shape),
   push("run.changed", task.shape),
-  push("message.delta", { id: name, seq: positive, text: z.string() }),
+  push("message.delta", { id: name, seq: positive, text: z.string(),
+    kind: z.enum(["summary", "replace"]).optional(), replaceBytes: z.number().int().nonnegative().optional() }),
+  push("tool.changed", progress.shape),
   push("approval.closed", { id: name, token: uuid }),
   push("approval.rejected", { token: uuid }),
   push("approval.request", {
@@ -435,5 +489,9 @@ export const event = z.discriminatedUnion("method", [
     conversation: name,
     description: z.string(),
     expires: positive,
+    toolCallId: toolCallId.optional(),
+    session: z.literal(true).optional(),
   }).extend({ id: uuid }),
 ]);
+
+export const notify = (method: string, params: unknown) => event.parse({ jsonrpc: "2.0", method, params });

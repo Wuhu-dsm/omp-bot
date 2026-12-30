@@ -1,4 +1,6 @@
-import { registeredModel, type ModelSource, type RegistryTarget } from "./model.ts";
+import type { Model } from "./model.ts";
+import type { Domain, settingsView } from "./configuration.ts";
+import { projectToolOptions } from "./project-tools.ts";
 import { allowedFile, mentionAccess, workspaceAliases } from "./mention-paths.ts";
 
 type Fields = {
@@ -7,11 +9,13 @@ type Fields = {
   query?: string;
   aliases: string[];
   protectAlias?: string;
-  verify?: { kind: string; title: string; value: string }[];
+  verify?: { kind: string; title: string; value: string; generation?: string }[];
+  resources?: { generation: string; servers: { name: string; status: string; resources: string[] }[] };
 };
 
-type Request = Fields & { model?: RegistryTarget; sessions: { sdk: string; title: string }[] };
-type MentionQuery = Fields & { model?: object; sessions: { url: string; title: string }[] };
+type Access = { domain: Domain; view: Awaited<ReturnType<typeof settingsView>>; available: Model[] };
+type Request = Fields & { sessions: { sdk: string; title: string }[] };
+type MentionQuery = Fields & Access & { sessions: { url: string; title: string }[] };
 
 type Scope = { id: string; namespace?: string; category: string; label: string };
 type Query = { trigger: string; prefix: string; query: string; syntaxLock?: string };
@@ -20,6 +24,7 @@ type Item = {
   category: string;
   insertText: string;
   isDirectory?: boolean;
+  state?: string;
   isNamespaceShortcut?: boolean;
   description?: string;
   pickerItem: { id: string; label: string; detail?: string; facts?: { meta?: StyledText; right?: StyledText } };
@@ -32,7 +37,7 @@ type Engine = {
 };
 
 // Only the read-side surface used by the authorized, local subset of TUI sources.
-export type MentionSDK = ModelSource & {
+export type MentionSDK = {
   normalizeSecretId(name: string): string | undefined;
   generateEphemeralSecretId(existing?: ReadonlySet<string>): string;
   plainText(text: StyledText | undefined): string;
@@ -49,11 +54,13 @@ export type MentionSDK = ModelSource & {
   mentionTypedPart(trigger: string, prefix: string): { typed: string };
   FilesMentionSource: new (host: { getBasePath(): string }) => Source;
   GitRefsMentionPart: new (getCwd: () => string) => Pick<Source, "querySync">;
-  IntegrationsMentionSource: new (host: { manager(): undefined }) => Source;
+  IntegrationsMentionSource: new (host: { manager(): {
+    getConnectedServers(): string[];
+    getServerResources(name: string): { resources: { uri: string }[] };
+  } | undefined }) => Source;
   SshMentionSource: new (host: {
     getCwd(): string; loadHosts(): Promise<{ name: string; host: string }[]>;
   }) => Source;
-  Settings: { isolated(): unknown };
   createModelBrowserSource(settings: unknown): unknown;
   ModelsMentionSource: new (host: {
     source: unknown;
@@ -101,11 +108,10 @@ function localSources(api: MentionSDK, getBasePath: () => string, input: Mention
   access: { files: boolean; git: boolean }, lock?: string) {
   const sources: Source[] = [];
   if (access.files) sources.push(new api.FilesMentionSource({ getBasePath }));
-  if (input.model) {
-    const models = [input.model];
-    const scopedModels = () => models;
+  if (input.available.length) {
+    const scopedModels = () => input.available;
     sources.push(new api.ModelsMentionSource({
-      source: api.createModelBrowserSource(api.Settings.isolated()),
+      source: api.createModelBrowserSource(input.view.active),
       registry: {
         getAvailable: scopedModels, getAll: scopedModels,
         getError: () => undefined, retryUnavailableDiscovery: () => undefined,
@@ -119,10 +125,16 @@ function localSources(api: MentionSDK, getBasePath: () => string, input: Mention
   const git = api.MENTION_SCOPES.find(s => s.id === "git");
   if (access.git && git) sources.push(Object.assign(new api.GitRefsMentionPart(getBasePath),
     { id: git.category, label: git.label }));
+  const live = input.resources?.servers.filter(row => row.status === "connected");
   sources.push(
-    new api.IntegrationsMentionSource({ manager: () => undefined }),
+    new api.IntegrationsMentionSource({ manager: () => live && ({
+      getConnectedServers: () => live.map(row => row.name),
+      getServerResources: name => ({
+        resources: (live.find(row => row.name === name)?.resources ?? []).map(uri => ({ uri })),
+      }),
+    }) }),
     new api.SshMentionSource({
-      getCwd: getBasePath, loadHosts: async () => lock ?
+      getCwd: getBasePath, loadHosts: async () => !input.domain.project && lock ?
         (await workspaceAliases(getBasePath())).map(name => ({ name, host: name })) : [],
     }),
     new api.SecretsMentionSource({
@@ -155,7 +167,11 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
   if (!query || query.prefix !== token) return empty;
   const lock = query.syntaxLock ?? selected?.category;
   const getBasePath = () => root;
-  const access = await mentionAccess(root, token, api);
+  const { domain, view } = input;
+  const canRead = !domain.project || (projectToolOptions(root, view, domain.grant?.tools).toolNames.includes("read")
+    && !(view.get("tools.approval") as Record<string, string> | undefined)?.read);
+  const access = canRead ? await mentionAccess(root, token, api) : { files: false, git: false };
+  if (domain.project && view.get("git.enabled") === false) access.git = false;
   const sources = localSources(api, getBasePath, input, access, lock);
   const engine = new api.UnifiedMentionEngine({ getBasePath, sources });
   const lookup = (category?: string) => engine.queryAsync([token], 0, token.length, undefined, undefined, category);
@@ -174,6 +190,8 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
     if (!category || item.isNamespaceShortcut || !item.pickerItem.label ||
         item.pickerItem.label.length > 512 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(item.pickerItem.label) ||
         item.insertText.length > 512 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(item.insertText)) return;
+    // Project mode grants connected resource identities, never eval preludes.
+    if (category.id === "integrations" && input.domain.project && !item.state) return;
     if (category.id === "files") {
       if (!item.description || !await allowedFile(root, item.description, !!item.isDirectory)) return;
       if (!item.isDirectory) {
@@ -208,9 +226,11 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
 
 // Recheck selected objects without opening a session or trusting a display name as a URL.
 async function verifyMentions(api: MentionSDK, root: string, input: MentionQuery) {
-  for (const { kind, value, title } of input.verify ?? []) {
+  for (const { kind, value, title, generation } of input.verify ?? []) {
     const scope = api.MENTION_SCOPES.find(s => key(s) === kind);
     if (!scope) return false;
+    if (scope.id === "integrations" && input.domain.project &&
+        (!generation || generation !== input.resources?.generation)) return false;
     if (scope.id === "chat") {
       const url = value.trimEnd();
       if (!input.sessions.some(session => session.url === url)) return false;
@@ -234,7 +254,7 @@ async function verifyMentions(api: MentionSDK, root: string, input: MentionQuery
       const model = api.parseMentionQuery(value.trimEnd());
       if (model?.syntaxLock !== scope.category) return false;
       query = api.mentionTypedPart(model.trigger, model.prefix).typed;
-    } else if (scope.id === "ssh" || scope.id === "git" && !/\s/u.test(title)) {
+    } else if (scope.id === "ssh" || scope.id === "integrations" && generation || scope.id === "git" && !/\s/u.test(title)) {
       query = title.replace(/…$/, "");
     }
     const token = api.mentionScopeToken(scope.id, query);
@@ -248,7 +268,7 @@ async function verifyMentions(api: MentionSDK, root: string, input: MentionQuery
 // This private, read-only process has its own SDK router. Limit the session
 // handler to the supplied binding instead of opening the TUI's project index.
 // The SDK itself formats the URL. No mutable query data lives on the router.
-export function mentionProvider(api: MentionSDK, root: string, agent: string) {
+export function mentionProvider(api: MentionSDK, root: string, access: () => Promise<Access>) {
   class BoundSession extends api.SessionProtocolHandler {
     async complete(_query: string, context?: { sessionId?: string }) {
       return context?.sessionId ? [{ value: context.sessionId }] : [];
@@ -257,8 +277,7 @@ export function mentionProvider(api: MentionSDK, root: string, agent: string) {
   const handler = new BoundSession();
   api.InternalUrlRouter.instance().register(handler);
   const prefix = handler.scheme + "://";
-  let selected: Promise<object | undefined> | undefined;
-  return async ({ model: target, sessions, ...request }: Request) => {
+  return async ({ sessions, ...request }: Request) => {
     const bindings = request.verify?.flatMap(ref => {
       const sdk = ref.kind === "chat" ? URL.parse(ref.value)?.host : undefined;
       return sdk ? [{ sdk, title: ref.title }] : [];
@@ -269,8 +288,7 @@ export function mentionProvider(api: MentionSDK, root: string, agent: string) {
       if (!url || URL.parse(url)?.host !== sdk) throw Error("attachment_unavailable");
       return { url, title };
     }));
-    if (target) selected ??= registeredModel(api, agent, target, true).then(r => r.model).catch(() => undefined);
-    const input = { ...request, sessions: bound, model: target ? await selected : undefined };
+    const input = { ...request, sessions: bound, ...await access() };
     if (request.verify) return verifyMentions(api, root, input);
     if (request.protectAlias === undefined) return mentions(api, root, input);
     const name = request.protectAlias;

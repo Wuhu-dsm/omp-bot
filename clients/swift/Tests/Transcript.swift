@@ -296,8 +296,6 @@ func inspectScrolling(_ theme: DesktopAppearance) async throws -> [String: Any] 
     let reader = try Reader(theme)
     defer { reader.copyboard.releaseGlobally() }
     var earlier = 0
-    // Settle the offscreen window before measuring document and window coordinates.
-    try await Task.sleep(for: .milliseconds(20))
     reader.view.onEarlier = { earlier += 1 }
     reader.view.hasEarlier = true
     let doc = reader.document
@@ -329,11 +327,21 @@ func inspectScrolling(_ theme: DesktopAppearance) async throws -> [String: Any] 
                               wheel1: 35, wheel2: 0, wheel3: 0), let event = NSEvent(cgEvent: wheel) else {
         throw ReadingFailure("cannot create native scroll wheel event")
     }
-    let wheelStart = pane.contentView.bounds.minY
+    let wheelStart = pane.contentView.bounds.minY, height = doc.bounds.height
+    // Commit the first layout with the long document already mounted, then deliver input.
+    CATransaction.flush()
+    try check(abs(doc.bounds.height - height) <= 1, "first layout resized document from \(height) to \(doc.bounds.height)")
+    try check(atTail() && !rail.isHidden, "first layout lost the scrollable tail")
     pane.scrollWheel(with: event)
     try check(rail.alphaValue == 1, "native wheel did not reveal the scrollbar")
     try await wait { pane.contentView.bounds.minY <= wheelStart - abs(event.scrollingDeltaY) + 1 }
-    try check(rail.accessibilityPerformIncrement() && rail.alphaValue == 1 && atTail(), "scrollbar did not appear")
+    try check(abs(doc.bounds.height - height) <= 1, "wheel resized document from \(height) to \(doc.bounds.height)")
+    try check(abs(wheelStart - pane.contentView.bounds.minY - abs(event.scrollingDeltaY)) <= 1,
+              "wheel offset does not match the pixel event")
+    try check(!rail.isHidden && rail.alphaValue == 1 && !jump.isHidden, "wheel lost visible reading controls")
+    try check(rail.accessibilityPerformIncrement(), "scrollbar rejected increment")
+    try check(!rail.isHidden && rail.alphaValue == 1, "scrollbar hidden after increment")
+    try check(atTail() && jump.isHidden, "increment missed tail at \(pane.documentVisibleRect) in \(doc.bounds)")
     let resting = thumb.alphaValue, frame = thumb.frame
     let location = rail.convert(grab, to: nil)
     for type in [NSEvent.EventType.mouseEntered, .mouseExited] {

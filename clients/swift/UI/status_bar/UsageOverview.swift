@@ -1,6 +1,10 @@
 import SwiftUI
 import OmpClient
 
+extension UsageDashboard {
+    var hasPricing: Bool { priced && !partial && models.allSatisfy { $0.missing == 0 } }
+}
+
 struct UsageOverview: View {
     @ObservedObject var meter: UsageState
     let palette: Palette
@@ -158,7 +162,7 @@ struct UsageOverview: View {
             HStack {
                 Text("模型用量").font(.glass(.title))
                 Spacer()
-                Text("共 \(models.reduce(0) { $0 + $1.total }.formatted()) Token").foregroundStyle(secondary)
+                Text("共 \(UsageFigures.total(models)) Token").foregroundStyle(secondary)
             }
             ScrollView(.horizontal) {
                 VStack(spacing: 0) {
@@ -167,9 +171,8 @@ struct UsageOverview: View {
                     ForEach(models.indices, id: \.self) { i in
                         let m = models[i]
                         line
-                        tableRow([m.model, (m.input + m.cacheRead + m.cacheWrite).formatted(),
-                                  m.output.formatted(), m.cacheRead.formatted(), m.requests.formatted(),
-                                  report?.priced == true ? UsageFigures.money(m.cost) : "—"], unit: unit)
+                        let amount = report?.hasPricing == true ? UsageFigures.money(m.cost) : "—"
+                        tableRow([m.model] + UsageFigures.counts(m) + [amount], unit: unit)
                             .help(UsageFigures.provider(m.provider) + " · " + m.model)
                     }
                 }
@@ -189,6 +192,18 @@ struct UsageOverview: View {
 }
 
 enum UsageFigures {
+    static func total(_ models: [UsageDashboard.Model]) -> String {
+        guard !models.isEmpty, models.allSatisfy({ $0.missing == 0 }) else { return "—" }
+        return models.reduce(0) { $0 + $1.total }.formatted()
+    }
+
+    static func counts(_ model: UsageDashboard.Model) -> [String] {
+        let requests = model.requests.formatted()
+        guard model.missing == 0 else { return ["—", "—", "—", requests] }
+        return [(model.input + model.cacheRead + model.cacheWrite).formatted(),
+                model.output.formatted(), model.cacheRead.formatted(), requests]
+    }
+
     struct Card { let title, value, detail: String }
 
     static func money(_ value: Double) -> String {
@@ -246,9 +261,12 @@ enum UsageFigures {
         }
         let top = limits.max { $0.0 < $1.0 }
         func amount(_ cost: Double, _ requests: Int) -> String {
-            data?.priced == true ? money(cost) : "\(requests.formatted()) 次"
+            data?.hasPricing == true ? money(cost) : "\(requests.formatted()) 次"
         }
-        func detail(_ count: Int) -> String { data?.priced == true ? "\(count) 次请求" : "请求数 · 无计价" }
+        func detail(_ count: Int) -> String {
+            if data?.partial == true { return "请求数 · 统计不完整" }
+            return data?.hasPricing == true ? "\(count) 次请求" : "请求数 · 无计价"
+        }
         let peak = data?.busiest
         return [
             Card(title: "最紧额度", value: top.map { left($0.0) } ?? "—", detail: top?.1 ?? "暂无额度报告"),

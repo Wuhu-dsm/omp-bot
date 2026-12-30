@@ -1,10 +1,26 @@
 import { Pages, project } from "@omp-bot/omp-adapter/history";
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
 import type { Page } from "./transcript.ts";
+import { comparePair, lastStop, terminal } from "./paired.ts";
+
+test("require observed assistant outcomes on every comparison lane", () => {
+  const reply = { message: { role: "assistant", stopReason: "stop" } };
+  expect(terminal([lastStop([reply, {}])])).toBe("completed");
+  for (const role of ["user", "toolResult", "assistant"])
+    expect(lastStop([reply, { message: { role } }])).toBeUndefined();
+  const requests = [{ source: "local", body: { model: "fixture", thinking: {}, output_config: {}, messages: [{ role: "user", content: "sample" }] } }];
+  const sample = { fixture: "test", input: "sample", requests, history: ["sample"], effects: [], events: ["seen"] };
+  const left = { ...sample, pid: 1, lane: "tui" as const, roots: ["/left"], stops: ["stop"] };
+  const right = { ...sample, pid: 2, lane: "desktop" as const, roots: ["/right"], stops: ["stop"] };
+  for (const stops of [[], [undefined], ["aborted"], ["toolUse"], ["error", "stop"]]) {
+    expect(() => comparePair("M3.0.8-01", left, { ...right, stops })).toThrow("unconfirmed terminal");
+    expect(() => comparePair("M3.0.8-01", { ...left, stops }, { ...right, stops })).toThrow("unconfirmed terminal");
+  }
+});
 
 const header = { type: "session", version: 3, id: "s" };
 const source = { conversation: "c", sdk: header.id, file: "s.jsonl" };
@@ -351,4 +367,137 @@ test("mark rich tail entries for authenticated expansion", () =>
     const part = await t.part(source, { version: result.version, id: "rich", index: 0 });
     expect(Buffer.from(part.data, "base64")).toEqual(bytes);
     expect(JSON.stringify(await t.list(() => [source], "history", {}))).not.toContain("private");
+  }));
+
+test("stream only settled public summaries and revise the current message", async () => {
+  const { publicReplies } = await import("../../omp-adapter/src/replies.ts");
+  const delivered: unknown[][] = [];
+  const forward = publicReplies((...args) => delivered.push(args));
+  const trace = { type: "thinking", thinking: "PRIVATE_TRACE", thinkingSignature: "PRIVATE_SIG" };
+  const hidden = { ...trace, type: "redactedThinking", summary: true };
+  const summary = { ...trace, thinking: "已核对", summary: true };
+  const assistant = (content: unknown[]) => ({ role: "assistant", content });
+  forward({ type: "message_start", message: assistant([]) });
+  forward({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: trace.thinking,
+    contentIndex: 0, partial: assistant([{ ...trace, summary: true }]) } });
+  for (const i of [0, 1, 2, 2]) {
+    forward({ type: "message_update", assistantMessageEvent: { type: "thinking_end",
+      contentIndex: i, partial: assistant([trace, hidden, summary]) } });
+  }
+  expect(delivered).toEqual([["已核对", "summary"]]);
+  const draft = "开头🐈";
+  forward({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 3, delta: draft } });
+  const final = assistant([trace, hidden, summary, { type: "text", text: "开头🐾" }]);
+  forward({ type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 3, partial: final } });
+  forward({ type: "message_end", message: final });
+  forward({ type: "message_start", message: assistant([]) });
+  forward({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "a" } });
+  forward({ type: "message_end", message: assistant([{ type: "text", text: "b" }, summary]) });
+  expect(delivered).toEqual([["已核对", "summary"], [draft], ["开头🐾", "replace", Buffer.byteLength(draft)],
+    ["a"], ["\n已核对", "summary"], ["b", "replace", 1]]);
+  expect(JSON.stringify(delivered)).not.toContain("PRIVATE");
+});
+
+test("preserve the selected cold path on invalid index and missing resource", () =>
+  trial(async (t, write, dir) => {
+    const item = {
+      type: "message", id: "result", parentId: "root",
+      message: { role: "toolResult", toolName: "read", toolCallId: "read01", isError: false,
+        content: [{ type: "text", text: "excerpt" }], details: { meta: { truncation: { artifactId: "17" } } } },
+    };
+    const assistant = answer("selected", "result");
+    const selected = { ...assistant, message: { ...assistant.message, content: [
+      { type: "thinking", thinking: "PRIVATE_REASON" }, { type: "text", text: "answer" },
+    ] } };
+    write([answer("root", null), answer("side", "root"), item, selected]);
+    const before = readFileSync(join(dir, source.file));
+    const folder = join(dir, "s/local"), path = join(folder, "17.log");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path, "private attachment token");
+    const index = new Pages(dir, () => "truncated");
+    const initial = await index.read(source);
+    expect(index.hits).toBe(0);
+    expect(initial.items.map(q => q.id)).toEqual(["root", "selected"]);
+    const list = () => [source];
+    const main = await t.list(list, "history", {}) as Page;
+    expect(main.items.map(i => i.id)).toEqual(["root", "result", "selected"]);
+    expect(JSON.stringify(main)).not.toContain("PRIVATE_REASON");
+    expect((await t.list(list, "history", { leaf: "side" }) as Page).items.map(i => i.id)).toEqual(["root", "side"]);
+    const search = (query: string) => t.list(list, "search", { query });
+    expect((await search("PRIVATE_REASON")).items).toEqual([]);
+    expect((await search("attachment token") as Page).items.map(i => i.id)).toEqual(["result"]);
+    const load = () => t.part(source, { id: item.id, version: main.version, index: 0 });
+    expect(Buffer.from((await load()).data, "base64").toString()).toBe("private attachment token");
+    renameSync(path, path + ".away");
+    await expect(load()).rejects.toThrow("attachment_unavailable");
+    await expect(search("attachment token")).rejects.toThrow("attachment_unavailable");
+    expect(await t.list(list, "history", {}) as Page).toEqual(main);
+    expect(await new Pages(dir).read(source)).toEqual(initial);
+    expect(readFileSync(join(dir, source.file))).toEqual(before);
+  }));
+
+test("bind completed turns to the matching compaction chain", () =>
+  trial(async (_, write, dir) => {
+    const reply = answer("A", null);
+    const use = { id: "usage", parentId: "A", type: "model_usage", purpose: "compaction:handoff",
+      stopReason: "stop" };
+    const cut = { id: "cut", parentId: "usage", type: "compaction", firstKeptEntryId: "A",
+      summary: "## Goal\nContinue", method: "handoff", tokensBefore: 8100, tokensAfter: 5100 };
+    const receipt = { ...marker("receipt", "cut"), customType: "omp-bot.v5.completed",
+      data: { id: "r", attempt: "x", sdk: source.sdk, answer: "A", tip: "cut" } };
+    const proof = async (a: object, b = cut, c = receipt) => {
+      write([reply, a, b, c]);
+      return (await project(dir, source)).proof;
+    };
+    expect(await proof(use)).toMatchObject({ answer: "A", receipt: "receipt", tip: "cut" });
+    expect(await proof({ ...use, purpose: "branch-summary" })).toBeUndefined();
+    expect(await proof(answer("usage", "A"))).toBeUndefined();
+    expect(await proof(use, { ...cut, method: "soft" })).toBeUndefined();
+    expect(await proof(use, { ...cut, firstKeptEntryId: "missing" })).toBeUndefined();
+    expect(await proof(use, cut, { ...receipt, data: { ...receipt.data, answer: "usage" } })).toBeUndefined();
+    expect(await proof(use, cut, { ...receipt, data: { ...receipt.data, tip: "usage" } })).toBeUndefined();
+
+    const model = "k3.1-pro";
+    const read = async (fields: object, customType = receipt.customType) => {
+      write([{ ...reply, message: { ...reply.message, model } },
+        { ...marker("receipt", reply.id), customType,
+          data: { id: "r", attempt: "x", sdk: source.sdk, answer: reply.id, ...fields } }]);
+      return (await project(dir, source)).proof;
+    };
+    const reason = "model_fallback";
+    const legacy = await read({});
+    expect(legacy).toMatchObject({ receipt: "receipt" });
+    expect(legacy).not.toHaveProperty("reason");
+    expect(await read({ reason })).toMatchObject({ reason, receipt: "receipt" });
+    expect(await read({ reason: "provider_rejected" })).toBeUndefined();
+    expect(await read({ reason, usage: { model: "k3.2-flash" } })).toBeUndefined();
+    expect(await read({ reason, side: {} })).toBeUndefined();
+    expect(await read({}, "omp-bot.v5.checkout")).toMatchObject({ checkout: true });
+    expect(await read({ reason }, "omp-bot.v5.checkout")).toBeUndefined();
+    const maintenance = { operation: "fresh", before: reply.id };
+    expect(await read(maintenance, "omp-bot.v5.maintenance")).toMatchObject(maintenance);
+    expect(await read({ ...maintenance, reason }, "omp-bot.v5.maintenance")).toBeUndefined();
+  }));
+
+test("M5.5 validate the pinned assistant before accepting a completion receipt", () =>
+  trial(async (_, write, dir) => {
+    const provider = "local", model = "fixture";
+    const first = answer("A", null);
+    const reply = { ...first, message: { ...first.message, provider, model } };
+    const pin = { id: "pin", type: "credential_pin", provider, hash: "a".repeat(64), parentId: reply.id };
+    const confirm = async (rows: object[], tip?: string, billed = model) => {
+      write([reply, ...rows, { ...marker("receipt", tip ?? reply.id), customType: "omp-bot.v5.completed",
+        data: { sdk: source.sdk, id: "task", attempt: "attempt", answer: reply.id, tip,
+          usage: { model: billed, account: "approved" } } }]);
+      return (await project(dir, source)).proof;
+    };
+    expect(await confirm([])).toMatchObject({ answer: reply.id, receipt: "receipt" });
+    expect(await confirm([pin], pin.id)).toMatchObject({ answer: reply.id, receipt: "receipt" });
+    expect(await confirm([{ ...pin, provider: "other" }], pin.id)).toBeUndefined();
+    expect(await confirm([{ ...pin, hash: "opaque" }], pin.id)).toBeUndefined();
+    expect(await confirm([{ ...pin, parentId: null }], pin.id)).toBeUndefined();
+    expect(await confirm([answer("B", "A"), { ...pin, parentId: "B" }], pin.id)).toBeUndefined();
+    expect(await confirm([pin, { ...pin, id: "second", parentId: pin.id }], "second")).toBeUndefined();
+    expect(await confirm([pin], pin.id, "unrelated")).toBeUndefined();
+    expect(await confirm([], undefined, "unrelated")).toBeUndefined();
   }));

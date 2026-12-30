@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import { peer } from "./desktop.ts";
+import { withModel } from "./host.ts";
 import frames from "./desktop.json";
 import { compileShell, windowCase } from "./shell.ts";
 
@@ -294,7 +295,10 @@ test("switch reading and side chat in the same drawer geometry", async () => {
 });
 
 test("scope model choices and accept only current inline predictions", async () => {
-  expect(await windowCase("predictions")).toEqual(["loopback", "Thank you", "reject", "accept"]);
+  await withModel(async lab => {
+    expect(await windowCase("predictions", lab.p.root)).toEqual(["loopback", "Thank you", "reject", "accept"]);
+    expect(lab.model.posts).toHaveLength(0);
+  });
 });
 
 test("paste inline collapse and expand selected long text", async () => {

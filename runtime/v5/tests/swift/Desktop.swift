@@ -8,17 +8,55 @@ func attachmentPolicy(_ root: URL) -> [String: Any] {
         + [1000, 1001].map { String(repeating: "👩🏽‍💻", count: $0) }
     let note = DraftAttachment(id: 1, name: "私有 文件/样本 A.md", text: "甲\n乙\n")
     let local = DesktopDefaults(root: root), titles = ImageTitles()
+    local.set(Data(#"[{"conversation":"A","entry":"old","names":["旧图.png"]}]"#.utf8),
+              forKey: "desktop.imageTitles")
     titles.restore(local)
-    titles.record(["原图 1.png", "原图 2.png"], conversation: "A", entry: "first")
-    titles.record(["重放.png"], conversation: "A", entry: "first")
-    titles.record(["另一个.png"], conversation: "B", entry: "first")
+    func upload(_ i: Int) -> PromptChip {
+        PromptChip(range: NSRange(location: 0, length: 0), label: "〔图片 #\(i + 1)〕", imageIndex: i, imageKey: UUID())
+    }
+    let original = [upload(0), upload(1)], fresh = [upload(0)]
+    titles.record(["原图 1.png", "原图 2.png"], conversation: "A", chips: original)
+    titles.record(["重放.png"], conversation: "A", chips: original)
+    titles.record(["另一个.png"], conversation: "B", chips: original)
+    titles.record(["新标题.png"], conversation: "A", chips: fresh)
     let restored = ImageTitles(), reopened = DesktopDefaults(root: root)
     restored.restore(reopened)
     return ["styles": samples.map { PasteStyle.classify($0).rawValue },
             "caption": note.caption,
-            "a": restored.names(conversation: "A", entry: "first"),
-            "b": restored.names(conversation: "B", entry: "first"),
-            "unknown": restored.names(conversation: "A", entry: "legacy")]
+            "a": restored.names(conversation: "A", entry: "first", chips: original),
+            "b": restored.names(conversation: "B", entry: "first", chips: original),
+            "repeat": restored.names(conversation: "A", entry: "later", chips: fresh),
+            "new": restored.names(conversation: "A", entry: "first", chips: [upload(0)]),
+            "legacy": restored.names(conversation: "A", entry: "old", chips: []),
+            "unknown": restored.names(conversation: "A", entry: "legacy", chips: [])]
+}
+
+@MainActor
+func documentPolicy(_ root: URL) throws -> [String: Any] {
+    let folder = root.appendingPathComponent("隔离 文件", isDirectory: true)
+    let file = folder.appendingPathComponent("同名 文档.txt")
+    let another = root.appendingPathComponent("别处", isDirectory: true).appendingPathComponent(file.lastPathComponent)
+    let a = SelectedDocument(file, group: UUID()), b = SelectedDocument(another, group: UUID())
+    let shelf = AttachmentShelf()
+    let first = shelf.capsule("甲\r\n乙\n", local: true, document: a, at: 0)
+    shelf.items = [first]
+    let second = shelf.capsule("甲\r乙\u{2028}丙", local: true, document: b, at: first.token.utf16.count)
+    shelf.items.append(second)
+    let sibling = a.url.deletingLastPathComponent().appendingPathComponent(another.lastPathComponent)
+    let composition = shelf.composition(first.token + second.token)
+    let sample: [String: Any] = [
+        "version": "v1", "id": "e1", "conversation": "c", "role": "toolResult", "canSelect": false,
+        "text": "同名 文档.txt", "tool": ["name": "read", "call": "call-test", "isError": false] as [String: Any]
+    ]
+    let tool = try JSONDecoder().decode(Entry.self, from: JSONSerialization.data(withJSONObject: sample))
+    let resource = URL(string: "tool://call-test/")!.appendingPathComponent(file.lastPathComponent)
+    let checks = [a.url != b.url, a.url.host != b.url.host, !a.url.absoluteString.contains("文档"),
+                  a.matches(sibling), !b.matches(sibling), !a.matches(file), !a.matches(resource),
+                  shelf.selectedDocument(a.url)?.id == first.id, shelf.selectedDocument(b.url)?.id == second.id,
+                  shelf.selectedDocument(resource) == nil, tool.tool?.call == "call-test", tool.text == file.lastPathComponent]
+    shelf.items.removeFirst()
+    return ["checks": checks, "lines": [first.caption, second.caption], "text": composition.text,
+            "expired": shelf.selectedDocument(a.url) == nil && shelf.selectedDocument(b.url)?.id == second.id]
 }
 
 enum Failure: Error { case timeout(Int), unexpected, missing, mismatch(String) }
@@ -54,7 +92,7 @@ struct Desktop {
             case .closed(_, let token): events.append("closed:" + token)
             case .rejected(let token): events.append("rejected:" + token)
             case .disconnected: events.append("offline")
-            case .access, .stopping: break
+            case .access, .stopping, .revision, .tool: break
             }
         }
         async let pending = client.submit("hello", conversation: "a", request: "request-a")
@@ -440,6 +478,17 @@ struct Desktop {
         do {
             let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             switch CommandLine.arguments[2] {
+            case "preferences-local", "preferences-reopen", "preferences-protected":
+                try localPreferences(root, CommandLine.arguments[2])
+            case "providers": try await providerChecks(root, CommandLine.arguments[3], count: Int(CommandLine.arguments[4])!)
+            case "sign-in": try await signInChecks(root, CommandLine.arguments[3])
+            case "account-start", "account-override", "account-reopen", "account-signout":
+                try await accountJourney(root, CommandLine.arguments[2])
+            case "shortcuts-scope": try await shortcutScope(root)
+            case "shortcuts-wait": try await delayedShortcut(root)
+            case "shortcuts-native", "shortcuts-reopen", "shortcuts-read":
+                try await nativeShortcuts(root, CommandLine.arguments[2])
+            case "input-document-policy": try emit(documentPolicy(root))
             case "attachment-policy": try emit(attachmentPolicy(root))
             case "unsafe":
                 do { _ = try await Connection.open(root: root); throw Failure.unexpected }
@@ -467,6 +516,48 @@ struct Desktop {
                 text.addAttribute(NSAttributedString.Key("NSLink"), value: "https://example.org/secret",
                                   range: NSRange(location: 0, length: 4))
                 try emit(["visible": ReadingText.matches(text, query: "file"), "hidden": ReadingText.matches(text, query: "secret")])
+            case "named-secrets":
+                let client = try await Connection.open(root: root)
+                do {
+                    let list = try await client.namedSecrets("a")
+                    guard let item = list.items.first else { throw Failure.unexpected }
+                    let ticket = try await client.stageNamedSecret(item, conversation: "a", revision: list.revision, action: .delegate)
+                    let result = try await client.finishNamedSecret(ticket, confirm: true)
+                    guard let ref = result.reference else { throw Failure.unexpected }
+                    try emit(["title": ref.title, "grant": ref.grant])
+                } catch ClientError.incompatible { try emit(["unavailable": true]) }
+                catch ClientError.invalidFrame { try emit(["invalid": true]) }
+                catch ClientError.readOnly { try emit(["forbidden": true]) }
+            case "preferences-language": try await settingLanguage(root)
+            case "preferences-pages": try await settingsPages(root)
+            case "preferences-batch", "preferences-apply", "preferences-undo":
+                try await settingBatch(root, CommandLine.arguments[2])
+            case "preferences":
+                let client = try await Connection.open(root: root)
+                do {
+                    let page = try await client.settings(tab: "model")
+                    guard page.writable, page.items.count == 4,
+                          page.items[0].effective == .flag(true), page.items[1].effective == .number(0.7),
+                          page.items[2].effective == .option("high"), page.items[3].access == .readonly else {
+                        throw Failure.unexpected
+                    }
+                    let ticket = try await client.stageSettings([SettingEdit(page.items[2].id, value: .option("low"))], revision: page.revision)
+                    let cancelled = try await client.finishSetting(ticket, confirm: false)
+                    let reset = try await client.stageSettings([SettingEdit(page.items[1].id, value: nil)], revision: cancelled.revision)
+                    let changed = try await client.finishSetting(reset, confirm: true)
+                    try emit(["key": ticket.edits[0].key, "cancelled": !cancelled.applied, "revision": changed.revision])
+                } catch ClientError.incompatible { try emit(["unavailable": true]) }
+                catch ClientError.invalidFrame { try emit(["invalid": true]) }
+            case "model-center": try await modelCenter(root)
+            case "models":
+                let client = try await Connection.open(root: root)
+                do {
+                    let catalog = try await client.models("a")
+                    guard let target = catalog.items.first(where: { $0.provider == "two" }) else { throw Failure.unexpected }
+                    let chosen = try await client.chooseModel(target.id, effort: "low", conversation: "a")
+                    try emit(["model": chosen.model, "effort": chosen.effort as Any,
+                              "features": catalog.items.map { [$0.vision as Any, $0.tools as Any] }])
+                } catch ClientError.incompatible { try emit(["unavailable": true]) }
             case "wire": try await wire(root)
             case "stale": try await stale(root)
             case "broken": try await broken(root)

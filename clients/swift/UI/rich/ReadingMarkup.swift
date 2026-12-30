@@ -31,7 +31,13 @@ final class ReadingMarkup {
     private let width: CGFloat
     private let relativeTo: URL?
     private var palette: Palette { theme.palette }
-    private var lineHeight: CGFloat { GlassTextRole.readingBody.lineHeight }
+    private var lineHeight: CGFloat {
+        max(GlassTextRole.readingBody.lineHeight, theme.chatFont(.readingBody).pointSize + 9)
+    }
+
+    private func textFont(_ role: GlassTextRole) -> NSFont {
+        role == .readingBody || role == .readingStrong ? theme.chatFont(role) : theme.font(role)
+    }
 
     init(_ line: TranscriptLine, theme: DesktopAppearance, width: CGFloat, sources: Set<String>,
          relativeTo: URL? = nil, streaming: Bool = false) {
@@ -75,7 +81,7 @@ final class ReadingMarkup {
         style.headIndent = indent + hanging
         style.tailIndent = -indent
         text.append(body)
-        text.append(NSAttributedString(string: "\n", attributes: [.font: theme.font(.readingBody)]))
+        text.append(NSAttributedString(string: "\n", attributes: [.font: theme.chatFont(.readingBody)]))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: text.length - start))
     }
 
@@ -304,7 +310,7 @@ final class ReadingMarkup {
     }
 
     private func inline(_ source: String, role: GlassTextRole = .readingBody) -> NSAttributedString {
-        MathText.inline(source, size: role.size, ink: palette.ink, code: theme.font(.code)) { markdown($0, role: role) }
+        MathText.inline(source, size: textFont(role).pointSize, ink: palette.ink, code: theme.font(.code)) { markdown($0, role: role) }
     }
 
     // Foundation treats punctuation against a word as a delimiter boundary. A temporary
@@ -345,7 +351,7 @@ final class ReadingMarkup {
 
     private func markdown(_ source: String, role: GlassTextRole) -> NSAttributedString {
         let normal: [NSAttributedString.Key: Any] = [
-            .font: theme.font(role), .foregroundColor: palette.ink,
+            .font: textFont(role), .foregroundColor: palette.ink,
             .kern: role == .readingBody || role == .readingStrong ? 0.3 : 0,
         ]
         let input = explicitLinks(source)
@@ -365,7 +371,7 @@ final class ReadingMarkup {
                 attrs[.kern] = 0
                 attrs[InlineCode.attribute] = size
             } else if intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
-                attrs[.font] = theme.font(role == .readingBody ? .readingStrong : role)
+                attrs[.font] = textFont(role == .readingBody ? .readingStrong : role)
                 // Negative percentages stroke and fill the bundled W05 face without changing advances.
                 attrs[.strokeWidth] = intent.contains(.stronglyEmphasized) ? -2.6 : -1.0
             }

@@ -5,9 +5,9 @@ import { instance } from "./endpoint.ts";
 
 type Post = { model: string; messages: { role: string; content: unknown }[] };
 
-function reply(index: number, delta: object, finish: string) {
+function reply(model: string, index: number, delta: object, finish: string) {
   const chunk = (part: object, reason: string | null) => "data: " + JSON.stringify({
-    id: "chatcmpl-" + index, object: "chat.completion.chunk", model: "loopback",
+    id: "chatcmpl-" + index, object: "chat.completion.chunk", model,
     created: Math.floor(Date.now() / 1000),
     choices: [{ index: 0, delta: part, finish_reason: reason }],
   }) + "\n\n";
@@ -33,6 +33,7 @@ async function selfTest() {
   const { p } = loadOptions();
   if (p.root !== V5_ROOT || p.workspace !== V5_WORKSPACE) throw Error("invalid_self_test");
   const challenge = crypto.randomUUID();
+  const model = "local-" + crypto.randomUUID();
   const file = "omp-" + crypto.randomUUID() + ".txt";
   const marker = join(p.workspace, file);
   const serverPids: number[] = [];
@@ -55,19 +56,19 @@ async function selfTest() {
       runnerPids.push(runner.pid);
       owned.add(server.supervisor).add(server.pid).add(runner.pid);
       const body = await request.json() as Post;
-      if (body.model !== "loopback") return reject();
+      if (body.model !== model) return reject();
       const last = body.messages.at(-1);
       if (n === 1) {
         if (last?.role !== "user" || !JSON.stringify(last.content).includes(file) ||
             JSON.stringify(body).includes(challenge)) return reject();
         const tool = { name: "read", arguments: JSON.stringify({ path: file }) };
-        return reply(n, { role: "assistant", content: null, tool_calls: [
+        return reply(model, n, { role: "assistant", content: null, tool_calls: [
           { index: 0, id: "call_read", type: "function", function: tool },
         ] }, "tool_calls");
       }
       if (last?.role !== "tool" || !JSON.stringify(last.content).includes(challenge)) return reject();
       matched = true;
-      return reply(n, { role: "assistant", content: "READ_" + challenge }, "stop");
+      return reply(model, n, { role: "assistant", content: "READ_" + challenge }, "stop");
     },
   });
   try {
@@ -76,7 +77,7 @@ async function selfTest() {
       api: "openai-completions",
       auth: "none",
       models: [{
-        id: "loopback", name: "Local validation", reasoning: false, input: ["text"],
+        id: model, name: "Local validation", reasoning: false, input: ["text"],
         contextWindow: 128000, maxTokens: 4096,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       }],

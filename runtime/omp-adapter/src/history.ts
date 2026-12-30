@@ -1,5 +1,6 @@
-import { publicUsage, type Usage } from "./usage.ts";
-import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
+import type { Side } from "./aside.ts";
+import { publicAccount, publicUsage, type Usage } from "./usage.ts";
+import { prefix, canSelect, isReduction, publicSummary, skillDraft } from "./entry.ts";
 import { displayPrompt, promptChips, type PromptChip } from "./prompt-chips.ts";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync } from "node:fs";
@@ -39,10 +40,84 @@ export type Message = {
   truncated?: true;
   chips?: PromptChip[];
 };
-export type Marker = { id: string; attempt: string; sdk: string; answer: string; tip?: string; usage?: Usage };
+export type ReceiptDetails = { before?: string; reason?: "model_fallback" | "context_recovered" };
+type Selection = { model: string; effort?: string; account?: string };
+export type Marker = ReceiptDetails & {
+  admitted?: Selection;
+  edit?: (Selection & { role?: string }) | null;
+  side?: Side; id: string; attempt: string; sdk: string; answer: string; tip?: string; usage?: Usage; operation?: string;
+};
 export const checkoutType = "omp-bot.v5.checkout";
 export const completeType = "omp-bot.v5.completed";
+export const maintenanceType = "omp-bot.v5.maintenance";
+
+function publicSelection(value?: Selection | null) {
+  if (!value || typeof value.model !== "string" || !/^[\w.-][\w.:/-]{0,127}$/.test(value.model) ||
+      value.effort !== undefined && (typeof value.effort !== "string" || !/^[a-z][a-z_-]{0,31}$/.test(value.effort))) return;
+  return { model: value.model, effort: value.effort, ...(publicAccount(value.account) && { account: value.account }) };
+}
+
+// The cold path cannot open a SessionManager. Locate the SDK record below
+// the acknowledged edit, without loading or storing any preset definitions.
+// The Server checks these private fields against its draft whitelist.
+function recordedPreset(journal: Journal, from: string | null) {
+  for (let id = from; id !== null; id = journal.graph.get(id)!.parent) {
+    const row = journalEntry(journal, id);
+    if (row.type !== "model_preset" || !(row.preset === null || typeof row.preset === "string")) continue;
+    const { preset, roles, defaultThinkingLevel } = row;
+    if (preset === null && roles === undefined && defaultThinkingLevel === undefined) return null;
+    return { preset: preset ?? undefined, roles, defaultThinkingLevel };
+  }
+}
+
+// The live SDK branch and the cold journal carry the same edit receipt.
+// An explicit null is a reset and stops lookup of older role picks.
+export function editReceipt(row: { type: string; customType?: string; data?: unknown; parentId: string | null }, sdk: string) {
+  if (row.type !== "custom" || row.customType !== completeType) return;
+  const data = row.data as Marker | undefined;
+  if (data?.sdk === sdk && data.edit !== undefined && data.answer && row.parentId === (data.tip ?? data.answer))
+    return data;
+}
+
+// Only an applied SDK role change is visible. Ignore interrupted writes,
+// uncommitted receipts and edits on a different branch.
+export async function activeSelection(directory: string, binding: Binding,
+  committed: (id: string, attempt: string, receipt: string) => boolean) {
+  const journal = await scan(directory, binding);
+  const { graph, version, leaf } = journal;
+  for (let id = leaf; id !== null;) {
+    const at = graph.get(id)!;
+    const row = journalEntry(journal, id);
+    const data = editReceipt(row, binding.sdk);
+    if (data && committed(data.id, data.attempt, id)) {
+      if (current(sessionPath(directory, binding)) !== version) throw Error("history_changed");
+      const effective = publicSelection(data.edit);
+      const role = data.edit?.role;
+      if (effective) return { ...effective, session: recordedPreset(journal, at.parent),
+        role: typeof role === "string" && /^[A-Za-z][\w-]{0,63}$/.test(role) ? role : undefined };
+      return;
+    }
+    id = at.parent;
+  }
+}
+
+// A task may no longer be on the selected branch. Resolve its exact durable
+// receipt, never the latest answer, the provider's billed model or a UI hint.
+export async function admittedSelection(directory: string, binding: Binding,
+  task: { id: string; attempt: string; receipt: string }) {
+  const { bytes, graph, version } = await scan(directory, binding);
+  const at = graph.get(task.receipt);
+  if (!at) return;
+  const row: Entry = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(at.offset, at.end)));
+  const data = row.data, choice = data?.admitted;
+  if (row.type !== "custom" || ![completeType, maintenanceType, checkoutType].includes(row.customType ?? "") ||
+      data?.sdk !== binding.sdk || data.id !== task.id || data.attempt !== task.attempt ||
+      row.parentId !== (data.tip ?? data.answer) || !graph.has(data.answer) ||
+      current(sessionPath(directory, binding)) !== version) return;
+  return publicSelection(choice);
+}
 export type Page = {
+  side?: Side;
   version: string;
   items: Message[];
   usage?: Usage;
@@ -62,10 +137,82 @@ type Entry = {
   id: string;
   parentId: string | null;
   activeLeafId?: string | null;
-  message?: { role: string; content: unknown; stopReason?: string; richText?: unknown; ompBotPromptChips?: unknown };
+  preset?: unknown;
+  roles?: unknown;
+  defaultThinkingLevel?: unknown;
+  provider?: string;
+  hash?: string;
+  message?: { role: string; content: unknown; provider?: string; model?: string; stopReason?: string; richText?: unknown; ompBotPromptChips?: unknown };
   customType?: string;
   data?: Marker;
+  firstKeptEntryId?: string;
+  method?: string;
+  purpose?: string;
+  summary?: string;
+  stopReason?: string;
+  tokensBefore?: number;
 };
+
+function compacted(row: Entry, answer: string, graph: Map<string, { parent: string | null }>) {
+  if (!row.summary?.trim() || !row.firstKeptEntryId || !row.method ||
+      !Number.isSafeInteger(row.tokensBefore) || row.tokensBefore! < 0) return false;
+  // An existing entry from another fork is not a retained ancestor.
+  for (let id: string | null = answer; id; id = graph.get(id)?.parent ?? null) {
+    if (id === row.firstKeptEntryId) return true;
+  }
+  return false;
+}
+type Journal = Awaited<ReturnType<typeof scan>>;
+function journalEntry({ bytes, graph }: Journal, id: string): Entry {
+  const item = graph.get(id)!;
+  return JSON.parse(bytes.toString("utf8", item.offset, item.end));
+}
+
+// Recovery and per-account usage must agree on the actual answered message.
+// scan() has already rejected duplicate ids and forward or missing parents.
+export function confirmedAnswer(binding: Binding, journal: Journal, receipt: string): Page["proof"] {
+  const row = journalEntry(journal, receipt);
+  const { data, customType } = row;
+  if (row.type !== "custom" || data?.sdk !== binding.sdk || row.parentId !== (data.tip ?? data.answer)) return;
+  const checkout = customType === checkoutType;
+  if (data.reason !== undefined && (customType !== completeType || data.side !== undefined ||
+      (data.reason !== "model_fallback" && data.reason !== "context_recovered"))) return;
+  if (customType === maintenanceType) {
+    if (typeof data.operation === "string" && data.operation && typeof data.before === "string" &&
+        data.before && !data.tip && row.parentId === data.answer) return { ...data, receipt, checkout: false };
+    return;
+  }
+  if ((!checkout && customType !== completeType) || data.operation !== undefined || data.before !== undefined) return;
+
+  let expectedUsage: string | undefined, pinned: string | undefined;
+  for (let id: string | null = row.parentId; id !== null;) {
+    const entry = journalEntry(journal, id);
+    if (entry.id === data.answer) {
+      if (!canSelect(entry) || (!checkout && entry.type !== "message")) return;
+      if (pinned && pinned !== entry.message?.provider) return;
+      if ((data.reason || data.usage?.account !== undefined) && data.usage &&
+          (typeof entry.message?.model !== "string" || data.usage.model !== entry.message.model)) return;
+      return { ...data, receipt, checkout };
+    }
+    if (checkout) {
+      if (entry.type !== "branch_summary" || entry.id !== data.tip || entry.parentId !== data.answer) return;
+    } else if (entry.type === "credential_pin") {
+      // recordCredentialPin runs after message persistence only on an account change.
+      if (entry.parentId !== data.answer || typeof entry.provider !== "string" || !entry.provider ||
+          typeof entry.hash !== "string" || !/^[a-f0-9]{64}$/.test(entry.hash)) return;
+      pinned = entry.provider;
+    } else if (entry.type === "compaction" && entry.id === data.tip && compacted(entry, data.answer, journal.graph)) {
+      expectedUsage = "compaction:" + entry.method;
+    } else if (entry.type === "model_usage" && expectedUsage && entry.purpose === expectedUsage &&
+               entry.stopReason === "stop") {
+      if (entry.parentId !== data.answer &&
+          (!entry.parentId || journalEntry(journal, entry.parentId).type !== "credential_pin")) return;
+      expectedUsage = undefined;
+    } else if (!isReduction(entry)) return;
+    id = entry.parentId;
+  }
+}
+
 function text(content: unknown) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -76,12 +223,13 @@ function text(content: unknown) {
 }
 
 function visible(row: Entry): Message | undefined {
-  if (row.type !== "message" || !row.message) return;
-  const { role, content } = row.message;
+  const source: Entry["message"] = row.type === "message" ? row.message : skillDraft(row);
+  if (!source) return;
+  const { role, content } = source;
   if (role !== "assistant" && role !== "user") return;
-  const value = role === "user" ? displayPrompt(text(content), row.message) : text(content);
+  const value = role === "user" ? displayPrompt(text(content), source) : text(content);
   const message: Message = { id: row.id, role, text: prefix(value, 16384) };
-  if (role === "user") message.chips = promptChips(row.message.ompBotPromptChips, message.text.length);
+  if (role === "user") message.chips = promptChips(source.ompBotPromptChips, message.text.length);
   const thinking = role === "assistant" ? publicSummary(content) : undefined;
   if (thinking) message.thinking = prefix(thinking, 4096);
   const rich = Array.isArray(content) && content.some(item => ["image", "video", "toolCall"].includes(item?.type));
@@ -103,39 +251,22 @@ export async function project(
   checkpoint?: string | null,
 ): Promise<Page> {
   const path = sessionPath(directory, binding);
-  const { bytes, graph, version, leaf: active } = await scan(directory, binding);
+  const journal = await scan(directory, binding);
+  const { bytes, graph, version, leaf: active } = journal;
   let leaf = active;
-  const decode = new TextDecoder("utf-8", { fatal: true });
-  const items: Message[] = [],
-    ranges: Range[] = [];
-  let size = 0,
-    marker: Page["proof"],
-    proof: Page["proof"];
-  let allowReceipt = true, earlier = false;
-  let receipt: Range | undefined;
+  const items: Message[] = [], ranges: Range[] = [];
+  let size = 0, allowReceipt = true, earlier = false;
+  let proof: Page["proof"], receipt: Range | undefined;
   while (leaf !== null) {
     const item = graph.get(leaf)!;
-    const row: Entry = JSON.parse(decode.decode(bytes.subarray(item.offset, item.end)));
-    if (marker && !proof) {
-      if (marker.answer === row.id) {
-        if (canSelect(row) && (marker.checkout || row.type === "message")) proof = marker;
-        marker = undefined;
-      } else if (!isReduction(row) || marker.checkout) marker = undefined;
-    }
-    if (
-      row.type === "custom" &&
-      (row.customType === completeType || row.customType === checkoutType) &&
-      allowReceipt
-    ) {
-      // Only a recorded SDK reduction chain may separate an answer from its receipt.
+    const row = journalEntry(journal, leaf);
+    if (allowReceipt && row.type === "custom" &&
+        (row.customType === completeType || row.customType === checkoutType || row.customType === maintenanceType)) {
       allowReceipt = false;
-      if (row.data?.sdk === binding.sdk && row.parentId === (row.data.tip ?? row.data.answer)) {
-        const checkout = row.customType === checkoutType;
-        if (row.data.usage) receipt = [row.id, item.offset, item.end];
-        marker = { ...row.data, receipt: row.id, checkout };
-      }
+      proof = confirmedAnswer(binding, journal, row.id);
+      if (proof?.usage) receipt = [row.id, item.offset, item.end];
     }
-    if (row.type === "message" || row.type === "compaction" || isReduction(row)) allowReceipt = false;
+    if (row.type === "message" || row.type === "compaction" || isReduction(row) || skillDraft(row)) allowReceipt = false;
     const message = visible(row);
     if (message) {
       const length = Buffer.byteLength(JSON.stringify(message));
@@ -166,9 +297,10 @@ export async function project(
     checkpointFound = cursor === checkpoint;
     // A valid-looking parent/answer pair on a different branch or before
     // authorization cannot complete the current turn.
-    if (proof && !proof.checkout && (!checkpointFound || !passedAnswer)) proof = undefined;
+    if (proof && !proof.checkout &&
+        (!checkpointFound || (proof.operation ? proof.before !== checkpoint : !passedAnswer))) proof = undefined;
   }
-  return { version, items: items.reverse(), proof, usage: publicUsage(proof?.usage), hint, checkpointFound, ...(earlier && { hasEarlier: true }) };
+  return { version, items: items.reverse(), proof, side: proof?.side, usage: publicUsage(proof?.usage), hint, checkpointFound, ...(earlier && { hasEarlier: true }) };
 }
 
 /** Optional, disposable display offsets. Never return a completion marker from this path. */
@@ -217,15 +349,16 @@ export async function indexed(directory: string, b: Binding, hint: string): Prom
       return message;
     });
     if (current(path) !== version) throw Error("history_changed");
-    let usage: Usage | undefined;
+    let usage: Usage | undefined, side: Side | undefined;
     if (receipt) {
       const [id, start, stop] = receipt;
       const row: Entry = JSON.parse(decode.decode(bytes.subarray(start - from, stop - from)));
       if (row.id !== id || row.type !== "custom" || row.data?.sdk !== b.sdk ||
-          (row.customType !== completeType && row.customType !== checkoutType)) throw Error("mismatched_entry");
+          (row.customType !== completeType && row.customType !== checkoutType && row.customType !== maintenanceType)) throw Error("mismatched_entry");
       usage = publicUsage(row.data.usage);
+      side = row.data.side;
     }
-    return { version, items, usage, ...(earlier && { hasEarlier: true }) };
+    return { version, items, usage, side, ...(earlier && { hasEarlier: true }) };
   } finally {
     await f.close();
   }
@@ -279,7 +412,7 @@ export class Pages {
       }
       page = await pending;
     }
-    const visible = { version: page.version, items: page.items, ...(page.usage && { usage: page.usage }), ...(page.hasEarlier && { hasEarlier: true as const }) };
+    const visible = { version: page.version, items: page.items, ...(page.side && { side: page.side }), ...(page.usage && { usage: page.usage }), ...(page.hasEarlier && { hasEarlier: true as const }) };
     this.cache.delete(key);
     this.cache.set(key, visible);
     if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);

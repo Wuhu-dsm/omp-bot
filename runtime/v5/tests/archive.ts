@@ -6,7 +6,7 @@ import type { Page } from "./transcript.ts";
 import type { Lab, Peer } from "./fixture.ts";
 
 // Preseed the test profile before timing or starting the service. Never edit SDK files directly.
-export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" = false) {
+export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" | "cold" = false) {
   const proc = Bun.spawn(
     [
       process.execPath,
@@ -25,7 +25,7 @@ export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" = 
   );
   const data = await new Response(proc.stdout).text();
   assert.equal(await proc.exited, 0);
-  const rows = JSON.parse(data) as { count: number; file: string; sdk: string; bytes: number }[];
+  const rows = JSON.parse(data) as { count: number; file: string; sdk: string; bytes: number; truth?: [string, string, string][] }[];
   assert.deepEqual(
     rows.map((r) => r.count),
     [100, 1000, 10000],

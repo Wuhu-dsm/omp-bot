@@ -237,6 +237,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
         list.rootView = rows()
         let lines = transcript?.lines ?? []
         let sources = transcript?.visibleSources ?? []
+        let summaries = transcript?.visibleSummaries ?? []
         let theme = theme
         let links = linksOnly
         func finish(_ hits: [ReadingHit]) {
@@ -245,7 +246,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
             list.rootView = rows()
         }
         if links && lines.count < 100 {
-            finish(Self.collect(lines[...], theme, query, scope, links, sources))
+            finish(Self.collect(lines[...], theme, query, scope, links, sources, summaries))
             return
         }
         lookup = Task { [weak self] in
@@ -259,7 +260,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
             for start in stride(from: 0, to: lines.count, by: 64) {
                 if Task.isCancelled { return }
                 let slice = lines[start..<min(lines.count, start + 64)]
-                hits += Self.collect(slice, theme, query, scope, links, sources)
+                hits += Self.collect(slice, theme, query, scope, links, sources, summaries)
                 await Task.yield()
             }
             guard !Task.isCancelled, let self else { return }
@@ -276,7 +277,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
     }
 
     private static func collect(_ lines: ArraySlice<TranscriptLine>, _ theme: DesktopAppearance, _ query: String,
-                                _ scope: Int, _ links: Bool, _ sources: Set<String>) -> [ReadingHit] {
+                                _ scope: Int, _ links: Bool, _ sources: Set<String>, _ summaries: Set<String>) -> [ReadingHit] {
         if scope == 2 { return [] }
         var hits = [ReadingHit]()
         for line in lines {
@@ -293,7 +294,10 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
             }
             if !links && [0,1,5,6].contains(scope) {
                 let who = line.role == "user" ? "我" : line.role == "assistant" ? "catboy" : "记录"
-                for (number, part) in ReadingText.matches(raw, query: query).enumerated() {
+                let summary = summaries.contains(line.id) ? line.thinking : nil
+                let visible = summary.map { ReadingText.matches(NSAttributedString(string: $0), query: query) } ?? []
+                let matches = visible + ReadingText.matches(raw, query: query)
+                for (number, part) in matches.enumerated() {
                     var snippet = part
                     if part.count > 160, let range = part.range(of: query, options: .caseInsensitive) {
                         let start = part.index(range.lowerBound, offsetBy: -44, limitedBy: part.startIndex) ?? part.startIndex

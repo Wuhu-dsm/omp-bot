@@ -9,8 +9,6 @@ public final class DesktopSession {
     public var onActivityChange: (() -> Void)?
     public var onError: ((Error) -> Void)?
     public private(set) var connection: Connection?
-    public var connected: Bool { connection?.connected == true }
-    public var connectedEpoch: Int? { connection?.epoch }
     public private(set) var service: ServiceInfo?
     public private(set) var conversations = [Run]()
     public var displayedRuns: [Run] { conversations.map(displayed) }
@@ -18,7 +16,7 @@ public final class DesktopSession {
 
     private func displayed(_ latest: Run) -> Run {
         guard let item = followUps[latest.conversation], item.admission == latest.id,
-              latest.state.isTerminal || (latest.state == .queued && item.run.state.inFlight) else { return latest }
+              latest.state.isTerminal || (latest.state == .queued && !item.run.state.isTerminal) else { return latest }
         return item.run
     }
 
@@ -26,8 +24,16 @@ public final class DesktopSession {
     public private(set) var snapshot = Snapshot.empty {
         didSet { replies.reconcile(snapshot, for: active) }
     }
-    public private(set) var active: Run?
+    private var liveTools = LiveTools()
+    public var tools: [ToolProgress] { liveTools.items }
+    public private(set) var active: Run? {
+        didSet {
+            if oldValue?.id != active?.id || active?.state.inFlight != true { liveTools = LiveTools() }
+        }
+    }
     public var streaming: String { replies[active] }
+    public var streamingSummary: String? { replies.summary(active) }
+    public var streamingPosition: Int { replies.position(active) }
     public private(set) var access = Access.observe
     private enum Content { case selecting, loading, ready, stale }
     private var content = Content.stale
@@ -105,6 +111,7 @@ public final class DesktopSession {
         service = nil
         clearAuthority()
         replies = LiveReplies()
+        liveTools = LiveTools()
         old?.close()
         onChange?()
     }
@@ -178,7 +185,8 @@ public final class DesktopSession {
     }
 
     public func takeover() async throws {
-        guard let connection, let selection else { throw ClientError.readOnly }
+        guard let connection, let selection, historyReady, access == .observe, service?.stopping == false,
+              active?.state != .uncertain, pending[selection] == nil, review == nil else { throw ClientError.readOnly }
         let here = visit, version = rightsChanges
         let rights = try await connection.edit(selection, takeover: true)
         guard visit == here else { return }
@@ -196,6 +204,11 @@ public final class DesktopSession {
         catch { result = .failure(error) }
         guard here == visit, content == .ready, version == snapshot.version else { throw ClientError.staleSelection }
         return try result.get()
+    }
+
+    func reconcileToolReplies(_ history: HistoryPage) {
+        guard historyReady, snapshot.version == history.version, active?.state.inFlight == true else { return }
+        replies.reconcile(snapshot, for: active, history: history.items)
     }
 
     /// A queued turn may append between the snapshot and its background history read.
@@ -231,13 +244,20 @@ public final class DesktopSession {
             let current = try await pendingRun
             guard visit == here, read == at else { return }
             if selectedChanges == before {
-                if let current, current.state.inFlight, current.state != .queued,
+                if let current, !current.state.isTerminal, current.state != .queued,
                    let latest = conversations.first(where: { $0.conversation == selection }), latest.seq > current.seq {
                     followUps[selection] = (latest.id, current)
+                } else if followUps[selection]?.run.state == .uncertain {
+                    followUps[selection] = nil
                 }
                 let next = current.map(displayed)
                 if let next { replies.observe(next) }
                 active = next
+            }
+            if connection.supportsTools, let run = active, run.state.inFlight {
+                let toolList = try await connection.tools(selection)
+                guard visit == here, read == at else { return }
+                if active?.id == run.id, active?.state.inFlight == true { liveTools.reconcile(toolList, run: run) }
             }
             let latest = try await connection.snapshot(selection)
             guard visit == here, read == at else { return }
@@ -264,24 +284,13 @@ public final class DesktopSession {
         }
     }
 
-    @discardableResult
-    public func submit(_ text: String, request: String = UUID().uuidString,
-                       images: [SelectedImage] = [], model: String? = nil, chips: [PromptChip] = []) async throws -> Run {
-        guard !text.isEmpty || !images.isEmpty, text.utf16.count <= 32768 else { throw ClientError.invalidFrame }
-        guard let connection else { throw ClientError.disconnected }
-        if selection == nil {
-            let fresh = UUID().uuidString
-            try await select(fresh)
-            guard selection == fresh else { throw ClientError.staleSelection }
-        }
-        guard let name = selection, access == .edit else { throw ClientError.readOnly }
+    func admit(_ name: String, request: String, perform: () async throws -> Run) async throws -> Run {
+        guard let connection, selection == name, access == .edit else { throw ClientError.readOnly }
         guard canSend else { throw ClientError.busy }
         pending[name] = request
-        let version = snapshot.version
         onChange?()
         do {
-            let accepted = try await connection.submit(text, conversation: name, request: request, version: version,
-                                                       images: images, model: model, chips: chips)
+            let accepted = try await perform()
             pending[name] = nil
             if self.connection === connection, !conversations.contains(where: { $0.id == accepted.id }) {
                 record(accepted)
@@ -293,21 +302,6 @@ public final class DesktopSession {
             onChange?()
             throw error
         }
-    }
-
-    public func cancel(_ id: String) async throws {
-        guard let connection, access == .edit, active?.id == id, active?.state.inFlight == true
-        else { throw ClientError.staleSelection }
-        _ = try await connection.cancel(id)
-    }
-
-    @discardableResult
-    public func stopService() async throws -> Int {
-        guard let connection else { throw ClientError.disconnected }
-        struct Receipt: Decodable { let stopping: Bool; let active: Int }
-        let reply: Receipt = try await connection.call("service.stop", [String: String]())
-        guard reply.stopping else { throw ClientError.invalidFrame }
-        return reply.active
     }
 
     private func record(_ run: Run) {
@@ -322,8 +316,10 @@ public final class DesktopSession {
                 if active?.id == run.id { reloadAfterEvent() }
                 return
             }
-            if run.state.inFlight || followUps[name]?.run.id == run.id {
-                followUps[name] = run.state.inFlight || latest.state.isTerminal ? (latest.id, run) : nil
+            if !run.state.isTerminal || followUps[name]?.run.id == run.id {
+                if run.state == .uncertain, displayed(latest).state == .uncertain,
+                   displayed(latest).seq > run.seq { return }
+                followUps[name] = !run.state.isTerminal || latest.state.isTerminal ? (latest.id, run) : nil
             } else if active?.id != run.id { return }
         } else {
             if latest?.id != run.id || (run.state.inFlight && run.state != .queued) { followUps[name] = nil }
@@ -334,7 +330,7 @@ public final class DesktopSession {
         guard run.conversation == selection else { return }
         if let active, !active.state.isTerminal, active.id != run.id {
             if run.state == .queued { return }
-            if active.state.inFlight && active.state != .queued && run.state.isTerminal {
+            if active.state != .queued && run.state.isTerminal {
                 reloadAfterEvent()
                 return
             }
@@ -353,8 +349,11 @@ public final class DesktopSession {
             record(run)
             if run.conversation == selection && connection?.supportsQueue == true { onQueueChange?() }
             if run.state == .preparing || !run.state.inFlight { onActivityChange?() }
-        case .delta(let id, let number, let text):
-            let update = replies.append(text, to: id, number: number)
+        case .tool(let event):
+            guard event.conversation == selection, liveTools.merge(event, run: active) else { return }
+        case .revision(let id, let number, let text, _), .delta(let id, let number, let text):
+            let revision: ReplyRevision? = if case .revision(_, _, _, let kind) = event { kind } else { nil }
+            let update = replies.append(text, to: id, number: number, revision: revision)
             guard active?.id == id, update != .ignored else { return }
             if update == .appended, historyReady, let onStream {
                 onStream()
@@ -433,6 +432,7 @@ public final class DesktopSession {
     public func answer(_ decision: ApprovalDecision, token: String) async throws {
         guard let connection, let approval, approval.token == token, !approval.expired,
               approval.conversation == selection, focused, access == .edit else { throw ClientError.expired }
+        guard decision != .session || approval.session else { throw ClientError.approvalGuard }
         guard decision == .deny || canApprove else { throw ClientError.approvalGuard }
         answered = token
         setApproval(nil)

@@ -8,7 +8,7 @@ struct ServiceLaunch: Sendable {
     let workspace: URL
     let branch: String
     let defaults: DesktopDefaults
-    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), kimi, kimiPro }
+    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), project(UInt16), personal(String?) }
     let mode: Mode
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
@@ -16,17 +16,20 @@ struct ServiceLaunch: Sendable {
     static func current() throws -> ServiceLaunch {
         let args = Array(CommandLine.arguments.dropFirst())
         let env = ProcessInfo.processInfo.environment
-        if args == ["--loopback"] {
+        if args == ["--loopback"] || args == ["--loopback", "--project"] {
             guard let root = env["V5_ROOT"], let path = env["V5_WORKSPACE"],
                   let port = UInt16(env["V5_MODEL_PORT"] ?? ""), port != 0 else { throw ClientError.unsafeProfile }
-            return try ServiceLaunch(root: directory(root), workspace: directory(path), mode: .loopback(port))
+            let project = args.count == 2
+            let space = try directory(path)
+            guard !project || space.path == path else { throw ClientError.unsafeProfile }
+            return try ServiceLaunch(root: directory(root), workspace: space, mode: project ? .project(port) : .loopback(port))
         }
         guard let path = env["HOME"] else { throw ClientError.unsafeProfile }
         let home = try directory(path)
-        if args == ["--kimi-pro"] {
+        if args.count == 2 && args[0] == "--personal" {
             guard home.path.hasPrefix("/private/tmp/") || home.path.hasPrefix("/private/var/folders/")
             else { throw ClientError.unsafeProfile }
-            return try local(home: home, project: nil, kimiMode: .kimiPro)
+            return try local(home: home, project: nil, selection: args[1])
         }
         let project: URL?
         if args.isEmpty {
@@ -39,21 +42,27 @@ struct ServiceLaunch: Sendable {
         return try local(home: home, project: project)
     }
 
-    static func local(home: URL, project: URL?, kimiMode: Mode = .kimi) throws -> ServiceLaunch {
+    static func local(home: URL, project: URL?, selection: String? = nil,
+                      profileName: String? = Bundle.main.object(forInfoDictionaryKey: "OmpPersonalProfile") as? String) throws -> ServiceLaunch {
         func location(_ name: String) -> URL {
             let support = home.appendingPathComponent("Library/Application Support/omp-bot")
             return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
         }
-        let personal = location("kimi").appendingPathComponent("kimi", isDirectory: true)
-        var st = stat()
-        if project == nil && lstat(personal.path, &st) == 0 {
-            let base = try privateDirectory(personal.deletingLastPathComponent())
-            let root = try privateDirectory(base.appendingPathComponent("kimi"))
-            guard root.path == personal.path else { throw ClientError.unsafeProfile }
-            let space = try privateDirectory(root.appendingPathComponent("workspace"))
-            return try ServiceLaunch(root: root, workspace: space, mode: kimiMode)
+        if project == nil, let name = profileName {
+            guard name.range(of: "^[a-z][a-z0-9_-]{0,31}$", options: .regularExpression) != nil else {
+                throw ClientError.unsafeProfile
+            }
+            let personal = location(name).appendingPathComponent(name, isDirectory: true)
+            var st = stat()
+            if lstat(personal.path, &st) == 0 {
+                let base = try privateDirectory(personal.deletingLastPathComponent())
+                let root = try privateDirectory(base.appendingPathComponent(name))
+                guard root.path == personal.path else { throw ClientError.unsafeProfile }
+                let space = try privateDirectory(root.appendingPathComponent("workspace"))
+                return try ServiceLaunch(root: root, workspace: space, mode: .personal(selection))
+            }
         }
-        guard kimiMode == .kimi else { throw ClientError.unsafeProfile }
+        guard selection == nil else { throw ClientError.unsafeProfile }
         let standard = try? directory(location("default").appendingPathComponent("default/workspace").path)
         let external = project == standard ? nil : project
         let name = external.map {
@@ -98,9 +107,14 @@ struct ServiceLaunch: Sendable {
               try Self.directory(root.path).path == root.path,
               workspace.path != "/", !Self.insideBundle(workspace),
               try Self.directory(workspace.path).path == workspace.path else { throw ClientError.unsafeProfile }
-        if case .loopback(let port) = mode {
+        if case .project = mode {
+            guard Self.projectRoot(workspace, outside: root) else { throw ClientError.unsafeProfile }
+        }
+        switch mode {
+        case .project(let port), .loopback(let port):
             guard port > 0, root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/")
             else { throw ClientError.unsafeProfile }
+        default: break
         }
         for name in ["home", "tmp", "bot", "agent", "daemon"] {
             _ = try Self.privateDirectory(root.appendingPathComponent(name))
@@ -110,6 +124,48 @@ struct ServiceLaunch: Sendable {
         self.mode = mode
         self.defaults = DesktopDefaults(root: root)
         self.branch = Self.gitBranch(in: workspace)
+    }
+
+    private static func projectRoot(_ space: URL, outside profile: URL) -> Bool {
+        let path = space.path
+        let temporary = path.hasPrefix("/private/tmp/") || path.hasPrefix("/private/var/folders/")
+        guard temporary, path != profile.path, !profile.path.hasPrefix(path + "/") else { return false }
+        // In a combined profile the only project tree is the explicitly granted workspace.
+        return !path.hasPrefix(profile.path + "/") ||
+            path == profile.path + "/workspace" || path.hasPrefix(profile.path + "/workspace/")
+    }
+
+    var isProject: Bool {
+        if case .project = mode { return true }
+        return false
+    }
+
+    var projectPort: UInt16? {
+        guard Self.projectRoot(workspace, outside: root) else { return nil }
+        switch mode {
+        case .loopback(let port), .project(let port): return port
+        default: return nil
+        }
+    }
+
+    func selectingProject(_ url: URL) throws -> ServiceLaunch {
+        guard let port = projectPort, url.isFileURL, url.host?.isEmpty != false,
+              url.path == workspace.path || url.path.hasPrefix(workspace.path + "/"),
+              try Self.directory(url.path).path == url.path,
+              try Self.directory(root.path).path == root.path else { throw ClientError.unsafeProfile }
+        if case .project = mode, url.path == workspace.path { return self }
+        let identity = SHA256.hash(data: Data((root.path + "\0" + url.path).utf8))
+            .prefix(12).map { String(format: "%02x", $0) }.joined()
+        let name = "p-" + identity
+        let target = root.appendingPathComponent(name, isDirectory: true)
+        let location = Self.fitsSocket(target) ? target :
+            URL(fileURLWithPath: "/private/tmp/catboy-" + identity, isDirectory: true)
+        guard !location.path.hasPrefix(url.path + "/"), location.path != url.path else {
+            throw ClientError.unsafeProfile
+        }
+        let selected = try Self.privateDirectory(location)
+        guard selected.path == location.path else { throw ClientError.unsafeProfile }
+        return try ServiceLaunch(root: selected, workspace: url, mode: .project(port))
     }
 
     private static func gitBranch(in workspace: URL) -> String {
@@ -158,12 +214,19 @@ struct ServiceLaunch: Sendable {
         ]
         switch mode {
         case .browse: break
-        case .loopback(let port):
+        case .loopback(let port), .project(let port):
             arguments.append("--loopback")
+            if case .project = mode {
+                guard entry == .main, try Self.directory(workspace.path).path == workspace.path else {
+                    throw ClientError.unsafeProfile
+                }
+                arguments.append("--project")
+            }
             env["V5_MODEL_PORT"] = String(port)
-        case .kimi, .kimiPro:
+        case .personal(let selection):
             guard entry == .main else { throw ClientError.unsafeProfile }
-            arguments.append(mode == .kimiPro ? "--kimi-pro" : "--kimi")
+            arguments.append("--personal")
+            if let selection { arguments.append(selection) }
         }
         process.environment = env
         process.arguments = arguments
@@ -242,9 +305,76 @@ final class DesktopDefaults {
     func data(forKey key: String) -> Data? { values[key] as? Data }
     func removeObject(forKey key: String) { set(nil, forKey: key) }
     func set(_ value: Any?, forKey key: String) {
-        values[key] = value
-        guard let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
-        else { return }
-        try? data.write(to: file, options: .atomic)
+        guard var latest = try? persisted() else { return }
+        latest[key] = value
+        try? publish(latest)
+    }
+
+    private func persisted() throws -> [String: Any] {
+        var st = stat()
+        if lstat(file.path, &st) != 0 {
+            guard errno == ENOENT else { throw ClientError.unsafeProfile }
+            return [:]
+        }
+        guard let data = localFile(file, limit: 1_048_576),
+              let latest = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { throw ClientError.unsafeProfile }
+        return latest
+    }
+
+    private func publish(_ latest: [String: Any]) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: latest, format: .binary, options: 0)
+        guard data.count <= 1_048_576 else { throw ClientError.unsafeProfile }
+        try data.write(to: file, options: .atomic)
+        values = latest
+    }
+
+    private func options(_ source: [String: Any]) throws -> DesktopOptions {
+        var snapshot = DesktopOptions()
+        func decode<T: Decodable>(_ key: String, into value: inout T) throws {
+            guard let stored = source[key] else { return }
+            guard let bytes = stored as? Data else { throw ClientError.unsafeProfile }
+            value = try JSONDecoder().decode(T.self, from: bytes)
+        }
+        try decode(DesktopTheme.preferenceKey, into: &snapshot.theme)
+        try decode(DesktopControls.preferenceKey, into: &snapshot.controls)
+        guard snapshot.controls.valid else { throw ClientError.unsafeProfile }
+        return snapshot
+    }
+
+    func reloadOptions() throws -> DesktopOptions? {
+        let latest = try persisted()
+        let fresh = try options(latest)
+        values = latest
+        return fresh
+    }
+
+    func editPreferences() throws -> Draft { Draft(self, try options(persisted())) }
+
+    @MainActor
+    final class Draft {
+        private let store: DesktopDefaults
+        private(set) var current: DesktopOptions
+        var preview: DesktopOptions
+
+        fileprivate init(_ store: DesktopDefaults, _ saved: DesktopOptions) {
+            self.store = store
+            current = saved
+            preview = saved
+        }
+
+        func cancel() { preview = current }
+
+        func apply() throws {
+            guard preview.controls.valid else { throw ClientError.invalidFrame }
+            var latest = try store.persisted()
+            guard try store.options(latest) == current else { throw ClientError.staleSelection }
+            let encoder = JSONEncoder()
+            preview.theme.version = DesktopTheme.currentVersion
+            latest[DesktopTheme.preferenceKey] = try encoder.encode(preview.theme)
+            latest[DesktopControls.preferenceKey] = try encoder.encode(preview.controls)
+            try store.publish(latest)
+            current = preview
+        }
     }
 }

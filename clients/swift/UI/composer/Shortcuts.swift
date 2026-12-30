@@ -15,7 +15,7 @@ struct ShortcutRows: View {
         switch page {
         case .history: "clock.arrow.circlepath"
         case .sessions: "bubble.left"
-        case .model: "cpu"
+        case .branches: "arrow.triangle.branch"
         case .help: "keyboard"
         }
     }
@@ -42,7 +42,8 @@ struct ShortcutRows: View {
                             }.padding(.horizontal, 10).frame(height: 35)
                         } else {
                             SearchResult(icon: symbol, title: item, detail: "", query: query, lines: 1,
-                                         selected: selected == index, palette: p, motion: motion) { pick(index) }
+                                         selected: selected == index, palette: p, motion: motion,
+                                         currentValue: items[index].current ? "当前节点" : nil) { pick(index) }
                                 .id(index)
                         }
                     }
@@ -63,11 +64,12 @@ struct ShortcutRows: View {
 }
 
 final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
-    enum Page: String { case history = "搜索输入历史", sessions = "切换会话", model = "选择会话模型", help = "快捷键" }
+    enum Page: String { case branches = "会话分支", history = "搜索输入历史", sessions = "切换会话", help = "快捷键" }
     struct Row {
         let key: String
         let label: String
         var prompt: PromptComposition?
+        var current = false
         @MainActor static func history(_ prompt: PromptComposition) -> Row {
             Row(key: "", label: prompt.visibleTitle, prompt: prompt)
         }
@@ -94,7 +96,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
         switch page {
         case .history: prompt = "输入曾经发送的内容…"
         case .sessions: prompt = "搜索会话标题或编号…"
-        case .model: prompt = "搜索供应商或模型…"
+        case .branches: prompt = "搜索回复或节点编号…"
         case .help: prompt = nil
         }
         header = SearchHeader(theme, name: page.rawValue, prompt: prompt)
@@ -122,7 +124,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
         surface.apply()
         layer?.backgroundColor = theme.palette.scrim.cgColor
         header.apply()
-        rows.rootView = content()
+        refresh()
         needsLayout = true
     }
 
@@ -168,11 +170,19 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
     private func filter() {
         let query = search.stringValue
         results = query.isEmpty ? source : source.filter {
-            $0.label.localizedCaseInsensitiveContains(query) || (page == .sessions && $0.key.localizedCaseInsensitiveContains(query))
+            $0.label.localizedCaseInsensitiveContains(query) || ((page == .sessions || page == .branches) && $0.key.localizedCaseInsensitiveContains(query))
         }
-        selected = 0
+        selected = results.firstIndex(where: \.current) ?? 0
+        refresh()
+    }
+
+    private func refresh() {
         rows.rootView = content()
-        needsLayout = true
+    }
+
+    private func accept() {
+        guard results.indices.contains(selected) else { return }
+        choose(results[selected])
     }
 
     private func content() -> ShortcutRows {
@@ -183,7 +193,8 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
 
     private func pick(_ index: Int) {
         guard results.indices.contains(index) else { return }
-        choose(results[index])
+        selected = index
+        accept()
     }
 
     func handle(_ event: NSEvent) -> Bool {
@@ -191,10 +202,10 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
         switch event.keyCode {
         case 53, 122: choose(nil)
         case 36, 76:
-            if !event.isARepeat && page != .help { pick(selected) }
+            if !event.isARepeat && page != .help { accept() }
         case 125, 126:
             selected = max(0, min(results.count - 1, selected + (event.keyCode == 125 ? 1 : -1)))
-            rows.rootView = content()
+            refresh()
         default: return page == .help && !event.modifierFlags.contains(.command)
         }
         return true
@@ -227,7 +238,7 @@ extension Workspace {
         completions.dismiss()
         let rows: [ShortcutPanel.Row]
         switch page {
-        case .model: rows = completions.modelRows
+        case .branches: return // Requires a version-bound session listing.
         case .help:
             rows = ["切换会话\t⌘ K", "搜索输入历史\t⌘ R", "浏览历史\t首行 ↑ / 末行 ↓", "换行\t⇧ ↩",
                     "向前或向后查找字符\t⌃ ] / ⌃ ⌥ ]", "剪切选区或前一词\t⌃ W",
@@ -242,8 +253,7 @@ extension Workspace {
             guard let self, shortcuts?.page == page else { return }
             closeShortcuts()
             guard let choice else { return }
-            if page == .model { completions.confirmModel(choice.key) }
-            else if page == .sessions { sidebar.onSelect?(choice.key) }
+            if page == .sessions { sidebar.onSelect?(choice.key) }
             else if page == .history, editor.input.isEditable, let saved = choice.prompt?.draft() {
                 editor.attachments.items = saved.items
                 editor.replace(saved.text)
@@ -262,7 +272,27 @@ extension Workspace {
 }
 
 extension Workspace {
-    func routeKey(_ event: NSEvent, shielded: Bool, inspector: Inspector, showInspector: Bool) -> Bool {
+    func handle(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
+        if let sessionSheet { return sessionSheet.handle(event) }
+        if card.confirmingTakeover { return card.key(event) }
+        if let settingsPanel { return settingsPanel.handle(event) }
+        if let quickPicker { return quickPicker.handle(event) }
+        if status.usage.isPresented {
+            if event.keyCode == 53 { status.closeUsage(); return true }
+            // Leave standard controls and window shortcuts to AppKit, without rerouting them to chat.
+            return false
+        }
+        if event.keyCode == 53 && completions.handle(event) { return true }
+        if aside.presented {
+            if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
+            if event.keyCode == 53 { aside.close(); return true }
+            if let target = window?.firstResponder as? NSView, target.isDescendant(of: aside) { return false }
+        }
+        if let shortcuts { return shortcuts.handle(event) }
+        if reading.search != nil { return reading.handle(event) }
+        if backdrop.suspended { return scenery.handleKey(event) }
+        if outbox.draft?.input.hasMarkedText() == true { return false }
         if shielded {
             if event.keyCode == 53 { dismissOverlay(); return true }
             if let draft = outbox.draft, window?.firstResponder === draft.input { return true }
@@ -270,9 +300,9 @@ extension Workspace {
         }
         if !shielded, card.state?.token == nil, state.review == nil {
             if outbox.handle(event) || reading.handle(event) { return true }
-            if completions.handle(event) || handleEditing(event) { return true }
+            if handleConfiguredKey(event) || completions.handle(event) || handleEditing(event) { return true }
         }
-        if event.keyCode == 53 && showInspector && (inspector.showingAppearance || !state.interruptible) {
+        if event.keyCode == 53, showInspector, inspector.showingAppearance || !state.interruptible {
             inspector.onClose?()
             return true
         }
@@ -280,7 +310,7 @@ extension Workspace {
         let flags = event.modifierFlags.intersection([.control, .command, .shift, .option])
         if flags == .control || flags == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "b": toggleSidebar()
+            case "b" where flags == .control || shortcutBindings == nil: toggleSidebar()
             case "t": transcript.toggleThinking()
             default: return false
             }

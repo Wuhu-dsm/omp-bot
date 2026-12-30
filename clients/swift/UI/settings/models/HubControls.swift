@@ -1,0 +1,190 @@
+import SwiftUI
+import OmpClient
+
+struct HubAction: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let title: String
+    var icon: String?
+    var keyHint: String?
+    var iconOnly = false
+    var primary = false
+    var destructive = false
+    var disabled = false
+    let run: () -> Void
+
+    init(_ title: String, icon: String? = nil, keyHint: String? = nil, iconOnly: Bool = false,
+         primary: Bool = false, destructive: Bool = false, disabled: Bool = false, run: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.keyHint = keyHint
+        self.iconOnly = iconOnly
+        self.primary = primary
+        self.destructive = destructive
+        self.disabled = disabled
+        self.run = run
+    }
+
+    var body: some View {
+        let p = desk.look.palette
+        Button(action: run) {
+            HStack(spacing: 5) {
+                if let keyHint {
+                    Text(keyHint).font(.glass(.captionStrong)).padding(.horizontal, 4)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Color(nsColor: p.control).opacity(0.66), in: RoundedRectangle(cornerRadius: 4))
+                }
+                if let icon { Image(systemName: icon).font(.system(size: iconOnly ? 14 : 12, weight: .medium)) }
+                if !iconOnly { Text(title).font(.glass(.labelStrong)) }
+            }
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, iconOnly ? 0 : primary ? 15 : 6)
+            .frame(minWidth: iconOnly ? 28 : 0, minHeight: primary ? 32 : 28)
+            .foregroundStyle(Color(nsColor: primary ? p.sendForeground : destructive ? p.error : p.ink))
+            .background {
+                if primary {
+                    Capsule().fill(Color(nsColor: destructive ? p.error : p.primary))
+                        .shadow(color: Color(nsColor: p.shadow).opacity(0.12), radius: 2, y: 1)
+                }
+            }
+        }
+        .buttonStyle(GlassPress(motion: desk.look.animatesControls, radius: primary ? 16 : 9))
+        .accessibilityLabel(title)
+        .help(keyHint.map { title + " · " + $0 } ?? title)
+        .disabled(disabled).opacity(disabled ? 0.42 : 1)
+    }
+}
+
+struct HubToken: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let title: String
+    var active = false
+
+    var body: some View {
+        let p = desk.look.palette
+        Text(title).font(.glass(.captionStrong)).lineLimit(1)
+            .foregroundStyle(Color(nsColor: active ? p.accent : p.muted))
+            .padding(.horizontal, 6).frame(height: 19)
+            .background(Color(nsColor: active ? p.picked : p.hover), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+struct HubInput: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let field: HubField
+    let title: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let look = desk.look
+        let p = look.palette
+        let binding = field == .search ? Binding(get: { desk.query }, set: { desk.search($0) }) :
+            Binding(get: { desk.name }, set: { desk.name = String($0.prefix(65)); desk.message = nil })
+        HStack(spacing: 8) {
+            if field == .search { Image(systemName: "magnifyingglass").foregroundStyle(Color(nsColor: p.muted)) }
+            TextField(title, text: binding)
+                .textFieldStyle(.plain)
+                .font(.glass(.body))
+                .focused($focused)
+                .accessibilityLabel(title)
+                .onAppear { focused = desk.field == field }
+                .hubObserve(desk.field) { focused = $0 == field }
+                .hubObserve(focused) { active in
+                    if active { desk.field = field }
+                    else if desk.field == field { desk.field = nil }
+                }
+            if field == .search && !desk.query.isEmpty {
+                HubAction("清除搜索", icon: "xmark.circle.fill", iconOnly: true) {
+                    desk.search("")
+                    desk.field = .search
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(GlassInset(palette: p))
+        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius)
+            .strokeBorder(Color(nsColor: p.glassFocus).opacity(focused ? 0.86 : 0), lineWidth: GlassStroke.focus))
+    }
+}
+
+struct HubEmpty: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let title: String
+    var detail = ""
+    var symbol = "magnifyingglass"
+
+    var body: some View {
+        VStack(spacing: 9) {
+            Image(systemName: symbol).font(.system(size: 21))
+            Text(title).font(.glass(.title))
+            if !detail.isEmpty { Text(detail).font(.glass(.caption)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+        }
+        .foregroundStyle(Color(nsColor: desk.look.palette.muted))
+        .frame(maxWidth: .infinity).padding(.vertical, 15)
+    }
+}
+
+/// The moving cursor and the model used by the session have separate marks.
+struct HubHighlight: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @EnvironmentObject private var desk: ModelWorkspace
+    let active: Bool
+    let namespace: Namespace.ID
+    var focused = false
+
+    var body: some View {
+        if active {
+            let p = desk.look.palette
+            let shape = RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
+            GlassSelection(palette: p)
+                .overlay {
+                    if focused {
+                        shape.strokeBorder(Color(nsColor: contrast == .increased ? p.ink : p.accent),
+                                           lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.focus)
+                    }
+                }
+                .matchedGeometryEffect(id: "cursor", in: namespace)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct HubFlow: Layout {
+    var spacing: CGFloat = 6
+    private func flow(_ subviews: Subviews, width: CGFloat) -> ([CGPoint], CGFloat) {
+        var points = [CGPoint]()
+        var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0
+        for item in subviews {
+            let size = item.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                y += height + spacing
+                x = 0
+                height = 0
+            }
+            points.append(.init(x: x, y: y))
+            x += size.width + spacing
+            height = max(height, size.height)
+        }
+        return (points, y + height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return CGSize(width: width, height: flow(subviews, width: width).1)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let origins = flow(subviews, width: bounds.width).0
+        for (item, origin) in zip(subviews, origins) {
+            item.place(at: .init(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: .unspecified)
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func hubObserve<T: Equatable>(_ value: T, perform: @escaping (T) -> Void) -> some View {
+        if #available(macOS 14, *) { onChange(of: value) { _, next in perform(next) } }
+        else { onChange(of: value, perform: perform) }
+    }
+}

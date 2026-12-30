@@ -1,3 +1,4 @@
+import { draftBinding } from "../model-center.ts";
 import { createHash } from "node:crypto";
 import type { PromptChip, Request, State, Submit } from "../protocol.ts";
 import type { Uploads } from "./uploads.ts";
@@ -5,16 +6,24 @@ import type { Prepare, Result, Key, PromptImage } from "../execution.ts";
 import type { Page } from "@omp-bot/omp-adapter/history";
 import type { Ledger } from "./ledger.ts";
 import { unpack } from "./uploads.ts";
-import { active } from "./migration.ts";
+import { active, retentionMs } from "./migration.ts";
 
+export type Choice = { model?: string; effort?: string; account?: string };
+export const targets = " LEFT JOIN model_choices ON scope='run' AND subject=runs.id ";
+export function chosen(task: { model?: string | null; effort?: string | null }): Choice {
+  return { ...task.model && { model: task.model }, ...task.effort && { effort: task.effort } };
+}
 export type Task = {
+  model?: string | null;
+  effort?: string | null;
+  account?: string | null;
   id: string;
   conversation: string;
   state: State;
   attempt: string | null;
   worker: string | null;
   input: string | Uint8Array | null;
-  kind: "prompt" | "checkout";
+  kind: "prompt" | "checkout" | "maintenance" | "local";
   checkpoint: string | null;
   retryVersion: string | null;
   receipt: string | null;
@@ -27,9 +36,12 @@ export function receiptFor(task: Task, proof: Page["proof"]) {
     !proof ||
     proof.id !== task.id ||
     proof.attempt !== task.attempt ||
-    proof.checkout !== (task.kind === "checkout")
+    proof.checkout !== (task.kind === "checkout") ||
+    !!proof.operation !== (task.kind === "maintenance" || task.kind === "local")
   )
     return;
+  if (proof.operation && (!task.input || proof.operation !== JSON.parse(task.input as string).operation ||
+      proof.before !== task.checkpoint)) return;
   if (proof.checkout && proof.answer !== JSON.parse(task.input as string).target) return;
   return proof.receipt;
 }
@@ -39,17 +51,28 @@ type Change = Target & { request: string; text: string; chips?: PromptChip[]; ke
 type Mode = "steer" | "followUp";
 type Row = Task & { reason: Mode };
 type Edit = { request: string; digest: string };
+// A protected reference needs a fresh tool-free turn. The active SDK
+// session cannot borrow another submission's authorization.
+const protectedTurn = (chips?: PromptChip[]) => chips?.some(chip => chip.reference?.grant);
 const queued = "state='queued' AND reason IN ('steer','followUp') AND worker IS NULL";
-export const publicTask = ({ id, conversation, seq, reason, state }: Task) => ({ id, conversation, seq, reason, state });
+export const publicTask = ({ id, conversation, seq, reason, state, model, effort }: Task) =>
+  ({ id, conversation, seq, reason, state, ...chosen({ model, effort }) });
 
 function layout(text: string, imageCount: number, chips?: PromptChip[]) {
   if (!text && !imageCount) throw Error("invalid_request");
   let end = 0;
-  const usedImages = new Set<number>();
+  const usedImages = new Set<number>(), keys = new Set<string>();
   for (const part of chips ?? []) {
     if (part.offset < end || part.offset + part.length > text.length) throw Error("invalid_request");
     end = part.offset + part.length;
     const index = part.imageIndex;
+    if (part.verbatim && !part.label.startsWith("〔粘贴 #")) throw Error("attachment_unavailable");
+    if (part.imageKey !== undefined) {
+      const key = part.imageKey.toLowerCase();
+      if (index === undefined || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(key) || keys.has(key))
+        throw Error("attachment_unavailable");
+      keys.add(key);
+    }
     if (/[\uDC00-\uDFFF]/.test(text.charAt(part.offset)) || /[\uDC00-\uDFFF]/.test(text.charAt(end)) ||
         (index === undefined && part.label.startsWith("〔图片 #")) ||
         (!part.length && part.label.startsWith("〔粘贴 #"))) throw Error("attachment_unavailable");
@@ -57,6 +80,7 @@ function layout(text: string, imageCount: number, chips?: PromptChip[]) {
     if (!!ref !== part.label.startsWith("〔引用 #")) throw Error("attachment_unavailable");
     if (ref) {
       const value = text.slice(part.offset, end);
+      if (ref.generation && ref.kind !== "int") throw Error("attachment_unavailable");
       // Other object selections were checked against live SDK results before admission.
       if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
           (ref.kind === "s" && !/^[\p{L}\p{Nd}_-]{1,48}$/u.test(ref.title)))
@@ -73,26 +97,41 @@ function layout(text: string, imageCount: number, chips?: PromptChip[]) {
 
 export function admission(intent: Submit, images?: PromptImage[]) {
   const { conversation, version } = intent;
-  const checkout = "target" in intent;
-  const kind = checkout ? "checkout" : "prompt";
-  const text = checkout ? JSON.stringify({ target: intent.target, version }) : intent.text;
-  const mode = checkout ? undefined : intent.mode;
-  const chips = checkout ? undefined : layout(text, images?.length ?? 0, intent.chips);
-  const pending = !checkout && (images || version || chips)
-    ? Buffer.from(JSON.stringify({ input: text, images, sourceVersion: version, chips })) : text;
+  const prompt = "text" in intent, checkout = "target" in intent;
+  const kind = prompt ? "prompt" : checkout ? "checkout" :
+    intent.operation === "compact" || intent.operation === "handoff" ? "maintenance" : "local";
+  const text = prompt ? intent.text : JSON.stringify(checkout
+    ? { target: intent.target, version, ...(intent.summarize && { summarize: true }) }
+    : { operation: intent.operation, argument: intent.argument, version });
+  const mode = prompt ? intent.mode : undefined;
+  const chips = prompt ? layout(text, images?.length ?? 0, intent.chips) : undefined;
+  const { working, taskModel } = prompt ? intent : {};
+  const pending = prompt && (images || version || chips || working || taskModel)
+    ? Buffer.from(JSON.stringify({ input: text, images, sourceVersion: version, chips, working, taskModel })) : text;
   const digest = createHash("sha256")
     .update(JSON.stringify(version ? [conversation, kind, text, version] : [conversation, text]))
     .update(images ? JSON.stringify(images) : "")
-    .update(checkout ? "" : mode ?? intent.retryOf ?? "")
+    .update(prompt ? mode ?? intent.retryOf ?? "" : "")
+    .update(working ? "working" : "")
+    .update(taskModel ? JSON.stringify({ taskModel }) : "")
     .update(chips ? JSON.stringify(chips) : "")
+    .update((intent.model || intent.effort) ? JSON.stringify([intent.model, intent.effort]) : "")
     .digest("hex");
-  return { checkout, kind, mode, pending, digest };
+  return { exclusive: !prompt, kind, mode, pending, digest };
 }
 
-export function payload(task: Task): Pick<Prepare, "input" | "images" | "mode" | "chips"> {
-  const { input, images, chips } = unpack(task.input!);
+export function pendingEdit(db: Ledger["db"], conversation: string) {
+  const row = db.query<{ model: string; effort: string | null; account: string | null; session: string | null }, [string]>(
+    "SELECT model,effort,account,session FROM model_choices WHERE scope='edit' AND subject=?",
+  ).get(conversation);
+  if (row) return { model: row.model, effort: row.effort ?? undefined, account: row.account ?? undefined,
+    ...row.session !== null && draftBinding.parse(JSON.parse(row.session)) };
+}
+
+export function payload(task: Task): Pick<Prepare, "working" | "taskModel" | "input" | "images" | "mode" | "chips" | "replaced" | "model" | "effort" | "account"> {
+  const { input, images, chips, replaced, working, taskModel } = unpack(task.input!);
   const mode = task.reason === "steer" || task.reason === "followUp" ? task.reason : undefined;
-  return { input, images, mode, chips };
+  return { input, images, mode, chips, replaced, working, taskModel, ...chosen(task), account: task.account ?? undefined };
 }
 
 export class Delivery {
@@ -100,18 +139,19 @@ export class Delivery {
 
   list(conversation: string) {
     const db = this.ledger.db;
-    const parent = db.query<Task, [string]>(`SELECT id,conversation,seq,reason,state FROM runs WHERE conversation=? AND state IN ${active}`).get(conversation);
+    const parent = db.query<Task, [string]>(`SELECT id,conversation,seq,reason,state,model,effort FROM runs ${targets} WHERE conversation=? AND state IN ${active}`).get(conversation);
     const items = [];
-    for (const row of db.query<Row, [string]>(`SELECT id,reason,input FROM runs WHERE conversation=? AND ${queued} ORDER BY seq`).iterate(conversation)) {
+    for (const row of db.query<Row, [string]>(`SELECT id,reason,input,model,effort FROM runs ${targets} WHERE conversation=? AND ${queued} ORDER BY seq`).iterate(conversation)) {
       const value = unpack(row.input!);
-      items.push({ id: row.id, mode: row.reason, text: value.input, images: value.images?.length ?? 0, chips: value.chips });
+      items.push({ ...chosen(row), id: row.id, mode: row.reason, text: value.input, images: value.images?.length ?? 0, chips: value.chips });
     }
     if (items.length > 32 || Buffer.byteLength(JSON.stringify(items)) > 420 * 1024) throw Error("busy");
     return { items, active: parent ? publicTask(parent) : undefined };
   }
 
-  add(intent: { conversation: string; request: string; text: string; mode: Mode; version?: string; chips?: PromptChip[] },
-      validate: (version: string) => void, images?: PromptImage[]) {
+  add(intent: Choice & { conversation: string; request: string; text: string; mode: Mode; version?: string; chips?: PromptChip[] },
+      validate: (version: string) => void, images?: PromptImage[], resolved?: Choice) {
+    if (intent.mode === "steer" && protectedTurn(intent.chips)) throw Error("attachment_unavailable");
     return this.ledger.db.transaction(() => {
       const result = this.ledger.submit(intent, version => {
         // The current writer may already have appended to its own journal. Its admitted
@@ -120,7 +160,7 @@ export class Delivery {
           "SELECT input FROM runs WHERE conversation=? AND kind='prompt' AND state IN ('running','waiting')",
         ).get(intent.conversation);
         if (!owner?.input || unpack(owner.input).sourceVersion !== version) validate(version);
-      }, images);
+      }, images, resolved);
       this.list(intent.conversation);
       return result;
     }).immediate();
@@ -136,14 +176,16 @@ export class Delivery {
   edit(change: Change, append: PromptImage[] = []) {
     const { request, text, id, conversation } = change;
     const db = this.ledger.db;
-    db.transaction(() => {
-      const prior = unpack(this.find(change).input!) as ReturnType<typeof unpack> & { edits?: Edit[] };
+    return db.transaction(() => {
+      const row = this.find(change);
+      const prior = unpack(row.input!) as ReturnType<typeof unpack> & { edits?: Edit[] };
       const { chips, keepImages } = change;
       const payload = keepImages ? [text, append, chips, keepImages] : chips ? [text, append, chips] : [text, append];
       const digest = new Bun.SHA256().update(JSON.stringify(payload)).digest("hex");
       const edits = prior.edits ?? [], match = edits.find(e => e.request === request);
       if (match && match.digest !== digest) throw Error("request_conflict");
-      if (match) return;
+      if (match) return false;
+      if (row.reason === "steer" && protectedTurn(chips)) throw Error("attachment_unavailable");
       const existing = prior.images ?? [];
       if (keepImages?.some((index, i) => index >= existing.length || (i > 0 && index <= keepImages[i - 1]!)))
         throw Error("attachment_unavailable");
@@ -154,10 +196,16 @@ export class Delivery {
         throw Error("attachment_unavailable");
       if (edits.length >= 128) throw Error("busy");
       edits.push({ request, digest });
+      // Keep only the kinds of previously bound atoms, never content from the old draft.
+      const replaced = prior.replaced ?? [];
+      const atoms = prior.chips?.flatMap<"image" | "paste">(chip =>
+        chip.imageIndex !== undefined ? ["image"] : !chip.verbatim && chip.label.startsWith("〔粘贴 #") ? ["paste"] : []);
+      if (atoms?.length) replaced.push(atoms);
       const input = Buffer.from(JSON.stringify({ input: text, images: images.length ? images : undefined,
-        edits, sourceVersion: prior.sourceVersion, chips }));
+        edits, taskModel: prior.taskModel, sourceVersion: prior.sourceVersion, chips, replaced: replaced.length ? replaced : undefined }));
       db.run("UPDATE runs SET input=? WHERE id=?", [input, id]);
       this.list(conversation);
+      return true;
     }).immediate();
   }
 
@@ -166,7 +214,15 @@ export class Delivery {
   }
 
   advance(target: Target) {
-    this.find(target);
+    const pending = unpack(this.find(target).input!);
+    if (protectedTurn(pending.chips)) throw Error("attachment_unavailable");
+    const owner = this.ledger.db.query<Task, [string]>(
+      `SELECT id,input,model,effort,account FROM runs ${targets} WHERE conversation=? AND state IN ${active}`,
+    ).get(target.conversation);
+    const queuedItem = this.ledger.get(target.id)!;
+    if (owner && (owner.model !== queuedItem.model || owner.effort !== queuedItem.effort || owner.account !== queuedItem.account ||
+        pending.taskModel !== (owner.input ? unpack(owner.input).taskModel : undefined)))
+      throw Error("request_conflict");
     this.ledger.db.run("UPDATE runs SET reason='steer' WHERE id=?", [target.id]);
   }
 
@@ -179,8 +235,10 @@ export class Delivery {
       `SELECT 1 FROM runs WHERE conversation=? AND seq>? AND
        NOT (state='queued' AND coalesce(reason,'') IN ('steer','followUp') AND worker IS NULL) LIMIT 1`,
     ).get(conversation, row.seq)) throw Error("unsafe_retry");
-    const { input, images, chips } = unpack(row.input);
-    return this.ledger.submit({ conversation, request, version, text: input, retryOf: id, chips }, validate, images);
+    const { input, images, chips, taskModel } = unpack(row.input);
+    const choice = chosen(row);
+    return this.ledger.submit({ ...choice, conversation, request, version, text: input, retryOf: id, chips, taskModel },
+      validate, images, { ...choice, account: row.account ?? undefined });
   }
 
   // A steer joins an executing attempt. The pending row is fenced *before* writing to the
@@ -190,14 +248,18 @@ export class Delivery {
     return db.transaction(() => {
       const row = this.find(target);
       if (row.reason !== "steer") return;
-      const parent = db.query<Key, [string, string]>(
-        "SELECT id,attempt FROM runs WHERE conversation=? AND worker=? AND state='running' AND kind='prompt'",
+      const parent = db.query<Key & Choice, [string, string]>(
+        "SELECT id,attempt,model,effort,account FROM runs " + targets +
+        "WHERE conversation=? AND worker=? AND state IN ('running','waiting') AND kind='prompt'",
       ).get(target.conversation, worker);
       if (!parent) return;
+      const pending = this.ledger.get(target.id)!;
+      if (parent.model !== pending.model || parent.effort !== pending.effort || parent.account !== pending.account) return;
       const attempt = crypto.randomUUID();
-      const { input, images, chips } = unpack(row.input!);
+      const { input, images, chips, replaced } = unpack(row.input!);
+      if (protectedTurn(chips)) return;
       db.run("UPDATE runs SET worker=?,attempt=? WHERE id=?", [parent.attempt, attempt, target.id]);
-      return { ...target, attempt, parent, input, images, chips, binding: null };
+      return { ...target, attempt, parent: { id: parent.id, attempt: parent.attempt }, input, images, chips, replaced, binding: null };
     }).immediate();
   }
 }
@@ -207,32 +269,46 @@ export function finishDelivery(ledger: Ledger, key: Key, result: Result) {
   const children = db.query<{ id: string }, [string]>(
     "SELECT id FROM runs WHERE state='queued' AND reason='steer' AND worker=? ORDER BY seq",
   ).all(key.attempt);
+  if (!children.length) return [];
+  type Outcome = "completed" | "cancelled" | "failed" | "uncertain";
+  const outcomes = new Map<string, Outcome>();
+  const mark = (ids: string[] | undefined, state: Outcome) => {
+    for (const id of ids ?? []) outcomes.set(id, outcomes.has(id) ? "uncertain" : state);
+  };
+  // Only live, successful settlement has a complete list. A recovered parent
+  // receipt alone says nothing about steering. Repeated or conflicting IDs
+  // never make the corresponding task eligible for delivery again.
+  const verified = result.state === "completed" && result.joined !== undefined;
+  if (verified) {
+    mark(result.joined, "completed");
+    mark(result.consumed, "cancelled");
+    mark(result.rejected, "failed");
+  }
   for (const { id } of children) {
-    if (result.joined && !result.joined.includes(id)) {
+    const state = verified ? outcomes.get(id) : "uncertain";
+    if (!state) {
       db.run("UPDATE runs SET worker=NULL,attempt=NULL WHERE id=?", [id]);
       continue;
     }
-    const confirmed = result.state === "completed" && result.joined?.includes(id);
-    const cancelled = result.state === "cancelled" && !!result.joined;
-    const state = confirmed ? "completed" : cancelled ? "cancelled" : "uncertain";
-    db.run(`UPDATE runs SET state=?, input=CASE WHEN ?='uncertain' THEN input END,
-      reason=?,receipt=? WHERE id=?`, [state, state, state === "uncertain" ? "owner_lost" : null,
-      confirmed ? result.receipt! : null, id]);
+    const reason = state === "uncertain" ? "owner_lost" : state === "failed" ? "input_unavailable" : null;
+    db.run(`UPDATE runs SET state=?, input=CASE WHEN ? IN ('completed','cancelled') THEN NULL ELSE input END,
+      reason=?,receipt=?,inputExpiresAt=? WHERE id=?`, [state, state, reason,
+      state === "completed" ? result.receipt! : null, state === "failed" ? Date.now() + retentionMs : null, id]);
   }
   return children.map(row => row.id);
 }
 
 
 type QueueCommand = Extract<Request, { method: `queue.${string}` | "runs.retry" }>;
-export function queueCommand(q: QueueCommand, queue: Delivery, model: string | undefined, uploads: Uploads | undefined,
-  validate: (version: string) => void, changed: (id: string, steer: boolean) => void) {
+export function queueCommand(q: QueueCommand, queue: Delivery, configured: boolean, uploads: Uploads | undefined,
+  validate: (version: string) => void, changed: (id: string, steer: boolean) => void, resolved?: Choice) {
   const { conversation } = q.params;
   if (q.method === "queue.list") return queue.list(conversation);
   if (q.method === "queue.remove") {
     queue.remove(q.params);
     changed(q.params.id, false);
   } else {
-    if (!model || q.method === "queue.add" && q.params.model && q.params.model !== model) {
+    if (!configured) {
       uploads?.clear();
       throw Error("not_configured");
     }
@@ -250,10 +326,9 @@ export function queueCommand(q: QueueCommand, queue: Delivery, model: string | u
       if (images && !selected) throw Error("attachment_unavailable");
       if (!images) uploads?.clear();
       if (q.method === "queue.edit") {
-        queue.edit(q.params, selected);
-        changed(q.params.id, false);
+        if (queue.edit(q.params, selected)) changed(q.params.id, false);
       } else {
-        const result = queue.add(q.params, validate, selected);
+        const result = queue.add(q.params, validate, selected, resolved);
         if (!result.duplicate) changed(result.id, q.params.mode === "steer");
       }
     }

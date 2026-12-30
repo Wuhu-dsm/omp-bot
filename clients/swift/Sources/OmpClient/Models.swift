@@ -25,6 +25,7 @@ public struct Run: Decodable, Equatable, Sendable {
     public let state: RunState
     public let reason: String?
     public let duplicate: Bool?
+    public let model, effort: String?
 }
 
 public enum BlockCategory: String, Codable, Sendable, CaseIterable {
@@ -49,10 +50,13 @@ public struct Message: Decodable, Equatable, Sendable {
 
 public struct PromptReference: Codable, Hashable, Sendable {
     public let kind, title: String
+    public let grant, generation: String?
 
-    public init(kind: String, title: String) {
+    public init(kind: String, title: String, grant: String? = nil, generation: String? = nil) {
         self.kind = kind
         self.title = title
+        self.grant = grant
+        self.generation = generation
     }
 }
 
@@ -60,6 +64,8 @@ public struct PromptChip: Codable, Equatable, Sendable {
     public let offset, length: Int
     public let label: String
     public let imageIndex: Int?
+    public let imageKey: UUID?
+    public let verbatim: Bool?
     public let reference: PromptReference?
     public var range: NSRange { NSRange(location: offset, length: length) }
     public var attachmentNumber: Int? {
@@ -67,16 +73,20 @@ public struct PromptChip: Codable, Equatable, Sendable {
         return Int(label[label.index(after: hash)..<label.index(before: label.endIndex)])
     }
 
-    public init(range: NSRange, label: String, imageIndex: Int? = nil, reference: PromptReference? = nil) {
+    public init(range: NSRange, label: String, imageIndex: Int? = nil, imageKey: UUID? = nil,
+                verbatim: Bool? = nil, reference: PromptReference? = nil) {
         offset = range.location
         length = range.length
         self.label = label
         self.imageIndex = imageIndex
+        self.imageKey = imageKey
+        self.verbatim = verbatim
         self.reference = reference
     }
 }
 
 public struct UsageReport: Decodable, Equatable, Sendable {
+    public let account: String?
     public let model: String
     public let capacity, used: Int
     public let threshold: Int?
@@ -100,7 +110,13 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public let items: [Message]
     public let version: String?
     public let hasEarlier: Bool?
-    public static let empty = Snapshot(usage: nil, items: [], version: nil, hasEarlier: nil)
+    public struct Side: Decodable, Equatable, Sendable {
+        public let answer, mode: String
+        public let branch: Bool
+        public let text: String?
+    }
+    public let side: Side?
+    public static let empty = Snapshot(usage: nil, items: [], version: nil, hasEarlier: nil, side: nil)
 }
 
 public struct ServiceInfo: Decodable, Sendable {
@@ -111,11 +127,13 @@ public struct ServiceInfo: Decodable, Sendable {
     public let model: String?
     public let chatOnly: Bool?
     public let vision: Bool?
+    public let project: Bool?
+    public let workspace: String?
     public let memoryMiB: Int?
 }
 
 public enum Access: String, Decodable, Sendable { case edit, observe, locked }
-public enum ApprovalDecision: String, Codable, Sendable { case once, deny }
+public enum ApprovalDecision: String, Codable, Sendable { case once, deny, session }
 public enum ReviewAction: String, Codable, Sendable { case confirm, abandon, retry }
 
 public struct Approval: Sendable {
@@ -124,6 +142,8 @@ public struct Approval: Sendable {
     public let conversation: String
     public let description: String
     public let expires: Int64
+    public let toolCallId: String?
+    public let session: Bool
 
     public var expired: Bool { Date().timeIntervalSince1970 * 1_000 >= Double(expires) }
 
@@ -160,11 +180,15 @@ public struct Review: Decodable, Sendable {
     }
 }
 
+public enum ReplyRevision: Sendable { case summary, replace(bytes: Int) }
+
 public enum ClientEvent: Sendable {
     case changed(Run)
     case delta(id: String, sequence: Int, text: String)
+    case revision(id: String, sequence: Int, text: String, kind: ReplyRevision)
     case access(conversation: String, access: Access)
     case stopping(ServiceInfo)
+    case tool(ToolProgress)
     case approval(Approval)
     case closed(id: String, token: String)
     case rejected(token: String)
@@ -203,10 +227,20 @@ enum Incoming: Decodable {
         switch method {
         case "run.changed":
             self = .event(.changed(try row.decode(Run.self, forKey: .params)))
+        case "tool.changed":
+            self = .event(.tool(try row.decode(ToolProgress.self, forKey: .params)))
         case "message.delta":
-            struct Delta: Decodable { let id: String; let seq: Int; let text: String }
+            struct Delta: Decodable { let id: String; let seq: Int; let text: String; let kind: String?; let replaceBytes: Int? }
             let p = try row.decode(Delta.self, forKey: .params)
-            self = .event(.delta(id: p.id, sequence: p.seq, text: p.text))
+            switch (p.kind, p.replaceBytes) {
+            case (nil, nil):
+                self = .event(.delta(id: p.id, sequence: p.seq, text: p.text))
+            case ("summary", nil):
+                self = .event(.revision(id: p.id, sequence: p.seq, text: p.text, kind: .summary))
+            case ("replace", let bytes?) where bytes >= 0:
+                self = .event(.revision(id: p.id, sequence: p.seq, text: p.text, kind: .replace(bytes: bytes)))
+            default: throw ClientError.invalidFrame
+            }
         case "service.stopping":
             let info = try row.decode(ServiceInfo.self, forKey: .params)
             guard info.stopping, info.active >= 0 else { throw ClientError.invalidFrame }
@@ -216,12 +250,18 @@ enum Incoming: Decodable {
             guard let name = p.conversation else { throw ClientError.invalidFrame }
             self = .event(.access(conversation: name, access: p.access))
         case "approval.request":
-            struct Prompt: Decodable { let id: String; let conversation: String; let description: String; let expires: Int64 }
+            struct Prompt: Decodable {
+                let id, conversation, description: String
+                let expires: Int64
+                let toolCallId: String?
+                let session: Bool?
+            }
             let token = try row.decode(String.self, forKey: .id)
             guard UUID(uuidString: token) != nil else { throw ClientError.invalidFrame }
             let p = try row.decode(Prompt.self, forKey: .params)
             self = .event(.approval(Approval(token: token, id: p.id, conversation: p.conversation,
-                                             description: p.description, expires: p.expires)))
+                                             description: p.description, expires: p.expires,
+                                             toolCallId: p.toolCallId, session: p.session == true && p.toolCallId != nil)))
         case "approval.closed":
             struct Closed: Decodable { let id: String; let token: String }
             let p = try row.decode(Closed.self, forKey: .params)

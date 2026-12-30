@@ -8,6 +8,7 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
     private let origin: URL
     private let local: (URL) -> String?
     private weak var active: WKWebView?
+    private var loading: Task<Void, Never>?
     var loadingMessage: ((String?) -> Void)?
 
     init(origin: URL, local: @escaping (URL) -> String?) {
@@ -32,11 +33,47 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
         active = web
         var request = URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpShouldHandleCookies = false
-        web.load(request)
+        if origin.scheme == "local" {
+            web.load(request)
+        } else {
+            loading = Task { [weak self, weak web, request] in
+                guard let url = request.url, let rules = try? await Self.isolation(for: url),
+                      !Task.isCancelled, let web, self?.active === web else { return }
+                web.configuration.userContentController.add(rules)
+                web.load(request)
+            }
+        }
         return web
     }
 
+    // Navigation delegates cannot see subresource fetches. Install a same-origin
+    // allow-list ahead of the first request, covering images, styles and redirects.
+    private static func isolation(for url: URL) async throws -> WKContentRuleList {
+        guard PreviewPolicy.accept(url), let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased() else { throw URLError(.badURL) }
+        let standard = scheme == "https" ? 443 : 80
+        let port = url.port.flatMap { $0 == standard ? nil : ":" + String($0) } ?? ""
+        let prefix = "^" + scheme + "://" + NSRegularExpression.escapedPattern(for: host) + port + "/"
+        let rows = [
+            ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": prefix], "action": ["type": "ignore-previous-rules"]],
+            ["trigger": ["url-filter": ".*"], "action": ["type": "block-cookies"]]
+        ]
+        let name = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self)
+        guard let store = WKContentRuleListStore(url: folder),
+              let rules = try await store.compileContentRuleList(forIdentifier: name, encodedContentRuleList: source)
+        else { throw URLError(.cannotCreateFile) }
+        return rules
+    }
+
     func close() {
+        loading?.cancel()
+        loading = nil
         active?.stopLoading()
         active?.navigationDelegate = nil
         active?.removeFromSuperview()
@@ -61,7 +98,7 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
         guard webView === active, let target = action.request.url, PreviewPolicy.accept(target),
               action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload,
               action.request.httpMethod == "GET" else { decisionHandler(.cancel); return }
-        let allowed = origin.scheme == "local" ? PreviewPolicy.sameDirectory(target, origin) : target.scheme != "local"
+        let allowed = origin.scheme == "local" ? PreviewPolicy.sameDirectory(target, origin) : PreviewPolicy.sameOrigin(target, origin)
         decisionHandler(allowed ? .allow : .cancel)
     }
 

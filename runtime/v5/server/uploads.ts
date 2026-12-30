@@ -72,7 +72,7 @@ export class Uploads {
 }
 
 export function unpack(raw: string | Uint8Array): {
-  input: string; images?: PromptImage[]; sourceVersion?: string; chips?: Prepare["chips"];
+  input: string; taskModel?: string; working?: true; images?: PromptImage[]; sourceVersion?: string; chips?: Prepare["chips"]; replaced?: Prepare["replaced"];
 } {
   return typeof raw === "string" ? { input: raw } : JSON.parse(Buffer.from(raw).toString());
 }

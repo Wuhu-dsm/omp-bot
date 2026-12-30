@@ -374,11 +374,12 @@ test("isolate queued edits from retries and stale completions after reopen", () 
     const time = Date.now;
     Date.now = () => 1730000000000;
     try {
-      const failed = l.submit(a);
+      const failed = l.submit({ ...a, taskModel: "secondary" });
       const first = l.claim("w")!;
+      expect(first.taskModel).toBe("secondary");
       l.finish(first, { state: "failed" });
       const twin = { ...b, text: a.text, mode: "followUp" as const };
-      const queued = l.submit(twin);
+      const queued = l.submit({ ...twin, taskModel: "another-target" });
       const neighbor = l.submit({ ...twin, request: "another" });
       expect(queued.id).not.toBe(neighbor.id);
       l = restart();
@@ -396,7 +397,10 @@ test("isolate queued edits from retries and stale completions after reopen", () 
       expect(l.finish(first, { state: "completed", receipt: "late" })).toBe(false);
       expect(queue.list("alpha").items.map(x => x.text)).toEqual(["changed", "one"]);
       const head = l.claim("w")!;
-      expect(head.id).toBe(queued.id);
+      expect(head).toMatchObject({ id: queued.id, taskModel: "another-target" });
+      const payload = l.get(accepted.id)?.input;
+      expect(payload).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(Buffer.from(payload!).toString())).toMatchObject({ taskModel: "secondary" });
       l.finish(head, { state: "uncertain" });
       expect(l.claim("w")).toBeNull();
       expect(() => queue.retry({ ...retry, request: "unsafe", id: queued.id })).toThrow("unsafe_retry");
@@ -466,4 +470,38 @@ test("reject repeated retries after a newer turn and fence branch versions", () 
     const input = { ...a, request: "during", mode: "followUp" as const, version: "latest" };
     expect(() => recovered.add({ ...input, version: "earlier" }, changed)).toThrow("stale_version");
     expect(recovered.add(input, changed).duplicate).toBe(false);
+  }));
+
+test("fence delayed attempts and deduplicate earlier admissions across recovery", () =>
+  trial((ledger, restart) => {
+    const first = ledger.submit(a), second = ledger.submit(b);
+    const stale = ledger.claim("closed-window")!;
+    for (let i = 0; i < 65; i++) {
+      ledger.submit({ ...a, request: "other-" + i });
+    }
+    const sequence = () => ledger.db.query("SELECT seq,id,conversation FROM runs ORDER BY seq").all();
+    const initial = sequence();
+    ledger = restart();
+    ledger.lost(ledger.get(first.id)!);
+    const live = ledger.claim("owner")!;
+    expect(live.id).toBe(first.id);
+    expect(live.attempt).not.toBe(stale.attempt);
+    expect(ledger.authorize(stale, binding)).toBeFalse();
+    expect(ledger.authorize(live, binding)).toBeTrue();
+    ledger.waiting(live, true);
+    expect(ledger.decide(stale, "call", "once")).toBeFalse();
+    expect(ledger.decide(live, "call", "deny")).toBeTrue();
+    expect(ledger.decide(live, "call", "once")).toBeFalse();
+    expect(ledger.finish(stale, { state: "completed", receipt: "unrelated" })).toBeFalse();
+    expect(ledger.submit(a)).toMatchObject({ id: first.id, duplicate: true, state: "waiting" });
+    expect(ledger.submit(b)).toMatchObject({ id: second.id, duplicate: true, state: "queued" });
+    expect(() => ledger.submit({ ...b, text: "late replacement" })).toThrow("request_conflict");
+    expect(sequence()).toEqual(initial);
+    ledger = restart();
+    ledger.lost(ledger.get(first.id)!);
+    expect(ledger.decision(live.attempt, "call")).toBe("deny");
+    expect(ledger.get(first.id)).toMatchObject({ state: "uncertain", attempt: live.attempt });
+    expect(ledger.finish(live, { state: "failed" })).toBeFalse();
+    expect(ledger.claim("another-window")).toBeNull();
+    expect(sequence()).toEqual(initial);
   }));

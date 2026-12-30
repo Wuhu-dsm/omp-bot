@@ -1,3 +1,4 @@
+import authorization from "./authorizations.json";
 import { Database } from "bun:sqlite";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
@@ -68,23 +69,27 @@ export function credential(p: Profile, role: Role, create = true) {
 }
 
 export type Target =
-  { port: number; kimi?: never; kimiPro?: never } | { kimi: true; port?: never; kimiPro?: true };
+  { port: number; project?: true; personal?: never } | { personal: string; port?: never; project?: never };
 export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
 function target(args: string[], portValue?: string): Target {
   if (!args.length) return { port: 0 };
-  if (args.length === 1) {
-    if (args[0] === "--kimi" && portValue === undefined) return { kimi: true };
-    if (args[0] === "--kimi-pro" && portValue === undefined) return { kimi: true, kimiPro: true };
+  if (args[0] === "--personal" && args.length <= 2 && portValue === undefined) {
+    const personal = args[1] ?? authorization.personal.targets[0];
+    if (!personal || !authorization.personal.targets.includes(personal)) throw Error("not_configured");
+    return { personal };
+  }
+  const project = args.length === 2 && args[1] === "--project";
+  if (args.length === 1 || project && args[0] === "--loopback") {
     const port = Number(portValue);
-    if (args[0] === "--loopback" && Number.isInteger(port) && port >= 1 && port <= 65535) return { port };
+    if (args[0] === "--loopback" && Number.isInteger(port) && port >= 1 && port <= 65535) return project ? { port, project: true } : { port };
   }
   throw Error("invalid_options");
 }
 
-export function modelArgs({ port, kimi, kimiPro }: Target) {
-  if (kimiPro) return ["--kimi-pro"];
-  return kimi ? ["--kimi"] : port ? ["--loopback"] : [];
+export function modelArgs({ port, personal, project }: Target) {
+  if (project) return ["--loopback", "--project"];
+  return personal ? ["--personal", personal] : port ? ["--loopback"] : [];
 }
 
 export function privateKeyFile(st: Stats | undefined) {
@@ -92,11 +97,12 @@ export function privateKeyFile(st: Stats | undefined) {
     st.nlink === 1 && st.size >= 16 && st.size <= 513;
 }
 
-export function configuredModel({ p, kimi, port, kimiPro }: Options) {
-  if (!kimi) return port ? "loopback" : undefined;
-  const st = lstatSync(join(p.root, "kimi.key"), { throwIfNoEntry: false });
-  if (!privateKeyFile(st)) return;
-  return kimiPro ? "Kimi K3.1 Pro" : "Kimi K3.2 Flash";
+export function personalKeyPath(p: Profile) {
+  return join(p.root, authorization.personal.credential);
+}
+
+export function hasModelSource({ p, personal, port }: Options) {
+  return personal ? privateKeyFile(lstatSync(personalKeyPath(p), { throwIfNoEntry: false })) : !!port;
 }
 
 export function loadOptions(args: string[] = []): Options {
@@ -109,7 +115,16 @@ export function loadOptions(args: string[] = []): Options {
   const idleMs = Number(env.V5_IDLE_MS ?? 60000);
   if (![approvalMs, idleMs].every((v) => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647))
     throw Error("invalid_options");
-  return { p, sdkRoot, ...target(args, env.V5_MODEL_PORT), approvalMs, idleMs };
+  const selection = target(args, env.V5_MODEL_PORT);
+  if (selection.personal && p.workspace !== join(p.root, "workspace")) throw Error("invalid_workspace");
+  if (selection.project) {
+    const directory = env.V5_WORKSPACE;
+    if (!directory || resolve(directory) !== p.workspace || p.workspace === "/" ||
+        p.workspace === p.root || p.root.startsWith(p.workspace + "/") ||
+        [p.home, p.bot, p.agent, p.daemon, p.temp, sdkRoot].some(x =>
+          p.workspace === x || p.workspace.startsWith(x + "/"))) throw Error("invalid_workspace");
+  }
+  return { p, sdkRoot, ...selection, approvalMs, idleMs };
 }
 
 export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }:

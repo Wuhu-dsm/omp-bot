@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { releasedRunner } from "../host/endpoint.ts";
-import { configuredModel, privateFile, type Options } from "../profile.ts";
+import { hasModelSource, privateFile, type Options } from "../profile.ts";
 import type { Coordinator } from "./coordinator.ts";
 import type { Ledger } from "./ledger.ts";
 
@@ -24,7 +24,7 @@ export class Lifetime {
 
   ensureAccepting() {
     if (this.stopping) throw Error("stopping");
-    if (!configuredModel(this.options)) throw Error("not_configured");
+    if (!hasModelSource(this.options)) throw Error("not_configured");
     if (!this.coordinator.installed) throw Error("runner_unavailable");
   }
 

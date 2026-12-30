@@ -89,6 +89,7 @@ struct SearchResult: View {
     let selected: Bool
     let palette: Palette
     let motion: Bool
+    var currentValue: String?
     let choose: () -> Void
 
     private var label: Text {
@@ -99,7 +100,9 @@ struct SearchResult: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 18).foregroundStyle(Color(nsColor: palette.secondary))
+                Image(systemName: currentValue == nil ? icon : "checkmark.circle.fill")
+                    .accessibilityHidden(currentValue != nil)
+                    .frame(width: 18).foregroundStyle(Color(nsColor: palette.secondary))
                 label.lineLimit(lines).multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 if !detail.isEmpty {
@@ -117,6 +120,7 @@ struct SearchResult: View {
             }
         }
         .buttonStyle(GlassPress(motion: motion))
+        .accessibilityValue(currentValue ?? "")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

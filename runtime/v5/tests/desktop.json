@@ -1,4 +1,10 @@
 {
+  "catalog": {"jsonrpc":"2.0","id":2,"result":{"items":[
+    {"id":"alpha","provider":"one","title":"同名","vision":true,"tools":false,"levels":["low"],"context":16384},
+    {"id":"beta","provider":"two","title":"同名","vision":false,"tools":true,"levels":["auto","low"],"context":8192},
+    {"id":"gamma","provider":"three","title":"待检测","levels":[],"context":4096}
+  ],"model":"alpha"}},
+  "selection": {"jsonrpc":"2.0","id":3,"method":"models.choose","params":{"conversation":"a","model":"beta","effort":"low"}},
   "hello": {"jsonrpc":"2.0","id":1,"result":{"version":1,"epoch":2,"capabilities":["desktop"]}},
   "submitted": {"jsonrpc":"2.0","id":2,"result":{"id":"task-1","conversation":"a","seq":1,"state":"queued","reason":null,"duplicate":false}},
   "changed": {"jsonrpc":"2.0","method":"run.changed","params":{"id":"task-1","conversation":"a","seq":1,"state":"completed","reason":null}},

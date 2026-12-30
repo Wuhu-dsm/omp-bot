@@ -34,11 +34,13 @@ extension Composer {
         input.insertText(value, replacementRange: range)
     }
 
-    func insertReference(_ value: String, kind: String, title: String, replacing range: NSRange) {
+    func insertReference(_ value: String, kind: String, title: String, replacing range: NSRange,
+                         grant: String? = nil, generation: String? = nil) {
         guard let reference = PromptReference.selected(kind: kind, title: title, value: value) else { return }
         insertingCompletion = true
         defer { insertingCompletion = false }
-        insertTag(attachments.mention(reference, value: value), replacing: range)
+        let selected = PromptReference(kind: reference.kind, title: reference.title, grant: grant, generation: generation)
+        insertTag(attachments.mention(selected, value: value), replacing: range)
     }
 
     func startAttachments() {
@@ -47,7 +49,7 @@ extension Composer {
         input.chipRanges = { [weak self] in
             guard let self else { return [] }
             let text = input.string
-            let files = attachments.items.compactMap { $0.marker(in: text) }
+            let files = attachments.items.compactMap { $0.verbatim ? nil : $0.marker(in: text) }
             guard completionChanged != nil, let command = PromptChips.command(in: input) else { return files }
             return [command] + files
         }
@@ -163,14 +165,43 @@ extension Composer {
                     if window?.isVisible == true { NSSound.beep() }
                     return
                 }
+                if attachments.project {
+                    guard let protectPaste else { return }
+                    Task { [weak self] in
+                        if let self { await protectPaste(self, text, name, position) }
+                    }
+                    return
+                }
                 protect(name, remember: !name.isEmpty, at: position)
                 return
             case .original: break
             }
         }
         let style = raw ? PasteStyle.inline : PasteStyle.classify(text)
-        if style == .inline { input.insertText(text, replacementRange: position.range) }
+        if style == .inline { insertLiteral(text, replacing: position.range) }
         else { insertCapsule(text, local: style == .local) }
+    }
+
+    private func insertLiteral(_ text: String, replacing range: NSRange) {
+        insertCompletion(text, replacing: range)
+        attachments.protectPrefix(text, at: range.location, in: input.string)
+    }
+
+    var literalDraft: Bool {
+        let text = input.string
+        guard let first = text.firstIndex(where: { !$0.isWhitespace }) else { return false }
+        let start = text[..<first].utf16.count
+        return attachments.items.contains { item in
+            item.location == start && item.text != nil && item.reference == nil && item.marker(in: text) != nil
+        }
+    }
+
+    var interpreterBlocked: Bool {
+        guard attachments.project && !literalDraft else { return false }
+        let text = input.string.drop(while: \.isWhitespace)
+        if text.hasPrefix("!") { return true }
+        guard text.hasPrefix("$"), let next = text.dropFirst(text.hasPrefix("$$") ? 2 : 1).first else { return false }
+        return " \t\r\n".contains(next)
     }
 
     func bindAliases(_ session: DesktopSession, report: @escaping (String) -> Void) {
@@ -209,7 +240,10 @@ extension Composer {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "检测到可能的敏感内容"
-        alert.informativeText = ProtectedPaste.mask(text) + "\n保护只插入引用，原文不会发送或保存。"
+        let notice = attachments.project
+            ? "保护后仅在本次编辑期间可用。原文只在本机内存中处理，模型只接收占位符。"
+            : "保护只插入名称，无法取用原文。原文不会发送或保存。"
+        alert.informativeText = ProtectedPaste.mask(text) + "\n" + notice
         let field = NSTextField(frame: .init(x: 0, y: 0, width: 292, height: 26))
         field.font = theme.font(.body)
         field.placeholderString = "可选名称，留空使用临时引用"
@@ -257,7 +291,7 @@ extension Composer {
     func expand(_ selection: DraftAttachment, to replacement: String? = nil) {
         guard input.isEditable, !input.hasMarkedText(), let item = attachments.current(selection) else { return }
         if let range = item.marker(in: input.string) {
-            input.insertText(replacement ?? item.text ?? "", replacementRange: range)
+            insertLiteral(replacement ?? item.text ?? "", replacing: range)
         }
         attachments.items.removeAll { $0.id == item.id }
         window?.makeFirstResponder(input)
@@ -277,10 +311,15 @@ extension Composer {
             }
             input.badges.present(panel, window)
         } else {
-            let photos = attachments.items.filter { $0.image != nil }
-            guard let index = photos.firstIndex(where: { $0.id == item.id }) else { return }
-            showImages(photos.compactMap { $0.image?.data }, index: index, names: photos.map(\.name), numbers: photos.map { $0.id })
+            gallery(for: item)?.show(in: window, theme: theme)
         }
+    }
+
+    func gallery(for item: DraftAttachment) -> ImageGallery? {
+        let photos = attachments.items.filter { $0.image != nil }
+        guard let index = photos.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return ImageGallery(photos.compactMap { $0.image?.data }, index: index,
+                            names: photos.map(\.name), numbers: photos.map { $0.id })
     }
 
     func showImages(_ images: [Data], index: Int, names: [String] = [], numbers: [Int?] = []) {

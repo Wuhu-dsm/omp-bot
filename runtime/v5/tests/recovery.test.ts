@@ -5,6 +5,37 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Reviews } from "../server/review.ts";
 import { Ledger } from "../server/ledger.ts";
+import { profile } from "../profile.ts";
+import { projectGrant } from "../project.ts";
+
+test("M5.1 constrain account grants and release a cancelled reservation", () => {
+  const p = profile(mkdtempSync(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "v5-grants-")));
+  const db = new Ledger(p.db, undefined, id => projectGrant(p).limits?.[id]);
+  const first = { id: "team", provider: "kimi-code", expiresAt: Date.now() + 3600000 };
+  const second = { id: "work", provider: first.provider };
+  const allow = (accounts: object[]) => writeFileSync(join(p.root, "project.json"), JSON.stringify({
+    accounts, limits: { "k3.1-pro": 1 },
+  }), { mode: 0o600 });
+  try {
+    for (const bad of [first, { ...second, provider: "unknown" }, { ...second, apiKey: "private" },
+      { ...second, endpoint: "https://invalid.invalid" }, { ...second, expiresAt: -1 }]) {
+      allow([first, bad]);
+      expect(() => projectGrant(p)).toThrow();
+    }
+    allow([first, second]);
+    expect(projectGrant(p).accounts).toEqual([first, second]);
+    expect(db.remaining("k3.2-flash")).toBeUndefined();
+    const model = "k3.1-pro";
+    expect(db.remaining(model)).toBe(1);
+    const task = db.submit({ conversation: "a", request: "test", text: "a", model });
+    expect(db.remaining(model)).toBe(0);
+    db.cancel(task.id);
+    expect(db.remaining(model)).toBe(1);
+  } finally {
+    db.close();
+    rmSync(p.root, { recursive: true, force: true });
+  }
+});
 
 test("migrate prior decisions and atomically resolve only the reviewed attempt", () => {
   const root = mkdtempSync(join(tmpdir(), "v5-migration-")),
@@ -18,10 +49,14 @@ test("migrate prior decisions and atomically resolve only the reviewed attempt",
     db.waiting(key, true);
     db.decide(key, "old_authority", "once");
     db.lost(db.get(first.id)!);
-    // A valid optional side-note table must survive restoring a prior decision schema.
+    // Valid optional tables must survive restoring a prior decision schema.
+    db.db.run("ALTER TABLE model_choices DROP COLUMN session");
+    db.db.run("INSERT INTO model_choices VALUES('edit','a','k3.2-flash','high',NULL)");
     db.db.run("INSERT INTO aside_topics VALUES(?,?,?,?,?)", ["side-" + crypto.randomUUID(), "a", "主题", "迁移便笺", 0]);
     // Exact previous decision schema. No old approval can depend on a mutable retry attempt.
-    db.db.exec(
+    db.close();
+    const previous = new Database(path);
+    previous.exec(
       "PRAGMA user_version=0; PRAGMA application_id=0; DROP INDEX failed_expiry; ALTER TABLE runs DROP COLUMN inputExpiresAt;" +
         "DROP INDEX branch_moves; ALTER TABLE runs DROP COLUMN kind;" +
         "ALTER TABLE runs DROP COLUMN retryVersion; ALTER TABLE runs DROP COLUMN checkpoint; ALTER TABLE decisions RENAME TO newer;" +
@@ -30,10 +65,13 @@ test("migrate prior decisions and atomically resolve only the reviewed attempt",
         "INSERT INTO decisions SELECT call,attempt,decision,epoch,decided FROM newer;" +
         "DROP TABLE newer; DROP TABLE resolutions;",
     );
-    db.close();
+    previous.close();
     db = new Ledger(path);
     expect(db.get(first.id)).toMatchObject({ kind: "prompt", checkpoint: null, state: "uncertain" });
     expect(db.db.query("SELECT conversation,note FROM aside_topics").all()).toEqual([{ conversation: "a", note: "迁移便笺" }]);
+    expect(db.db.query("SELECT * FROM model_choices").all()).toEqual([
+      { scope: "edit", subject: "a", model: "k3.2-flash", effort: "high", account: null, session: null },
+    ]);
     expect(db.submit(input)).toMatchObject({ id: first.id, duplicate: true });
     expect(db.decision(key.attempt, "old_authority")).toBe("once");
     const cmd = {
@@ -186,15 +224,18 @@ test("reject an altered aside schema before claiming the epoch", () => {
       "CREATE TABLE aside_topics(id TEXT PRIMARY KEY,conversation TEXT NOT NULL,title TEXT NOT NULL,note TEXT NOT NULL,branch INTEGER NOT NULL)",
       "CREATE TABLE aside_topics(id TEXT PRIMARY KEY,conversation TEXT NOT NULL,title TEXT NOT NULL,note BLOB NOT NULL,branch INTEGER NOT NULL CHECK(branch IN (0,1)))",
       "CREATE VIEW aside_topics AS SELECT 1 id, 2 conversation, 3 title, 4 note, 5 branch",
+      "CREATE VIEW model_choices AS SELECT 1 scope, 2 subject, 3 model, 4 effort",
+      "CREATE TABLE model_choices(scope TEXT NOT NULL,subject TEXT NOT NULL,model TEXT NOT NULL,effort TEXT,PRIMARY KEY(scope,subject))",
     ].entries()) {
       const file = join(root, id + ".db");
       const prior = new Ledger(file);
-      prior.db.exec("DROP TABLE aside_topics");
+      const table = altered.includes("model_choices") ? "model_choices" : "aside_topics";
+      prior.db.exec("DROP TABLE " + table);
       prior.close();
       const ready = new Ledger(file);
-      expect(ready.db.query("SELECT * FROM aside_topics").all()).toEqual([]);
+      expect(ready.db.query("SELECT * FROM " + table).all()).toEqual([]);
       const epoch = ready.epoch;
-      ready.db.exec("DROP TABLE aside_topics; " + altered);
+      ready.db.exec("DROP TABLE " + table + "; " + altered);
       ready.close();
       expect(() => new Ledger(file)).toThrow("unsupported_schema");
       const saved = new Database(file, { readonly: true });

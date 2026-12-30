@@ -7,7 +7,7 @@ struct UsageTrend: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let values = report.days.suffix(30).map { report.priced ? $0.cost : Double($0.requests) }
+            let values = report.days.suffix(30).map { report.hasPricing ? $0.cost : Double($0.requests) }
             let peak = values.max() ?? 0
             let step = size.width / 30
             guard step > 1 else { return }
@@ -25,8 +25,10 @@ struct UsageActivity: View {
     let report: UsageDashboard
     let palette: Palette
     let width: CGFloat
+    var pinnedDay: Int? = nil
+    var selectDay: ((Int) -> Void)? = nil
     private var selection = State<Int?>(initialValue: nil)
-    private var focus: Int? { selection.wrappedValue }
+    private var focus: Int? { selection.wrappedValue ?? pinnedDay }
     private var pitch: CGFloat { min(16, max(5, (width - 22) / 53)) }
     private var size: CGFloat { pitch - min(3, pitch * 0.19) }
     private var secondary: Color { Color(nsColor: palette.secondary) }
@@ -34,7 +36,7 @@ struct UsageActivity: View {
     private var dateLabel: String {
         if let focus, report.days.indices.contains(focus) {
             let day = report.days[focus]
-            return "\(day.day) · \(day.requests) 次请求" + (report.priced ? " · " + UsageFigures.money(day.cost) : "")
+            return "\(day.day) · \(day.requests) 次请求" + (report.hasPricing ? " · " + UsageFigures.money(day.cost) : "")
         }
         guard let first = report.days.first, let last = report.days.last else { return "" }
         return first.day + " 至 " + last.day
@@ -84,6 +86,7 @@ struct UsageActivity: View {
         }
         .frame(height: 19 + 7 * pitch)
         .contentShape(Rectangle())
+        .onTapGesture { point in if let i = index(at: point) { selectDay?(i) } }
         .onContinuousHover { phase in
             if case .active(let point) = phase { selection.wrappedValue = index(at: point) } else { selection.wrappedValue = nil }
         }
@@ -94,14 +97,17 @@ struct UsageActivity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("活动").font(.glass(.title))
+                Text(selectDay == nil ? "活动" : "活动热力图").font(.glass(.title))
                 Spacer()
-                Text(dateLabel).font(.glass(.caption)).foregroundStyle(secondary)
+                if selectDay != nil, let first = report.days.first, let last = report.days.last {
+                    Text(first.day + " 至 " + last.day).font(.glass(.caption)).foregroundStyle(secondary)
+                } else { Text(dateLabel).font(.glass(.caption)).foregroundStyle(secondary) }
             }
             calendar
             HStack(spacing: 4) {
                 Text(summary)
                 Spacer()
+                if selectDay != nil { Text(dateLabel).lineLimit(1).minimumScaleFactor(0.78); Spacer() }
                 Text("少")
                 ForEach(0...4, id: \.self) { level in
                     RoundedRectangle(cornerRadius: 2.5).fill(tint(level)).frame(width: 13, height: 13)

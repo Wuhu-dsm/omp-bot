@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import { connect, type Socket } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +8,40 @@ import { channel } from "../channel.ts";
 import { childEnv, credential, profile, type Options } from "../profile.ts";
 import type { State } from "../protocol.ts";
 import { Loopback } from "./loopback.ts";
+
+const fileLock = `
+import fcntl, sys
+with open(sys.argv[1], "r+b") as f:
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(73)
+    print("locked", flush=True)
+    sys.stdin.read()
+`;
+
+export function writer(options: Options, file: string) {
+  const env = childEnv(options);
+  const command = ["/usr/bin/python3", "-Ic", fileLock, file];
+  const locked = () => Bun.spawnSync(command, { env, stdin: "ignore", stdout: "ignore" }).exitCode === 73;
+  return {
+    locked,
+    async hold(action: () => Promise<void>) {
+      const process = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe" });
+      try {
+        const result = await process.stdout.getReader().read();
+        assert.equal(new TextDecoder().decode(result.value).trim(), "locked");
+        assert(locked());
+        await action();
+        assert(locked());
+      } finally {
+        process.stdin.end();
+        assert.equal(await process.exited, 0);
+      }
+      assert(!locked());
+    },
+  };
+}
 
 type Frame = {
   method?: string;

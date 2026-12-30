@@ -9,8 +9,22 @@ struct Drafts {
         let original: String
         let items: [DraftAttachment]
         var chips: [PromptChip] = []
+        var oneTurn: ModelSelection?
         var images: [SelectedImage] { items.orderedImages.compactMap(\.image) }
         var imageNames: [String] { items.orderedImages.map(\.name) }
+
+        func restoring(_ later: [DraftAttachment]) -> [DraftAttachment] {
+            // The rejected draft may itself contain a literal copy of a later marker.
+            guard !original.isEmpty else { return items + later }
+            let prefix = original + "\n"
+            return items + later.map { item in
+                guard !item.token.isEmpty else { return item }
+                var shifted = item
+                shifted.location += prefix.utf16.count
+                shifted.priorCopies += prefix.ranges(of: item.token).count
+                return shifted
+            }
+        }
     }
     private var values = [String?: String]()
     private(set) var pending = [String: Pending]()
@@ -21,21 +35,23 @@ struct Drafts {
     }
 
     mutating func begin(_ conversation: String?, content: String? = nil, items: [DraftAttachment] = [],
-                        chips: [PromptChip] = []) -> Pending? {
+                        chips: [PromptChip] = [], oneTurn: ModelSelection? = nil) -> Pending? {
         let text = content ?? self[conversation]
         let id = conversation ?? UUID().uuidString
         guard pending[id] == nil, items.contains(where: { $0.image != nil }) || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let intent = Pending(conversation: id, text: text, original: self[conversation], items: items, chips: chips)
+        let intent = Pending(conversation: id, text: text, original: self[conversation], items: items, chips: chips, oneTurn: oneTurn)
         pending[id] = intent
         self[conversation] = ""
         return intent
     }
 
-    mutating func settle(_ intent: Pending, accepted: Bool) {
+    @discardableResult
+    mutating func settle(_ intent: Pending, accepted: Bool) -> Bool {
         let key = intent.conversation
-        guard pending[key]?.request == intent.request else { return }
+        guard pending[key]?.request == intent.request else { return false }
         pending[key] = nil
         if !accepted { self[key] = [intent.original, self[key]].filter { !$0.isEmpty }.joined(separator: "\n") }
+        return true
     }
 }
 
@@ -70,9 +86,22 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private var model = "未配置模型"
     private var modelOverride: String?
     var completionChanged, onReplace, onSelection: (() -> Void)?
+    var onRevokeTools: ((Int) -> Void)?
+    private(set) var revokeGeneration = 0
+    var revokeOwner: String? {
+        didSet {
+            guard oldValue != revokeOwner else { return }
+            revokeGeneration &+= 1
+            bar.rootView = controls()
+        }
+    }
+    var onPreset: (() -> Void)?
+    var badge = ModelBadge() {
+        didSet { if oldValue != badge { bar.rootView = controls() } }
+    }
     var onModel: (() -> Void)? { didSet { bar.rootView = controls() } }
     var submitCompletion: (() -> Bool)?
-    var completionSecretNames: () -> [String] = { [] }
+    var protectPaste: ((Composer, String, String, PasteLocation) async -> Void)?
     var suggesting = false { didSet { prompt.isHidden = suggesting || !input.string.isEmpty } }
 
     func showModel(_ label: String?) {
@@ -103,6 +132,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     let theme: DesktopAppearance
+    var modelReady = true {
+        didSet {
+            guard modelReady != oldValue else { return }
+            sent = false
+            updateButton()
+            bar.rootView = controls()
+        }
+    }
     private var ready = false
     private var editable = false
     var covered = false {
@@ -123,6 +160,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    var automatic = false {
+        didSet {
+            if oldValue == automatic { return }
+            input.toolTip = automatic ? "生成中回车侧问，连按两次回车或 ⌥ 回车插话。侧问抽屉可收起或返回。" : nil
+            bar.rootView = controls()
+        }
+    }
+    var onFollowUp: (() -> Void)?
     var onSteer: (() -> Void)? { didSet { bar.rootView = controls() } }
     var onEdit: ((String) -> Void)?
     var onHeight: (() -> Void)?
@@ -200,11 +245,16 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     private func controls() -> ComposerBar {
-        ComposerBar(usage: usage.onContext == nil ? nil : usage, examples: examples, send: send,
-                    model: modelOverride ?? model, chatOnly: chatOnly, choose: input.isEditable ? onModel : nil,
-                    motion: theme.animatesControls,
-                    enqueue: { [weak self] in self?.submit() }, steer: interruptible ? onSteer : nil,
-                    palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass)
+        let revoke: (() -> Void)? = revokeOwner == nil ? nil : { [weak self, revokeGeneration] in
+            self?.onRevokeTools?(revokeGeneration)
+        }
+        return ComposerBar(usage: usage.onContext == nil || !theme.options.controls.showContext ? nil : usage, examples: examples, send: send,
+                    model: modelOverride ?? model, chatOnly: chatOnly, project: attachments.project, choose: input.isEditable ? onModel : nil,
+                    canChoose: (modelReady || badge.selectable) && editable && !covered && !interruptible && ready, motion: theme.animatesControls,
+                    enqueue: { [weak self] in self?.onFollowUp?() }, steer: interruptible ? onSteer : nil,
+                    palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass, revoke: revoke, automatic: automatic,
+                    badge: badge, look: theme, pickPreset: badge.preset == nil ? nil : onPreset,
+                    canPickPreset: editable && !covered && !interruptible && ready)
     }
 
     private func attachmentStrip() -> AttachmentStrip {
@@ -216,11 +266,11 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         strip.rootView = attachmentStrip()
         surface.apply()
         let scenic = theme.hasScenery
-        let role: GlassTextRole = scenic ? .input : .body
-        prompt.font = theme.font(role)
+        input.controls = theme.savedOptions.controls
+        prompt.font = theme.composerFont
         prompt.textColor = p.muted.withAlphaComponent(scenic ? 1 : 0.9)
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = role.lineHeight
+        style.minimumLineHeight = max(theme.composerRole.lineHeight, theme.composerFont.pointSize + 7)
         style.maximumLineHeight = style.minimumLineHeight
         input.defaultParagraphStyle = style
         input.typingAttributes[.paragraphStyle] = style
@@ -244,6 +294,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     func update(welcome: Bool, editable: Bool, ready: Bool, active: Bool, stopping: Bool,
                 chatOnly: Bool, model: String?, placeholder: String) {
         self.welcome = welcome
+        let readinessChanged = self.ready != ready
         self.ready = ready
         examples.isEnabled = editable && !covered
         self.stopping = stopping
@@ -254,7 +305,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             bar.rootView = controls()
         }
         prompt.stringValue = placeholder
-        if self.editable != editable || input.isEditable != (editable && !covered) || interruptible != active {
+        if readinessChanged || self.editable != editable || input.isEditable != (editable && !covered) || interruptible != active {
             self.editable = editable
             input.isEditable = editable && !covered
             interruptible = active
@@ -273,8 +324,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         pendingAlias?.cancel()
         inputVersion &+= 1
         input.endComposition()
-        onReplace?()
         showModel(nil)
+        onReplace?()
         recall.reset()
         sent = false
         input.string = text
@@ -318,7 +369,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         needsLayout = true
     }
 
-    private func submit() {
+    func submit() {
         guard !stopping, send.isEnabled, !input.hasMarkedText(), input.isEditable else { return }
         if submitCompletion?() == true { return }
         if interruptible { onSubmit?(input.string); return }
@@ -329,7 +380,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     private func updateButton() {
         let nonempty = !attachments.images.isEmpty || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        send.isEnabled = !covered && !stopping && (interruptible || (ready && !attachments.blocked && input.isEditable && !input.hasMarkedText() && nonempty))
+        send.isEnabled = !covered && !stopping && (interruptible || (ready && modelReady && !attachments.blocked && input.isEditable && !input.hasMarkedText() && nonempty))
     }
 
     override func layout() {

@@ -1,4 +1,18 @@
 import SwiftUI
+import OmpClient
+
+extension CompletionItem {
+    @MainActor
+    init?(mention item: MentionPage.Item) {
+        guard let slot = ReferenceTabs.keys.firstIndex(of: item.kind),
+              !ProtectedPaste.matches(item.value), !ProtectedPaste.matches(item.title),
+              !ProtectedPaste.matches(item.detail) else { return nil }
+        self.init(item.value, item.detail, item.directory ? "folder" : ReferenceTabs.icons[slot],
+                  title: item.title, status: item.directory ? "进入目录" : item.facts?.price ?? "",
+                  context: item.facts?.context ?? "")
+        mention = item
+    }
+}
 
 struct ChoiceList: View {
     let items: [CompletionItem]

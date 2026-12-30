@@ -1,13 +1,22 @@
 import Foundation
 import Metal
+import OmpClient
 
-enum ArtShader: String, CaseIterable {
-    case catboy, glass, toussaint, wulin, lujia
+enum ArtShader: Hashable {
+    case catboy, glass, scenery(DesktopTheme.Scene)
+
+    var rawValue: String {
+        switch self {
+        case .catboy: "catboy"
+        case .glass: "glass"
+        case .scenery(let scene): scene.rawValue
+        }
+    }
 
     private var sources: [String] {
         switch self {
         case .glass, .catboy: return [rawValue]
-        case .toussaint, .wulin, .lujia: return ["scenery/base", "scrim", "scenery/\(rawValue)", "scenery/finish"]
+        case .scenery: return ["scenery/base", "scrim", "scenery/\(rawValue)", "scenery/finish"]
         }
     }
 

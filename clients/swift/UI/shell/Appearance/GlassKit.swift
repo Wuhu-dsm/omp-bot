@@ -1,4 +1,5 @@
 import SwiftUI
+import OmpClient
 
 enum GlassTextRole: CaseIterable {
     case panelTitle, title, body, bodyStrong, input, label, labelStrong, caption, captionStrong, micro, code
@@ -349,6 +350,43 @@ struct GlassSelection: View {
     }
 }
 
+struct ProviderMark: View {
+    let id: String
+    let size: CGFloat
+    let look: DesktopAppearance
+    var mark: LoginDirectory.Mark?
+    private static let cache = NSCache<NSURL, NSImage>()
+
+    private var image: NSImage? {
+        let key = mark.map { String($0.icon.dropFirst("provider:".count)) } ?? id
+        guard key.wholeMatch(of: /[a-z0-9][a-z0-9._-]{0,63}/) != nil else { return nil }
+        let url = look.directory.appendingPathComponent("providers").appendingPathComponent(key + ".svg")
+        if let icon = Self.cache.object(forKey: url as NSURL) { return icon }
+        guard let icon = NSImage(contentsOf: url), icon.isValid else { return nil }
+        icon.isTemplate = true
+        Self.cache.setObject(icon, forKey: url as NSURL)
+        return icon
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+            } else if let mark {
+                Text(mark.text).lineLimit(1).minimumScaleFactor(0.65)
+                    .font(.glass(.labelStrong, size: max(GlassTextRole.caption.size, size * 0.74)))
+                    .frame(width: size, height: size)
+                    .background(Color(nsColor: look.palette.hover), in: Circle())
+            } else {
+                Image(systemName: "server.rack").resizable().scaledToFit()
+            }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(Color(nsColor: look.palette.ink))
+        .accessibilityLabel(id)
+    }
+}
+
 /// Model, attachment and prompt labels share the same material and keep their own metrics.
 struct GlassBadge: View {
     enum Style { case standard, inline, model, information }
@@ -359,6 +397,10 @@ struct GlassBadge: View {
     var style: Style = .standard
     var inline: Bool { style == .inline }
     let glass: Bool
+    var provider: String?
+    var look: DesktopAppearance?
+    var dropsDown = false
+    var modified = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -368,8 +410,11 @@ struct GlassBadge: View {
         let ink = passive && contrast != .increased ? palette.secondary : palette.ink
         let role: GlassTextRole = passive ? .caption : style == .standard ? .labelStrong : .captionStrong
         HStack(spacing: inline ? 4 : 6) {
-            Image(systemName: symbol).symbolRenderingMode(.monochrome).foregroundStyle(Color(nsColor: passive ? ink : palette.accent))
+            if let provider, let look { ProviderMark(id: provider, size: 14, look: look) }
+            else { Image(systemName: symbol).symbolRenderingMode(.monochrome).foregroundStyle(Color(nsColor: passive ? ink : palette.accent)) }
             Text(title).lineLimit(1).truncationMode(.middle)
+            if modified { Circle().fill(Color(nsColor: palette.accent)).frame(width: 5, height: 5) }
+            if dropsDown { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) }
         }
         .font(.glass(role))
         .foregroundStyle(Color(nsColor: ink))

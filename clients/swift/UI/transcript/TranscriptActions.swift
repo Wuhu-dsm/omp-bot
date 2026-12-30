@@ -39,7 +39,7 @@ final class DisclosureShortcut: Plane {
             pill.stroke()
         }
         let key = NSAttributedString(string: "Ctrl+T", attributes: [
-            .font: theme.font(.micro, mono: true), .foregroundColor: theme.palette.secondary
+            .font: theme.font(.micro, face: .ioskeleyMono), .foregroundColor: theme.palette.secondary
         ])
         key.draw(at: NSPoint(x: (bounds.width - key.size().width) / 2, y: (bounds.height - key.size().height) / 2))
     }

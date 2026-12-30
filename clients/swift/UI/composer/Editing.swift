@@ -32,10 +32,12 @@ final class InputText: NSTextView {
     }
 
     var onSubmit: (() -> Void)?
+    var controls = DesktopControls()
     let recall = Recall()
     var onRecall: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
     private var displaced = ""
+    private var displacedSelection: NSRange?
     var animateCaret = false { didSet { if !animateCaret { stopCaret() } } }
 
     private var caret: NSView? {
@@ -137,12 +139,11 @@ final class InputText: NSTextView {
             return
         }
         if !hasMarkedText(), [36, 76].contains(event.keyCode) {
-            if event.modifierFlags.contains(.shift) {
-                if isEditable { insertNewline(nil) }
-            } else if event.modifierFlags.intersection([.control, .command, .option]).isEmpty {
-                if !event.isARepeat { onSubmit?() }
-            } else {
-                super.keyDown(with: event)
+            guard !event.isARepeat else { return }
+            switch controls.returnAction(event.desktopModifiers, marked: hasMarkedText(), repeating: false) {
+            case .send: onSubmit?()
+            case .newline: if isEditable { insertNewline(nil) }
+            case .pass: super.keyDown(with: event)
             }
             return
         }
@@ -153,6 +154,7 @@ final class InputText: NSTextView {
         stopCaret()
         if !hasMarkedText() {
             let range = replacementRange.location == NSNotFound ? self.selectedRange() : replacementRange
+            displacedSelection = self.selectedRange()
             displaced = Range(range, in: self.string).map { String(self.string[$0]) } ?? ""
         }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -161,16 +163,20 @@ final class InputText: NSTextView {
     override func unmarkText() {
         super.unmarkText()
         displaced = ""
+        displacedSelection = nil
     }
 
     func endComposition() {
         if hasMarkedText() {
-            let range = markedRange(), original = displaced
+            let range = markedRange(), original = displaced, previous = displacedSelection
             inputContext?.discardMarkedText()
             if range.location != NSNotFound && NSMaxRange(range) <= (string as NSString).length {
                 insertText(original, replacementRange: range)
             }
             unmarkText()
+            if let previous, previous.location != NSNotFound, NSMaxRange(previous) <= string.utf16.count {
+                setSelectedRange(previous)
+            }
         }
     }
 }

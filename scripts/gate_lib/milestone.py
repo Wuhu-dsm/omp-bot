@@ -83,8 +83,10 @@ def conversation(source: str, plan: dict) -> dict:
         'M2.2-03': {'M63.2-02', 'M63.2-04'},
         'M2.2-04': {'M63.1-03', 'M63.1-06', 'M63.2-03', 'M63.2-04'},
         'M2.2-05': {'M63.1-06', 'M63.3-01'},
-        'M2.3-01': {'M64.1-08', 'M64.1-09', 'M64.1-10'},
+        'M2.3-01': {'M64.1-01', 'M64.1-08', 'M64.1-09', 'M64.1-10'},
         'M2.3-03': {'M64.1-03', 'M64.1-09', 'M64.1-10'},
+        'M2.3-07': {'M64.1-01'},
+        'M2.3-08': {'M64.1-01'},
         'M2.4-03': {'M62.1-08', 'M62.1-09'},
         'M2.4-05': {'M61.1-03'},
         'M2.6-01': {'M67.1-01', 'M67.1-03', 'M67.1-06', 'M66.1-02'},
@@ -103,6 +105,7 @@ def conversation(source: str, plan: dict) -> dict:
         'M63.1-04': 'anchor slash and reference lists without displacing the welcome tray',
         'M63.1-06': 'select prediction and usage actions without inserting command text',
         'M68.1-04': 'discover and resume side chat through slash completion',
+        'M64.1-01': 'paste inline collapse and expand selected long text',
         'M64.1-09': 'render inline attachment badges without splitting or changing draft content',
         'M61.1-03': 'route the hovered thumbnail without moving adjacent images',
         'M67.1-01': 'isolate queued edits and run immediate commands during generation',
@@ -125,6 +128,55 @@ def conversation(source: str, plan: dict) -> dict:
             and not re.search('标签|退格|命令|子菜单', ipc.behavior),
             'M63.2-01: workspace lookup cannot certify editor actions')
     return manual
+
+
+MODEL_WINDOWS = {'M5.1': 'onboarding', 'M5.2': 'models', 'M5.3': 'settings',
+                 'M5.4': 'permissions', 'M5.5': 'usage', 'F15': 'shortcuts'}
+
+
+def models(source: str, plan: dict, prototypes: dict) -> dict:
+    """Keep the six product checks separate from the gate's own M5.0 unit tests."""
+    groups = {f'M{n}': key for n, key in enumerate(MODEL_WINDOWS, 79)}
+    index = rows(visible_markdown(source), '`')
+    require([(name.strip('`'), group) for name, group, _ in index] ==
+            [(key, group) for group, key in groups.items()], 'M5: missing or misplaced original')
+    bindings = {key: {} for key in MODEL_WINDOWS}
+    layers = {'1': 'L1', '2': 'L2', '3': 'L2.5'}
+    for case_id, case in plan.items():
+        group, _, suffix = case_id.partition('.')
+        key = groups.get(group)
+        if not key:
+            continue
+        title = case.ref.partition('::')[2]
+        cited = re.findall(r'(?<![A-Za-z0-9.])(?:M5\.\d+|F15)(?![A-Za-z0-9.-])', case.behavior)
+        require(set(cited) == {key} and title.startswith(key + ' ')
+                and not re.search(r'M3\.0\.\d+-\d+\b', case.behavior)
+                and layers.get(suffix.partition('-')[0]) == case.layer,
+                f'{case_id}: wrong M5 original, test or layer for {key}')
+        bindings[key][case_id] = dict(layer=case.layer, ref=case.ref)
+    missing = {key: sorted({'L2', 'L2.5'} - {row['layer'] for row in entries.values()})
+               for key, entries in bindings.items()}
+    pending = {key: layers for key, layers in missing.items() if layers}
+    unsigned = [key for key in bindings if key != 'F15' and prototypes.get(key) not in {'Signed', 'TextDecisionOnly'}]
+    return dict(bindings=bindings, pending=pending, unsigned=unsigned, executed={})
+
+
+def model_reviews(report: dict) -> dict:
+    require(not report['pending'] and not report['unsigned'],
+            f"M5: missing layers {report['pending']}, unapproved prototypes {report['unsigned']}")
+    return {'L3.5a': list(MODEL_WINDOWS), 'L3.5b': list(MODEL_WINDOWS), 'L4-ONLY': []}
+
+
+def model_execution(report: dict, evidence: dict, selected: dict | None = None):
+    executed = {}
+    for key, entries in report['bindings'].items():
+        for case_id, expected in entries.items():
+            if selected is not None and case_id not in selected:
+                continue
+            require(evidence.get(case_id) == {'layer': expected['layer'], 'passed': expected['ref']},
+                    f'{key}: missing matched execution of {case_id}')
+            executed.setdefault(key, {}).setdefault(expected['layer'], []).append(case_id)
+    report['executed'] = executed
 
 
 def receipt(proof: dict, project: Path) -> dict:
@@ -252,9 +304,9 @@ def conversation_appendix(root: Path, record: dict):
         used.add(checksum)
 
 
-def appendix(root: Path, record: dict, m30: bool = False):
-    visible = visible_report(root, '3.0' if m30 else '1')
-    heading = '## macOS M3.0 界面校对' if m30 else '## macOS 界面校对'
+def appendix(root: Path, record: dict, stage: str = '1'):
+    visible = visible_report(root, stage)
+    heading = '## macOS 界面校对' if stage == '1' else f'## macOS M{stage} 界面校对'
     parts = re.split('^' + re.escape(heading) + '$', visible, flags=re.M)
     require(len(parts) == 2, 'expected a single visible UI appendix')
     section = re.split(r'(?m)^ {0,3}#{1,2}(?:[ \t]|$)', parts[1], maxsplit=1)[0]
@@ -262,19 +314,24 @@ def appendix(root: Path, record: dict, m30: bool = False):
     blocks = re.split(r'\n[ \t]*\n+', section.strip('\n'))
     builds = [block for block in blocks if block.startswith('受检构建 ')]
     require(builds == [f"受检构建 `{record['run_id']}`"], 'wrong or missing reviewed build')
-    folder = 'acceptance-assets/macos/m3-0/' if m30 else 'acceptance-assets/macos/'
+    folder = 'acceptance-assets/macos/'
+    if stage != '1':
+        folder += 'm' + stage.replace('.', '-') + '/'
     picture = re.compile(r'!\[([^\[\]\\\n]+)\]\(' + re.escape('../' + folder) + r'([\w-]+\.webp)\)')
     refs = [m[2] for block in blocks if (m := picture.fullmatch(block)) and m[1].strip()]
     shots = {
         'prototype.webp': ('L3.5a', 'M3.0.8-07'), 'wide.webp': ('L3.5a', 'M3.0.8-08'),
         'motion.webp': ('L3.5a', 'M3.0.8-07'), 'narrow.webp': ('L3.5a', 'M3.0.4-03'),
         'package.webp': ('L3.5b', 'M3.0.8-08'),
-    } if m30 else {
+    } if stage == '3.0' else {
         'prototype.webp': ('L3.5a', 'M1.1-06b'), 'wide.webp': ('L3.5a', 'M1.1-06b'),
         'motion.webp': ('L3.5a', 'M1.1-07'), 'narrow.webp': ('L3.5a', 'M1.1-08'),
         'package.webp': ('L3.5b', 'M1.1-06b'),
     }
-    require(sorted(refs) == sorted(shots), 'expected five distinct visible UI pictures')
+    if stage == '5':
+        shots = {name + '.webp': ('L3.5a', key) for key, name in MODEL_WINDOWS.items()}
+        shots['package.webp'] = ('L3.5b', 'F15')
+    require(sorted(refs) == sorted(shots), f'M{stage}: missing or repeated visible UI pictures')
     seen = set()
     for name, (layer, case) in shots.items():
         path = root / 'docs' / folder / name
@@ -284,6 +341,13 @@ def appendix(root: Path, record: dict, m30: bool = False):
         require(record['evidence'].get(name) == checksum and checksum not in seen,
                 f'{case}: wrong or repeated UI screenshot: {name}')
         seen.add(checksum)
+    if stage == '5':
+        window_only = {record['evidence'][name] for name, (layer, _) in shots.items() if layer == 'L3.5a'}
+        for key in MODEL_WINDOWS:
+            attachments = record['L3.5b'].get(key, {}).get('evidence', [])
+            require(any(name != 'attestation.json' and name in record['evidence']
+                        and record['evidence'][name] not in window_only for name in attachments),
+                    f'{key}: missing signed package observation')
 
 
 def build_inputs(candidate: dict) -> dict:
@@ -319,6 +383,10 @@ def application(run, env: dict, sdk: str, review_path: Path | None, cached=None)
                     and build_inputs(previous['candidate']) == build_inputs(run.data['candidate'])
                     and previous.get('environment') == run.data.get('environment')
                     and previous['upstream'] == run.data['upstream'], 'candidate differs from QA build')
+            if run.data['target'] == 'M5':
+                expected = dict(run.data['m5'])
+                model_execution(expected, previous.get('cases', {}))
+                require(previous.get('m5') == expected, 'M5: previous execution differs from QA plan')
             app = directory / f'{macos.APP_NAME}.app'
             require(not app.is_symlink() and fingerprint(app) == previous['bundle_sha256'], 'package changed')
         elif cached and 'bundle_sha256' in cached:
@@ -359,7 +427,7 @@ def product(run, env: dict, package: tuple[Path, dict], plan: dict, review_path:
             if run.data['target'] == 'm2':
                 conversation_appendix(run.root, record)
             else:
-                appendix(run.root, record, m30=run.data['target'] == 'M3.0')
+                appendix(run.root, record, run.data['target'][1:])
             require(record['challenge'] == previous['self_test']['challenge']
                     and record['challenge'] != run.data['self_test']['challenge'], 'reused or mismatched self-test')
             run.data['review'] = {'path': str(review_path), 'sha256': file_hash(review_path),

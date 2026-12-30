@@ -7,6 +7,14 @@ public enum PreviewPolicy {
         return true
     }
 
+    public static func sameOrigin(_ target: URL, _ source: URL) -> Bool {
+        guard accept(source), accept(target), let scheme = source.scheme?.lowercased(),
+              scheme != "local", target.scheme?.lowercased() == scheme,
+              target.host?.lowercased() == source.host?.lowercased() else { return false }
+        let standard = scheme == "https" ? 443 : 80
+        return (target.port ?? standard) == (source.port ?? standard)
+    }
+
     public static func relative(_ name: String, to base: URL) -> Bool {
         guard base.scheme == "local", let decoded = name.removingPercentEncoding, !decoded.isEmpty,
               !decoded.contains("/"), !decoded.contains("\\"), !decoded.contains(":"),

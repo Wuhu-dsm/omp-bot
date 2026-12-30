@@ -377,23 +377,47 @@ func queueJourney(_ client: ChatWindow, root: URL) async throws -> [String] {
 func queueReopen(_ client: ChatWindow, root: URL) async throws -> [String] {
     let image = try Data(contentsOf: root.appendingPathComponent("append.png"))
     try await wait { client.transcript.lines.contains { $0.text == "V5_HOLDFOLLOW67" && $0.images == [image] } }
-    try check(client.body.error.isHidden && client.session.canSend, "reopened history unavailable")
     let session = client.session, editor = client.body.editor
     try await session.focus(true)
+    guard let connection = session.connection, let selected = session.selection else { throw InspectionFailure("no connection") }
+    let canceled = try await connection.runs(selected)
+    try check(canceled.count == 100 && canceled.allSatisfy { $0.state == .cancelled }, "missing terminal page")
+    let older = try await connection.runs(selected, before: canceled.last?.seq)
+    try check(older.first?.state == .uncertain, "missing second page")
+    func pending(_ text: String) async throws -> String {
+        try await wait { !session.loading }
+        guard let run = session.active, run.state == .uncertain else { throw InspectionFailure("lost review " + text) }
+        try check(!session.canSend && client.body.sidebar.host.rootView.runs.first?.id == run.id &&
+                  client.body.sidebar.host.rootView.runs.first?.state == .uncertain, "review hidden by newer record")
+        try await session.inspect(run.id)
+        try check(session.review?.id == run.id && session.review?.input == text, "different task under review")
+        try await session.resolve(.abandon)
+        return run.id
+    }
+    let cold = try await pending("V5_HOLDLOST67")
+    try check(cold == older.first?.id, "wrong page")
+    try await wait { session.canSend }
+    try check(client.body.error.isHidden, "reopened history unavailable")
     editor.replace("V5_HOLDSTOP67")
     editor.input.keyDown(with: key(36, "\r"))
     try await wait { session.streaming.contains("REPLY_V5_HOLDSTOP67") }
-    client.window.makeFirstResponder(editor.input)
-    editor.replace("V5_PENDING67")
-    try check(client.body.handle(key(36, "\r", .option)), "could not steer before cancel")
+    for text in ["V5_PENDING67", "V5_SECOND67"] {
+        client.window.makeFirstResponder(editor.input)
+        editor.replace(text)
+        try check(client.body.handle(key(36, "\r", .option)), "could not steer before cancel")
+        try await wait { editor.input.string.isEmpty && !client.body.outbox.busy }
+    }
     try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("joined").path) }
     editor.send.performClick(nil)
     try await wait { session.conversations.first?.state == .uncertain && !session.loading }
-    guard let pending = session.active, pending.state == .uncertain else { throw InspectionFailure("lost steer review") }
-    try check(!session.canSend && client.body.sidebar.host.rootView.runs.first?.state == .uncertain,
-              "cancelled owner masked unresolved steer")
-    try await session.inspect(pending.id)
-    try await session.resolve(.abandon)
+    let newest = try await pending("V5_SECOND67")
+    try await wait { !session.loading }
+    try check(!session.canSend && session.active?.state == .uncertain && session.active?.id != newest,
+              "second pending steer lost")
+    try await session.select(nil)
+    try await session.select(selected)
+    let prior = try await pending("V5_PENDING67")
+    try check(Set([cold, newest, prior]).count == 3, "duplicate review")
     try await wait { session.canSend && client.transcript.lines.contains { $0.images == [image] } }
     try check(client.body.error.isHidden, "unexpected banner before corruption: \(client.body.error.text.stringValue)")
     try Data().write(to: root.appendingPathComponent("restored"))

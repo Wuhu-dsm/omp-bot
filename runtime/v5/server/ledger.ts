@@ -1,8 +1,8 @@
-import { admission, payload, finishDelivery, publicTask, type Task } from "./delivery.ts";
+import { chosen, targets, admission, payload, pendingEdit, finishDelivery, publicTask, type Choice, type Task } from "./delivery.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding } from "@omp-bot/omp-adapter/history";
-import { active, blocker, expireInputs, openStore, retentionMs } from "./migration.ts";
+import { active, blocker, openStore, reserved, retainedInputs, retentionMs } from "./migration.ts";
 
 import type { Submit, Decision, Resolution, PromptChip } from "../protocol.ts";
 import type { Key, Result, Prepare } from "../execution.ts";
@@ -14,59 +14,55 @@ export class Ledger {
   readonly db: Database;
   readonly epoch: number;
 
-  private expiry?: ReturnType<typeof setTimeout>;
+  private readonly retained: ReturnType<typeof retainedInputs>;
 
-  constructor(file: string, private reference?: (binding: Binding) => string | undefined) {
+  constructor(file: string, private reference?: (binding: Binding) => string | undefined,
+      private allowance?: (model: string) => number | undefined) {
     const { db, epoch } = openStore(file);
     this.db = db;
     this.epoch = epoch;
-    this.expire();
+    this.retained = retainedInputs(db);
   }
 
-  private expire() {
-    this.expiry = undefined;
-    const now = Date.now();
-    try {
-      const next = expireInputs(this.db, now);
-      if (next !== null) this.scheduleExpiry(Math.min(next - now, retentionMs));
-    } catch {
-      console.error("failed input cleanup deferred");
-      this.scheduleExpiry(60000);
-    }
-  }
-
-  private scheduleExpiry(delay = retentionMs) {
-    this.expiry ??= setTimeout(() => this.expire(), delay).unref();
-  }
-
-  forget(id: string) {
-    const result = this.db.run(
-      "UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE id=? AND state='failed' AND input IS NOT NULL",
-      [id],
-    );
-    return { cleared: result.changes === 1 };
-  }
+  forget(id: string) { return this.retained.forget(id); }
 
   lookup(request: string) {
-    return this.db
-      .query<ReturnType<typeof publicTask>, [string]>(
-        "SELECT id,conversation,state,reason,seq FROM runs WHERE request=?",
-      )
-      .get(request);
+    const task = this.db.query<Task, [string]>(
+      `SELECT id,conversation,state,reason,seq,model,effort FROM runs ${targets} WHERE request=?`,
+    ).get(request);
+    return task && publicTask(task);
   }
 
-  submit(intent: Submit, validate?: (version: string) => void, images?: Prepare["images"]) {
+  // The synthetic operator quota counts main turns, not copies of the same
+  // receipt from steering. This check and the reservation must not straddle
+  // an await. Recheck in sequence order if a queued steer becomes a main turn.
+  allowed(model?: string, id?: string) {
+    if (!model || !this.allowance) return true;
+    const task = id ? this.get(id) : undefined;
+    return task?.kind === "local" || this.remaining(model, task?.seq) !== 0;
+  }
+
+  remaining(model: string, earlier = Number.MAX_SAFE_INTEGER) {
+    const limit = this.allowance?.(model);
+    if (limit === undefined) return;
+    return Math.max(0, limit - reserved(this.db, model, earlier));
+  }
+
+  submit(intent: Submit, validate?: (version: string) => void, images?: Prepare["images"], choice: Choice = intent) {
     const { conversation, request, version } = intent;
-    const { checkout, kind, mode, pending, digest } = admission(intent, images);
+    const { exclusive, kind, mode, pending, digest } = admission(intent, images);
     return this.db
       .transaction(() => {
         const existing = this.db
-          .query<Task & { digest: string }, [string]>("SELECT * FROM runs WHERE request=?")
+          .query<Task & { digest: string }, [string]>(`SELECT runs.*,model,effort FROM runs ${targets} WHERE request=?`)
           .get(request);
         if (existing) {
           if (existing.digest !== digest) throw Error("request_conflict");
           return { ...publicTask(existing), duplicate: true };
         }
+        const joins = mode === "steer" && this.db.query("SELECT 1 FROM runs " + targets +
+          " WHERE conversation=? AND model=? AND state IN " + active).get(conversation, choice.model ?? null);
+        if (kind !== "local" && !joins && !this.allowed(choice.model)) throw Error("quota_exceeded");
         if ("text" in intent) this.checkReferences(intent.text, intent.chips);
         // Both directions are fenced. A move cannot overtake admitted work and a stale window
         // cannot submit to the wrong branch, even after a restart or a lost acknowledgement.
@@ -76,7 +72,7 @@ export class Ledger {
               `SELECT 1 FROM runs WHERE conversation=? AND state IN ${blocker}
           AND (?=1 OR kind='checkout') LIMIT 1`,
             )
-            .get(conversation, checkout ? 1 : 0)
+            .get(conversation, exclusive ? 1 : 0)
         )
           throw Error("busy");
         if (version) {
@@ -84,7 +80,7 @@ export class Ledger {
           validate(version);
         } else if (
           this.db
-            .query("SELECT 1 FROM runs WHERE conversation=? AND kind='checkout' LIMIT 1")
+            .query("SELECT 1 FROM runs WHERE conversation=? AND kind IN ('checkout','maintenance','local') LIMIT 1")
             .get(conversation)
         )
           throw Error("version_required");
@@ -94,6 +90,9 @@ export class Ledger {
           `INSERT INTO runs(id,request,digest,input,conversation,state,kind,reason)
         VALUES(?,?,?,?,?,'queued',?,?)`,
           [id, request, digest, pending, conversation, kind, mode ?? null],
+        );
+        if (choice.model) this.db.run(
+          "INSERT INTO model_choices(scope,subject,model,effort,account) VALUES('run',?,?,?,?)", [id, choice.model, choice.effort ?? null, choice.account ?? null],
         );
         return { ...publicTask(this.get(id)!), duplicate: false };
       })
@@ -185,22 +184,28 @@ export class Ledger {
     );
   }
 
-  streams(id: string, attempt: string, worker: string) {
+  streams(id: string, attempt: string, worker: string, allowWaiting = false) {
     return Boolean(
       this.db
-        .query("SELECT 1 FROM runs WHERE id=? AND attempt=? AND worker=? AND state='running'")
-        .get(id, attempt, worker),
+        .query("SELECT 1 FROM runs WHERE id=? AND attempt=? AND worker=? AND (state='running' OR (?=1 AND state='waiting'))")
+        .get(id, attempt, worker, allowWaiting ? 1 : 0),
     );
   }
 
   get(id: string) {
-    return this.db.query<Task, [string]>("SELECT * FROM runs WHERE id=?").get(id);
+    return this.db.query<Task, [string]>(`SELECT runs.*,model,effort,account FROM runs ${targets} WHERE id=?`).get(id);
   }
 
   binding(conversation: string) {
     return this.db
       .query<Binding, [string]>("SELECT sdk,file FROM conversations WHERE id=? AND sdk IS NOT NULL")
       .get(conversation);
+  }
+
+  asideParent(conversation: string) {
+    return this.db.query<{ conversation: string }, [string]>(
+      "SELECT conversation FROM aside_topics WHERE id=? AND branch=0",
+    ).get(conversation)?.conversation;
   }
 
   chatReference(conversation: string) {
@@ -256,12 +261,12 @@ export class Ledger {
     before?: number;
     limit?: number;
   }) {
-    const fields = "SELECT id,conversation,state,reason,seq FROM runs";
+    const fields = `SELECT id,conversation,state,reason,seq,model,effort FROM runs ${targets}`;
     if (conversation)
       return this.db
-        .query(fields + " WHERE conversation=? AND seq<? ORDER BY seq DESC LIMIT ?")
-        .all(conversation, before, limit);
-    return this.db.query(fields + " WHERE seq<? ORDER BY seq DESC LIMIT ?").all(before, limit);
+        .query<Task, [string, number, number]>(fields + " WHERE conversation=? AND seq<? ORDER BY seq DESC LIMIT ?")
+        .all(conversation, before, limit).map(publicTask);
+    return this.db.query<Task, [number, number]>(fields + " WHERE seq<? ORDER BY seq DESC LIMIT ?").all(before, limit).map(publicTask);
   }
 
   list(limit = 32) {
@@ -309,15 +314,17 @@ export class Ledger {
   }
 
   live() {
-    return this.db.query<Task, []>(`SELECT * FROM runs WHERE state IN ${active}`).all();
+    return this.db.query<Task, []>(`SELECT runs.*,model,effort FROM runs ${targets} WHERE state IN ${active}`).all();
   }
 
+  // A later steer can join the current SDK turn before an earlier follow-up.
+  // Uncertainty therefore blocks the entire conversation, regardless of seq.
   private head() {
     return this.db
       .query<Task, []>(
-        `SELECT * FROM runs r WHERE state='queued' AND worker IS NULL AND
+        `SELECT r.*,model,effort,account FROM runs r LEFT JOIN model_choices ON scope='run' AND subject=r.id WHERE state='queued' AND worker IS NULL AND
       NOT EXISTS (SELECT 1 FROM runs p WHERE p.conversation=r.conversation
-      AND p.seq<r.seq AND p.state IN ${blocker}) ORDER BY seq LIMIT 1`,
+      AND p.state IN ${blocker} AND (p.seq<r.seq OR p.state='uncertain')) ORDER BY seq LIMIT 1`,
       )
       .get();
   }
@@ -342,7 +349,7 @@ export class Ledger {
         return changed;
       })
       .immediate();
-    if (ids.length) this.scheduleExpiry();
+    if (ids.length) this.retained.schedule();
     return ids;
   }
 
@@ -358,13 +365,13 @@ export class Ledger {
           [attempt, worker, task.id],
         );
         if (result.changes !== 1) throw Error("claim_lost");
-        const topic = this.db.query<{ conversation: string }, [string]>(
-          "SELECT conversation FROM aside_topics WHERE id=? AND branch=0",
-        ).get(task.conversation);
+        const topic = this.asideParent(task.conversation);
         return {
           id: task.id, attempt, conversation: task.conversation,
-          ...(task.kind === "checkout" ? { input: "" } : payload(task)),
-          aside: topic ? { ...topic, binding: this.binding(topic.conversation) } : undefined,
+          edit: task.kind === "prompt" ? pendingEdit(this.db, task.conversation) : undefined,
+          ...(task.kind === "prompt" ? payload(task) : { input: "", ...chosen(task) }),
+          action: task.kind === "maintenance" || task.kind === "local" ? JSON.parse(task.input as string) : undefined,
+          aside: topic ? { conversation: topic, binding: this.binding(topic) } : undefined,
           checkout: task.kind === "checkout" ? JSON.parse(task.input as string) : undefined,
           rewind: task.checkpoint ?? undefined,
           retryVersion: task.retryVersion ?? undefined,
@@ -464,7 +471,7 @@ export class Ledger {
         attempt,
       ],
     );
-    if (saved.changes && failed) this.scheduleExpiry();
+    if (saved.changes && (failed || result.rejected?.length)) this.retained.schedule();
     return saved.changes === 1;
   }
 
@@ -486,7 +493,7 @@ export class Ledger {
   }
 
   close() {
-    clearTimeout(this.expiry);
+    this.retained.close();
     this.db.close();
   }
 }

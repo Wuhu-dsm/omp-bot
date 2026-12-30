@@ -1,6 +1,12 @@
 import SwiftUI
 import OmpClient
 
+extension QueueItem {
+    var canAdvance: Bool {
+        mode == .followUp && chips?.contains(where: { $0.reference?.grant != nil }) != true
+    }
+}
+
 struct QueueCard: View {
     let rows: [QueueItem]
     let collapsed, busy: Bool
@@ -61,7 +67,8 @@ struct QueueCard: View {
                 Label(String(item.images), systemImage: "photo").font(.glass(.caption)).foregroundStyle(.secondary)
             }
             if item.mode == .steer { Text("插话").font(.glass(.caption)).foregroundStyle(.secondary) }
-            button("提前发送", "arrow.up.to.line", .advance, item.id).disabled(item.mode == .steer)
+            let advance = item.mode == .followUp && !item.canAdvance ? "含保护引用，需等当前轮次结束后发送" : "提前发送"
+            button(advance, "arrow.up.to.line", .advance, item.id).disabled(!item.canAdvance)
             button("编辑", "pencil", .edit, item.id)
             button("撤回", "trash", .remove, item.id)
         }

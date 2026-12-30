@@ -1,3 +1,4 @@
+import { diagnosticUnavailable } from "./tool-events.ts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, readdir } from "node:fs/promises";
@@ -15,6 +16,8 @@ export type Row = {
   type: string;
   id: string;
   customType?: string;
+  attribution?: string;
+  details?: { prompt?: unknown };
   data?: unknown;
   summary?: string;
   firstKeptEntryId?: string;
@@ -29,7 +32,7 @@ export type Row = {
     toolCallId?: string;
     isError?: boolean;
     display?: boolean;
-    details?: { meta?: { truncation?: { artifactId?: string } } };
+    details?: { meta?: { truncation?: { artifactId?: string } }; action?: string; serverName?: string };
     command?: string;
     code?: string;
     output?: string;
@@ -101,10 +104,19 @@ function category(role: string, tool?: string, args?: unknown) {
   return "MemoryAndMeta";
 }
 
+// User skills persist as custom entries. The SDK stores the visible,
+// masked draft separately from the model-only skill body and file path.
+export function skillDraft(row: Row) {
+  if (row.type !== "custom_message" || row.customType !== "skill-prompt" || row.attribution !== "user" ||
+      !row.display || typeof row.details?.prompt !== "string") return;
+  const images = Array.isArray(row.content) ? row.content.filter(block => block?.type === "image") : [];
+  return { role: "user", content: [{ type: "text", text: row.details.prompt }, ...images] };
+}
+
 export function display(row: Row) {
   const attachments: Attachment[] = [];
   const parts: Part[] = [];
-  const msg = row.type === "message" ? row.message : undefined;
+  const msg: Row["message"] = row.type === "message" ? row.message : skillDraft(row);
   let content: unknown, role: string;
   if (msg && ["assistant", "user", "toolResult"].includes(msg.role)) {
     role = msg.role;
@@ -126,7 +138,7 @@ export function display(row: Row) {
       { type: "text", text: file.content ?? file.skippedReason ?? "" },
       ...[file.image, file.audio, file.video].filter(Boolean),
     ]);
-  } else if (row.type === "custom_message" && row.display === true) {
+  } else if (row.type === "custom_message" && row.customType !== "skill-prompt" && row.display === true) {
     role = "custom";
     content = row.content;
   } else if (row.type === "compaction" || (row.type === "branch_summary" && row.summary)) {
@@ -188,6 +200,7 @@ export function display(row: Row) {
             name: msg!.toolName,
             call: msg!.toolCallId,
             isError: msg!.isError === true,
+            ...(diagnosticUnavailable(msg!.toolName, msg!.details) && { unavailable: true }),
           },
         }
       : {}),

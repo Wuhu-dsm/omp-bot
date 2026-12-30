@@ -26,7 +26,7 @@ enum PasteStyle: String {
 enum ProtectedPaste {
     case cancel, protect(String), original
 
-    // Compiled once from the pinned public patterns. No clipboard contents leave this process.
+    // Compiled once from the pinned public patterns. Only explicit protection may transfer a value to the local service.
     private static let credentials = try! NSRegularExpression(pattern: SDKEditor.credentials)
     private static let connections = try! NSRegularExpression(pattern: SDKEditor.connection)
     private static let conservative = try! NSRegularExpression(pattern: #"(?i)(?:\b(?:sk-|gh[pou]_|github_pat_|xox[baprs]-|AKIA|Bearer\s+)[a-z0-9_./+=-]{12,}|(?:api[_-]?key|password|secret|token|密钥|密码)\s*[:=]\s*\S{4,}|-----BEGIN [^\r\n]*PRIVATE KEY-----)"#)
@@ -95,6 +95,8 @@ struct DraftAttachment: Identifiable, Sendable {
     var pasteURL: URL?
     var failure: String?
     var queuedImage: Int?
+    var imageKey: UUID?
+    var verbatim = false
     var reference: PromptReference?
     var previewURL: URL? { document?.url ?? pasteURL }
 
@@ -137,6 +139,9 @@ final class AttachmentShelf: ObservableObject {
             }
         }
     }
+    var project = false
+    @Published var visionUnknown = false
+    var blockReason: String { visionUnknown ? "模型未报告图片能力，请切换模型" : "请选择支持图片的模型" }
     @Published var vision = false { didSet { if oldValue != vision { changed?() } } }
     var changed: (() -> Void)?
     var open: ((DraftAttachment) -> Void)?
@@ -145,9 +150,9 @@ final class AttachmentShelf: ObservableObject {
     var remove: ((DraftAttachment) -> Void)?
     private var next = 1
     var images: [SelectedImage] { items.orderedImages.compactMap(\.image) }
-    var blocked: Bool { !vision && items.contains { $0.image != nil } }
+    var blocked: Bool { !vision && items.contains { $0.image != nil || (project && $0.queuedImage != nil) } }
     var failed: Bool { items.contains { $0.failure != nil } }
-    var visibleItems: [DraftAttachment] { items.filter { $0.reference == nil } }
+    var visibleItems: [DraftAttachment] { items.filter { $0.reference == nil && !$0.verbatim } }
     var height: CGFloat { visibleItems.isEmpty ? 0 : (failed || blocked ? 59 : 37) }
 
     func add(_ display: String, bytes: Data?, error: String? = nil) {
@@ -159,7 +164,7 @@ final class AttachmentShelf: ObservableObject {
         var item = DraftAttachment(id: next, name: name)
         guard let bytes else { item.failure = error ?? "读取失败"; return item }
         guard bytes.count <= Self.budget else { item.failure = "超过 20 MiB"; return item }
-        guard vision else { item.failure = "需要视觉模型"; return item }
+        guard vision || project else { item.failure = "需要视觉模型"; return item }
         guard images.count < 16 && images.reduce(bytes.count, { $0 + $1.data.count }) <= Self.budget
         else { item.failure = "超出发送上限"; return item }
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
@@ -178,6 +183,18 @@ final class AttachmentShelf: ObservableObject {
 
     func mention(_ reference: PromptReference, value: String) -> DraftAttachment {
         DraftAttachment(id: next, name: reference.title, text: value, token: value, reference: reference)
+    }
+
+    // Keep pasted command prefixes editable. A character removed or replaced
+    // by the user loses its paste origin, just like a discarded attachment.
+    func protectPrefix(_ value: String, at start: Int, in text: String) {
+        guard let index = value.firstIndex(where: { !$0.isWhitespace }), "!$?/.@^c".contains(value[index]) else { return }
+        let offset = start + value[..<index].utf16.count
+        let prefix = String(value[index])
+        var item = DraftAttachment(id: next, name: "", text: prefix, token: prefix, location: offset, verbatim: true)
+        guard item.marker(in: text) != nil else { return }
+        item.countPriorCopies(in: text)
+        items.append(item)
     }
 
     func capsule(_ text: String, local: Bool, document: SelectedDocument?, at location: Int) -> DraftAttachment {
@@ -272,10 +289,12 @@ final class AttachmentShelf: ObservableObject {
             guard let range = item.marker(in: text), range.location >= offset else { continue }
             body.append(source.substring(with: NSRange(location: offset, length: range.location - offset)))
             let content = item.text ?? ""
+            let label = item.verbatim ? "〔粘贴 #\(item.id)〕" : item.token
             chips.append(.init(range: NSRange(location: body.length, length: content.utf16.count),
-                               label: item.reference == nil ? item.token : "〔引用 #\(item.id)〕",
+                               label: item.reference == nil ? label : "〔引用 #\(item.id)〕",
                                imageIndex: item.queuedImage.flatMap { kept.firstIndex(of: $0) } ?? indices[item.id],
-                               reference: item.reference))
+                               imageKey: item.image == nil ? item.imageKey : UUID(),
+                               verbatim: item.verbatim ? true : nil, reference: item.reference))
             body.append(content)
             offset = NSMaxRange(range)
         }
@@ -303,14 +322,45 @@ final class ImageTitles {
         }
     }
 
-    func names(conversation: String, entry: String) -> [String] {
+    private func legacy(conversation: String, entry: String) -> [String] {
         records.last { $0.conversation == conversation && $0.entry == entry }?.names ?? []
     }
 
-    func record(_ names: [String], conversation: String, entry: String) {
-        guard !names.isEmpty, self.names(conversation: conversation, entry: entry).isEmpty else { return }
-        records.append(Record(conversation: conversation, entry: entry, names: names))
-        while records.count > 64 { records.removeFirst() }
-        if let bytes = try? JSONEncoder().encode(records) { defaults?.set(bytes, forKey: Self.key) }
+    // The name never leaves this desktop. Each new upload gets a fresh key,
+    // including re-sending the same bytes with the same visible file name.
+    func record(_ names: [String], conversation: String, chips: [PromptChip], offset: Int = 0) {
+        guard let defaults else { return }
+        for chip in chips {
+            guard let index = chip.imageIndex, let imageKey = chip.imageKey,
+                  names.indices.contains(index - offset) else { continue }
+            let key = label(conversation, imageKey)
+            let name = names[index - offset]
+            guard defaults.string(forKey: key) == nil, safe(name) else { continue }
+            defaults.set(name, forKey: key)
+        }
+    }
+
+    func names(conversation: String, entry: String, chips: [PromptChip]) -> [String] {
+        let tagged = chips.filter { $0.imageKey != nil }
+        if tagged.isEmpty {
+            let old = legacy(conversation: conversation, entry: entry)
+            return old.map { safe($0) ? $0 : "" }
+        }
+        var names = [String]()
+        for chip in tagged {
+            guard let index = chip.imageIndex, (0..<16).contains(index), let imageKey = chip.imageKey,
+                  let name = defaults?.string(forKey: label(conversation, imageKey)), safe(name) else { continue }
+            while names.count <= index { names.append("") }
+            names[index] = name
+        }
+        return names
+    }
+
+    private func label(_ conversation: String, _ id: UUID) -> String {
+        "image.\(conversation).\(id.uuidString)"
+    }
+    private func safe(_ name: String) -> Bool {
+        !name.isEmpty && name.utf16.count <= 255 && !name.contains("/") && !name.contains("\\") &&
+            name.rangeOfCharacter(from: .controlCharacters) == nil && !ProtectedPaste.matches(name)
     }
 }

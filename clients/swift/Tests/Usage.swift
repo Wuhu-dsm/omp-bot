@@ -92,7 +92,11 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(previous.surface.frame.size == NSSize(width: 960, height: 648),
               "usage missing full overview space: \(previous.surface.frame)")
     previous.frame = existing
+    body.look.select("wulin")
+    body.layoutSubtreeIfNeeded()
     previous.layoutSubtreeIfNeeded()
+    try check(body.look.usesGlass, "missing glass usage fixture")
+    try checkPanelCoverage(body, [previous.surface])
     meter.section = .model
     meter.refresh()
     meter.refresh()
@@ -119,11 +123,13 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     selection.toggle(0)
     try check(selection.index == nil && map.fractions[10] == 0.25 && map.fractions[11] == 0.5, "track shares or unlock")
     status.closeUsage()
+    try checkPanelCoverage(body, [])
     try check(meter.dashboard == nil, "account data retained on close")
     meter.onContext?()
     try check(!meter.loading, "opening context read account quotas")
     previous.host.rootView.dismiss()
     guard let chart = status.overlay else { throw InspectionFailure("missing context overlay") }
+    try checkPanelCoverage(body, [chart.surface])
     try check(meter.isPresented && meter.section == .context && meter.report == report &&
               chart.host.rootView.title == "上下文" && chart.host.rootView.footer == "自动压缩阈值 75% · 缓存读取已计入输入",
               "old usage callback dismissed new context or threshold was omitted")
@@ -151,6 +157,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.window?.makeFirstResponder(nil)
     try check(body.handle(key(53, "")) && !meter.isPresented && status.overlay == nil &&
               body.window?.firstResponder === body.editor.input, "Esc did not close and restore the editor")
+    try checkPanelCoverage(body, [])
+    body.look.select(nil)
     status.showUsage()
     let counts = try JSONDecoder().decode(PredictionUsage.self, from: Data(
         #"{"input":3,"output":4,"cacheRead":0,"cacheWrite":0,"total":7,"cost":0.5}"#.utf8))
@@ -181,20 +189,15 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
             ShellChecks.resize(body, width, 760)
             empty.frame = body.bounds
             empty.layoutSubtreeIfNeeded()
-            let area = chrome.convert(empty.surface.bounds, from: empty.surface)
-            guard let cutout = chrome.layer?.mask as? CAShapeLayer, let path = cutout.path else {
-                throw InspectionFailure("workspace still visible behind context \(id)")
-            }
-            try check(cutout.fillRule == .evenOdd && !path.contains(CGPoint(x: area.midX, y: area.midY), using: .evenOdd)
-                      && path.contains(CGPoint(x: 6, y: 8), using: .evenOdd), "context masks the wrong region")
+            try checkPanelCoverage(body, [empty.surface])
         }
     }
     body.look.toggleTransparency()
     empty.layoutSubtreeIfNeeded()
-    try check(chrome.layer?.mask == nil && body.scenery.overlay == nil, "context cutout on solid surface")
+    try check(chrome.layer?.mask == nil && body.scenery.overlays.isEmpty, "context cutout on solid surface")
     body.look.toggleTransparency()
     empty.layoutSubtreeIfNeeded()
-    try check(chrome.layer?.mask != nil && body.scenery.overlay != nil, "missing restored context glass")
+    try check(chrome.layer?.mask != nil && body.scenery.overlays.count == 1, "missing restored context glass")
     status.closeUsage()
     try check(chrome.layer?.mask == nil && body.window?.firstResponder === body.editor.input, "stale context mask or focus")
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]

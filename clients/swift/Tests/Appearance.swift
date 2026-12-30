@@ -40,30 +40,20 @@ private final class ReadingScene: SceneryView {
     }
 }
 
-@main @MainActor
-private struct AppearanceTests {
-    static func main() async {
-        _ = NSApplication.shared
+@MainActor
+enum AppearanceTests {
+    static func run(_ action: String, directory: URL) async throws -> [String] {
         let domain = "appearance.\(UUID())"
         let prefs = UserDefaults(suiteName: domain)!
-        do {
-            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
-            let look = try DesktopAppearance(directory: directory, defaults: prefs)
-            let result: [String]
-            switch CommandLine.arguments[2] {
-            case "assets": result = try assets(look, prefs)
-            case "gallery": result = try gallery(look, domain)
-            case "cat": result = try await cat(look)
-            case "landmarks": result = try await landmarks(look)
-            case "commands": result = try await commands(look)
-            default: throw Failure("unexpected case")
-            }
-            prefs.removePersistentDomain(forName: domain)
-            print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))
-        } catch {
-            prefs.removePersistentDomain(forName: domain)
-            FileHandle.standardError.write(Data("\(error)\n".utf8))
-            exit(1)
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let look = try DesktopAppearance(directory: directory, defaults: prefs)
+        switch action {
+        case "appearance-assets": return try assets(look, prefs)
+        case "appearance-gallery": return try gallery(look, domain)
+        case "appearance-cat": return try await cat(look)
+        case "appearance-landmarks": return try await landmarks(look)
+        case "appearance-commands": return try await commands(look)
+        default: throw Failure("unexpected case")
         }
     }
 
@@ -551,7 +541,7 @@ private struct AppearanceTests {
         look.select("toussaint")
         try await rim.ready()
         try await scenery.ready()
-        try require(scenery.shader == .toussaint && look.clock.egg >= ArtClock.inactive, "paused scene retained an old effect")
+        try require(scenery.shader == .scenery(.toussaint) && look.clock.egg >= ArtClock.inactive, "paused scene retained an old effect")
         scenery.layoutSubtreeIfNeeded()
         guard let canvas = scenery.layer?.sublayers?.compactMap({ $0 as? CAMetalLayer }).first,
               let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 360,

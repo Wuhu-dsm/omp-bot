@@ -224,7 +224,7 @@ test("preserve the exact model selector with SDK effort on a Kimi turn", () =>
     const sdkRoot = redirectSdk(lab.options, local.url, false);
     writeFileSync(join(lab.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
     try {
-      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--kimi"]);
+      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--personal", "kimi-code/k3.2-flash"]);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const peer = await attach(lab.options, "a");
       try {

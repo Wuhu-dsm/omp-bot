@@ -23,6 +23,7 @@ final class UsageState: ObservableObject {
                 dashboard = next
             } catch {
                 guard !Task.isCancelled else { return }
+                self?.dashboard = nil
                 self?.failed = true
             }
             self?.loading = false
@@ -53,6 +54,7 @@ final class UsageState: ObservableObject {
     var notice: String? {
         guard let report else { return "暂无用量报告" }
         if report.missing > 0 { return "有 \(report.missing) 次请求未报告用量，统计不完整" }
+        if report.total == 0 { return "未收到用量报告，仅显示上下文估算" }
         return nil
     }
 }
@@ -143,10 +145,15 @@ struct ContextMap {
 
     func share(_ count: Int) -> String { Self.percent(Double(count) / Double(max(1, report.capacity))) }
 
+    func active(_ index: Int) -> Bool { (amounts[index] ?? 0) > 0 }
+
     var metrics: [(String, String)] {
-        [("总金额", String(format: "$%.3f", report.cost)), ("总 Token", report.total.formatted()),
-         ("输入 Token", report.prompt.formatted()), ("输出 Token", report.output.formatted()),
-         ("缓存命中率", report.cacheRate.map(Self.percent) ?? "—")]
+        let reported = report.total > 0
+        return [("总金额", reported && report.missing == 0 ? String(format: "$%.3f", report.cost) : "—"),
+                ("总 Token", reported ? report.total.formatted() : "—"),
+                ("输入 Token", reported ? report.prompt.formatted() : "—"),
+                ("输出 Token", reported ? report.output.formatted() : "—"),
+                ("缓存命中率", reported ? report.cacheRate.map(Self.percent) ?? "—" : "—")]
     }
 
     func caption(_ index: Int?) -> (String, String) {
@@ -157,7 +164,7 @@ struct ContextMap {
         if index == Self.unassigned { return ("未细分 · \(unresolved.formatted())", "早期报告仅提供工具和消息总量") }
         let key = Self.labels[index]
         guard let count = amounts[index] else { return ("\(key) · —", "早期报告未提供此项细分") }
-        var hint = Self.hints[index]
+        var hint = count == 0 ? "本轮未计入" : Self.hints[index]
         if index == 10 { hint = report.threshold.map { "达到 \(share($0)) 时开始自动压缩" } ?? "未启用自动压缩" }
         if index == 11 && report.threshold == nil { hint = "剩余窗口空间" }
         return ("\(key) · \(count.formatted())", hint)

@@ -35,6 +35,7 @@ final class ImageGallery: ObservableObject {
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        panel.origin = parent
         panel.source = parent.firstResponder
         panel.apply(theme)
         close = { [weak panel] in panel?.close() }
@@ -71,6 +72,7 @@ final class ImageGallery: ObservableObject {
 
 final class GalleryPanel: NSPanel {
     fileprivate var gallery: ImageGallery?
+    fileprivate weak var origin: NSWindow?
     fileprivate weak var source: NSResponder?
     override var canBecomeKey: Bool { true }
 
@@ -95,22 +97,25 @@ final class GalleryPanel: NSPanel {
     }
 
     @objc fileprivate func parentClosed() {
-        parent?.removeChildWindow(self)
+        origin = nil
         close()
     }
 
     override func close() {
-        let owner = parent
-        owner?.removeChildWindow(self)
+        // AppKit may detach the child before the close notification arrives.
+        let owner = origin, restore = source
+        origin = nil
+        source = nil
+        parent?.removeChildWindow(self)
         NotificationCenter.default.removeObserver(self)
         super.close()
         gallery?.close = nil
         gallery = nil
         contentView = nil
-        if let owner, owner.isVisible {
-            owner.makeKey()
-            if let source { owner.makeFirstResponder(source) }
-        }
+        guard let owner else { return }
+        if owner.isVisible { owner.makeKey() }
+        if let view = restore as? NSView, view.window !== owner { return }
+        if let restore { owner.makeFirstResponder(restore) }
     }
 
     override func cancelOperation(_ sender: Any?) { close() }

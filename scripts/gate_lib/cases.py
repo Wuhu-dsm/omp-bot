@@ -87,6 +87,19 @@ def bind(cases: dict[str, Case], entries: dict[str, str]):
     require(owners == set(entries), f'unbound tests: {sorted(set(entries) - owners)}')
 
 
+def spec_index(source: str, cases: dict[str, Case]):
+    layers = {}
+    for key, case in cases.items():
+        layers.setdefault(key.split('.')[0], set()).add(case.layer)
+    rows = re.findall(r'^\| \[M(\d+)\]\(m\1\.md\) \| [^|]+ \| ([^|]+) \|$', source, re.M)
+    listed = [('M' + number, set(re.findall(r'\bL\d+(?:\.\d+)?\b', cell)))
+              for number, cell in rows if number not in RETAINED]
+    require(len(listed) == len(dict(listed)), 'duplicate live specification in index')
+    actual = dict(listed)
+    mismatch = sorted(key for key in layers.keys() | actual.keys() if layers.get(key) != actual.get(key))
+    require(not mismatch, f'manual-acceptance/README.md: missing or wrong layers for {mismatch}')
+
+
 def plan(root: Path, files: set[str]) -> dict[str, Case]:
     cases = {}
     for path in sorted(files):
@@ -96,6 +109,7 @@ def plan(root: Path, files: set[str]) -> dict[str, Case]:
             require(not cases.keys() & current.keys(), 'duplicate specification')
             cases.update(current)
     require(cases, 'no live cases')
+    spec_index((root / 'docs/manual-acceptance/README.md').read_text(encoding='utf-8'), cases)
     bind(cases, catalog(root, files))
     return cases
 

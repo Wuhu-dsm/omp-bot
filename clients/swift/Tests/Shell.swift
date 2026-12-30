@@ -40,7 +40,26 @@ struct ShellChecks {
         do {
             let result: Any
             switch args[2] {
-            case "mentions", "prediction", "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
+            case let action where action.hasPrefix("appearance-"):
+                result = try await AppearanceTests.run(action, directory: assets)
+            case let action where action.hasPrefix("provider-panel-") || action.hasPrefix("billing-panel-"):
+                result = try await providerPanel(action, root: root, assets: assets)
+            case let action where action.hasPrefix("runtime-settings-"): result = try await runtimeSettingsCase(root, assets, action)
+            case let action where action.hasPrefix("model-hub-"):
+                result = try await inspectModelHub(action, root: root, assets: assets)
+            case "paired": result = try await pairedWindow(root, assets)
+            case "session-cold": result = try await sessionCold(root, assets)
+            case "session-transfer", "session-locked", "session-resume":
+                result = try await runSessionOwner(args[2], root, assets)
+            case "session-control": result = try await sessionControl(root, assets)
+            case let project where project.hasPrefix("journey-project-"):
+                result = try await projectJourney(project, root: root, assets: assets)
+            case "project-panels", "project-quick", "project-choice", "project-vision", "project-reply", "project-usage", "project-usage-details":
+                result = try await projectWindow(args[2], root: root, assets: assets)
+            case let action where action.hasPrefix("input-"):
+                result = try await journey(action, root: root, assets: assets)
+            case "mentions", "private-picker", "private-picker-reopen", "baseline-browse", "baseline-chat", "baseline-reopen",
+                 "prediction", "queue-window", "queue-reopen", "aside-live", "aside-note", "aside-branch", "text-files", "raw-chips", "side-chips", "photo", "dialogue", "archive", "archive-append", "stream", "feedback", "drain", "request-stop":
                 result = try await journey(args[2], root: root, assets: assets)
             default:
                 result = try await inspect(args[2], root: root, assets: assets)
@@ -63,14 +82,21 @@ struct ShellChecks {
         let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 680)
         let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
-        let window: NSWindow = ["btw-command", "badges"].contains(action)
+        let window: NSWindow = ["btw-command", "badges", "project-shell"].contains(action)
             ? FocusedWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
             : AppWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.contentView = body
         body.layoutSubtreeIfNeeded()
+        if action.hasPrefix("inspect-input-") { return try await inputChecks(body, String(action.dropFirst(14))) }
         switch action {
         case "queue-ui", "queue-retry": return try await queueChecks(body, action)
-        case "commands", "list-actions", "references", "predictions", "completion-placement", "completion-theme", "btw-command":
+        case "predictions":
+            let session = DesktopSession()
+            try await session.connect(root: root)
+            defer { session.disconnect() }
+            body.completions.bind(session)
+            return try await completionChecks(body, action)
+        case "commands", "list-actions", "references", "completion-placement", "completion-theme", "btw-command":
             return try await completionChecks(body, action)
         case "badges": return try await badgeChecks(body, root: root)
         case "paste", "protect", "media": return try await attachmentChecks(body, action)
@@ -79,6 +105,12 @@ struct ShellChecks {
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
         case "personal": return try localLaunch(root, body)
+        case "session-owner": return try inspectSessionOwner(body)
+        case "session-reading": return try await inspectSessionReading(body)
+        case "project-shell": return try await inspectProjectShell(body, root: root)
+        case "project-reading": return try await inspectProjectReading(body, root: root)
+        case "project-preview": return try await inspectProjectPreview(body, root: root)
+        case "project-picker": return try inspectProjectPicker(body, root: root)
         case "guidance": return try guidance(body)
         case "size": return try await size(body)
         case "error": return try errors(body)
@@ -97,6 +129,9 @@ struct ShellChecks {
         case "artwork", "equations", "local-vector": return try inspectRich(action, theme)
         case "history-window", "reader-search", "reader-links", "reader-preview", "drawer-switch":
             return try await inspectReading(action, body)
+        case "tool-guard": return try inspectToolGuard(body)
+        case "tool-scope": return try inspectToolScope(body)
+        case "tool-progress": return try await inspectToolProgress(body, root: root)
         case "guard": return try approval(body)
         case "review": return try review(body)
         case "panels": return try await panels(body)
@@ -1622,9 +1657,9 @@ extension ShellChecks {
         let profile = old.root.deletingLastPathComponent().appendingPathComponent("kimi", isDirectory: true)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        let personal = try ServiceLaunch.local(home: home, project: nil)
-        let external = try ServiceLaunch.local(home: home, project: old.workspace)
-        try check(personal.mode == .kimi && personal.root.path == profile.path && personal.workspace != old.workspace, "new launch reused the old service")
+        let personal = try ServiceLaunch.local(home: home, project: nil, profileName: profile.lastPathComponent)
+        let external = try ServiceLaunch.local(home: home, project: old.workspace, profileName: profile.lastPathComponent)
+        try check(personal.mode == .personal(nil) && personal.root.path == profile.path && personal.workspace != old.workspace, "new launch reused the old service")
         try check(old.mode == .browse && external.mode == .browse && external.root == old.root, "explicit workspace inherited personal provider")
         let loop = try ServiceLaunch(root: home, workspace: old.workspace, mode: .loopback(12345))
         try check(loop.mode == .loopback(12345) && loop.root == home && loop.root != personal.root, "loopback changed profile")
@@ -1635,8 +1670,19 @@ extension ShellChecks {
             view.update(status)
             view.layoutSubtreeIfNeeded()
             let bar = view.editor.bar
-            try check(!bar.isHiddenOrHasHiddenAncestor && bar.rootView.permission == label &&
-                      bar.rootView.model == status.service?.model, "misleading capability, expected \(label)")
+            try check(!bar.isHiddenOrHasHiddenAncestor, "missing model bar")
+            try check(bar.rootView.permission == label, "wrong capability, expected \(label)")
+            try check(bar.rootView.model == status.service?.model, "service title replaced with \(bar.rootView.model)")
+            if status.service?.chatOnly == true {
+                let menu = view.completions.modelsMenu
+                view.editor.input.insertText("保留草稿", replacementRange: NSRange(location: 0, length: 0))
+                try check(menu.selected == nil && menu.options.isEmpty && !bar.rootView.canChoose,
+                          "service title became a model identity")
+                try check(view.editor.input.string == "保留草稿" && !view.editor.modelReady &&
+                          !view.editor.send.isEnabled && !view.editor.attachments.vision,
+                          "title alone enabled dispatch or images")
+                view.editor.replace("")
+            }
         }
         resize(view, 640, 480)
         view.toggleInspector()
@@ -1657,9 +1703,15 @@ extension ShellChecks {
         try FileManager.default.moveItem(at: profile, to: away)
         try FileManager.default.createSymbolicLink(at: profile, withDestinationURL: away)
         do {
-            _ = try ServiceLaunch.local(home: home, project: nil)
+            _ = try ServiceLaunch.local(home: home, project: nil, profileName: profile.lastPathComponent)
             throw InspectionFailure("followed redirected model directory")
         } catch ClientError.unsafeProfile {}
+        for name in [nil, "absent", "../away"] {
+            do {
+                _ = try ServiceLaunch.local(home: home, project: nil, selection: "unavailable", profileName: name)
+                throw InspectionFailure("explicit model selection fell back to another profile")
+            } catch ClientError.unsafeProfile {}
+        }
         return [old.root.lastPathComponent, personal.root.lastPathComponent, personal.workspace.lastPathComponent]
     }
 }

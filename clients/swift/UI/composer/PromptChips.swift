@@ -12,16 +12,27 @@ extension PromptComposition {
         let retained = keepingImages ? chips : chips.filter { $0.imageIndex == nil }
         let display = PromptChips.presentation(.init(text: text, chips: retained))
         let source = text as NSString
-        let items = PromptChips.ranges(display).compactMap { range -> DraftAttachment? in
+        var items = PromptChips.ranges(display).compactMap { range -> DraftAttachment? in
             guard let index = display.attribute(PromptChips.attribute, at: range.location, effectiveRange: nil) as? Int,
                   retained.indices.contains(index), let number = retained[index].attachmentNumber else { return nil }
             let chip = retained[index]
             let body = chip.imageIndex == nil ? source.substring(with: chip.range) : nil
             var saved = DraftAttachment(id: number, name: chip.imageIndex == nil ? "文本" : "图片", text: body,
                                         token: (display.string as NSString).substring(with: range),
-                                        location: range.location, queuedImage: chip.imageIndex, reference: chip.reference)
+                                        location: range.location, queuedImage: chip.imageIndex, imageKey: chip.imageKey, reference: chip.reference)
             saved.countPriorCopies(in: display.string)
             return saved
+        }
+        var shift = 0
+        for chip in retained {
+            if chip.verbatim == true, let number = chip.attachmentNumber, NSMaxRange(chip.range) <= source.length {
+                let prefix = source.substring(with: chip.range)
+                var item = DraftAttachment(id: number, name: "", text: prefix, token: prefix,
+                                           location: chip.offset + shift, verbatim: true)
+                guard item.marker(in: display.string) != nil else { continue }
+                item.countPriorCopies(in: display.string)
+                items.append(item)
+            } else if chip.reference == nil { shift += chip.label.utf16.count - chip.length }
         }
         return (display.string, items)
     }
@@ -134,7 +145,7 @@ enum PromptChips {
 
     static func presentation(_ value: PromptComposition) -> NSMutableAttributedString {
         let visible = NSMutableAttributedString(string: value.text)
-        for (index, chip) in value.chips.enumerated().reversed() where chip.offset >= 0 && chip.offset <= visible.length &&
+        for (index, chip) in value.chips.enumerated().reversed() where chip.verbatim != true && chip.offset >= 0 && chip.offset <= visible.length &&
             chip.length >= 0 && chip.length <= visible.length - chip.offset {
             if let ref = chip.reference {
                 visible.addAttributes([attribute: index, reference: ref], range: chip.range)

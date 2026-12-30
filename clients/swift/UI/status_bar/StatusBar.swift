@@ -50,8 +50,7 @@ final class StatusBar: Plane {
 
     func showUsage(_ section: UsageState.Section = .overview) {
         guard let workspace = window?.contentView as? Workspace, workspace.state.approval == nil,
-              workspace.state.review == nil else { return }
-        closeUsage(restoreFocus: false)
+              workspace.state.review == nil, !workspace.backdrop.coveredByPanel else { return }
         workspace.completions.dismiss()
         usage.section = section
         let panel = UsageOverlay(theme, meter: usage, anchor: contextAnchor)
@@ -105,15 +104,21 @@ final class StatusBar: Plane {
         divider.backgroundColor = (contrast ? p.ink : p.border).cgColor
         model.apply(theme)
         usageButton.needsDisplay = true
+        memory.isHidden = !theme.options.controls.showMemory
+        divider.isHidden = memory.isHidden
         memory.apply(theme, role: .caption, attention: hostNotice)
+        needsLayout = true
+    }
+
+    func modelName(_ name: String, selected: Bool = true) {
+        model.value = selected ? "用量" : "用量 · " + name
+        usageButton.identify("查看用量 · " + name)
         needsLayout = true
     }
 
     func update(_ service: ServiceInfo?, connected: Bool) {
         let info = connected ? service : nil
-        let name = info?.model ?? (connected ? "未配置" : "未连接")
-        model.value = info?.model == nil ? "用量 · " + name : "用量"
-        usageButton.identify("查看用量 · " + name)
+        modelName(info?.model ?? (connected ? "未配置" : "未连接"), selected: info?.model != nil)
         let notice = info == nil || info?.stopping == true
         if notice != hostNotice {
             hostNotice = notice
@@ -145,7 +150,7 @@ final class StatusBar: Plane {
 
     override func layout() {
         super.layout()
-        let width = min(max(80, bounds.width - 340), model.idealWidth)
+        let width = min(max(80, bounds.width - (memory.isHidden ? 28 : 340)), model.idealWidth)
         model.place(14, 1, width, 28)
         usageButton.frame = model.bounds
         memory.place(width + 38, 1, min(memory.idealWidth, bounds.width - width - 48), 28)
@@ -187,7 +192,14 @@ final class Banner: Plane {
         dismiss.needsDisplay = true
     }
 
-    func present(_ value: String?) {
+    private var modelNotice = false
+
+    func clearModelNotice() {
+        if modelNotice { present(nil) }
+    }
+
+    func present(_ value: String?, forModel: Bool = false) {
+        modelNotice = forModel
         text.stringValue = value ?? ""
         toolTip = value
         isHidden = value == nil

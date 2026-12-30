@@ -19,6 +19,7 @@ const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 const bound = [];
 const dashboard = process.argv.includes("dashboard");
 const windowCase = process.argv.includes("window");
+const cold = process.argv.includes("cold");
 for (const n of [100, 1000, 10000]) {
   const manager = SessionManager.create(process.cwd(), directory);
   if (n === 100 && process.argv.includes("padded")) {
@@ -54,7 +55,10 @@ for (const n of [100, 1000, 10000]) {
   await manager.flush();
   const path = manager.getSessionFile(),
     sdk = manager.getSessionId();
+  const truth = cold && n === 10000 ? manager.getBranch().filter((r: { type: string }) => r.type === "message")
+    .map(({ id, message }: {id: string; message: { role: string; content: string | {text: string}[] }}) =>
+      [id, message.role, typeof message.content === "string" ? message.content : message.content[0]!.text]) : undefined;
   await manager.close();
-  bound.push({ count: n, sdk, file: basename(path), bytes: statSync(path).size });
+  bound.push({ count: n, sdk, file: basename(path), bytes: statSync(path).size, truth });
 }
 console.log(JSON.stringify(bound));

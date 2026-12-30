@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import OmpClient
 
 struct DesktopAssetError: LocalizedError {
     let resource: String
@@ -111,7 +112,8 @@ struct Landscape {
 }
 
 struct Landmark {
-    let shader: ArtShader
+    let scene: DesktopTheme.Scene
+    var shader: ArtShader { .scenery(scene) }
     let spell, target: String
     let point: CGPoint
     let radius: CGFloat
@@ -119,11 +121,11 @@ struct Landmark {
     var reflectionX: CGFloat? = nil
 
     static let gallery = [
-        Landmark(shader: .toussaint, spell: "暮色蝠群", target: "鲍克兰宫殿",
+        Landmark(scene: .toussaint, spell: "暮色蝠群", target: "鲍克兰宫殿",
                  point: CGPoint(x: 0.79, y: 0.35), radius: 0.16, glow: ArtVector(1.56, 4.92, 7.32, 0)),
-        Landmark(shader: .wulin, spell: "七星连斩", target: "客栈红灯",
+        Landmark(scene: .wulin, spell: "七星连斩", target: "客栈红灯",
                  point: CGPoint(x: 0.824, y: 0.405), radius: 0.092, glow: ArtVector(0.16, 1.65, 2.83, 0)),
-        Landmark(shader: .lujia, spell: "湖面流金", target: "木船旁的水面",
+        Landmark(scene: .lujia, spell: "湖面流金", target: "木船旁的水面",
                  point: CGPoint(x: 1192.0 / 1586, y: 625.0 / 992), radius: 0.057,
                  glow: ArtVector(0.32, 1.55, 2.8, 0), reflectionX: 417.0 / 1586)
     ]
@@ -133,40 +135,26 @@ struct Landmark {
 protocol AppearancePreferences: AnyObject {
     func data(forKey key: String) -> Data?
     func set(_ value: Any?, forKey key: String)
+    func reloadOptions() throws -> DesktopOptions?
+}
+
+extension AppearancePreferences {
+    func reloadOptions() throws -> DesktopOptions? { nil }
 }
 
 @MainActor
 final class DesktopAppearance {
-    private struct Settings: Codable {
-        static let currentVersion = 1
-        var version = Settings.currentVersion
-        var dark = false
-        var scenery = false
-        var lightScene, darkScene: String?
-        var motion = true
-        var reduceTransparency = false
-
-        init() {}
-
-        init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 0
-            dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
-            scenery = try values.decodeIfPresent(Bool.self, forKey: .scenery) ?? false
-            lightScene = try? values.decode(String.self, forKey: .lightScene)
-            darkScene = try? values.decode(String.self, forKey: .darkScene)
-            motion = try values.decodeIfPresent(Bool.self, forKey: .motion) ?? true
-            reduceTransparency = try values.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? false
-        }
-    }
-
-    private static let key = "desktop.appearance"
+    private typealias Settings = DesktopTheme
+    private static let key = Settings.preferenceKey
     private let defaults: any AppearancePreferences
     private let lightPalette, darkPalette: Palette
     private let lightCat, darkCat: NSImage
     private let fonts: [String: CTFontDescriptor]
-    private var settings: Settings
-    private var displayedID: String?
+    private var settings: Settings { options.theme }
+    private var pending: (owner: UUID, value: DesktopOptions)?
+    private var systemObservation: NSKeyValueObservation?
+    private(set) var savedOptions = DesktopOptions()
+    private(set) var options = DesktopOptions()
     let wordmark, trayIcon, appIcon: NSImage
     let scenes: [Landscape]
     let directory: URL
@@ -186,8 +174,13 @@ final class DesktopAppearance {
     var animatesControls: Bool {
         motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
-    var sceneID: String? { hasScenery ? (isDark ? settings.darkScene : settings.lightScene) : nil }
-    var currentScene: Landscape? { scenes.first { $0.id == sceneID } }
+    var currentScene: Landscape? {
+        guard hasScenery else { return nil }
+        let choice = isDark ? settings.darkScene : settings.lightScene
+        return scenes.first { $0.isDark == isDark && $0.landmark.scene == choice }
+            ?? scenes.first { $0.isDark == isDark }
+    }
+    var sceneID: String? { currentScene?.id }
     var palette: Palette {
         var colors = currentScene?.palette ?? (isDark ? darkPalette : lightPalette)
         colors.usesGlass = usesGlass
@@ -241,7 +234,7 @@ final class DesktopAppearance {
         lightPalette = try Palette(file, dark: false)
         darkPalette = try Palette(file, dark: true)
         let ids = file.landscapes.map(\.id)
-        guard Set(ids).count == ids.count, ids == Landmark.gallery.map({ $0.shader.rawValue }) else {
+        guard Set(ids).count == ids.count, ids == Landmark.gallery.map({ $0.scene.rawValue }) else {
             throw DesktopAssetError("theme-colors.json")
         }
         scenes = try zip(Landmark.gallery, file.landscapes).map { landmark, colors in
@@ -254,62 +247,107 @@ final class DesktopAppearance {
                              palette: try Palette(file, dark: dark, colors: colors),
                              preview: try image("previews/\(id).webp"), landmark: landmark)
         }
-        guard let light = scenes.first(where: { !$0.isDark }), let dark = scenes.first(where: \.isDark) else {
+        guard scenes.contains(where: { !$0.isDark }), scenes.contains(where: \.isDark) else {
             throw DesktopAssetError("theme-colors.json")
         }
-        var restored = defaults.data(forKey: Self.key).flatMap {
-            try? JSONDecoder().decode(Settings.self, from: $0)
-        } ?? Settings()
-        if !scenes.contains(where: { !$0.isDark && $0.id == restored.lightScene }) { restored.lightScene = light.id }
-        if !scenes.contains(where: { $0.isDark && $0.id == restored.darkScene }) { restored.darkScene = dark.id }
-        if restored.version < Settings.currentVersion {
-            restored.version = Settings.currentVersion
-            restored.motion = true
-            defaults.set(try? JSONEncoder().encode(restored), forKey: Self.key)
-        }
-        settings = restored
-        displayedID = sceneID
+        refreshPreferences()
         clock.motion = animatesControls
+        systemObservation = NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.display() }
+        }
     }
 
-    func font(_ role: GlassTextRole, size: CGFloat? = nil, mono: Bool = false) -> NSFont {
-        let size = size ?? role.size
-        let name = mono ? GlassTextRole.code.fontName : role.fontName
-        guard let face = fonts[name] else { preconditionFailure("unregistered font \(name)") }
-        if name == GlassTextRole.code.fontName, let fallback = fonts[GlassTextRole.body.fontName] {
-            let attributes = [kCTFontCascadeListAttribute: [fallback]]
-            let descriptor = CTFontDescriptorCreateCopyWithAttributes(face, attributes as CFDictionary)
-            return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
+    var systemDark: Bool {
+        NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    func refreshPreferences() {
+        let previous = savedOptions
+        do {
+            if let fresh = try defaults.reloadOptions() { savedOptions = fresh }
+            else if let data = defaults.data(forKey: Self.key) {
+                savedOptions.theme = try JSONDecoder().decode(Settings.self, from: data)
+            }
+        } catch { return }
+        if savedOptions.theme.version < Settings.currentVersion {
+            savedOptions.theme.version = Settings.currentVersion
+            savedOptions.theme.motion = true
+            defaults.set(try? JSONEncoder().encode(savedOptions.theme), forKey: Self.key)
         }
-        return CTFontCreateWithFontDescriptor(face, size, nil) as NSFont
+        display(force: previous != savedOptions)
+    }
+
+    func previewOptions(_ value: DesktopOptions, owner: UUID) {
+        pending = (owner, value)
+        display()
+    }
+
+    func endPreview(owner: UUID) {
+        guard pending?.owner == owner else { return }
+        pending = nil
+        display()
+    }
+
+    private func display(force: Bool = false) {
+        var next = pending?.value ?? savedOptions
+        next.theme = next.theme.resolved(systemDark: systemDark)
+        guard force || next != options else { return }
+        let previous = sceneID
+        options = next
+        if previous != sceneID { clock.reset() }
+        clock.motion = animatesControls
+        clock.appearanceChanged()
+        onChange?()
+    }
+
+    var composerRole: GlassTextRole { hasScenery ? .input : .body }
+    var composerFont: NSFont { chatFont(composerRole) }
+
+    func chatFont(_ role: GlassTextRole) -> NSFont {
+        let controls = options.controls
+        return font(role, size: controls.customSize.map { CGFloat($0) }, face: controls.font)
+    }
+
+    func font(_ role: GlassTextRole, size: CGFloat? = nil, face: DesktopControls.Font = .system) -> NSFont {
+        let size = size ?? role.size
+        let name = switch face {
+        case .system: role.fontName
+        case .geist: role.weight == .regular ? "Geist-Regular" : "Geist-Medium"
+        case .ioskeleyMono: GlassTextRole.code.fontName
+        }
+        guard var descriptor = fonts[name] else { preconditionFailure("unregistered font \(name)") }
+        if face != .system || role == .code,
+           let fallback = fonts[(role.weight == .regular ? GlassTextRole.body : .bodyStrong).fontName] {
+            let attributes = [kCTFontCascadeListAttribute: [fallback]]
+            descriptor = CTFontDescriptorCreateCopyWithAttributes(descriptor, attributes as CFDictionary)
+        }
+        return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
     }
 
     func preview(_ id: String) -> NSImage? { scenes.first { $0.id == id }?.preview }
 
-    func select(_ id: String?) {
-        if let id {
-            guard let scene = scenes.first(where: { $0.id == id }) else { return }
-            settings.dark = scene.isDark
-            if scene.isDark { settings.darkScene = id } else { settings.lightScene = id }
-        }
-        settings.scenery = id != nil
-        changed()
+    func choose(_ scene: Landscape, in theme: inout DesktopTheme) {
+        if scene.isDark != isDark { theme.mode = scene.isDark ? .dark : .light }
+        if scene.isDark { theme.darkScene = scene.landmark.scene }
+        else { theme.lightScene = scene.landmark.scene }
+        theme.scenery = true
     }
 
-    func restoreScene() { settings.scenery = true; changed() }
-    func toggleTheme() { settings.dark.toggle(); changed() }
-    func toggleMotion() { settings.motion.toggle(); changed() }
-    func toggleTransparency() { settings.reduceTransparency.toggle(); changed() }
+    func select(_ id: String?) {
+        guard let id else { change { $0.scenery = false }; return }
+        guard let scene = scenes.first(where: { $0.id == id }) else { return }
+        change { choose(scene, in: &$0) }
+    }
 
-    private func changed() {
-        // Invalidate the shared effect before any rim, face or background can render.
-        if sceneID != displayedID {
-            displayedID = sceneID
-            clock.reset()
-        }
-        defaults.set(try? JSONEncoder().encode(settings), forKey: Self.key)
-        clock.motion = animatesControls
-        clock.appearanceChanged()
-        onChange?()
+    func restoreScene() { change { $0.scenery = true } }
+    func toggleTheme() { change { $0.mode = isDark ? .light : .dark } }
+    func toggleMotion() { change { $0.motion.toggle() } }
+    func toggleTransparency() { change { $0.reduceTransparency.toggle() } }
+
+    private func change(_ update: (inout Settings) -> Void) {
+        var theme = savedOptions.theme
+        update(&theme)
+        defaults.set(try? JSONEncoder().encode(theme), forKey: Self.key)
+        refreshPreferences()
     }
 }

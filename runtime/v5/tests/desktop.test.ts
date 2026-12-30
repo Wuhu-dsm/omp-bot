@@ -1,14 +1,37 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { credential, profile } from "../profile.ts";
 import { Predictions } from "../server/completion.ts";
-import { compileDesktop, desktop, peer, type Query } from "./desktop.ts";
+import { compileDesktop, desktop, peer, drainPreview, type Query } from "./desktop.ts";
 import frames from "./desktop.json";
+import { api, success } from "../protocol.ts";
 
 beforeAll(compileDesktop, 240000);
+
+test("M5.2 negotiate model identities and capabilities in both directions", async () => {
+  const sample = frames.catalog.result;
+  const calls: Query[] = [];
+  const exchange = (q: Query, send: (msg: object) => boolean) => {
+    calls.push(q);
+    const result = q.method === "models.list" ? sample : { ...sample, model: q.params.model, effort: q.params.effort };
+    send(success(q.method as "models.list" | "models.choose", { ...frames.catalog, id: q.id, result }));
+  };
+  expect(await peer("models", exchange)).toEqual({ unavailable: true });
+  expect(calls).toEqual([]);
+  for (const extra of [{ credential: "not-public" }, { tools: 1 }]) {
+    const result = { ...sample, items: [{ ...sample.items[1], ...extra }] };
+    expect(() => success("models.list", { ...frames.catalog, result })).toThrow();
+  }
+  expect<unknown>(success("models.list", frames.catalog)).toEqual(frames.catalog);
+  expect(await peer("models", exchange, undefined, ["models"])).toEqual({
+    model: "beta", effort: "low", features: [[true, false], [false, true], [null, null]],
+  });
+  expect(calls.map(q => q.method)).toEqual(["models.list", "models.choose"]);
+  expect<unknown>(api.parse(calls[1])).toEqual({ ...frames.selection, id: calls[1]!.id });
+});
 
 test("classify pasted text and bind local captions to one entry", async () => {
   const root = mkdtempSync("/private/tmp/omp-caption-");
@@ -18,6 +41,9 @@ test("classify pasted text and bind local captions to one entry", async () => {
       caption: "2 行文本",
       a: ["原图 1.png", "原图 2.png"],
       b: ["另一个.png"],
+      repeat: ["新标题.png"],
+      new: [],
+      legacy: ["旧图.png"],
       unknown: [],
     });
   } finally {
@@ -56,10 +82,10 @@ test("discard stale prediction feedback across replacement and release", async (
     expect(await save(current.ticket!)).toBeTrue();
     expect(await save(current.ticket!)).toBeFalse();
     const pending = await offer("断开前");
-    service.release(owner, true);
+    service.release(owner);
     expect(await save(pending.ticket!)).toBeFalse();
   } finally {
-    service.release(owner, true);
+    service.release(owner);
     rmSync(p.root, { recursive: true, force: true });
   }
 });
@@ -358,4 +384,100 @@ test("extract visible paragraphs without link destinations", async () => {
     visible: ["FiLe 👨‍👩‍👧", "**file**"],
     hidden: [],
   });
+});
+
+test("drain recreated preview storage without touching sibling profiles", async () => {
+  const root = mkdtempSync("/private/tmp/omp-client-");
+  const adjacent = mkdtempSync("/private/tmp/omp-client-");
+  const sentinel = join(adjacent, "keep");
+  writeFileSync(sentinel, "unrelated");
+  function recreate() {
+    mkdirSync(root, { mode: 0o700, recursive: true });
+    writeFileSync(join(root, "late-cache"), "pending");
+    symlinkSync(adjacent, join(root, "outside"));
+  }
+  try {
+    const pending = drainPreview(root);
+    for (let i = 0; i < 2; ++i) {
+      await Bun.sleep(55);
+      expect(existsSync(root)).toBeFalse();
+      recreate();
+    }
+    await pending;
+    await Bun.sleep(100);
+    expect(existsSync(root)).toBeFalse();
+    expect(readFileSync(sentinel, "utf8")).toBe("unrelated");
+
+    const wake = setInterval(() => { if (!existsSync(root)) recreate(); }, 20);
+    try { await expect(drainPreview(root, 580)).rejects.toThrow("preview storage is still active"); }
+    finally { clearInterval(wake); }
+    expect(readFileSync(sentinel, "utf8")).toBe("unrelated");
+    await expect(drainPreview(join(root, "..", "malformed"))).rejects.toThrow("invalid preview root");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(adjacent, { recursive: true, force: true });
+  }
+});
+
+test("M5.2 exchange model browser data and explicit role edits over Swift IPC", async () => {
+  const sample = frames.catalog.result, selector = "two/beta", revision = "5".repeat(64);
+  const owner = { type: "model", id: "beta" };
+  const targets = [{ model: "alpha", effort: "low" }];
+  const row = { ...sample.items[1], selector, kind: "chat", input: ["text"], maximum: 2048,
+    allowedFallbacks: ["alpha"], fallbacks: targets, clamped: { high: "low" },
+    accepted: ["slow"], providerTitle: "第二个供应商",
+    cost: { input: 1.25, output: 10, cacheRead: 0 }, speed: 36, intelligence: 47 };
+  const role = { id: "slow", section: "chat", selector, automatic: false, effort: "low", cycle: 2 };
+  const point = { selector, price: 3.5, intelligence: 47, routes: [selector] };
+  const custom = { ...role, id: "research", custom: true };
+  const detail = { id: "Work", available: true, roles: [role, custom], effort: "high" };
+  const page = { revision, writable: true, roles: [role, custom], recent: 1, kinds: ["chat"], detail,
+    chains: [{ owner, targets }], fallbackEnabled: true,
+    presets: ["Work"], deletable: ["Work"], active: "Work", points: [point], items: [row] };
+  const actions = [
+    { action: "assign", role: "slow", model: "beta", effort: "low" }, { action: "assign", role: "slow" },
+    { action: "order", roles: ["default", "slow"] }, { action: "fallback", owner, targets },
+    { action: "fallback", owner, targets: [] }, { action: "policy", enabled: false }, { action: "policy", enabled: true },
+    { action: "fallback", owner: { type: "provider", id: "two" }, targets: [{ model: "alpha" }] },
+    { action: "fallback", owner: { type: "role", id: "slow" }, targets: [{ model: "alpha" }, ...targets] },
+    { action: "save", preset: "Work" }, { action: "save", preset: "Work", overwrite: true },
+    { action: "use", preset: "Work" }, { action: "use" }, { action: "delete", preset: "Work" },
+  ];
+  const calls: Query[] = [];
+  const exchange = (q: Query, send: (msg: object) => boolean) => {
+    calls.push(q);
+    const result = q.method === "models.browse" ? page : q.method === "models.cycle" ? sample :
+      { revision, applied: q.params.confirm };
+    send(success(q.method as "models.browse" | "models.configure" | "models.cycle", { ...frames.catalog, id: q.id, result }));
+  };
+  for (const negotiated of [["models"], ["modelCenter"]])
+    expect(await peer("model-center", exchange, undefined, negotiated)).toEqual({ unavailable: true });
+  expect(calls).toBeEmpty();
+  const access = ["models", "modelCenter"];
+  expect(await peer("model-center", exchange, undefined, access)).toEqual({ selected: "alpha", revision, compact: null });
+  for (const q of calls) expect<unknown>(api.parse(q)).toEqual(q);
+  expect<unknown>(calls.map(q => [q.method, q.params])).toEqual([
+    ["models.browse", { conversation: "a", provider: "two", query: "同名", role: "slow", kind: "chat", preset: "Work" }],
+    ...actions.map((change, index) => ["models.configure", { conversation: "a", revision, change, confirm: index !== 0,
+      ...index < 2 && { scope: index ? "session" : "desktop" } }]),
+    ["models.cycle", { conversation: "a", direction: "backward" }],
+  ]);
+  for (const extra of [{ accounts: [] }, { recent: -1 }, { revision: "invalid" }, { roles: [{ ...role, credential: "private" }] },
+    { points: [{ ...point, endpoint: "private" }] }, { items: [{ ...row, token: "private" }] },
+    { items: [{ ...row, compact: null }] }, { items: [{ ...row, cost: { ...row.cost, secret: "private" } }] },
+    { detail: { ...detail, credential: "private" } }, { detail: { ...detail, roles: [{ ...role, token: "private" }] } },
+    { chains: [{ owner: { ...owner, key: "private" }, targets }] }, { fallbackEnabled: 1 },
+    { chains: [{ owner, targets: [{ model: "alpha", endpoint: "private" }] }] },
+    { items: [{ ...row, fallbacks: [{ model: "alpha", account: "private" }] }] },
+    { items: [{ ...row, accepted: ["invalid/role"] }] },
+    { roles: [{ ...role, custom: "yes" }] },
+    { detail: { ...detail, roles: [{ ...role, custom: 1 }] } },
+    { items: [{ ...row, providerTitle: "" }] },
+    { items: [{ ...row, clamped: { max: "missing" } }] },
+    { items: [{ ...row, clamped: { low: "auto" } }] },
+    { items: [{ ...row, speed: -1 }] }]) {
+    const frame = { ...frames.catalog, result: { ...page, ...extra } };
+    expect(() => success("models.browse", frame)).toThrow();
+    expect(await peer("model-center", (q, send) => send({ ...frame, id: q.id }), undefined, access)).toEqual({ rejected: true });
+  }
 });

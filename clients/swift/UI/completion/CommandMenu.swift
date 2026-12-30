@@ -1,10 +1,12 @@
 import Foundation
+import OmpClient
 
 struct CompletionItem {
     let value, title, detail, icon: String
     var disabled = false
     var status = ""
     var context = ""
+    var mention: MentionPage.Item?
 
     init(_ value: String, _ detail: String, _ icon: String, title: String? = nil,
          disabled: Bool = false, status: String = "", context: String = "") {

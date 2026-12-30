@@ -1,17 +1,32 @@
+import { planSession, type Config, type SessionSelection } from "./session-setup.ts";
+import type { McpAPI, McpCommand } from "./project-mcp.ts";
+import { namedSecrets, type Management, type SecretSDK } from "./named-secrets.ts";
+import { preferences, type PanelAPI, type PreferencesQuery } from "./preferences.ts";
+import { commandList, type CommandAPI } from "./command-list.ts";
+import type { LanguageAPI } from "./project-diagnostics.ts";
+import type { ReadSDK } from "./project-tools.ts";
+import { resolveModels, settingsView, type ConfigurationAPI, type Domain } from "./configuration.ts";
+import type { MaintenanceAPI } from "./maintenance.ts";
+import { isolateProjectNetwork } from "./project-network.ts";
+import { runTurn, type TurnEvents, type Opened, type RichSDK } from "./turn.ts";
+import { closeProjectSession } from "./project-startup.ts";
 import { mentionProvider, type MentionSDK } from "./mentions.ts";
 import { dashboard, type DashboardSDK } from "./dashboard.ts";
-import { dispatch, Steering, type DeliveryTask, type Chat } from "./delivery.ts";
+import type { DeliveryTask } from "./delivery.ts";
 import { predictor, suggestion } from "./suggestion.ts";
-import { measure, type ContextMeter } from "./usage.ts";
+import type { ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
-import { composeTurn, mainContext, providerProjection, type AsideView, type RichSDK } from "./rich-input.ts";
-import { bindPrediction, bindProvider, selectModel, type PromptImage, type ModelTarget } from "./model.ts";
+import { applyCurrent, modelCenter } from "./model-center.ts";
+import { modelEdit, preview, type Commands, type EditAPI } from "./model-edits.ts";
+import { signIn, type LoginJob, type LoginScope, type SignInAPI } from "./sign-in.ts";
+import { modelAccess } from "./accounts.ts";
+import type { PromptImage } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { completeType, checkoutType, project, sessionPath, current, type Binding } from "./history.ts";
-import type { Agent, Init, Store, UI, SDK } from "./session-types.ts";
+import { project, sessionPath, current, type Binding } from "./history.ts";
+import type { Agent, Init, Store, SDK } from "./session-types.ts";
 
 const writeMarker = "printf 'OMP_APPROVED\\n'";
 const markerName = "approval-sentinel.txt";
@@ -94,67 +109,64 @@ function controlledBash(workspace: string) {
   };
 }
 
-type Config = {
-  sdkRoot: string;
-  workspace: string;
-  agent: string;
-  sessions: string;
-  model: ModelTarget;
-  offsets: (sdk: string, hint: string) => void;
-};
-type Approval = (description: string) => Promise<"once" | "deny">;
-
-async function richSDK(sdk: object, pkg: string): Promise<RichSDK> {
-  return "SessionAtomRefs" in sdk && "btwPromptMessage" in sdk ? sdk as RichSDK : {
-    ...await import(pathToFileURL(join(pkg, "src/atoms/index.ts")).href),
-    ...await import(pathToFileURL(join(pkg, "src/utils/image-resize.ts")).href),
-    ...await import(pathToFileURL(join(pkg, "src/session/btw-turn.ts")).href),
-    ...await import(pathToFileURL(join(pkg, "src/session/session-context.ts")).href),
-    ...await import(pathToFileURL(join(pkg, "src/session/date-cwd-reminder.ts")).href),
-  };
-}
-
-function packageRoot(sdkRoot: string) {
+// The signed application bundles these same locked exports once, next to
+// the native addon. Development imports the corresponding source modules.
+function sdkModules(sdkRoot: string) {
   const pkg = join(sdkRoot, "packages/coding-agent");
   const manifest = JSON.parse(fs.readFileSync(join(pkg, "package.json"), "utf8"));
   if (manifest.name !== "@oh-my-pi/pi-coding-agent" || manifest.version !== "19.8.14")
     throw Error("wrong_sdk_version");
-  return pkg;
+  const bundle = join(sdkRoot, "packages/natives/native/sdk.js");
+  const entry = fs.existsSync(bundle) ? pathToFileURL(bundle).href : undefined;
+  return async <T extends object>(...paths: string[]): Promise<T> => {
+    if (entry) return import(entry);
+    const modules = await Promise.all(paths.map(path => {
+      const file = path.endsWith(".tsx") || path.endsWith(".js") ? path : path + ".ts";
+      return import(pathToFileURL(join(pkg, "src", file)).href);
+    }));
+    return modules.length === 1 ? modules[0] : Object.assign({}, ...modules);
+  };
+}
+
+function configAPI(load: ReturnType<typeof sdkModules>, menus = false) {
+  return load<ConfigurationAPI & Partial<CommandAPI>>(
+    "index", "config/all-settings", "thinking/levels", "modes/view-model/overlays/model-picker",
+    "config/model-resolver", "config/model-presets", "config/model-selector", "task/settings",
+    "../../ai/src/providers/vision-guard", "session/auth-broker-config", "../../ai/src/auth/policy",
+    "session/retry-fallback-chains", "session/settings", "capability/index",
+    ...menus ? ["slash-commands/builtin-registry", "extensibility/slash-commands", "extensibility/skills",
+      "extensibility/settings", "config/prompt-templates"] : [],
+  );
 }
 
 async function initialize(config: Config) {
-  const { sdkRoot, agent, model: target } = config;
-  const pkg = packageRoot(sdkRoot);
-  const sdk: SDK & Partial<ContextMeter> = await import(pathToFileURL(join(pkg, "src/index.ts")).href);
-  const init: Init = await import(pathToFileURL(join(pkg, "src/modes/runtime-init.ts")).href);
-  const meter: ContextMeter = {
-    computeSessionContextBreakdown: sdk.computeSessionContextBreakdown ??
-      (await import(pathToFileURL(join(pkg, "src/session/context-usage-runtime.ts")).href)).computeSessionContextBreakdown,
-    buildSessionContextView: sdk.buildSessionContextView ??
-      (await import(pathToFileURL(join(pkg, "src/session/context-view.ts")).href)).buildSessionContextView,
-    allocateUsage: sdk.allocateUsage ??
-      (await import(pathToFileURL(join(pkg, "src/ui/overlays/panels/context-viewer.tsx")).href)).allocateUsage,
+  const load = sdkModules(config.sdkRoot);
+  const sdk = await load<SDK>("index");
+  const init = await load<Init>("modes/runtime-init");
+  const meter = await load<ContextMeter>("session/context-usage-runtime", "session/context-view",
+    "ui/overlays/panels/context-viewer.tsx");
+  const rich = await load<RichSDK>(
+    "atoms/index", "secrets/id", "autocomplete/mentions/sources/vcs",
+    "utils/file-mentions", "tools/path-utils", "modes/settings",
+    "config/prompt-templates", "extensibility/slash-commands", "slash-commands/builtin-registry",
+    "extensibility/skills", "modes/skill-command", "utils/image-resize",
+    "session/btw-turn", "session/btw-history", "session/btw-inject",
+    "session/session-context", "session/date-cwd-reminder",
+  );
+  const mcp = () => load<McpAPI>("mcp/manager", "mcp/tool-bridge", "mcp/prompt-args");
+  // No inherited MCP sources or automatic connections in a shell-only session.
+  const makeManager = async (cwd: string) => {
+    const { MCPManager } = await mcp();
+    return new MCPManager(cwd, async () => ({ configs: {}, exaApiKeys: [], sources: {} }));
   };
-  const rich = await richSDK(sdk, pkg);
-  return { sdk, init, meter, rich, ...await selectModel(sdk, agent, target) };
+  return {
+    sdk, init, meter, rich, makeManager, mcp, api: await configAPI(load),
+    maintenance: () => load<MaintenanceAPI>("session/compaction", "session/context-settings",
+      "slash-commands/builtin-lifecycle", "slash-commands/builtin-modes"),
+    language: () => load<LanguageAPI>("lsp/config", "lsp/client"),
+    read: () => load<ReadSDK>("internal-urls/router", "tools/path-utils", "tools/read-selector"),
+  };
 }
-type Opened = {
-  rich: RichSDK;
-  view: AsideView;
-  meter: ContextMeter;
-  session: Agent;
-  steering?: Steering;
-  chat?: Chat;
-  suggestible?: string;
-  predict: ReturnType<typeof bindPrediction>;
-  store: Store;
-  binding: Binding;
-  approve?: Approval;
-  invalid: boolean;
-  busy: boolean;
-  issued: boolean;
-  version: string;
-};
 
 const { flock } = dlopen("/usr/lib/libSystem.B.dylib", {
   flock: { args: ["i32", "i32"], returns: "i32" },
@@ -163,41 +175,118 @@ const LOCK_EX = 2,
   LOCK_NB = 4;
 
 export class OmpAdapter {
-  static async dashboard(root: string, directory: string, sources: Binding[], key?: () => string) {
-    packageRoot(root);
-    const bundled = join(root, "packages/natives/native/sdk.js");
-    const load = (path: string) => import(pathToFileURL(join(root, "packages", path)).href);
-    const sdk: DashboardSDK = fs.existsSync(bundled) ? await import(pathToFileURL(bundled).href) : {
-      ...await load("coding-agent/src/ui/overlays/panels/usage-dashboard-model.ts"),
-      ...await load("coding-agent/src/session/composer-prediction.ts"),
-      ...await load("stats/src/parser.ts"),
-      ...await load("ai/src/usage/kimi.ts"),
-    };
-    return dashboard(sdk, directory, sources, key);
+  static async modelFormatter(root: string) {
+    return (await sdkModules(root)<Pick<ConfigurationAPI, "formatModelString">>("config/model-resolver")).formatModelString;
   }
 
-  static async mentionProvider(root: string, workspace: string, agent: string) {
-    const pkg = packageRoot(root);
-    const bundled = join(root, "packages/natives/native/sdk.js");
-    const load = (path: string) => import(pathToFileURL(join(pkg, "src", path + ".ts")).href);
-    const api: MentionSDK = fs.existsSync(bundled) ? await import(pathToFileURL(bundled).href) : {
-      ...await load("autocomplete/mentions/index"), ...await load("autocomplete/mentions/sources/vcs"),
-      ...await load("utils/fuzzy"), ...await load("atoms/parse"), ...await load("utils/file-mentions"),
-      ...await load("autocomplete/mentions/sources/sessions"), ...await load("internal-urls/router"), ...await load("internal-urls/session-protocol"),
-      ...await load("internal-urls/completion"), ...await load("modes/model-browser-source"), ...await load("index"),
-      ...await load("secrets/id"), ...await load("ui/styles/panels/common"),
-    };
-    return mentionProvider(api, workspace, agent);
+  static async named(root: string, key: Uint8Array, scratch: string, titles: string[], op: Management) {
+    const api = await sdkModules(root)<SecretSDK>("secrets/store", "secrets/id", "../../ai/src/auth/credential-cipher");
+    // Only the execution entry can open the isolated snapshots. No SDK
+    // storage handle is reachable from the cold history exports.
+    return namedSecrets(api, key, titles, op, (options, incoming) =>
+      api.UserSecretStore.open(incoming ? join(scratch, "incoming") : scratch, options));
+  }
+
+  static async preferences(root: string, domain: Domain, input: PreferencesQuery) {
+    const panel = await sdkModules(root)<PanelAPI>(
+      "config/settings", "config/all-settings", "config/model-presets", "session/settings", "config/settings-ui", "config/settings-defs",
+      "utils/fuzzy", "config/keybindings/key-id", "config/keybindings/keybindings",
+    );
+    const { scratch, ...query } = input;
+    if (!scratch) return preferences(panel, domain, query);
+    if (!query.edits?.length || query.query !== undefined || query.bindings) throw Error("read_only");
+    return preferences(panel, domain, query, async apply => {
+      const copy = await panel.Settings.loadIsolated({ agentDir: scratch, cwd: scratch });
+      apply(copy);
+      await copy.flush();
+    });
+  }
+
+  static async catalog(root: string, domain: Domain, query?: Commands) {
+    const load = sdkModules(root);
+    const sdk = await load<SDK>("index");
+    const api = await configAPI(load, domain.project && !query);
+    const view = await settingsView(api, domain);
+    const { registry, providers, close } = await modelAccess(sdk, api, domain, view);
+    try {
+      const repair = query?.change?.action === "assign" && query.change.role === "default";
+      const resolved = resolveModels(api, domain, registry, view, {}, repair || !query?.change && !query?.direction);
+      if (query) {
+        const browser = Object.assign({}, api, await load<EditAPI>(
+          "modes/model-browser-source", "modes/view-model/overlays/model-browser",
+          "modes/view-model/overlays/model-frontier", "../../catalog/src/types", "../../catalog/src/compat/auth",
+          "session/model-controls", "session/model-mention-syntax", "config/model-settings", "../../ai/src/types",
+        ));
+        applyCurrent(browser, view, resolved.available, query.edit);
+        if (query.selection) {
+          // A role pick pins the SDK's resolved slot, including an implicit
+          // default. A reset or preset assignment carries no role cursor.
+          const cursor = query.edit?.role ? query.edit : undefined;
+          return { ...resolveModels(api, domain, registry, view, cursor, true).choice, providers };
+        }
+        if (query.change || query.direction || query.pick) {
+          const result = await modelEdit(sdk, browser, domain, registry, resolved, view, query);
+          return result && "items" in result ? { ...result, providers } : result ?? { invalid: true };
+        }
+        const available = query.preset !== undefined && await preview(sdk, browser, domain, registry, resolved, view,
+          { ...query, change: { action: "use", preset: query.preset || undefined } });
+        return modelCenter(browser, resolved, view, query, registry, !!available);
+      }
+      const { choice } = resolved;
+      const commands = await commandList(api as CommandAPI, domain, view);
+      return { ...choice, providers, commands, automatic: view.automatic, settings: view.inventory,
+        preset: view.preset?.preset, roleSource: view.active.getModelRoleProvenance("default") };
+    } finally { close(); }
+  }
+
+  static async signIn(root: string, scope: LoginScope, job?: LoginJob) {
+    const sdk = await sdkModules(root)<SignInAPI>(
+      "../../ai/src/registry/oauth/index", "../../catalog/src/compat/auth", "../../ai/src/registry/engine/common",
+      "session/auth-storage", "config/settings", "config/model-settings", "modes/view-model/overlays/model-browser",
+      ...job ? ["index", "slash-commands/helpers/logout"] : [],
+    );
+    return signIn(sdk, scope, job);
+  }
+
+  static async dashboard(root: string, directory: string, sources: Binding[],
+    access?: Parameters<typeof dashboard>[3], scope?: Parameters<typeof dashboard>[4]) {
+    const sdk = await sdkModules(root)<DashboardSDK>(
+      "ui/overlays/panels/usage-dashboard-model", "session/composer-prediction", "../../stats/src/parser",
+      "advisor/transcript-names", "../../ai/src/usage/registry",
+      ...access || scope ? ["session/auth-storage"] : [],
+      ...scope ? ["config/settings", "session/auth-broker-config"] : [],
+    );
+    return dashboard(sdk, directory, sources, access, scope);
+  }
+
+  static async mentionProvider(root: string, scope: () => Domain) {
+    const load = sdkModules(root);
+    const api = await load<MentionSDK & SDK>(
+      "autocomplete/mentions/index", "autocomplete/mentions/sources/vcs", "utils/fuzzy", "atoms/parse",
+      "utils/file-mentions", "autocomplete/mentions/sources/sessions", "internal-urls/router",
+      "internal-urls/session-protocol", "internal-urls/completion", "modes/model-browser-source", "index",
+      "secrets/id", "ui/styles/panels/common",
+    );
+    const config = await configAPI(load);
+    return mentionProvider(api, scope().workspace, async () => {
+      const domain = scope();
+      const view = await settingsView(config, domain);
+      const { registry, close } = await modelAccess(api, config, domain, view);
+      try {
+        const { available } = resolveModels(config, domain, registry, view);
+        return { domain, view, available };
+      } finally { close(); }
+    });
   }
 
   static async predictor(root: string, stateDir: string) {
-    const dir = join(root, "packages/natives/native");
-    const file = fs.existsSync(join(dir, "sdk.js")) ? "sdk.js" : "index.js";
-    const api = await import(pathToFileURL(join(dir, file)).href);
-    const source = join(root, "packages/coding-agent/src/modes/view-model/prompt/word-completion.ts");
-    const { wordCompletionQuery } = api.wordCompletionQuery ? api : await import(pathToFileURL(source).href);
-    return predictor(new api.TextPredictor({ method: "ngram", stateDir }), wordCompletionQuery);
+    const { TextPredictor, wordCompletionQuery } = await sdkModules(root)<{
+      TextPredictor: new (options: { method: "ngram"; stateDir: string }) => Parameters<typeof predictor>[0];
+      wordCompletionQuery: Parameters<typeof predictor>[1];
+    }>("../../natives/native/index.js", "modes/view-model/prompt/word-completion");
+    return predictor(new TextPredictor({ method: "ngram", stateDir }), wordCompletionQuery);
   }
+
   reserve(binding: Binding) {
     const path = sessionPath(this.config.sessions, binding);
     const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -217,7 +306,8 @@ export class OmpAdapter {
   private close(store: Store, session?: Agent) {
     // SDK dispose appends session_exit, even after another writer takes the file lock.
     store.seal();
-    return session ? session.dispose() : store.close();
+    if (!session) return store.close();
+    return this.config.project ? closeProjectSession(session) : session.dispose();
   }
 
   /** Evict only idle handles. A new prepare for the same file must wait for its old writer to close. */
@@ -230,7 +320,8 @@ export class OmpAdapter {
   }
   private retire(id: string, entry: Opened) {
     this.sessions.delete(id);
-    const closed = this.close(entry.store, entry.session).then(() => {
+    const closed = Promise.resolve(entry.mcp?.retire()).finally(() => this.close(entry.store, entry.session))
+      .finally(entry.releaseModels).then(() => {
       this.retiring.delete(id);
     });
     // A failed disposal fences future opens of this same conversation.
@@ -238,16 +329,27 @@ export class OmpAdapter {
     return closed;
   }
   private ready?: ReturnType<typeof initialize>;
+  private restoreNetwork?: () => void;
+  private releaseDiscovery?: () => void;
   constructor(private config: Config) {
     fs.mkdirSync(config.sessions, { recursive: true, mode: 0o700 });
+    if (config.project) this.restoreNetwork = isolateProjectNetwork();
   }
 
-  async prepare(conversation: string, prior: Binding | null, expectedVersion?: string): Promise<Binding> {
-    const { sessions: dir, workspace: cwd, agent: agentDir } = this.config;
+  async prepare(conversation: string, prior: Binding | null, expectedVersion?: string, selection: SessionSelection = {}): Promise<Binding> {
+    const { sessions: dir, workspace: cwd } = this.config;
     await this.retiring.get(conversation);
     if (expectedVersion && (!prior || current(sessionPath(dir, prior)) !== expectedVersion))
       throw Error("stale_version");
-    const cached = this.sessions.get(conversation);
+    const revision = this.config.revision?.();
+    const guarded = !!this.config.project && selection.chips?.some(chip => chip.reference?.kind === "s") === true;
+    const selected = JSON.stringify([revision, selection.model, selection.effort, selection.taskModel, selection.account, selection.edit, selection.aside?.conversation, guarded]);
+    let cached = this.sessions.get(conversation);
+    const reload = !!cached && cached.revision !== revision;
+    if (cached && !cached.busy && (cached.project?.revoked || cached.transport?.switched || cached.selected !== selected)) {
+      await this.retire(conversation, cached);
+      cached = undefined;
+    }
     if (cached) {
       // Before first authorization a cancelled prepare can leave an unused, unbound handle.
       if (
@@ -266,16 +368,32 @@ export class OmpAdapter {
       const verified = await project(dir, prior);
       if (expectedVersion && verified.version !== expectedVersion) throw Error("stale_version");
     }
-    const { sdk, init, rich, meter, modelRegistry, model, chat } = await (this.ready ??= initialize(this.config));
-    const access = chat?.();
-    const store = prior
-      ? await sdk.SessionManager.open(sessionPath(dir, prior), dir, undefined, {
-          throwIfMissing: true,
-          suppressBreadcrumb: true,
-        })
-      : sdk.SessionManager.create(cwd, dir);
-    let session: Agent | undefined;
+    const runtime = await (this.ready ??= initialize(this.config));
+    const { sdk } = runtime;
+    const { projectMode, viewSettings, create, release } = await planSession(runtime, this.config, {
+      conversation, selected, selection, guarded, revision, reload, issued: !!prior, approvedCommand,
+      legacyTool: this.config.model.personal || this.config.project ? undefined : controlledBash(cwd),
+      owner: () => this.sessions.get(conversation),
+      installDiscovery: release => {
+        const previous = this.releaseDiscovery;
+        this.releaseDiscovery = release;
+        previous?.();
+      },
+    });
+    let session: Agent | undefined, store: Store | undefined;
     try {
+      const parent = projectMode && selection.aside?.binding && !this.sessions.get(selection.aside.conversation)?.busy
+        ? selection.aside.binding : undefined;
+      const inherited = !prior && parent && (await project(dir, parent)).proof ? parent : undefined;
+      store = prior
+        ? await sdk.SessionManager.open(sessionPath(dir, prior), dir, undefined, {
+            throwIfMissing: true,
+            suppressBreadcrumb: true,
+          })
+        : inherited ? await sdk.SessionManager.forkFrom(sessionPath(dir, inherited), cwd, dir, undefined,
+          { trigger: "btw", copyArtifacts: false, suppressBreadcrumb: true, resetInheritedCost: true })
+          : sdk.SessionManager.create(cwd, dir);
+      if (projectMode) await store.setAdditionalDirectories(viewSettings.directories);
       await store.ensureOnDisk();
       await store.flush();
       const file = store.getSessionFile();
@@ -286,77 +404,35 @@ export class OmpAdapter {
         (prior && (prior.sdk !== binding.sdk || prior.file !== binding.file))
       )
         throw Error("binding_changed");
-      const result = await sdk.createAgentSession({
-        cwd,
-        agentDir,
-        sessionManager: store,
-        modelRegistry,
-        model,
-        ...access?.options,
-        agentRegistry: new sdk.AgentRegistry(),
-        agentId: "v5-" + conversation,
-        bindProcessState: false,
-        settings: sdk.Settings.isolated({
-          ...(chat && { "retry.enabled": false }),
-          "tools.approvalMode": "always-ask",
-          "tools.approval": { read: "prompt", bash: "prompt" },
-        }),
-        hasUI: true,
-        cacheWarming: "off",
-        disableExtensionDiscovery: true,
-        skills: [],
-        contextFiles: [],
-        promptTemplates: [],
-        slashCommands: [],
-        enableMCP: false,
-        enableLsp: false,
-        skipPythonPreflight: true,
-        spawns: "",
-        allowRestrictedCustomTools: !chat,
-        customTools: chat ? [] : [controlledBash(cwd)],
-        toolNames: chat ? [] : ["read", "bash"],
-        restrictToolNames: true,
-      });
-      session = result.session;
-      const view: AsideView = {};
-      const projectRequest = providerProjection(rich, store, view);
-      if (!access) bindProvider(session, projectRequest);
-      const item: Opened = {
-        session, rich, meter, view,
-        chat: access?.bind(session, projectRequest),
-        predict: bindPrediction(session, projectRequest, access?.prediction),
-        store,
-        binding,
-        busy: false,
-        invalid: false,
-        issued: !!prior,
-        version: "",
-      };
-      const invalidate = () => { item.invalid = true; };
-      store.onPersistenceNotice(invalidate);
-      store.onPersistenceError(invalidate);
-      const ui: UI = {
-        approve: async (prompt) => {
-          if (prompt.shellCommand !== undefined && prompt.shellCommand !== approvedCommand) return "deny";
-          return item.approve?.(prompt.shellCommand ? "bash\n" + prompt.shellCommand : prompt.full) ?? "deny";
-        },
-        notify: () => {},
-      };
-      result.setToolUIContext(ui, true);
-      await init.initializeExtensions(session, {
-        reportSendError: invalidate,
-        reportRuntimeError: invalidate,
-        uiContext: ui,
-      });
-      await store.flush();
-      item.version = current(sessionPath(dir, binding));
-      if (item.invalid) throw Error("unsafe_session");
+      const opening = await create(store, binding);
+      session = opening.session;
+      const item = await opening.activate();
       this.sessions.set(conversation, item);
       return binding;
     } catch (e) {
-      await this.close(store, session);
+      try { if (store) await this.close(store, session); } finally { release(); }
       throw e;
     }
+  }
+
+  tools(conversation: string) {
+    return this.sessions.get(conversation)?.project?.inventory();
+  }
+
+  async mcp(conversation: string, command: McpCommand) {
+    const item = this.sessions.get(conversation);
+    if (!item?.mcp || item.invalid || item.project?.revoked) {
+      if (command.action !== "catalog") throw Error("forbidden");
+      return { state: item?.project?.revoked ? "revoked" as const : "disabled" as const, servers: [] };
+    }
+    if (item.busy && command.action !== "catalog") throw Error("busy");
+    return item.mcp.request(command);
+  }
+
+  revoke(conversation: string, preparing = false) {
+    const item = this.sessions.get(conversation);
+    if (item?.scope) item.scope.read = false;
+    return Promise.all([item?.project?.revoke(preparing), item?.mcp?.retire()]);
   }
 
   async sentence(conversation: string, turn: string, signal: AbortSignal) {
@@ -365,9 +441,7 @@ export class OmpAdapter {
         current(sessionPath(this.config.sessions, item.binding)) !== item.version) return;
     // One permit per freshly completed main turn, even if a new client reconnects.
     item.suggestible = undefined;
-    const src = join(this.config.sdkRoot, "packages/coding-agent/src");
-    const file = fs.existsSync(join(src, "session/composer-prediction.ts")) ? "session/composer-prediction.ts" : "index.ts";
-    const source = await import(pathToFileURL(join(src, file)).href);
+    const source = await sdkModules(this.config.sdkRoot)<Parameters<typeof suggestion>[0]>("session/composer-prediction");
     return item.predict(() => suggestion(source, item.session, signal));
   }
 
@@ -389,111 +463,38 @@ export class OmpAdapter {
     return store.getLeafId()!;
   }
 
-  steer(conversation: string, id: string, input: string, images?: PromptImage[], chips?: DeliveryTask["chips"]) {
-    return this.sessions.get(conversation)?.steering?.join(id, input, images, chips) ?? false;
+  steer(conversation: string, id: string, input: string, images?: PromptImage[], chips?: DeliveryTask["chips"],
+    replaced?: DeliveryTask["replaced"]) {
+    return this.sessions.get(conversation)?.steering?.join(id, input, images, chips, replaced) ?? false;
   }
 
-  async execute(
-    task: DeliveryTask,
-    events: { delta: (part: string) => void; approve: Approval; cancelled: () => boolean },
-  ) {
+  async execute(task: DeliveryTask, events: TurnEvents) {
     const item = this.sessions.get(task.conversation);
     if (!item || item.invalid || item.busy) throw Error("not_ready");
-    const { store, session, binding } = item;
-    item.suggestible = undefined;
-    item.busy = true;
-    item.issued = true;
-    item.approve = events.approve;
-    let ended = false;
-    const remove = session.subscribe((event) => {
-      if (event.type === "agent_end") ended = true;
-      const m = event.assistantMessageEvent;
-      if (event.type === "message_update" && m?.type === "text_delta") events.delta(m.delta);
+    const ready = this.ready;
+    return runTurn(item, task, events, {
+      sessions: this.config.sessions, revision: this.config.revision,
+      protectedInput: () => this.config.authorization?.().protectedInput === true,
+      maintenance: ready && (async () => (await ready).maintenance()),
+      parent: () => task.aside && this.sessions.get(task.aside.conversation),
+      history: artifacts => item.rich.BtwHistoryStore.open(artifacts, item.binding.sdk),
+      offsets: this.config.offsets,
+      retire: () => this.retire(task.conversation, item),
     });
-    try {
-      if (current(sessionPath(this.config.sessions, binding)) !== item.version) throw Error("stale_session");
-      const target = task.checkout?.target ?? task.rewind;
-      if (target) {
-        const move = await session.navigateTree(target, { summarize: false, requireIdle: true });
-        if (move.cancelled || !store.getBranch().some((e) => e.id === target)) throw Error("branch_changed");
-        if (task.checkout) return await this.record(item, task, target, checkoutType);
-      }
-      const before = store.getBranch().at(-1)?.id;
-      if (task.aside) item.view.main = await mainContext(item.rich, this.config.sessions,
-        task.aside.binding, this.sessions.get(task.aside.conversation));
-      const steering = item.steering = new Steering(session.agent, composeTurn(item.rich, store, !!task.aside));
-      const state = await dispatch(task, session, item.chat, steering, events.cancelled);
-      if (state) return { state };
-      await session.waitForRunEnd();
-      await store.flush();
-      if (!ended || session.isRunActive || item.invalid) throw Error("unconfirmed_turn");
-      const branch = store.getBranch();
-      const from = before ? branch.findIndex((e) => e.id === before) + 1 : 0;
-      if (before && !from) throw Error("branch_changed");
-      const answer = branch
-        .slice(from)
-        .findLast((e) => e.type === "message" && e.message?.role === "assistant");
-      if (answer?.message?.stopReason === "aborted") {
-        item.version = current(sessionPath(this.config.sessions, binding));
-        return { state: "cancelled" } as const;
-      }
-      if (!answer || answer.message?.stopReason !== "stop") throw Error("unknown_stop");
-      const joined = steering.confirmed(branch.slice(from));
-      return { ...await this.record(item, task, answer.id, completeType), joined };
-    } catch (error) {
-      // An incomplete SDK turn may have appended a partial answer and changed
-      // in-memory context. Retire its writer *before* offering a manual retry.
-      item.invalid = true;
-      throw error;
-    } finally {
-      item.view.main = undefined;
-      item.steering = undefined;
-      item.busy = false;
-      item.approve = undefined;
-      remove();
-      if (item.invalid) await this.retire(task.conversation, item);
-    }
-  }
-
-  // A bare navigateTree changes memory only. Appending through the same SessionManager
-  // persists the selected path and gives a restarted Server a verifiable receipt.
-  private async record(item: Opened, task: DeliveryTask, answer: string, type: string) {
-    const { store, binding } = item;
-    const tip = store.getLeafId();
-    const receipt = store.appendCustomEntry(type, {
-      id: task.id,
-      attempt: task.attempt,
-      sdk: binding.sdk,
-      answer,
-      usage: measure(item.session, item.meter),
-      ...(tip && tip !== answer && type === completeType ? { tip } : {}),
-    });
-    await store.flush();
-    const saved = await project(this.config.sessions, binding);
-    if (
-      item.invalid ||
-      binding.sdk !== store.getSessionId() ||
-      saved.proof?.receipt !== receipt ||
-      saved.proof.id !== task.id ||
-      saved.proof.attempt !== task.attempt ||
-      saved.proof.answer !== answer ||
-      saved.proof.checkout !== (type === checkoutType)
-    )
-      throw Error("receipt_missing");
-    item.version = saved.version;
-    if (!task.aside && type === completeType) item.suggestible = task.id;
-    if (saved.hint) this.config.offsets(binding.sdk, saved.hint);
-    return { state: "completed", receipt } as const;
   }
 
   async abort(conversation: string) {
     const item = this.sessions.get(conversation);
-    if (item?.steering?.authorized) item.session.clearQueue({ forInterrupt: true });
+    item?.controller?.abort();
+    item?.steering?.abort();
+    item?.session.abortCompaction();
+    item?.session.abortBranchSummary();
     await item?.session.abort();
   }
   async dispose() {
-    for (const { store, session } of this.sessions.values()) await this.close(store, session);
-    this.sessions.clear();
+    for (const [id, entry] of this.sessions) await this.retire(id, entry);
     await Promise.allSettled(this.retiring.values());
+    this.releaseDiscovery?.();
+    this.restoreNetwork?.();
   }
 }

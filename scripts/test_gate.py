@@ -67,6 +67,15 @@ class GateChecksTest(unittest.TestCase):
         palettes = json.loads((base / 'theme-colors.json').read_text(encoding='utf-8'))['landscapes']
         self.assertEqual([(entry['id'], entry['mode']) for entry in palettes],
                          [('toussaint', 'light'), ('wulin', 'dark'), ('lujia', 'dark')])
+        signed = (gate.ROOT / 'docs/ui-signed/M5-models/state.js').read_text(encoding='utf-8')
+        themes = re.search(r'^const themes=(.+);$', signed, re.MULTILINE)
+        self.assertIsNotNone(themes)
+        self.assertEqual(json.loads(themes[1]), [[p['id'], p['label'], p['mode']] for p in palettes])
+        brand = (gate.ROOT / 'docs/ui-signed/M5-models/brand.js').read_text(encoding='utf-8')
+        paints = re.search(r'^const paints=(.+);$', brand, re.MULTILINE)
+        self.assertIsNotNone(paints)
+        colors = ('ink', 'stock', 'chrome', 'accent', 'secondaryAccent', 'primaryButton', 'sendFg', 'welcomePrism')
+        self.assertEqual(json.loads(paints[1]), {p['id']: {k: p[k] for k in colors} for p in palettes})
         self.assertEqual({p.as_posix() for p in assets if p.suffix == '.webp'},
                          {f'{folder}{scene}.webp' for scene in macos.SCENES for folder in ('', 'previews/')})
         self.assertEqual({p.as_posix() for p in assets if p.suffix == '.wgsl'},
@@ -120,6 +129,28 @@ class GateChecksTest(unittest.TestCase):
         with patch.object(macos, 'run') as run, self.assertRaisesRegex(ValueError, 'out/old.swift'):
             macos.compile_swift(self.root, self.root / 'client', isolated_environment(self.root))
         run.assert_not_called()
+        scratch = self.root / 'scratch'
+        fixture = self.write('scratch/omp-swift-current/window', 'same candidate')
+        fixture.chmod(0o500)
+        desktop = self.write('scratch/omp-swift-current/desktop', 'IPC candidate')
+        desktop.chmod(0o500)
+        executables = {'window': fixture, 'desktop': desktop}
+        digests = macos.fixture_digests(executables, scratch)
+        for name, binary in executables.items():
+            binary.chmod(0o700)
+            binary.write_text('different ' + name, encoding='utf-8')
+            self.assertNotEqual(digests[name], macos.fixture_digests(executables, scratch)[name])
+        alias = scratch / 'window'
+        alias.symlink_to(fixture)
+        for paths in (dict(executables, window=alias), dict(executables, desktop=fixture),
+                      {'desktop': fixture, 'window': desktop}, {'window': fixture}):
+            with self.assertRaisesRegex(ValueError, 'invalid Swift fixture'):
+                macos.fixture_digests(paths, scratch)
+        with self.assertRaisesRegex(ValueError, 'invalid Swift fixture'):
+            macos.fixture_digests(executables, scratch / 'another')
+        os.link(desktop, scratch / 'link')
+        with self.assertRaisesRegex(ValueError, 'invalid Swift fixture'):
+            macos.fixture_digests(executables, scratch)
         app = self.root / 'catboy.app'
         prefix = 'catboy.app/Contents/'
         for path in ('MacOS/catboy', 'Helpers/bun', 'Info.plist', '_CodeSignature/CodeResources',
@@ -128,9 +159,7 @@ class GateChecksTest(unittest.TestCase):
                      'Resources/service/server/main.ts', 'Resources/service/runner/main.ts', 'Resources/sdk/bunfig.toml',
                      'Resources/sdk/packages/natives/native/sdk.js', 'Resources/sdk/packages/natives/native/CHANGELOG.md',
                      'Resources/sdk/packages/natives/THIRD-PARTY-NOTICES.txt',
-                     'Resources/sdk/packages/coding-agent/THIRD-PARTY-NOTICES.txt',
-                     'Resources/sdk/packages/coding-agent/src/index.ts',
-                     'Resources/sdk/packages/coding-agent/src/modes/runtime-init.ts'):
+                     'Resources/sdk/packages/coding-agent/THIRD-PARTY-NOTICES.txt'):
             self.write(prefix + path, 'data').chmod(0o755)
         for asset in macos.DESKTOP:
             target = self.write(prefix + 'Resources/desktop/' + asset, 'asset')
@@ -162,7 +191,12 @@ class GateChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'duplicate scene content'):
                 macos.inventory(app)
             path.write_bytes(original)
-        for path in (addon, app / 'Contents/Resources/sdk/bunfig.toml',
+        shim = self.write(prefix + 'Resources/sdk/packages/coding-agent/src/index.ts', 'stale')
+        with self.assertRaises(ValueError):
+            macos.inventory(app)
+        shim.unlink()
+        for path in (addon, app / 'Contents/Resources/sdk/packages/natives/native/sdk.js',
+                     app / 'Contents/Resources/sdk/bunfig.toml',
                      app / 'Contents/Resources/service/host/selftest.ts', *manifests):
             original = path.read_bytes()
             path.unlink()
@@ -234,10 +268,16 @@ class GateChecksTest(unittest.TestCase):
                 milestone.conversation(source, {k: c for k, c in plan.items() if k != key})
         # A valid L2 entry can still be the wrong one. Swap two actual bindings.
         other = 'M63.1-01'
-        for key in ('M63.1-02', 'M63.1-04', 'M63.1-06', 'M68.1-04', 'M64.1-09', 'M61.1-03', 'M67.1-01'):
+        for key in ('M63.1-02', 'M63.1-04', 'M63.1-06', 'M68.1-04',
+                    'M64.1-01', 'M64.1-09', 'M61.1-03', 'M67.1-01'):
             swapped = {key: plan[key]._replace(ref=plan[other].ref), other: plan[other]._replace(ref=plan[key].ref)}
             with self.subTest(key=key), self.assertRaises(ValueError):
                 milestone.conversation(source, {**plan, **swapped})
+        paste = plan['M64.1-01']
+        for link in ('M2.3-01、', '、07', '、08'):
+            changed = paste.behavior.replace(link, 'M2.3-' if link == 'M2.3-01、' else '')
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                milestone.conversation(source, {**plan, 'M64.1-01': paste._replace(behavior=changed)})
         for key in ('M62.1-08', 'M62.1-09', 'M63.2-04', 'M64.1-08', 'M64.1-10', 'M67.1-06', 'M68.1-05'):
             bad = plan[key]._replace(ref=plan['M64.1-04'].ref)
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -298,6 +338,135 @@ class GateChecksTest(unittest.TestCase):
         files['tabs.webp'] = files['commands.webp']
         with self.assertRaises(ValueError):
             milestone.conversation_appendix(self.root, record)
+
+    def model_fixture(self):
+        source = (gate.ROOT / 'docs/manual-acceptance/m5.md').read_text(encoding='utf-8')
+        keys = ['M5.1', 'M5.2', 'M5.3', 'M5.4', 'M5.5', 'F15']
+        plan = {f'M{group}.{number}-03': cases.Case(f'{key}。核对独立效果', layer,
+                f'example.{kind}.test.ts::{key} check {kind}')
+                for group, key in enumerate(keys, 79)
+                for number, layer, kind in [(2, 'L2', 'ui'), (3, 'L2.5', 'journey')]}
+        plan['M79.3-04'] = cases.Case('M5.1。撤销后重新检查', 'L2.5', 'auth.journey.test.ts::M5.1 revoked')
+        return source, plan, keys
+
+    def test_m5_evidence(self):
+        from gate_lib import milestone
+        self.assertEqual(gate.arguments(['--milestone', '--m5']).target, 'M5')
+        for args in (['--fast'], ['--dev'], ['--pr'], ['--milestone', '--m3-0'], ['--milestone', '--target', 'm2']):
+            with patch('sys.stderr'), self.assertRaises(SystemExit):
+                gate.arguments([*args, '--m5'])
+        source, plan, keys = self.model_fixture()
+        matrix = ('## 原型状态矩阵\n| 切片 | 状态 | 模块 | 资产 |\n| - | - | - | - |\n'
+                  '| M5.1 | Signed | `clients/swift/UI/setup` | `ui-reference/setup.html` |\n'
+                  '| M5.2–M5.5 | TextDecisionOnly | `clients/swift/UI/settings` | `ui-reference/settings.md` |\n## 下一节')
+        ready = docs.prototypes(matrix, {'ui-reference/setup.html', 'ui-reference/settings.md'})['m5']
+        report = milestone.models(source, plan, ready)
+        self.assertEqual(report['executed'], {})
+        self.assertEqual(milestone.model_reviews(report), {'L3.5a': keys, 'L3.5b': keys, 'L4-ONLY': []})
+        for status in ('Draft', 'Unprototyped', None):
+            with self.assertRaisesRegex(ValueError, 'M5.3'):
+                milestone.model_reviews(milestone.models(source, plan, {**ready, 'M5.3': status}))
+        for missing in ('M79.2-03', 'M84.3-03'):
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                milestone.model_reviews(milestone.models(source, {k: c for k, c in plan.items() if k != missing}, ready))
+        with self.assertRaises(ValueError):
+            milestone.models(source.replace('| M84 |', '| M79 |'), plan, ready)
+        case = plan['M79.3-03']
+        for bad in [case._replace(layer='L2'), case._replace(behavior='M5.2。另一项'),
+                    case._replace(behavior='M5.1。M3.0.2-01。重复领取同一项'),
+                    case._replace(ref=plan['M80.3-03'].ref), case._replace(ref='old.journey.test.ts::M3.0 prior')]:
+            with self.assertRaises(ValueError):
+                milestone.models(source, {**plan, 'M79.3-03': bad}, ready)
+        evidence = cases.verify(plan, [c.ref for c in plan.values()])
+        key = 'M79.3-04'
+        for row in (None, {'layer': 'L2.5'}, evidence['M79.3-03'], {**evidence[key], 'layer': 'L1'}):
+            with self.assertRaisesRegex(ValueError, key):
+                milestone.model_execution(report, {**evidence, key: row})
+        self.assertEqual(report['executed'], {})
+        milestone.model_execution(report, evidence)
+        self.assertEqual(report['executed']['M5.1']['L2.5'], ['M79.3-03', 'M79.3-04'])
+
+        with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root)):
+            run = gate.Run(self.root, 'dev')
+        run.data['m5'] = report
+        phase = dict(bindings={}, pairs=[])
+        subset = {key: plan[key]}
+        gate.evidence(run, subset, phase, {}, {key: evidence[key]}, True)
+        self.assertEqual(report['executed'], {'M5.1': {'L2.5': [key]}})
+        with self.assertRaisesRegex(ValueError, key):
+            gate.evidence(run, subset, phase, {}, {}, True)
+        with self.assertRaisesRegex(ValueError, 'M79.2-03'):
+            gate.evidence(run, plan, phase, {}, {key: evidence[key]}, False)
+
+    def test_m5_review(self):
+        from gate_lib import file_hash, macos, milestone
+        source, plan, keys = self.model_fixture()
+        report = milestone.models(source, plan, dict.fromkeys(keys[:-1], 'Signed'))
+        with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root)):
+            run = gate.Run(self.root, 'milestone')
+        run.data.update(candidate={'source_sha256': 'same'}, upstream={}, case_scope={}, target='M5',
+                        review_plan=milestone.model_reviews(report), m5=report)
+        review = self.write('first/review.json', '{}')
+        app = self.root / 'first' / f'{macos.APP_NAME}.app'
+        self.write(app / 'application', 'original')
+        evidence = cases.verify(plan, [c.ref for c in plan.values()])
+        executed = dict(report)
+        milestone.model_execution(executed, evidence)
+        previous = dict(run.data, result='incomplete', run_id='first', skip_bench=False,
+                        m5=executed, cases=evidence, bundle_sha256=milestone.fingerprint(app))
+        with patch.object(macos, 'validate', return_value={}):
+            for change in (dict(target='M3.0'), dict(candidate={}), dict(m5=report), dict(cases={}),
+                           dict(review_plan={}), dict(bundle_sha256='different')):
+                self.write('first/result.json', json.dumps({**previous, **change}))
+                with self.subTest(keys=list(change)), self.assertRaises(ValueError):
+                    milestone.application(run, {}, '', review)
+            self.write('first/result.json', json.dumps(previous))
+            self.assertEqual(milestone.application(run, {}, '', review)[0], app)
+        identity = dict(run_id='first', bundle_sha256=previous['bundle_sha256'], challenge='first challenge')
+        attestation = self.write('first/evidence/attestation.json', json.dumps(identity))
+        log = self.write('first/evidence/package.log', 'synthetic signed bundle observations')
+        record = dict(identity, reviewer='fixture', cleanup=True, defects=[],
+                      evidence={f.name: file_hash(f) for f in (attestation, log)})
+        record['L3.5a'] = {}
+        record['L3.5b'] = {k: dict(status='passed', observation=f'{k} 正式包复核权限、目标与重开后的实际请求',
+                                  evidence=[log.name]) for k in keys}
+        text = '## macOS M5 界面校对\n\n受检构建 `first`\n'
+        names = ['onboarding', 'models', 'settings', 'permissions', 'usage', 'shortcuts', 'package']
+        # Reuse small WebP fixtures only inside this temporary test directory.
+        images = sorted((gate.ROOT / 'docs/acceptance-assets/macos/m2').glob('*.webp'))
+        self.assertEqual(len(keys) + 1, len(names))
+        self.assertGreaterEqual(len(images), len(names))
+        for key, name, image in zip([*keys, 'F15'], names, images):
+            filename = name + '.webp'
+            target = self.write(f'docs/acceptance-assets/macos/m5/{filename}', '')
+            shutil.copyfile(image, target)
+            record['evidence'][filename] = file_hash(target)
+            shutil.copyfile(target, log.parent / filename)
+            layer = 'L3.5b' if name == 'package' else 'L3.5a'
+            record[layer][key] = dict(status='passed', observation=f'{key} {name} 核对实际输入、取消与切换后的有效值',
+                                      evidence=[filename])
+            text += f'\n![{key}](../acceptance-assets/macos/m5/{filename})\n'
+        path = self.write('docs/acceptance/m5.md', text)
+        for layer in ('L3.5a', 'L3.5b'):
+            other = {**record[layer], 'M3.0.8-08': record[layer]['F15']}
+            del other['F15']
+            with self.assertRaisesRegex(ValueError, 'coverage mismatch'):
+                milestone.review(review.parent, {**record, layer: other}, 'first', identity['bundle_sha256'],
+                                 run.data['review_plan'])
+        milestone.review(review.parent, record, 'first', identity['bundle_sha256'], run.data['review_plan'])
+        milestone.appendix(self.root, record, '5')
+        misplaced = {**record['L3.5b'], 'M5.1': {'evidence': ['onboarding.webp', 'attestation.json']}}
+        with self.assertRaisesRegex(ValueError, 'M5.1'):
+            milestone.appendix(self.root, {**record, 'L3.5b': misplaced}, '5')
+        for bad in (text.replace('first', 'other'), text.replace('m5/', 'm3-0/'),
+                    text.replace('package.webp', 'usage.webp'), text.replace('models.webp', 'settings.webp')):
+            path.write_text(bad, encoding='utf-8')
+            with self.assertRaises(ValueError):
+                milestone.appendix(self.root, record, '5')
+        path.write_text(text, encoding='utf-8')
+        for layer, key in [('L3.5a', 'M5.2'), ('L3.5b', 'F15')]:
+            with self.assertRaises(ValueError):
+                milestone.appendix(self.root, {**record, layer: {**record[layer], key: {'evidence': ['other']}}}, '5')
 
     def test_application_receipt(self):
         from gate_lib import milestone
@@ -363,7 +532,7 @@ class GateChecksTest(unittest.TestCase):
             milestone.appendix(self.root, {**record, 'L3.5b': {'M1.1-06b': {'evidence': ['wide.webp']}}})
         m30_report = self.write('docs/acceptance/m3.0.md', text)
         with self.assertRaises(ValueError):
-            milestone.appendix(self.root, record, m30=True)
+            milestone.appendix(self.root, record, stage='3.0')
         m30 = folder / 'm3-0'
         m30.mkdir()
         for name in names:
@@ -374,9 +543,9 @@ class GateChecksTest(unittest.TestCase):
                    'L3.5b': {'M3.0.8-08': {'evidence': [names[4]]}}}
         extra = text.replace('macOS 界面校对', 'macOS M3.0 界面校对').replace('macos/', 'macos/m3-0/')
         m30_report.write_text(extra, encoding='utf-8')
-        milestone.appendix(self.root, current, m30=True)
+        milestone.appendix(self.root, current, stage='3.0')
         with self.assertRaises(ValueError):
-            milestone.appendix(self.root, dict(current, run_id='different'), m30=True)
+            milestone.appendix(self.root, dict(current, run_id='different'), stage='3.0')
         report.write_text(text, encoding='utf-8')
         shutil.copyfile(folder / 'wide.webp', folder / 'motion.webp')
         with self.assertRaises(ValueError):
@@ -406,6 +575,12 @@ class GateChecksTest(unittest.TestCase):
             self.write('first/result.json', json.dumps({**previous, **prior}))
             with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, error):
                 milestone.application(run, {}, '', review)
+        app = self.root / 'first/catboy.app'
+        run.data['bundle_sha256'] = milestone.fingerprint(app)
+        milestone.unchanged(run, app)
+        self.write('first/catboy.app/Contents/Resources/changed', 'post-test mutation')
+        with self.assertRaisesRegex(ValueError, 'package changed during functional tests'):
+            milestone.unchanged(run, app)
         identity = {'run_id': 'first', 'bundle_sha256': 'a' * 64, 'challenge': '5ad876bd-de4f-4fca-b49c-cf4614a70468'}
         attestation = self.write('evidence/attestation.json', json.dumps(identity))
         artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
@@ -544,6 +719,7 @@ class GateChecksTest(unittest.TestCase):
             ('clients/swift/Client.swift', 'import WebView2'),
             (server, 'import "../tests/fault.ts"'),
             (server, 'const path = "ui-reference/a"'),
+            (server, 'const path = "docs/ui-signed/a"'),
         ]:
             with self.subTest(path=path, source=source), self.assertRaises(ValueError):
                 deps.import_boundaries(path, source)
@@ -588,6 +764,14 @@ class GateChecksTest(unittest.TestCase):
                  '| B | Draft | `clients/swift/UI/shell/draft` | — |\n## 下一节')
         files = {'ui-reference/a.html', 'clients/swift/UI/shell/Example.swift'}
         self.assertEqual(docs.prototypes(table, files)['sources'], 1)
+        signed = table.replace('ui-reference/a.html', 'docs/ui-signed/B/index.html')
+        updated = {'docs/ui-signed/B/index.html', 'clients/swift/UI/shell/Example.swift'}
+        self.assertEqual(docs.prototypes(signed, updated)['sources'], 1)
+        for invalid in (signed.replace('Signed', 'Draft'), signed.replace('index.html', 'index.png'),
+                        signed.replace('ui-signed/', 'draft/')):
+            with self.assertRaises(ValueError):
+                docs.prototypes(invalid, {'docs/ui-signed/B/index.html', 'docs/ui-signed/B/index.png',
+                                          'docs/draft/B/index.html'})
         for bad in (files - {'ui-reference/a.html'}, files | {'clients/swift/UI/shell/draft/View.swift'},
                     files | {'clients/swift/UI/unknown.swift'}):
             with self.assertRaises(ValueError):
@@ -708,6 +892,37 @@ class GateChecksTest(unittest.TestCase):
         examples = {path: 'await session.prompt(text, options)\nagent.prompt(text)'}
         self.assertEqual(parity.boundaries(owners, items, examples)[0]['lines'], [2])
         self.assertEqual(parity.boundaries(owners, items, {path: 'session.prompt(text); history.page()'}), [])
+        self.assertEqual(parity.boundaries(owners, items, {path: 'context.messages.includes(item.user)'}), [])
+        for example in ('message.timestamp = Math.max(now, previous + 1)',
+                        'messages.filter(row => row.message?.role === "user").length'):
+            with self.subTest(example=example), self.assertRaisesRegex(ValueError, 'B11'):
+                parity.boundaries(owners, items, {path: example})
+        setup = parity.ADAPTER + 'session-setup.ts'
+        for example in ('model.provider === "demo"', 'request.id !== "sample"',
+                        'selected.model == "demo-v3"', 'args == ["--kimi-pro"]',
+                        'provider.id + "/" + id', '`${model.provider}/${model.id}`',
+                        'owner.id + "/*"', 'pattern = `${provider}/*`',
+                        'items.find(m => m.id === id || m.title === id)', 'registry.find("demo", "sample")'):
+            with self.subTest(example=example), self.assertRaisesRegex(ValueError, 'B03'):
+                parity.boundaries(owners, items, {setup: example})
+        for example in ('model.provider === grant.id', 'item.id === selection.model',
+                        'typeof value.model !== "string"', 'registry.find(provider, id)', 'model.title.includes(query)'):
+            self.assertEqual(parity.boundaries(owners, items, {setup: example}), [])
+        identities = {"demo", "sample-v3", "demo/sample-v3"}
+        for example in ('case "demo": return', '"sample-v3" === selected', 'const target = `demo/sample-v3`'):
+            with self.subTest(example=example), self.assertRaisesRegex(ValueError, 'B03'):
+                parity.boundaries(owners, items, {setup: example}, identities)
+        for example in ('case .provider: return provider.id', 'label = "providers.demo.feature"', 'model.id === grant.model'):
+            self.assertEqual(parity.boundaries(owners, items, {setup: example}, identities), [])
+        for override in ('skills: []', 'contextFiles: []', 'promptTemplates: []', 'slashCommands: []',
+                         'restrictToolNames: true'):
+            with self.subTest(override=override):
+                self.assertEqual(parity.boundaries(owners, items, {setup: override})[0]['file'], setup)
+                for file, body in ((parity.ADAPTER + 'index.ts', override), (setup, override + ', ' + override)):
+                    with self.assertRaisesRegex(ValueError, 'unreviewed SDK override'):
+                        parity.boundaries(owners, items, {file: body})
+        with self.assertRaisesRegex(ValueError, 'B13'):
+            parity.boundaries(owners, items, {setup: 'controlledBash(cwd)'})
         with self.assertRaises(ValueError):
             parity.boundaries(owners, items, {path: 'agent.steer(text)\n' * 5})
         for name, line in ((path, 'agent.followUp(message)'),
@@ -716,7 +931,22 @@ class GateChecksTest(unittest.TestCase):
                 parity.boundaries(owners, items, {name: line})
         with self.assertRaises(ValueError):
             parity.boundaries(owners.replace('| B12 |', '| B11 |'), items, examples)
+        with self.assertRaisesRegex(ValueError, 'reused'):
+            parity.boundaries(owners.replace('| B02 | M3.0.2-02 |', '| B02 | M3.0.2-01 |'), items, examples)
+        record = '| B01 | M3.0.2-01 | 受限 | [启动 `run`](../../../runtime/start.ts) | main | cwd |'
+        self.write('runtime/start.ts', 'function rerun() {}\nfunction run() {}\n')
+        site = parity.ownership(self.root, record)['B01']['sites'][0]
+        self.assertEqual(site['lines'], [2])
+        self.write('runtime/start.ts', '\nfunction run() {}\nrun()\n')
+        moved = parity.ownership(self.root, record)['B01']['sites'][0]
+        self.assertEqual(moved['lines'], [2, 3])
+        self.assertNotEqual(site['sha256'], moved['sha256'])
+        for change in ('`ru`', 'run', '`rerun`'):
+            with self.subTest(symbol=change), self.assertRaisesRegex(ValueError, 'B01'):
+                parity.ownership(self.root, record.replace('`run`', change))
         for line in ('agent["prompt"](text)', 'this.agent.steer(message)', 'agent[mode](user)',
+                     'agent?.prompt(text)', 'agent!.steer(user)', 'agent?.[mode](user)', 'agent.followUp?.(text)',
+                     'Bun.YAML?.parse(text)',
                      'render("<IMG id=")', 'return "<ATT id="', 'let wrapped = "<btw>"',
                      'let ref = "@s:" + alias', 'let ref = "@\\(scope):"', 'url = "session://" + id',
                      'let ref = `git://branch/${name}`', 'render("<MDL id=")', 'emit("<SEC name=")',
@@ -836,6 +1066,21 @@ class GateChecksTest(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 paired('M3.0.' + case, trace)
 
+        baseline = 'M3.0.1-05'
+        first = dict(request, tools=[], calls=[], results=[], attachments=[], system=[], context=[a])
+        tui = dict(left, case=baseline, requests=[first], effects=[])
+        desktop = dict(right, case=baseline, requests=[first], effects=[])
+        self.assertEqual(observations.compare(baseline, tui, desktop, 'run', 'once'),
+                         dict(requests=1, events=2, effects=0))
+        extra = dict(first, system=[a], context=[b, a])
+        with self.assertRaisesRegex(ValueError, 'system'):
+            observations.compare(baseline, dict(tui, requests=[extra]), desktop, 'run', 'once')
+        for change in (dict(requests=[first, first]), dict(requests=[extra]), dict(requests=[dict(first, tools=[a])]),
+                       dict(requests=[dict(first, context=[b, a])]), dict(effects=[b]), dict(events=[a]),
+                       dict(events=[a, a])):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'first turn'):
+                observations.compare(baseline, dict(tui, **change), dict(desktop, **change), 'run', 'once')
+
         queue = 'M3.0.4-09'
         samples = {mode: dict(at=2 * i + 1, delta=i > 0, parent='completed' if i == 3 else 'running',
                               original=c * 64, receipt=('e' if i == 3 else c) * 64)
@@ -876,6 +1121,12 @@ class GateChecksTest(unittest.TestCase):
         case = cases.Case('read real result', 'L2.5', 'a.journey.test.ts::real')
         entries = cases.catalog(self.root, {target})
         cases.bind({'A': case}, entries)
+        plan = {"M51.1-01": case}
+        row = "| [M51](m51.md) | entry | L2.5 |"
+        cases.spec_index(row, plan)
+        for invalid in ("", row + "\n" + row, row.replace("L2.5", "L2"), row.replace("m51", "m50")):
+            with self.assertRaises(ValueError):
+                cases.spec_index(invalid, plan)
         ui = 'runtime/v5/tests/shell.ui.test.ts'
         self.write(ui, source)
         entries_ui = cases.catalog(self.root, {ui})
@@ -1123,8 +1374,13 @@ test('isolated', async () => {
         report = candidate(self.root)
         self.assertNotEqual(before, report)
         self.assertEqual(milestone.build_inputs(before), milestone.build_inputs(report))
-        self.write('docs/testing.md', 'instructions')
-        self.assertNotEqual(milestone.build_inputs(report), milestone.build_inputs(candidate(self.root)))
+        for name in ('docs/testing.md', 'docs/ui-signed/A/index.html', 'docs/ui-signed/A/picker.js',
+                     'docs/ui-signed/A/picker.css', 'ui-reference/A/preview.webp'):
+            with self.subTest(reference=name):
+                self.write(name, 'first')
+                original = milestone.build_inputs(candidate(self.root))
+                self.write(name, 'changed')
+                self.assertNotEqual(original, milestone.build_inputs(candidate(self.root)))
         self.write('docs/manual-acceptance/m51.md', 'spec')
         updated = candidate(self.root)
         self.assertNotEqual(before['spec_sha256'], updated['spec_sha256'])
@@ -1134,6 +1390,23 @@ test('isolated', async () => {
             gate.result_scope('pr', before, updated, verified=True)
 
     def test_run_scope(self):
+        tree, export = self.root / 'tree', self.root / 'export'
+        for name in deps.SDK_INPUTS:
+            self.write('tree/' + name, name)
+            self.write('export/' + name, name)
+        deps.compare_entries(tree, export)
+        for name in ('cli.ts', 'main.ts', 'modes/controllers/input-controller.ts', 'session/agent-session.ts'):
+            item = 'packages/coding-agent/src/' + name
+            with self.subTest(entry=name):
+                self.write('export/' + item, 'different')
+                with self.assertRaisesRegex(ValueError, 'SDK export differs'):
+                    deps.compare_entries(tree, export)
+                (export / item).unlink()
+                (export / item).symlink_to(tree / item)
+                with self.assertRaisesRegex(ValueError, 'SDK export differs'):
+                    deps.compare_entries(tree, export)
+                (export / item).unlink()
+                self.write('export/' + item, item)
         manifest = 'packages/coding-agent/src/export/html/viewer.generated.json'
         for value in (None, '{}'):
             if value:

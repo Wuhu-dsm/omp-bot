@@ -1,21 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { childEnv, configuredModel, type Options } from "../profile.ts";
-import type { Request, PromptChip } from "../protocol.ts";
+import { childEnv, modelArgs, type Options } from "../profile.ts";
+import type { Request, PromptChip, LocalCatalog } from "../protocol.ts";
 import type { Ledger } from "./ledger.ts";
+import { isolatedCommand } from "../project.ts";
 
 type Query = { before: string; prefix: string };
 type Hint = Query & { suffix: string; ticket: string };
 type Feedback = { ticket: string; accepted: boolean };
 
-function worker(options: Options, mode: string, reply: (data: { id: string; value?: unknown }) => void) {
-  const env = childEnv({ ...options, port: 0 });
+type Mode = "--catalog" | "--mentions" | "--predict";
+function worker(options: Options, mode: Mode, reply: (data: { id: string; value?: unknown }) => void) {
+  const env = childEnv(mode === "--predict" ? { ...options, port: 0 } : options);
   const sandbox = mode === "--mentions" ? mkdtempSync(join(options.p.temp, "mentions-")) : undefined;
   if (sandbox) env.PI_CODING_AGENT_DIR = sandbox;
+  const command = mode === "--catalog" ? isolatedCommand(options, true) : [process.execPath];
   const proc = Bun.spawn([
-    process.execPath, "--no-env-file", "--no-install",
-    join(import.meta.dir, "../runner/main.ts"), mode,
+    ...command, "--no-env-file", "--no-install",
+    ...(mode === "--catalog" ? ["--config=" + join(options.sdkRoot, "bunfig.toml")] : []),
+    join(import.meta.dir, "../runner/main.ts"), mode, ...(mode === "--predict" ? [] : modelArgs(options)),
   ], { env, cwd: options.p.home,
     stdin: "ignore", stdout: "ignore", stderr: "ignore", ipc: reply });
   if (sandbox) void proc.exited.finally(() => rmSync(sandbox, { force: true, recursive: true }));
@@ -23,14 +27,19 @@ function worker(options: Options, mode: string, reply: (data: { id: string; valu
 }
 
 /** One local engine per private service. Its IPC connection is the lifetime of the lease. */
-class LocalWorker {
+export class LocalWorker {
   private process?: ReturnType<typeof worker>;
   private jobs = new Map<string, (value?: unknown) => void>();
   private stopped?: Promise<unknown>;
-  constructor(protected options: Options, private mode: string) {}
+  private generation = 0;
+  constructor(protected options: Options, private mode: Mode) {}
 
   protected async request<T>(job: object): Promise<T> {
-    if (this.stopped) await this.stopped;
+    if (this.stopped) {
+      const generation = this.generation;
+      await this.stopped;
+      if (generation !== this.generation) throw Error("disconnected");
+    }
     if (!this.process) {
       const child = worker(this.options, this.mode, ({ id, value }) => this.jobs.get(id)?.(value));
       this.process = child;
@@ -55,8 +64,10 @@ class LocalWorker {
   }
 
   stop(last: boolean) {
+    if (!last) return;
+    this.generation++;
     const child = this.process;
-    if (!last || !child || this.stopped) return;
+    if (!child || this.stopped) return;
     this.stopped = child.exited.finally(() => { this.stopped = undefined; });
     child.disconnect();
   }
@@ -64,17 +75,22 @@ class LocalWorker {
 
 export class Predictions extends LocalWorker {
   private hints = new Map<object, Hint>();
+  private localUsers = new Set<object>();
   constructor(options: Options) { super(options, "--predict"); }
-  release(owner: object, last: boolean) {
+  invalidate(owner: object) {
     this.hints.delete(owner);
-    this.stop(last);
+  }
+  release(owner: object) {
+    this.invalidate(owner);
+    if (this.localUsers.delete(owner)) this.stop(!this.localUsers.size);
   }
 
-  async complete(owner: object, query: Query, continuation?: string) {
+  async complete(owner: object, query: Query, continuation?: string | Promise<string | undefined>) {
     const id = randomUUID();
     const pending = { ...query, ticket: id, suffix: "" };
     this.hints.set(owner, pending);
-    const suffix = continuation ?? await this.request<string>(query);
+    if (continuation === undefined) this.localUsers.add(owner);
+    const suffix = await (continuation ?? this.request<string>(query));
     if (!suffix || this.hints.get(owner) !== pending) return {};
     pending.suffix = suffix;
     return { ticket: id, suffix };
@@ -101,18 +117,13 @@ type Page = {
 export class Mentions extends LocalWorker {
   constructor(options: Options, private ledger: Ledger) { super(options, "--mentions"); }
 
-  private get model() {
-    if (!configuredModel(this.options)) return;
-    return this.options.kimi ? { kimiPro: this.options.kimiPro } : { port: this.options.port };
-  }
-
-  async search({ sessions, ...query }: Lookup) {
+  async search({ sessions, conversation: _, ...query }: Lookup, resources?: LocalCatalog) {
     const bound = sessions.flatMap(({ conversation, title }) => {
       const sdk = this.ledger.chatReference(conversation);
       return sdk ? [{ sdk, title }] : [];
     });
-    const page = await this.request<Page>({ ...query, sessions: bound, model: this.model });
-    return { ...page, items: page.items.map(({ path: _, ...item }) => item) };
+    const page = await this.request<Page>({ ...query, sessions: bound, resources });
+    return { ...page, generation: resources?.generation, items: page.items.map(({ path: _, ...item }) => item) };
   }
 
   async names(scope: "file" | "git" | "chat", query: string) {
@@ -123,11 +134,11 @@ export class Mentions extends LocalWorker {
     return { items: page.items.filter(item => !item.directory).map(item => item.path ?? item.value) };
   }
 
-  async verify(text: string, chips?: PromptChip[]) {
+  async verify(text: string, chips?: PromptChip[], resources?: LocalCatalog) {
     const verify = chips?.flatMap(({ offset, length, reference: ref }) =>
       ref ?
         [{ ...ref, value: text.slice(offset, offset + length) }] : []);
-    if (verify?.length && !await this.request<boolean>({ model: this.model, verify, sessions: [], aliases: [] }))
+    if (verify?.length && !await this.request<boolean>({ verify, sessions: [], aliases: [], resources }))
       throw Error("attachment_unavailable");
   }
 }

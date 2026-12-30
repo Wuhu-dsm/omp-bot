@@ -1,0 +1,39 @@
+/* 仅限设置窗口，颜色、字形、玻璃材质与公共组件相同。 */
+.prefs .prefmain .cfgControl,.prefs .prefmain .cfgWhy,.prefs .prefmain .cfgIntro,.prefs .prefmain .cfgFind{
+ display:flex;align-items:center;gap:7px;min-width:0
+}
+.prefs .prefmain .cfgControl{justify-content:flex-end;flex-shrink:0;max-width:51%}
+.prefs .prefmain .cfgControl .select{min-width:0;max-width:171px}
+.prefs .prefmain .cfgControl select{max-width:100%;text-overflow:ellipsis}
+.prefs .prefmain .cfgControl .tag,.prefs .prefmain .cfgLive{font-size:11.5px;font-weight:490}
+.prefs .prefmain .cfgLive{color:var(--sub);white-space:normal;overflow-wrap:anywhere;text-align:right}
+.prefs .prefmain .cfgIntro{color:var(--sub);font-size:12px;line-height:1.65;margin-top:9px;flex-wrap:wrap}
+.prefs .prefmain .cfgIntro button,.prefs .prefmain .cfgWhy button{color:var(--accent);padding:1px 4px}
+.prefs .prefmain .cfgFilters{gap:6px;flex-wrap:wrap}
+.prefs .prefmain .cfgFilters .segments button{font-size:12px;padding:4px 10px}
+.prefs .prefmain .cfgDetail{padding:13px 16px 14px}
+.prefs .prefmain .cfgDetail dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 17px;margin:0}
+.prefs .prefmain .cfgDetail dl div{display:grid;grid-template-columns:63px 1fr;align-items:baseline}
+.prefs .prefmain .cfgDetail dl div:first-child{grid-column:1/-1}
+.prefs .prefmain .cfgDetail dt{color:var(--sub)}
+.prefs .prefmain .cfgDetail dd{color:var(--ink);margin:0}
+.prefs .prefmain .cfgWhy{margin-top:10px;flex-wrap:wrap}
+.prefs .prefmain .cfgFind .search{flex:1;min-width:115px}
+.prefs .prefmain .cfgFind .search input{min-width:0}
+.prefs .prefmain :is(.cfgPath,.cfgResults,.cfgItem,.cfgRule) :is(.copy,code,small,strong){
+ overflow-wrap:anywhere;white-space:normal;min-width:0
+}
+.prefs .prefmain .cfgPath code,.prefs .prefmain .cfgResults code{font-size:12px;line-height:1.6}
+.prefs .prefmain .cfgPath .copy small{font-size:11.5px}
+.prefs .prefmain .cfgTabs .segments{flex-wrap:wrap;max-width:100%}
+.prefs .prefmain .cfgItem .itemlabel{justify-content:flex-start}
+.prefs .prefmain .cfgItem .itemlabel .copy strong .tag{vertical-align:middle;font-size:10.5px}
+.prefs .prefmain .cfgItem .cfgControl .resetOne.altered{color:var(--accent)}
+@media(max-width:820px){
+ .prefs .prefmain .cfgControl{gap:4px}
+ .prefs .prefmain .cfgDetail dl{grid-template-columns:minmax(0,1fr)}
+ .prefs .prefmain .cfgControl .select{max-width:122px}
+ .prefs .prefmain .cfgTabs button{font-size:12px;padding:5px 8px}
+ .prefs .prefmain .cfgRule,.prefs .prefmain .cfgPath{flex-wrap:wrap}
+ .prefs .prefmain .cfgRule>.copy,.prefs .prefmain .cfgPath>.copy{min-width:160px}
+}

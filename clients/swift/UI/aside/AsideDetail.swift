@@ -12,9 +12,10 @@ final class AsideDetail: Plane {
     lazy var overview = Action(look, "侧问概览", icon: "list.bullet")
     lazy var save = Action(look, "保存本地便笺", icon: "checkmark", text: "保存")
     lazy var branch = Action(look, "转为分支会话", icon: "arrow.triangle.branch")
-    lazy var transfer = Action(look, "预览后注入主会话", icon: "arrow.left.to.line", text: "转交主线", style: .subtle)
-    lazy var confirm = Action(look, "确认并发送至主会话", text: "确认发送", style: .primary)
-    lazy var dismiss = Action(look, "取消转交", text: "取消")
+    lazy var review = AsideTransfer(look)
+    var transfer: Action { review.transfer }
+    var confirm: Action { review.confirm }
+    var dismiss: Action { review.dismiss }
     lazy var retry = Action(look, "重试侧问", icon: "arrow.clockwise")
     lazy var pasteboard: NSPasteboard = .general
     lazy var copyReply = Action(look, "复制回答", icon: "doc.on.doc")
@@ -24,8 +25,7 @@ final class AsideDetail: Plane {
     private lazy var previewGlass = GlassHost(look, radius: GlassMetrics.controlRadius)
     private lazy var heading = caption()
     private lazy var status = caption()
-    private lazy var preview = NSScrollView()
-    private lazy var original = NSTextView()
+    private var preview: NSScrollView { review.preview }
     lazy var note = NSTextField()
     var title = ""
     var savedNote = ""
@@ -33,13 +33,14 @@ final class AsideDetail: Plane {
     var opening = false
     var sending = false
     var pending: String?
+    var automaticParent: String?
     var submitted = ""
     var submittedItems: [DraftAttachment] = []
     var submittedChips: [PromptChip] = []
     var injected: String? { didSet { if prepared { render() } } }
     var request: String? { session.active.map { "carry-" + $0.id } }
     var writable = false { didSet { if oldValue != writable && prepared { render() } } }
-    private(set) var confirmation: (text: String, request: String)?
+    var confirmation: AsideTransfer.Selection? { review.selection }
     private var prepared = false
     private var answer: String? {
         guard session.active?.state == .completed, !session.loading,
@@ -71,17 +72,10 @@ final class AsideDetail: Plane {
                 preview, confirm, dismiss)
         note.setAccessibilityLabel("本地便笺")
         note.stringValue = savedNote
-        original.isEditable = false
-        original.drawsBackground = false
-        original.textContainerInset = .init(width: 8, height: 8)
-        original.isVerticallyResizable = true
-        original.isHorizontallyResizable = false
-        original.autoresizingMask = [.width]
-        original.textContainer?.widthTracksTextView = true
-        preview.documentView = original
-        preview.hasVerticalScroller = true
-        preview.scrollerStyle = .overlay
-        preview.drawsBackground = false
+        review.notify = { [weak self] message in
+            self?.inform(message)
+            self?.render()
+        }
         editor.onHeight = { [weak self] in self?.needsLayout = true }
         editor.input.setAccessibilityLabel("侧问输入")
         editor.bindAliases(session) { [weak self] in self?.inform($0) }
@@ -95,19 +89,6 @@ final class AsideDetail: Plane {
             pasteboard.clearContents()
             inform(pasteboard.setString(answer, forType: .string) ? "回答已复制" : "复制失败，请重试。")
         }
-        transfer.perform = { [weak self] in
-            guard let self, writable, injected == nil, let answer, let request else { return }
-            let text = "来自侧问\n" + answer
-            guard text.utf16.count <= 32768 else { inform("回答太长，请复制后摘录需要的部分。"); return }
-            confirmation = (text, request)
-            original.string = text
-            original.font = look.font(.body)
-            original.textColor = look.palette.ink
-            original.scrollToBeginningOfDocument(nil)
-            inform("确认后会将下文发给主会话模型")
-            render()
-        }
-        dismiss.perform = { [weak self] in self?.cancelTransfer() }
         apply()
         render()
     }
@@ -123,15 +104,10 @@ final class AsideDetail: Plane {
         heading.textColor = look.palette.ink
         styleInsetField(note, in: look, placeholder: "本地便笺 · 不会发给模型")
         for control in subviews where control is Action { control.needsDisplay = true }
-        original.textColor = look.palette.ink
+        review.original.textColor = look.palette.ink
     }
 
-    func cancelTransfer() {
-        guard confirmation != nil else { return }
-        confirmation = nil
-        inform("")
-        render()
-    }
+    func cancelTransfer() { review.cancel() }
 
     func inform(_ message: String) {
         status.stringValue = message
@@ -142,17 +118,16 @@ final class AsideDetail: Plane {
         guard prepared else { return }
         let editing = writable && !promoted
         let allowed = editing && session.access == .edit
-        if !allowed || request != confirmation?.request && confirmation != nil { confirmation = nil }
+        review.update(session.snapshot, request: request, writable: allowed && answer != nil, sent: injected != nil)
         let checking = confirmation != nil
         let running = session.active?.state.inFlight == true
         let active = session.connected && running && allowed
         let ok = answer != nil
         heading.stringValue = title.isEmpty ? "新的侧问" : title
-        branch.identify(promoted ? "打开分支会话" : "转为分支会话")
+        let branchName = session.snapshot.side?.branch == true ? "分支会话" : "独立会话"
+        branch.identify((promoted ? "打开" : "转为") + branchName)
         note.isEditable = editing
         save.isEnabled = editing
-        transfer.isEnabled = ok && allowed && injected == nil
-        transfer.title = injected == nil ? "转交主线" : "已转交"
         copyReply.isEnabled = ok
         branch.isEnabled = writable && (promoted || ok && allowed)
         retry.isEnabled = allowed && session.canSend && (!submitted.isEmpty || !submittedItems.isEmpty)
@@ -166,7 +141,7 @@ final class AsideDetail: Plane {
         editor.update(welcome: false, editable: editing && (!session.connected || allowed),
                       ready: allowed && session.canSend && !sending, active: active, stopping: false,
                       chatOnly: session.service?.chatOnly == true, model: session.service?.model,
-                      placeholder: promoted ? "已转为分支，请打开分支继续…" : "在侧问中追问…")
+                      placeholder: promoted ? "已转为" + branchName + "，请打开后继续…" : "在侧问中追问…")
         if session.connected, session.selection == id { conversation.render(session, in: transcript) }
         needsLayout = true
     }

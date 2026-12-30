@@ -123,6 +123,10 @@ class Reader {
 function summarize(item: Detail) {
   const raw = JSON.stringify(item);
   if (Buffer.byteLength(raw) <= 32 * 1024) return item;
+  // A preview still needs the call ID and references to public resources.
+  // Keep even these fields bounded for malformed or legacy journals.
+  const tool = item.tool;
+  const attachments = tool && item.parts.filter(part => part.type === "attachment");
   // This explicitly marked preview has a lossless sessions.detail byte stream.
   return {
     id: item.id,
@@ -130,6 +134,8 @@ function summarize(item: Detail) {
     category: item.category,
     canSelect: item.canSelect,
     text: prefix(item.text, 1024),
+    ...(tool && Buffer.byteLength(JSON.stringify(tool)) <= 512 && { tool }),
+    ...(attachments?.length && Buffer.byteLength(JSON.stringify(attachments)) <= 4096 && { parts: attachments }),
     truncated: true,
     bytes: Buffer.byteLength(raw),
     sha256: digest(raw),

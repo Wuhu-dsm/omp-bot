@@ -8,7 +8,11 @@ final class SideQuestions {
     private var panel: AsidePanel { client.body.aside }
     private var main: DesktopSession { client.session }
     private var records = [AsideRecord]()
-    private var automatic = false
+    private var automatic = false { didSet { client.body.editor.automatic = automatic } }
+    private var routing: Task<Void, Never>?
+    private var heldVersion: Int?
+    private var pressed: ContinuousClock.Instant?
+    private var direct = false
     private(set) var loaded: String?
     private var current: String?
     private var closed = false
@@ -22,6 +26,7 @@ final class SideQuestions {
 
     static func prompt(_ input: String, automatic: Bool) -> String? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("??") { return nil }
         if text.hasPrefix("?") { return text.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines) }
         if text.split(whereSeparator: \.isWhitespace).first == "/btw" {
             return text.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -32,58 +37,123 @@ final class SideQuestions {
 
     func route(_ text: String) -> Bool {
         let editor = client.body.editor
-        let steer = automatic && main.active?.state.inFlight == true && editor.attachments.items.isEmpty
-        guard let prompt = Self.prompt(text, automatic: steer) else { return false }
-        guard client.body.state.editable, main.connected, !closed else { return true }
-        let attachments = editor.attachments.items
-        let resume = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/btw"
-        if !resume { editor.attachments.items = [] }
-        editor.replace("")
-        editor.onEdit?("")
-        if resume { panel.open() } else { create(prompt, attachments: attachments) }
+        if let prompt = Self.prompt(text, automatic: false) {
+            open(text, prompt)
+            return true
+        }
+        guard let connection = main.connection, !closed, client.body.state.editable,
+              !editor.attachments.blocked, !text.hasPrefix("??") else { return false }
+        let header = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slash = main.service?.project == true && header.hasPrefix("/")
+        let working = main.active?.state == .running && main.approval == nil
+        guard slash || working && (!header.isEmpty || !editor.attachments.images.isEmpty) else { return false }
+        let version = editor.inputVersion
+        let attachments = editor.attachments.items.map(\.id)
+        let owner = main.selection, run = main.active?.id
+        let now = ContinuousClock.now
+        if heldVersion == version, let pressed, pressed.duration(to: now) < .milliseconds(400) {
+            direct = true
+            return true
+        }
+        routing?.cancel()
+        heldVersion = version
+        pressed = now
+        direct = false
+        routing = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if !Task.isCancelled {
+                    routing = nil
+                    heldVersion = nil
+                    pressed = nil
+                }
+            }
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && !closed && main.connection === connection && main.selection == owner &&
+                editor.inputVersion == version && editor.input.string == text && client.body.state.editable &&
+                editor.attachments.items.map(\.id) == attachments && !editor.input.hasMarkedText() &&
+                !client.body.outbox.busy
+            }
+            guard let state = try? await connection.asideRouting(), current() else {
+                if current() { client.body.error.present("无法读取当前输入设置，草稿已保留。") }
+                return
+            }
+            automatic = state.automatic
+            if slash {
+                let name = String(header.dropFirst().prefix { !$0.isWhitespace })
+                if state.files.contains(name) {
+                    guard attachments.isEmpty else {
+                        client.body.error.present("侧问文件命令只接收文字，请先移除附件。")
+                        return
+                    }
+                    open(text, text)
+                } else { client.send(text, routed: true) }
+                return
+            }
+            if !automatic || header.hasPrefix("/") || header.hasPrefix("!") {
+                client.send(text, routed: true)
+                return
+            }
+            while !direct && now.duration(to: .now) < .milliseconds(400) {
+                try? await Task.sleep(for: .milliseconds(15))
+                guard current() else { return }
+            }
+            guard current(), main.active?.id == run else { return }
+            if main.active?.state != .running { client.send(text, routed: true); return }
+            if direct { client.body.outbox.change(.add, mode: .steer) }
+            else { open(text, text, run) }
+        }
         return true
     }
 
-    private func create(_ prompt: String, attachments: [DraftAttachment]) {
+    private func open(_ text: String, _ prompt: String, _ run: String? = nil) {
+        let editor = client.body.editor
+        guard client.body.state.editable, main.connected, !closed, !editor.attachments.blocked else { return }
+        let resume = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/btw"
+        let attachments = editor.attachments.items
+        let topic = run.flatMap { id in panel.topics.first { $0.automaticParent == id && !$0.promoted } }
+        if let topic, topic.sending || !topic.session.canSend || !topic.editor.input.string.isEmpty {
+            client.body.error.present("请先完成当前侧问，主会话草稿已保留。")
+            return
+        }
+        if !resume { editor.attachments.items = [] }
+        editor.replace("")
+        editor.onEdit?("")
+        if resume { panel.open() }
+        else if let topic {
+            panel.show(topic)
+            topic.editor.attachments.items = attachments
+            topic.editor.replace(prompt)
+            send(topic, prompt)
+        } else { create(prompt, attachments: attachments, run: run) }
+    }
+
+    private func create(_ prompt: String, attachments: [DraftAttachment], run: String? = nil) {
         guard client.body.state.editable, main.connected, !closed else { return }
         if main.selection == nil {
-            let parent = UUID().uuidString
             Task { [weak self] in
-                guard let self, !closed else { return }
-                guard main.selection == nil else { return }
-                let editor = client.body.editor
-                let draft = editor.input.string, range = editor.input.selectedRange()
-                let files = editor.attachments.items
-                editor.onEdit?("")
-                editor.attachments.items = []
-                @MainActor func restore() {
-                    editor.attachments.items = files
-                    editor.replace(draft)
-                    editor.onEdit?(draft)
-                    editor.input.setSelectedRange(range)
-                }
+                guard let self, !closed, main.selection == nil else { return }
                 do {
-                    try await main.select(parent)
-                    guard !closed, main.selection == parent else { return }
-                    restore()
+                    try await client.claimDraft()
+                    guard !closed else { return }
                     create(prompt, attachments: attachments)
-                } catch {
-                    if main.selection == parent || main.selection == nil { restore() }
-                    client.body.error.present("请连接主会话后重试侧问。")
-                }
+                } catch { client.body.error.present("请连接主会话后重试侧问。") }
             }
             return
         }
         let topic = panel.create()
+        topic.automaticParent = run
         topic.editor.attachments.items = attachments
         topic.editor.replace(prompt)
-        topic.pending = prompt.isEmpty ? nil : prompt
+        topic.pending = prompt.isEmpty && attachments.isEmpty ? nil : prompt
     }
 
     func sync() {
         guard !closed, let connection = main.connection, connection.connected, connection.supportsEditor else { return }
         let name = main.selection ?? ""
         guard current != name else { return }
+        routing?.cancel()
+        heldVersion = nil
         current = name
         loaded = nil
         panel.select(name, history: records)
@@ -113,6 +183,8 @@ final class SideQuestions {
     }
 
     func disconnect(close: Bool = false) {
+        routing?.cancel()
+        heldVersion = nil
         closed = close
         current = nil
         loaded = nil
@@ -135,7 +207,7 @@ final class SideQuestions {
     }
 
     private func attach(_ topic: AsideDetail) {
-        client.prepareLocalLabels(topic.conversation)
+        topic.conversation.restoreTitles(client.defaults)
         let session = topic.session
         topic.save.perform = { [weak self, weak topic] in
             if let topic { self?.act(topic) { try await $0.persist($1, saveNote: true) } }
@@ -152,6 +224,8 @@ final class SideQuestions {
             guard let self, let topic, topic.retry.isEnabled else { return }
             send(topic, topic.submitted, retry: true)
         }
+        topic.editor.attachments.project = main.service?.project == true
+        topic.editor.protectPaste = client.body.editor.protectPaste
         topic.editor.onSubmit = { [weak self, weak topic] text in
             if let topic { self?.send(topic, text) }
         }
@@ -232,7 +306,7 @@ final class SideQuestions {
             item.conversation.show(intent, after: item.session.snapshot.items.last?.id)
             do {
                 let run = try await item.session.submit(intent.text, request: intent.request, images: intent.images,
-                                                        chips: intent.chips)
+                                                        chips: intent.chips, working: item.automaticParent == owner.main.active?.id && owner.main.active?.state == .running)
                 item.conversation.received(intent, run: run)
             } catch {
                 item.conversation.received(intent, run: nil)
@@ -258,9 +332,17 @@ final class SideQuestions {
             return
         }
         guard permitted(topic), version == main.snapshot.version, topic.request == transfer.request else { return }
-        let run = try await connection.submit(transfer.text, conversation: topic.parent,
-                                               request: transfer.request, version: version)
-        topic.injected = run.id
+        let literal = PromptChip(range: NSRange(location: 0, length: transfer.text.utf16.count),
+                                 label: "〔粘贴 #1〕", verbatim: true)
+        if main.active?.state.inFlight == true {
+            _ = try await connection.enqueue(transfer.text, conversation: topic.parent, request: transfer.request,
+                                              images: [], mode: .steer, model: nil, version: version, chips: [literal])
+            topic.injected = try await connection.lookup(request: transfer.request)?.id
+        } else {
+            let run = try await connection.submit(transfer.text, conversation: topic.parent,
+                                                   request: transfer.request, version: version, chips: [literal])
+            topic.injected = run.id
+        }
         topic.inform("已发送至主会话")
     }
 

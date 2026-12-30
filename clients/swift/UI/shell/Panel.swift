@@ -3,39 +3,62 @@ import AppKit
 final class Wash: Plane {
     let gradient = CAGradientLayer()
 
+    func applyWorkspace(_ look: DesktopAppearance, palette p: Palette) {
+        isHidden = !look.hasScenery && (look.reduceTransparency ||
+            NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: look.hasScenery ? 0 : 0.8, y: 1)
+        gradient.colors = look.hasScenery ?
+            [p.stock.withAlphaComponent(look.isDark ? 0.70 : 0.46).cgColor, p.stock.withAlphaComponent(0).cgColor] :
+            [p.prism[2].withAlphaComponent(look.isDark ? 0.065 : 0.085).cgColor,
+             p.stock.withAlphaComponent(0).cgColor,
+             p.prism[1].withAlphaComponent(look.isDark ? 0.065 : 0.055).cgColor]
+    }
+
     override func makeBackingLayer() -> CALayer { gradient }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Leave scenery under a floating window, without showing a second set of labels through it.
 class GlassOverlay: Plane {
-    func revealScenery(behind panel: Panel) {
+    func revealScenery(behind panels: Panel...) {
         guard let workspace = superview as? Workspace else { return }
         let chrome = workspace.backdrop
-        guard workspace.look.usesGlass, !panel.bounds.isEmpty else {
+        let visible = workspace.look.usesGlass && alphaValue == 1
+            ? panels.filter { !$0.isHidden && !$0.bounds.isEmpty } : []
+        guard let layer = chrome.layer, !visible.isEmpty else {
             clearCutout(in: workspace)
             return
         }
-        let rect = chrome.convert(panel.bounds, from: panel)
         let path = CGMutablePath()
-        path.addRect(chrome.bounds)
-        path.addRoundedRect(in: rect, cornerWidth: panel.radius, cornerHeight: panel.radius)
-        let mask = CAShapeLayer()
-        mask.frame = chrome.bounds
+        path.addRect(layer.bounds)
+        workspace.scenery.overlays = visible.map { panel in
+            let area = chrome.convertToLayer(chrome.convert(panel.bounds, from: panel))
+            path.addRoundedRect(in: area, cornerWidth: panel.radius, cornerHeight: panel.radius)
+            return .init(frame: workspace.scenery.convert(panel.bounds, from: panel), radius: panel.radius, opacity: 1)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        mask.frame = layer.bounds
         mask.fillRule = .evenOdd
         mask.path = path
-        chrome.layer?.mask = mask
-        workspace.scenery.overlay = .init(frame: workspace.scenery.convert(panel.bounds, from: panel),
-                                          radius: panel.radius, opacity: 1)
+        if layer.mask !== mask { layer.mask = mask }
     }
 
     private func clearCutout(in workspace: Workspace) {
         workspace.backdrop.layer?.mask = nil
-        workspace.scenery.overlay = nil
+        workspace.scenery.overlays = []
     }
 
     override func viewWillMove(toSuperview next: NSView?) {
-        if let workspace = superview as? Workspace { clearCutout(in: workspace) }
+        if let workspace = superview as? Workspace {
+            clearCutout(in: workspace)
+            workspace.backdrop.coveredByPanel = false
+        }
+        (next as? Workspace)?.backdrop.coveredByPanel = true
         super.viewWillMove(toSuperview: next)
     }
 }

@@ -5,9 +5,10 @@ import Foundation
 struct LiveReplies {
     private struct Reply {
         var sequence: Int? = 0
-        var text = ""
+        var text = "", summary = ""
         var bytes = 0
         var boundary: Boundary?
+        var pendingSummaryBreak = false
     }
     private enum Boundary { case start, after(String) }
     private var replies = [String: Reply]()
@@ -15,6 +16,16 @@ struct LiveReplies {
     subscript(_ run: Run?) -> String {
         guard let run, run.state.inFlight else { return "" }
         return replies[run.id]?.text ?? ""
+    }
+
+    func summary(_ run: Run?) -> String? {
+        guard let run, run.state.inFlight, let value = replies[run.id]?.summary, !value.isEmpty else { return nil }
+        return value
+    }
+
+    func position(_ run: Run?) -> Int {
+        guard let run else { return 0 }
+        return replies[run.id]?.sequence ?? 0
     }
 
     mutating func observe(_ run: Run, selected: Bool = true, before: Snapshot? = nil) {
@@ -29,7 +40,7 @@ struct LiveReplies {
 
     // One run can stream multiple answers. Consume only complete turns after the known
     // pre-dispatch boundary. Advancing by message ID makes repeated snapshots idempotent.
-    mutating func reconcile(_ page: Snapshot, for run: Run?) {
+    mutating func reconcile(_ page: Snapshot, for run: Run?, history: [Entry] = []) {
         guard let run, var reply = replies[run.id], let boundary = reply.boundary else { return }
         var rows = page.items[...]
         switch boundary {
@@ -38,28 +49,63 @@ struct LiveReplies {
             guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
             rows = rows.suffix(from: index + 1)
         }
-        while rows.count >= 3, rows.first?.role == "user", rows.dropFirst(2).first?.role == "user" {
-            let answer = rows[rows.startIndex + 1]
-            guard answer.role == "assistant", answer.truncated != true, !answer.text.isEmpty,
-                  reply.text.utf8.starts(with: answer.text.utf8) else { break }
-            reply.text = String(decoding: reply.text.utf8.dropFirst(answer.text.utf8.count), as: UTF8.self)
+        let completed = Set(history.compactMap { $0.tool?.call })
+        while let first = rows.first {
+            let answers = rows.dropFirst(first.role == "user" ? 1 : 0)
+            guard let answer = answers.first, answer.role == "assistant" else { break }
+            // A tool call marks even a short snapshot preview as truncated. Only the
+            // matching full entry and a result for that call prove this prefix settled.
+            let mixed = history.first { row in
+                row.id == answer.id && row.role == "assistant" && row.truncated != true &&
+                row.parts?.contains { $0.type == "toolCall" && completed.contains($0.id ?? "") } == true
+            }
+            let joined = first.role == "user" && answers.dropFirst().first?.role == "user" &&
+                answer.truncated != true && !answer.text.isEmpty
+            guard mixed != nil || joined else { break }
+            let text = mixed?.text ?? answer.text
+            let summary = mixed?.thinking ?? answer.thinking ?? ""
+            guard reply.text.utf8.starts(with: text.utf8), reply.summary.utf8.starts(with: summary.utf8) else { break }
+            reply.text = String(decoding: reply.text.utf8.dropFirst(text.utf8.count), as: UTF8.self)
+            if !summary.isEmpty {
+                reply.summary = String(decoding: reply.summary.utf8.dropFirst(summary.utf8.count), as: UTF8.self)
+                reply.pendingSummaryBreak = reply.summary.isEmpty
+                if reply.summary.first == "\n" { reply.summary.removeFirst() }
+            }
+            reply.bytes = reply.text.utf8.count + reply.summary.utf8.count
             reply.boundary = .after(answer.id)
-            rows = rows.dropFirst(2)
+            rows = answers.dropFirst()
         }
         replies[run.id] = reply
     }
 
     enum Update { case ignored, appended, interrupted }
 
-    mutating func append(_ text: String, to id: String, number: Int) -> Update {
+    mutating func append(_ text: String, to id: String, number: Int, revision: ReplyRevision? = nil) -> Update {
         guard let sequence = replies[id]?.sequence else { return .ignored }
+        if case .replace(let count) = revision, count != 0 {
+            let bytes = (replies[id]?.text ?? "").utf8
+            guard count > 0, count <= bytes.count,
+                  let first = bytes.suffix(count).first, first & 0xc0 != 0x80 else {
+                replies[id] = Reply(sequence: nil)
+                return .interrupted
+            }
+            replies[id]?.text = String(decoding: bytes.dropLast(count), as: UTF8.self)
+            replies[id]?.bytes -= count
+        }
         guard number == sequence + 1, (replies[id]?.bytes ?? 0) + text.utf8.count <= 1024 * 1024 else {
             replies[id] = Reply(sequence: nil)
             return .interrupted
         }
         replies[id]?.sequence = number
         replies[id]?.bytes += text.utf8.count
-        replies[id]?.text += text
+        if case .summary = revision {
+            // The adapter joins public summaries with one LF, including across tool calls.
+            if replies[id]?.pendingSummaryBreak == true, text.first == "\n" {
+                replies[id]?.summary += text.dropFirst()
+                replies[id]?.bytes -= 1
+            } else { replies[id]?.summary += text }
+            replies[id]?.pendingSummaryBreak = false
+        } else { replies[id]?.text += text }
         return .appended
     }
 }
@@ -84,6 +130,13 @@ public struct Entry: Decodable, Sendable {
     public let sha256: String?
     public let parts: [Part]?
     public let chips: [PromptChip]?
+
+    public let tool: Tool?
+    public struct Tool: Decodable, Sendable {
+        public let name, call: String?
+        public let isError: Bool
+        public let unavailable: Bool?
+    }
 
     public struct Part: Decodable, Sendable {
         public let type: String
@@ -184,7 +237,9 @@ extension DesktopSession {
     }
 
     public func history(leaf: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> HistoryPage {
-        try await page { try await $0.history($1, leaf: leaf, cursor: cursor, limit: limit) }
+        let result = try await page { try await $0.history($1, leaf: leaf, cursor: cursor, limit: limit) }
+        if leaf == nil, cursor == nil { reconcileToolReplies(result) }
+        return result
     }
 
     public func search(_ query: String, leaf: String? = nil, cursor: String? = nil,

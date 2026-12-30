@@ -10,6 +10,7 @@ type Post = { messages: Message[]; model: string; tools?: { function: { name: st
 /** Only the remote model is simulated. All prompt, tool, storage and process paths are real. */
 export class Loopback {
   posts: Post[] = [];
+  private draining = false;
   private held = new Map<string, () => void>();
   private http = Bun.serve({
     hostname: "127.0.0.1",
@@ -80,7 +81,7 @@ export class Loopback {
                 ],
               });
             else if (!deferText) emit({ role: "assistant", content: tag === "V5_HOLDBURST" ? longDelta : reply });
-            if (hold) this.held.set(tag, finish);
+            if (hold && !this.draining) this.held.set(tag, finish);
             else finish();
           },
           cancel: () => {
@@ -119,8 +120,12 @@ export class Loopback {
     this.held.get(tag)?.();
     this.held.delete(tag);
   }
-  stop() {
+  drain() {
+    this.draining = true;
     for (const tag of this.held.keys()) this.release(tag);
+  }
+  stop() {
+    this.drain();
     this.http.stop(true);
   }
 }

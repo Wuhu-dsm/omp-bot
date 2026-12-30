@@ -1,5 +1,5 @@
 import { writePasteRules } from "../../../scripts/gate_lib/paste_rules.ts";
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer, type Socket } from "node:net";
@@ -11,7 +11,7 @@ export const swiftWork = mkdtempSync(join(tmpdir(), "omp-swift-"));
 export const desktopBinary = process.env.OMP_TEST_DESKTOP ?? join(swiftWork, "desktop");
 export const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
 
-export function desktopEnvironment(root: string) {
+function desktopEnvironment(root: string) {
   const env = childEnv({ p: profile(root), port: 0, sdkRoot: root, idleMs: 0, approvalMs: 0 });
   for (const key of Object.keys(env)) {
     if (key.startsWith("V5_") || key === "PI_NATIVES_DIR") delete env[key];
@@ -19,12 +19,34 @@ export function desktopEnvironment(root: string) {
   return env;
 }
 
-async function withClientHome<T>(execute: (env: Record<string, string>) => Promise<T>) {
+// WebKit may flush files from another process after the Swift host exits. Recheck
+// for a complete quiet period, restricted to the temporary home we just created.
+export async function drainPreview(root: string, limitMs = 4500) {
+  if (!/^\/private\/tmp\/omp-client-[a-zA-Z0-9]{6}$/.test(root)) throw Error("invalid preview root");
+  const start = performance.now();
+  let quiet = start;
+  while (performance.now() - start < limitMs) {
+    const item = lstatSync(root, { throwIfNoEntry: false });
+    if (item) {
+      if (!item.isDirectory() || item.uid !== process.getuid?.()) throw Error("invalid preview root");
+      try { rmSync(root, { recursive: true, force: true }); }
+      catch (e) {
+        if (!["ENOENT", "ENOTEMPTY", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      }
+      quiet = performance.now();
+    } else if (performance.now() - quiet >= 350) return;
+    await Bun.sleep(25);
+  }
+  throw Error("preview storage is still active");
+}
+
+async function withClientHome<T>(execute: (env: Record<string, string>) => Promise<T>, preview = false) {
   const root = mkdtempSync("/private/tmp/omp-client-");
   try {
     return await execute(desktopEnvironment(root));
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (preview) await drainPreview(root);
+    else rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -98,6 +120,11 @@ async function build() {
     join(import.meta.dir, "../../../clients/swift/UI/shell/ServiceLaunch.swift"),
     join(import.meta.dir, "../../../clients/swift/UI/composer/AttachmentShelf.swift"),
     join(import.meta.dir, "../../../clients/swift/UI/completion/CommandMenu.swift"),
+    join(import.meta.dir, "swift/Preferences.swift"),
+    join(import.meta.dir, "swift/Providers.swift"),
+    join(import.meta.dir, "swift/SignIn.swift"),
+    join(import.meta.dir, "swift/AccountJourney.swift"),
+    join(import.meta.dir, "swift/ModelCenter.swift"),
     join(import.meta.dir, "swift/Desktop.swift"), "-o", desktopBinary,
   ]);
 }
@@ -110,13 +137,13 @@ export function desktop<T>(root: string, action: string, binary = desktopBinary,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "inherit",
-      timeout: 30000,
+      timeout: action.startsWith("appearance-") ? 90000 : 30000,
     });
     const output = await new Response(proc.stdout).text();
     if ((await proc.exited) !== 0)
       throw Error("Swift " + action + " failed with " + (proc.signalCode ?? proc.exitCode));
     return JSON.parse(output);
-  });
+  }, ["reader-preview", "reader-files", "project-preview"].includes(action));
 }
 
 export type Query = { id: number; method: string; params: Record<string, string | number> };
@@ -125,6 +152,7 @@ export async function peer<T>(
   mode: string,
   receive: (q: Query, send: Reply, socket: Socket) => void,
   launch: (root: string, mode: string) => Promise<T> = desktop,
+  optionalCapabilities: string[] = [],
 ): Promise<T> {
   const p = profile(mkdtempSync("/private/tmp/omp-wire-"));
   const token = credential(p, "server");
@@ -135,7 +163,11 @@ export async function peer<T>(
         const query = frame as Query;
         if (query.method === "hello") {
           if (query.params.token !== token || query.params.version !== 1) socket.destroy();
-          else send(frames.hello);
+          else {
+            const requested = query.params.capabilities;
+            const enabled = optionalCapabilities.filter(k => Array.isArray(requested) && requested.includes(k));
+            send({ ...frames.hello, result: { ...frames.hello.result, capabilities: [...frames.hello.result.capabilities, ...enabled] } });
+          }
         } else receive(query, send, socket);
       },
       () => {},

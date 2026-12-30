@@ -1,4 +1,5 @@
 import AppKit
+import OmpClient
 
 private final class ScrollRail: Plane {
     let thumb = Plane()
@@ -34,8 +35,8 @@ private final class ScrollRail: Plane {
 
     required init?(coder: NSCoder) { nil }
 
-    override func mouseEntered(with event: NSEvent) { highlight(true) }
-    override func mouseExited(with event: NSEvent) { highlight(false) }
+    override func mouseEntered(with event: NSEvent) { fade(thumb, to: 0.78) }
+    override func mouseExited(with event: NSEvent) { fade(thumb, to: Self.restingAlpha) }
 
     override func viewDidHide() {
         super.viewDidHide()
@@ -73,23 +74,17 @@ private final class ScrollRail: Plane {
     private func hideThumb() {
         idle = nil
         visible = false
-        if theme.animatesControls, window?.isKeyWindow == true {
-            NSAnimationContext.runAnimationGroup {
-                $0.duration = GlassMotion.hoverDuration
-                animator().alphaValue = 0
-            }
-        } else { alphaValue = 0 }
+        fade(self, to: 0)
     }
 
-    private func highlight(_ active: Bool) {
-        let opacity: CGFloat = active ? 0.78 : Self.restingAlpha
+    private func fade(_ view: NSView, to value: CGFloat) {
         guard theme.animatesControls, window?.isKeyWindow == true else {
-            thumb.alphaValue = opacity
+            view.alphaValue = value
             return
         }
         NSAnimationContext.runAnimationGroup {
             $0.duration = GlassMotion.hoverDuration
-            thumb.animator().alphaValue = opacity
+            view.animator().alphaValue = value
         }
     }
 
@@ -146,6 +141,7 @@ final class TranscriptView: Plane {
     private lazy var jumpGlass = GlassHost(theme, radius: 14)
     private(set) var lines: [TranscriptLine] = []
     var visibleSources: Set<String> { document.sources }
+    var visibleSummaries: Set<String> { conversation.flatMap { open[$0] } ?? [] }
     var onLinesChanged: (() -> Void)?
     private var visibleRows = 0..<0
     private var firstBlock = 0
@@ -167,9 +163,7 @@ final class TranscriptView: Plane {
     var onReadingLayout: (() -> Void)?
     var onBackdrop: ((NSPoint) -> Void)?
     var hasEarlier = false {
-        didSet {
-            if hasEarlier != oldValue { invalidate() }
-        }
+        didSet { if hasEarlier != oldValue { invalidate() } }
     }
 
     var readingID: String? { conversation.flatMap { reading[$0]?.id } }
@@ -194,6 +188,7 @@ final class TranscriptView: Plane {
         pane.hasHorizontalScroller = false
         pane.verticalScrollElasticity = .none
         pane.automaticallyAdjustsContentInsets = false
+        pane.contentView.automaticallyAdjustsContentInsets = false // Preserve the measured height when tiling.
         pane.documentView = document
         pane.onScroll = { [weak self] in self?.positionChanged() }
         pane.onUserScroll = { [weak self] in self?.rail.activity() }
@@ -262,12 +257,14 @@ final class TranscriptView: Plane {
         guard !all.isEmpty, let conversation else { return }
         open[conversation] = all.isSubset(of: open[conversation, default: []]) ? [] : all
         invalidate()
+        onLinesChanged?()
     }
 
     private func change(_ id: String) {
         guard let conversation else { return }
         open[conversation, default: []].formSymmetricDifference([id])
         invalidate()
+        onLinesChanged?()
     }
 
     private var limit: CGFloat { max(0, document.frame.height - pane.contentSize.height) }
@@ -392,22 +389,26 @@ final class TranscriptView: Plane {
         dirty = true
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if !query.isEmpty, let block = document.blocks.first(where: { $0.id == id && $0.kind == .body }) {
+        guard !query.isEmpty else { return }
+        var remaining = occurrence
+        for block in document.blocks where block.id == id && block.isText {
             let row = document.attributedString().attributedSubstring(from: block.range)
             let search = PromptChips.SearchProjection(row.withTableTabs)
             let visible = search.text.string as NSString
             var range = NSRange(location: 0, length: visible.length)
-            for i in 0...occurrence {
+            while range.length > 0 {
                 let found = visible.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
-                guard found.location != NSNotFound else { return }
-                if i == occurrence {
+                guard found.location != NSNotFound else { break }
+                if remaining == 0 {
                     let original = search.original(found)
                     let selection = NSRange(location: block.range.location + original.location, length: original.length)
                     document.setSelectedRange(selection)
                     document.scrollRangeToVisible(selection)
+                    return
                 } else {
+                    remaining -= 1
                     let next = NSMaxRange(visible.paragraphRange(for: found))
-                    guard next < visible.length else { return }
+                    guard next < visible.length else { break }
                     range = NSRange(location: next, length: visible.length - next)
                 }
             }

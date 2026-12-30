@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-10.4 -10.4 20.8 20.8">
+  <defs><path id="loop" d="M-3.3 1.9V-5.6L1.65 -8.46C5 -10.4 8.65 -7.15 8.15 -2.8"/></defs>
+  <g fill="none" stroke="black" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.38"
+     xmlns:xlink="http://www.w3.org/1999/xlink">
+    <use xlink:href="#loop"/>
+    <use xlink:href="#loop" transform="rotate(60)"/>
+    <use xlink:href="#loop" transform="rotate(120)"/>
+    <use xlink:href="#loop" transform="rotate(180)"/>
+    <use xlink:href="#loop" transform="rotate(240)"/>
+    <use xlink:href="#loop" transform="rotate(300)"/>
+  </g>
+</svg>

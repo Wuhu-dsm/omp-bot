@@ -1,4 +1,5 @@
-import type { Delivery } from "./delivery.ts";
+import { isolatedCommand } from "../project.ts";
+import type { Delivery, Task } from "./delivery.ts";
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -8,12 +9,13 @@ import { instance, releasedRunner } from "../host/endpoint.ts";
 import { channel } from "../channel.ts";
 import { childEnv, credential, modelArgs, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
-import type { Decision } from "../protocol.ts";
-import type { Command, Notice, Pending, Snapshot, Key, Result, Prepare, Prediction } from "../execution.ts";
+import type { Decision, ToolSnapshot } from "../protocol.ts";
+import type { Command, Grants, Notice, Pending, Snapshot, Key, Result, Prepare, Prediction, McpRequest, McpReply } from "../execution.ts";
 import { Ledger, publicTask, receiptFor } from "./ledger.ts";
 import type { Hooks } from "./main.ts";
 
 export type Events = {
+  grants?: (task: Task) => Grants | undefined;
   push: (event: string, params: unknown) => void;
   pending: (key: Key, prompt: Pending | undefined) => void;
   disconnected: () => void;
@@ -61,11 +63,63 @@ export class Coordinator {
   }
 
   private get hasModel() {
-    return this.options.kimi || !!this.options.port;
+    return !!this.options.personal || !!this.options.port;
   }
 
   get hasWork() {
     return this.hasModel ? this.db.hasWork() : this.db.live().length > 0;
+  }
+
+  private progress = new Map<string, ToolSnapshot>();
+  private catalogs = new Map<string, (message?: McpReply) => void>();
+  localMcp(conversation: string, request: McpRequest) {
+    const link = this.link;
+    if (!link) {
+      if (request.action === "catalog") return { state: "inactive", servers: [] };
+      throw Error("runner_unavailable");
+    }
+    const id = crypto.randomUUID();
+    return new Promise<NonNullable<McpReply["result"]>>((resolve, reject) => {
+      const timeout = setTimeout(() => this.catalogs.get(id)?.(), 12000);
+      const finish = (message?: McpReply) => {
+        clearTimeout(timeout);
+        this.catalogs.delete(id);
+        if (message?.result) resolve(message.result);
+        else reject(Error(message?.error ?? "runner_unavailable"));
+      };
+      this.catalogs.set(id, finish);
+      if (!link.send({ op: "mcp", conversation, id, request })) finish();
+    });
+  }
+
+  private revocations = new Map<string, (revoked: boolean) => void>();
+
+  tools(conversation: string) {
+    return this.progress.get(conversation) ?? { items: [] };
+  }
+
+  async revoke(conversation: string) {
+    if (!this.link) {
+      if (this.busy || instance(this.options.p, "runner")) throw Error("runner_unavailable");
+      return { revoked: true };
+    }
+    const id = crypto.randomUUID();
+    const revoked = await new Promise<boolean>(resolve => {
+      const timeout = setTimeout(() => this.revocations.get(id)?.(false), 3000);
+      const finish = (ok: boolean) => {
+        this.revocations.delete(id);
+        clearTimeout(timeout);
+        resolve(ok);
+      };
+      this.revocations.set(id, finish);
+      // The attempt may still be sending its media before the Runner has a Job.
+      const task = this.db.live().find(t => t.conversation === conversation && t.state === "preparing" &&
+        t.worker === this.link?.worker);
+      const preparing = task?.attempt ? { id: task.id, attempt: task.attempt } : undefined;
+      if (!this.link?.send({ op: "revoke", conversation, id, preparing })) finish(false);
+    });
+    if (!revoked) throw Error("runner_unavailable");
+    return { revoked: true };
   }
 
   private suggestions = new Map<string, (result?: Prediction) => void>();
@@ -106,7 +160,7 @@ export class Coordinator {
             const page = await project(this.options.p.sessions, binding, task.checkpoint);
             const receipt = receiptFor(task, page.proof);
             if (receipt) {
-              recovered = { state: "completed", receipt };
+              recovered = { state: "completed", receipt, reason: page.proof?.reason };
               offsets = page.hint;
             }
           } catch {
@@ -136,17 +190,18 @@ export class Coordinator {
         0o600,
       );
       try {
+        const [executable, ...args] = isolatedCommand(this.options);
         const child = spawn(
-          process.execPath,
-          [
+          executable!,
+          [...args,
             "--no-env-file", "--no-install",
             "--config=" + join(this.options.sdkRoot, "bunfig.toml"),
             join(import.meta.dir, "../runner/main.ts"),
             ...modelArgs(this.options),
           ],
           {
-            env: childEnv(this.options),
-            cwd: this.options.kimi ? this.options.p.home : this.options.p.workspace,
+            env: { ...childEnv(this.options), ...this.options.project && { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+            cwd: this.options.personal ? this.options.p.home : this.options.p.workspace,
             detached: true,
             stdio: ["ignore", "ignore", log],
             windowsHide: true,
@@ -213,8 +268,33 @@ export class Coordinator {
           case "steer_queued": {
             const task = this.db.get(msg.id);
             if (task?.state === "queued" && task.reason === "steer" && task.attempt === msg.attempt &&
-                task.worker === msg.parent.attempt && this.db.streams(msg.parent.id, msg.parent.attempt, this.link.worker))
+                task.worker === msg.parent.attempt && this.db.streams(msg.parent.id, msg.parent.attempt, this.link.worker, true))
               this.events.push("run.changed", { ...publicTask(task), reason: msg.op });
+            break;
+          }
+          case "mcp":
+            this.catalogs.get(msg.id)?.(msg);
+            break;
+          case "revoked":
+            this.revocations.get(msg.id)?.(true);
+            break;
+          case "tool": {
+            const { id, attempt, progress } = msg;
+            const task = this.db.get(id);
+            if (!task || task.worker !== this.link.worker || task.attempt !== attempt ||
+                !["running", "waiting"].includes(task.state) || progress.id !== id ||
+                progress.conversation !== task.conversation) break;
+            const snapshot = this.progress.get(progress.conversation);
+            if (!snapshot) break;
+            const index = snapshot.items.findIndex(item => item.toolCallId === progress.toolCallId);
+            if (index >= 0) {
+              if (snapshot.items[index]!.seq >= progress.seq) break;
+              snapshot.items[index] = progress;
+            } else {
+              if (snapshot.items.length >= 64) snapshot.items.shift();
+              snapshot.items.push(progress);
+            }
+            this.events.push("tool.changed", progress);
             break;
           }
           case "sentence":
@@ -227,7 +307,8 @@ export class Coordinator {
             break;
           case "delta": {
             if (this.db.streams(msg.id, msg.attempt, this.link.worker))
-              this.events.push("message.delta", { id: msg.id, seq: msg.seq, text: msg.text });
+              this.events.push("message.delta", { id: msg.id, seq: msg.seq, text: msg.text,
+                ...(msg.kind && { kind: msg.kind, replaceBytes: msg.replaceBytes }) });
             break;
           }
           case "offsets":
@@ -243,6 +324,9 @@ export class Coordinator {
         if (attached) {
           if (this.link?.socket !== socket) return;
           this.link = undefined;
+          this.progress.clear();
+          for (const finish of this.catalogs.values()) finish();
+          for (const finish of this.revocations.values()) finish(false);
           for (const finish of this.suggestions.values()) finish();
           this.closing = false;
           this.events.disconnected();
@@ -285,12 +369,18 @@ export class Coordinator {
       }
       throw Error("owner_mismatch");
     }
+    if (view.tools && view.phase !== "ended") this.progress.set(task.conversation, view.tools);
     if (view.phase === "ended" && view.result) {
+      this.progress.delete(task.conversation);
       this.events.pending(key, undefined);
       this.hooks.beforeFinish?.();
       this.db.finish(key, view.result, ids => {
         this.hooks.afterFinish?.();
-        this.changed(...ids);
+        for (const changed of ids) {
+          const row = this.db.get(changed)!;
+          this.events.push("run.changed", publicTask(row.state === "completed" ?
+            { ...row, model: task.model, effort: task.effort } : row));
+        }
       });
       if (view.result.state === "completed" && view.binding && view.hint)
         this.remember(view.binding.sdk, view.hint);
@@ -307,7 +397,7 @@ export class Coordinator {
         this.hooks.afterAuthorize?.();
         this.changed(id);
       } else if (task.state !== "running") return;
-      link.send({ op: "execute", ...key });
+      link.send({ op: "execute", ...key, grants: this.events.grants?.(task) });
     }
     if (view.phase === "executing") {
       if (task.state !== "running" && task.state !== "waiting") throw Error("execution_out_of_order");
@@ -375,6 +465,15 @@ export class Coordinator {
     for (let slots = parallelism - this.db.live().length; slots > 0; slots--) {
       const job = this.db.claim(link.worker);
       if (!job) return;
+      let allowed = false;
+      try { allowed = this.db.allowed(job.model, job.id); }
+      catch { /* A malformed or revoked grant cannot authorize a dispatch. */ }
+      if (!allowed) {
+        this.db.finish(job, { state: job.rewind ? "uncertain" : "failed", reason: "quota_exceeded" });
+        this.changed(job.id);
+        slots++;
+        continue;
+      }
       if (job.images) void this.sendImages(link, job).catch(() => link.socket.destroy());
       else if (!link.send({ op: "prepare", job })) return;
       this.changed(job.id);

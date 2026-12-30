@@ -1,0 +1,383 @@
+import AppKit
+import OmpClient
+import SwiftUI
+
+@MainActor
+func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [String] {
+    let defaults = DesktopDefaults(root: root)
+    let look = try DesktopAppearance(directory: assets, defaults: defaults)
+    let session = DesktopSession()
+    defer { session.disconnect() }
+    try await session.connect(root: root)
+    let guide = action.hasSuffix("-live-start") || action.hasSuffix("-session") || action.hasSuffix("-desktop")
+    if !guide && !action.hasSuffix("-empty") { try await session.select("main") }
+    var keys: ((NSEvent) -> Bool)?
+    var closed = 0, edits = 0, refreshes = 0
+    let context = SettingsContext(session: session, look: look, defaults: defaults, editing: {
+        edits += 1
+        if session.selection == nil { try await session.select("main") }
+        guard let link = session.connection, let current = session.selection,
+              session.access == .edit else { throw ClientError.readOnly }
+        return (link, current)
+    }, show: { _ in }, close: { closed += 1 }, refresh: { refreshes += 1 }, settingsKeys: { keys = $0 })
+    let frame = NSRect(x: 0, y: 0, width: 608, height: 448)
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+    defer { window.contentView = nil }
+    func tap(_ code: UInt16) throws {
+        try check(keys?(key(code, "")) == true, "ignored panel key \(code)")
+    }
+    if action.hasPrefix("billing-panel-") {
+        let flow = BillingFlow(context: context)
+        let host = NSHostingView(rootView: BillingContent(flow: flow))
+        host.matchContainer()
+        host.frame = frame
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await wait { keys != nil && flow.report != nil && !flow.meter.loading }
+        try check(!window.isVisible && host.bounds.width == 608 && !flow.meter.failed, "billing shell not ready")
+        if action == "billing-panel-live" {
+            guard let active = flow.currentBudget, let identity = flow.accounts.first,
+                  let item = flow.currentModel else { throw InspectionFailure("missing live budget") }
+            try check(active.paused && active.remaining == 0 && active.model == item.id, "budget changed on reopen")
+            try check(flow.report?.totalRequests == 1 && flow.report?.days.contains { $0.requests == 1 && $0.level > 0 } == true,
+                      "live SDK day not measured")
+            flow.tab = .details
+            flow.filter = identity.id
+            guard let row = flow.rows.first, row.model == item.id, row.provider == item.provider,
+                  row.requests == 1, flow.rows.count == 1 else { throw InspectionFailure("lost attribution") }
+            try check(flow.confirmedAccount == identity, "live receipt lost current account")
+            try check(edits == 0 && refreshes == 0, "inspection acquired edit rights")
+            return [row.model, identity.id] + row.counts
+        }
+        if action.hasSuffix("-personal") {
+            try check(!flow.project && flow.limits.count == 2 && flow.budgets.isEmpty, "wrong authorization domain")
+            let latest = flow.limits[1]
+            try check(flow.limits.first?.remaining == 20 && latest.remaining == 0 && latest.unit == "credits" &&
+                      latest.durationMs == 18_000_000 && latest.status == "exhausted", "lost raw quota window")
+            try check(flow.report?.details?.quota?.resetCredits?.redeemableCount == 0, "missing reset credit")
+            flow.refresh()
+            try await wait { !flow.meter.loading }
+            try check(flow.limits.count == 2 && flow.limits[0].remaining == nil && flow.limits[1].remaining == 0,
+                      "refresh kept prior amount or inferred zero")
+            flow.refresh()
+            try await wait { !flow.meter.loading }
+            try check(flow.meter.failed && flow.report == nil && flow.limits.isEmpty, "service error retained balance")
+            flow.refresh()
+            try await wait { !flow.meter.loading }
+            try check(flow.report?.quotaStatus == "unavailable" && flow.limits.isEmpty, "unavailable reused balance")
+        } else {
+            try check(flow.project && flow.currentBudget?.paused == true && flow.currentBudget?.remaining == 0,
+                      "lost paused budget")
+            try check(flow.report?.days.count == 370 && flow.report?.days.last?.level == 4, "missing SDK calendar")
+            try tap(123)
+            try tap(126)
+            try check(flow.day == 361, "heatmap moved to wrong day")
+            flow.tab = .details
+            try check(host.rootView.requestTitle(flow.rows) == "请求记录 · 3 条",
+                      "unfiltered activity must count SDK records, including failed requests")
+            try check(flow.rows.count == 2 && flow.rows.first?.counts == ["8", "0", "6", "2"] &&
+                      flow.rows.last?.counts == ["—", "—", "—", "—"], "missing metrics merged into observed totals")
+            try check(flow.advisors.count == 1 && flow.advisors[0].requests == 1, "advisor should be separate")
+            guard let policy = flow.accounts.first else { throw InspectionFailure("missing account") }
+            try check(flow.confirmedAccount == policy, "missing authorized account")
+            flow.filter = policy.id
+            try check(host.rootView.requestTitle(flow.rows) == "请求记录 · 1 条",
+                      "filtered activity must include only records with confirmed ownership")
+            try check(flow.rows.count == 1 && flow.rows[0].requests == 1 && flow.rows[0].counts == ["8", "0", "6", "2"] &&
+                      flow.rows[0].cost == 0 && flow.advisors.isEmpty, "filtered aggregate invented or lost attribution")
+            flow.tab = .limits
+            try check(policy.priority == 0 && policy.reservePct == 12 && flow.limits.isEmpty &&
+                      flow.budgets.count == 1 && flow.budgets.first?.limit == 4, "policy and project limit mixed")
+            flow.refresh()
+            try await wait { !flow.meter.loading }
+            try check(flow.accounts.first?.id == policy.id && flow.accounts.first?.provider != policy.provider,
+                      "expected a reassigned alias")
+            try check(flow.confirmedAccount == nil, "reassigned alias inherited the old session receipt")
+            try check(flow.filter.isEmpty, "filter moved to an unrelated provider")
+        }
+        try tap(53)
+        try check(closed == 1 && edits == 0 && refreshes == 0, "billing modified a conversation")
+        return [action]
+    }
+    let route: SettingsRoute = guide ? .setup : (action.hasSuffix("-manage") || action.hasSuffix("-live-restore") || action.hasSuffix("-live-finish")) ? .accounts : .login
+    let flow = ProviderFlow(context: context, route: route)
+    let host = NSHostingView(rootView: ProviderContent(flow: flow).environment(\.accessibilityEnabled, true))
+    host.matchContainer()
+    host.frame = frame
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    try await wait { keys != nil && flow.loaded }
+    try check(!window.isVisible && host.bounds.width == 608 && edits == 0, "browse changed the session or opened UI")
+    if action == "provider-panel-manage" {
+        let icons = try FileManager.default.contentsOfDirectory(at: assets.appendingPathComponent("providers"),
+                                                                includingPropertiesForKeys: nil)
+        try check(!icons.isEmpty, "missing provider artwork")
+        for icon in icons where icon.pathExtension == "svg" {
+            guard let image = NSImage(contentsOf: icon), image.isValid, image.size.width > 0, image.size.height > 0
+            else { throw InspectionFailure("invalid provider artwork " + icon.lastPathComponent) }
+        }
+    }
+    if action == "provider-panel-stale-manage" {
+        try check(flow.blocked && flow.selected?.status == "已过期", "missing expired identity")
+        flow.askToLogout()
+        try check(flow.page == .accounts && edits == 0, "expired credential offered sign out")
+        let former = flow.selected?.login?.id
+        flow.askToRestore()
+        try check(flow.page == .directory && edits == 0, "stale pin offered a no-op restore")
+        try check(former == "device", "expired sign-in mislabeled as preset")
+        return [action]
+    }
+    if action.hasPrefix("provider-panel-live-") {
+        if action.hasSuffix("-finish") {
+            try check(flow.accounts.count == 1 && flow.selected?.login != nil, "missing last identity")
+            flow.askToLogout()
+            try tap(36)
+            try await wait { !flow.busy }
+            try check(flow.error == nil && flow.accounts.isEmpty && flow.options.isEmpty, "logout blocked empty catalog")
+            flow.connect()
+            try check(flow.page == .directory && !flow.groups.isEmpty, "empty catalog blocked login")
+            let state = flow.groups.flatMap(\.methods).flatMap(\.accounts).first?.state
+            return [state?.rawValue ?? ""]
+        }
+        if action.hasSuffix("-restore") {
+            let former = flow.fixed
+            try check(former != nil && flow.selected?.account?.id == former, "fixed account not selected on reopen")
+            flow.askToLogout()
+            try tap(36)
+            try await wait { !flow.busy }
+            try check(flow.blocked && flow.fixed == former, "lost account silently replaced")
+            flow.askToRestore()
+            try tap(36)
+            try await wait { !flow.busy }
+            guard flow.fixed == nil, let only = flow.accounts.first, let id = only.account?.id,
+                  let model = flow.catalog?.model, flow.accounts.count == 1 else { throw InspectionFailure("restore") }
+            return [only.owner.id, id, model]
+        }
+        try check(!guide || flow.accounts.isEmpty && flow.options.isEmpty, "unexpected preset")
+        flow.connect()
+        try tap(36)
+        try tap(36)
+        try check(flow.page == .authorize && flow.restriction == nil, "failed to select SDK login")
+        try tap(36)
+        try await wait { !flow.busy }
+        try check(flow.page == .connected && flow.error == nil, "failed to activate SDK account")
+        try tap(36)
+        guard let selected = flow.selected, let account = selected.account?.id,
+              let catalog = flow.catalog else { throw InspectionFailure("no available account") }
+        if guide {
+            try tap(36)
+            try check(flow.page == .models && flow.options.count == 2, "wizard lost granted model")
+            try tap(125)
+            try tap(36)
+            try check(flow.page == .review && flow.wizardAccount == account, "lost selected account")
+            flow.alsoDefault = true
+            try tap(36)
+            try await wait { !flow.busy }
+            try check(flow.page == .desktop && closed == 0, "desktop review unavailable")
+            try tap(36)
+        } else {
+            try check(flow.page == .accounts && flow.fixed != account && selected.login != nil, "bad switch candidate")
+            flow.askToPin()
+            try tap(36)
+        }
+        try await wait { !flow.busy }
+        try check(flow.error == nil && (guide ? closed == 1 : flow.fixed == account), "switch not applied")
+        return [selected.owner.id, account, guide ? flow.model?.id ?? "" : catalog.model]
+    }
+    if guide {
+        func checkSteps(_ current: Int, line: Int = #line) async throws {
+            let names = ["连接账号", "默认模型", "确认"]
+            var steps = [(String, Bool)]()
+            try await wait(line) {
+                host.layoutSubtreeIfNeeded()
+                steps.removeAll()
+                _ = panelControl(in: host, hitTest: false) { element in
+                    guard element.accessibilityRole?() == .staticText,
+                          let value: String = element.accessibilityValue?(),
+                          names.contains(where: { value.hasSuffix($0) }) else { return false }
+                    steps.append((value, element.isAccessibilitySelected?() == true))
+                    return steps.count == names.count
+                }
+                return steps.count == names.count && steps[current].0.hasPrefix(String(current + 1))
+                    && steps[current].1
+            }
+            try check(steps.filter { $0.1 }.count == 1, "wizard has multiple selected steps \(steps)", line: line)
+            for (index, step) in steps.enumerated() {
+                try check(step.0.hasSuffix(names[index]) && step.0.contains("已完成") == (index < current),
+                          "wizard step lost its name or progress \(steps)", line: line)
+            }
+        }
+        try check(session.selection == nil && flow.page == .intro, "wizard created a session on read")
+        guard let first = flow.accounts.first else { throw InspectionFailure("no accounts") }
+        flow.select(first)
+        try await checkSteps(0)
+        try tap(36)
+        try check(flow.page == .models && flow.options.count == 2, "missing authorized models")
+        try await checkSteps(1)
+        let account = panelControl(in: host) { $0.accessibilityRole?() == .popUpButton }
+        let alias: String? = account?.accessibilityValue?()
+        try check(account?.accessibilityLabel?() == "当前会话账号" && alias == "starter",
+                  "incorrect account menu label or selected alias")
+        try tap(125)
+        try tap(36)
+        try check(flow.page == .review && flow.model?.id == "second" && edits == 0, "choice applied early")
+        try await checkSteps(2)
+        try tap(53)
+        try check(flow.page == .models && edits == 0, "back changed a preference")
+        try await checkSteps(1)
+        try tap(36)
+        let desktop = action.hasSuffix("-desktop")
+        flow.alsoDefault = desktop
+        try tap(36)
+        try await wait { !flow.busy }
+        if action == "provider-panel-denied-desktop" {
+            try check(closed == 0 && edits == 1 && refreshes == 1 && flow.error?.contains("当前会话已设置") == true,
+                      "lost partial session success")
+            return [action]
+        }
+        if desktop {
+            try check(closed == 0 && flow.page == .desktop && edits == 1, "desktop default was not separately reviewed")
+            try tap(36)
+            try await wait { !flow.busy }
+        }
+        try check(closed == 1 && refreshes > 0 && flow.error == nil, "session configuration failed")
+        return [action]
+    }
+
+    if route == .accounts { flow.connect() }
+    flow.query = "密钥"
+    try check(flow.groups.count == 1 && flow.groups.first?.title == "Local", "method filter and group selection diverged")
+    try tap(36)
+    try check(flow.page == .methods, "group skipped method choice")
+    try tap(36)
+    try check(flow.page == .authorize && flow.restriction?.contains("密钥") == true, "wrong credential provider inherited alias")
+    flow.proceed()
+    try check(!flow.busy && edits == 0, "restricted method submitted")
+    try tap(53)
+    try tap(125)
+    try tap(36)
+    try check(flow.page == .authorize && flow.method?.id == "device", "wrong keyboard selection")
+    if action.hasSuffix("-observe") || action.hasSuffix("-empty") {
+        flow.proceed()
+        try check(flow.restriction != nil && !flow.busy && edits == 0, "unauthorized connection")
+        return [action]
+    }
+    try tap(36)
+    if action.hasSuffix("-cancel") {
+        try await wait { flow.authorizing }
+        try tap(53)
+        try await wait { closed == 1 && !flow.busy }
+        try check(refreshes == 0 && flow.page != .connected, "late login reopened closed panel")
+        return [action]
+    }
+    try await wait { !flow.busy }
+    try check(flow.page == .connected && flow.error == nil, "account was not added")
+    try tap(36)
+    try check(flow.page == .accounts && flow.selected?.account?.id == "second-id", "new account not selected")
+    flow.askToPin()
+    try check(flow.page == .pin && edits == 1, "pin skipped confirmation")
+    try tap(36)
+    try await wait { !flow.busy }
+    try check(flow.fixed == "second-id" && flow.page == .accounts, "account not pinned")
+    try tap(126)
+    try await wait {
+        host.layoutSubtreeIfNeeded()
+        return panelControl(in: host) {
+            $0.accessibilityRole?() == .button && $0.accessibilityLabel?()?.hasPrefix("starter ·") == true &&
+                $0.isAccessibilitySelected?() == true
+        } != nil
+    }
+    let pinned = panelControl(in: host) {
+        $0.accessibilityRole?() == .button && $0.accessibilityLabel?()?.hasPrefix("second-id ·") == true
+    }
+    try check(pinned?.isAccessibilitySelected?() == false && pinned?.accessibilityLabel?()?.contains("已固定") == true,
+              "pinned account must stay marked without following the cursor")
+    try tap(125)
+    flow.askToLogout()
+    try check(flow.page == .logout && edits == 2, "logout skipped confirmation")
+    try tap(36)
+    try await wait { !flow.busy }
+    try check(flow.blocked && flow.accounts.count == 2 && flow.page == .accounts, "lost blocked binding after local sign-out")
+    flow.askToRestore()
+    try tap(36)
+    try await wait { !flow.busy }
+    try check(flow.fixed == nil && !flow.blocked && refreshes == 4, "automatic choice not restored")
+    return [action]
+}
+
+extension ProjectDriver {
+    func pinWelcome() async throws -> [String] {
+        try await session.select(nil)
+        try await session.focus(true)
+        try await wait { models.directory != nil && models.selected?.effort == "high" && editor.modelReady }
+        func openAccounts() async throws {
+            body.sidebar.onAccount?()
+            try client.enableSettingsAccess()
+            try await client.pressSetting("固定此账号", activate: false)
+        }
+        func pin(_ account: String, provider: String) async throws -> String {
+            try await client.pressSetting("固定此账号")
+            try await client.pressSetting("取消", activate: false)
+            try tap(36)
+            try await wait {
+                guard let host = body.settingsPanel?.card.subviews.last else { return false }
+                body.layoutSubtreeIfNeeded()
+                return panelControl(in: host, named: "恢复自动", enabled: true) != nil ||
+                    panelControl(in: host, named: "重新读取") != nil
+            }
+            guard let id = session.selection, let link = session.connection else {
+                throw InspectionFailure("missing claimed session")
+            }
+            let state = try await link.providers(id)
+            try check(state.account == account && session.active == nil && state.provider == provider,
+                      "unexpected pin: \(state.provider ?? "-") / \(state.account ?? "-")")
+            try tap(53)
+            try await wait { body.settingsPanel == nil && models.directory != nil && editor.modelReady }
+            return id
+        }
+        try await pick("k3.2-flash")
+        func choose(_ scope: QuickPicker.Scope, _ model: String) async throws {
+            body.completions.pickModel(scope, query: model)
+            try await wait { body.quickPicker?.highlighted?.model == model }
+            try tap(36)
+        }
+        try await choose(.task, "gpt-5.4-mini")
+        try await choose(.turn, "gpt-4.1-nano")
+        let temporary = models.once
+        try check(models.taskModel == "gpt-5.4-mini" && temporary?.model == "gpt-4.1-nano", "missing draft choices")
+        try await openAccounts()
+        let other = try await pin("gamma", provider: "kimi-code")
+        try check(models.sessionModel == "k3.2-flash", "pin changed the selected provider")
+        try check(models.taskModel == "gpt-5.4-mini", "pin lost the draft task model")
+        try check(models.once == temporary, "pin lost the one-turn override")
+        try await session.select(nil)
+        try await wait { models.directory != nil && editor.modelReady }
+        try check(models.once == nil && models.taskModel == nil && models.initial == nil,
+                  "new conversation inherited draft choices")
+        body.completions.pickModel(.session, query: "@reviewer")
+        try await wait { body.quickPicker?.highlighted?.role?.id == "reviewer" }
+        try tap(36)
+        try await pick("gpt-5.4-mini", direction: 124, confirm: false)
+        guard let choice = models.initial, choice.role == "reviewer", choice.effort == "xhigh" else {
+            throw InspectionFailure("missing role before pinning")
+        }
+        let draft = "选择账号前的草稿", range = NSRange(location: 2, length: 2)
+        type(draft)
+        input.setSelectedRange(range)
+        try await openAccounts()
+        try tap(125)
+        try await client.pressSetting("固定此账号")
+        try await client.pressSetting("取消")
+        try await client.pressSetting("固定此账号", activate: false)
+        try check(session.selection == nil && models.initial == choice, "pin preview committed a choice")
+        let id = try await pin("beta", provider: "openai")
+        try check(id != other, "pin reused the previous conversation")
+        try check(input.string == draft && input.selectedRange() == range, "pin lost the draft")
+        body.completions.pickModel(.session, query: "@")
+        try await wait { body.quickPicker?.page != nil }
+        let marks = body.quickPicker?.results.cells.filter { $0.rootView.current }.map { $0.rootView.entry.id }
+        try check(marks == ["@reviewer"] && models.selected?.effort == choice.effort &&
+                  models.sessionModel == choice.model, "pin reset \(marks ?? []) \(models.selected?.effort ?? "none")")
+        return [id]
+    }
+}

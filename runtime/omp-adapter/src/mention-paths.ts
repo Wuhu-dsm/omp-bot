@@ -36,7 +36,7 @@ async function pointer(root: string, path: string, prefix = "") {
   } finally { await file.close(); }
 }
 
-async function localGit(root: string) {
+export async function localGit(root: string) {
   const dot = join(root, ".git");
   const direct = (await lstat(dot)).isDirectory();
   const tree = direct ? dot : await pointer(root, dot, "gitdir: ");

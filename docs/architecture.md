@@ -11,16 +11,18 @@
 | 关注点 | 当前实现与边界 |
 | --- | --- |
 | 启动与工作区 | [ServiceLaunch](../clients/swift/UI/shell/ServiceLaunch.swift) 对工作区取规范路径并选择私有目录。默认位置为用户的 `Library/Application Support/omp-bot`。套接字路径过长时使用 `.omp-bot`。同一目录复用服务。[宿主](../runtime/v5/host/main.ts)核对版本、身份和就绪回执。无登录常驻项。 |
-| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)在无外部工作区且已配置时选择 `kimi` 域。服务核对文件属性，独立 Runner 在发放执行许可前校验并在提交时按令牌读取。[适配器](../runtime/omp-adapter/src/model.ts)默认用 `kimi-code/k3.2-flash`，独立验收启动可指定 `kimi-code/k3.1-pro`，两者只访问 Kimi 的 Messages 端点。M2 支持主动选择并发送文本和图片，使用会话临时脱敏和内存认证。当前固定 low，显式传空系统提示，工具、引用展开、重定向、自动重发与换模均关闭。 |
+| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)从签名包读取已授权的个人目录名，外部工作区不继承。[授权清单](../runtime/v5/authorizations.json)限定本机调试和无认证回环的范围，不提供模型语义。[注册表](../runtime/omp-adapter/src/model.ts)按授权取 SDK 可用模型。个人域仅允许选定的一项。Runner 在受理许可前重验单个凭据，发送时核对实际目标和端点。档位按 SDK 的有效选择处理，保留空系统提示、禁工具与引用展开、禁重定向、禁自动重发及换模。 |
+| 账号和模型 | [供应商与登录](../runtime/v5/server/sign-in.ts)、[模型选择](../runtime/v5/server/models.ts)经公开 IPC 复核编辑权、授权与版本。[SDK 模型中心](../runtime/omp-adapter/src/model-center.ts)提供目录、角色和预设。浏览焦点与生效选择分开。 |
+| 设置和用量 | [设置服务](../runtime/v5/server/preferences.ts)分开预览与确认，[用量看板](../runtime/v5/server/dashboard.ts)按授权展示活动、归属和额度。设置来源、权限、未知值和限额由实际消费者核对。 |
 | 图文输入 | 原生编辑器保留标签样式和位置。Server 验证范围与附件索引。[适配器](../runtime/omp-adapter/src/rich-input.ts)把原子交给 SDK 绑定引用、生成用户原文和模型提示。侧问复用上游问题包装。界面位置、来源路径和工作区提醒不进入请求。 |
 | 双工 IPC | [Connection](../clients/swift/Sources/OmpClient/Connection.swift) 让响应、推送与反向请求共用一个读循环。[Server](../runtime/v5/server/main.ts) 用 Bun 的 `node:net`、[分帧](../runtime/v5/channel.ts)和 [Zod 校验](../runtime/v5/protocol.ts)处理请求。执行消息与验证方法不属于[桌面契约](proposals/5.0/contracts.md)。产品服务没有 HTTP 端口。 |
-| 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。审批写入仅支持规定的受控操作，通用工具集另排。 |
+| 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。项目工具仅按[授权范围](../runtime/omp-adapter/src/project-tools.ts)开放，纯对话继续禁用。完整审阅体验归 M3.1–M3.5。 |
 | 故障恢复 | 关窗不撤单。已获执行许可的 Runner 可在 Server 重启期间继续。双进程丢失后，按任务、尝试、操作和父链核对 SDK 完成证明。缺证则 `uncertain` 冻结同会话。[人工核对](../runtime/v5/server/review.ts)可确认、放弃或在条件允许时明确承担风险重试。禁止根据文本或旧审批自动重放。 |
 | 按需浏览 | [历史](../runtime/omp-adapter/src/history.ts)与[正文](../runtime/omp-adapter/src/transcript.ts)直接从 SDK 读取，首屏取有限尾页，再按需向前分页。会话列表按修订上界翻页。冷读不写业务状态、不唤醒 Runner，显式切换分支独立处理。 |
 | 服务寿命 | [生命周期](../runtime/v5/server/lifetime.ts)区分关闭窗口、无工作时回收、显式停止。停止前提示在途风险。系统休眠或关机时可离线。 |
 | 分发 | [打包入口](../scripts/gate_lib/macos.py)组装本机架构的应用，含 Bun、服务、锁定 SDK、原生扩展和桌面资源。本地 ad hoc 签名。开发者证书、公证和安装升级不在 M1 范围。 |
 
-[M3.0 职责核查](manual-acceptance/m3.0/ownership.md)记录当前受限入口与上游语义偏差。M3.0.1 建立基线后统一完成 [M5 模型与运行配置（T24、T25）](proposals/5.0/model-runtime.md)，再验证项目中的有效设置、会话级输入、多步工具、分流、压缩、分支和公开投影。[收尾复核](manual-acceptance/m3.0/README.md#收尾复核)逐层检查重复实现和必要差异。Server 继续独占业务写入，Runner 经适配包执行，桌面不导入 SDK。
+[M3.0 职责核查](manual-acceptance/m3.0/ownership.md)记录当前受限入口与上游语义偏差。[M5 模型与运行配置（T24、T25）](proposals/5.0/model-runtime.md)已接入，仍待完整验收。[T32 后续实现](acceptance/m3.0.md#实现与验证进度)覆盖项目配置、会话级输入、多步工具、分流、压缩、分支和公开投影。[收尾复核](manual-acceptance/m3.0/README.md#收尾复核)逐层检查重复实现和必要差异。Server 继续独占业务写入，Runner 经适配包执行，桌面不导入 SDK。
 
 ## macOS 界面选型
 

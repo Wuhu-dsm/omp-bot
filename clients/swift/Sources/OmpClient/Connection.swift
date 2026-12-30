@@ -19,8 +19,16 @@ public final class Connection {
     private let link: LocalSocket
     private let desktop: Bool
     private var capabilities = Set<String>()
+    public var supportsUsageDetails: Bool { supportsDashboard && capabilities.contains("usageDetails") }
     public var supportsDashboard: Bool { capabilities.contains("usageDashboard") }
+    public var supportsSessionActions: Bool { capabilities.contains("sessionActions") }
+    public var supportsNamedSecrets: Bool { capabilities.contains("namedSecrets") }
+    public var supportsPreferences: Bool { capabilities.contains("preferences") }
+    public var supportsProviders: Bool { capabilities.contains("providers") }
+    public var supportsModelCenter: Bool { supportsModels && capabilities.contains("modelCenter") }
+    public var supportsModels: Bool { capabilities.contains("models") }
     public var supportsQueue: Bool { capabilities.contains("queue") }
+    public var supportsTools: Bool { capabilities.contains("tools") }
     public var supportsEditor: Bool { capabilities.contains("editor") }
     private(set) var stopping: ServiceInfo?
     private var serial = 0
@@ -43,7 +51,7 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue", "usageDashboard"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "models", "richReply", "tools", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter"] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }
@@ -76,10 +84,12 @@ public final class Connection {
                 guard let complete = pending.removeValue(forKey: id) else { throw ClientError.invalidFrame }
                 complete(error.map(Result.failure) ?? .success(line))
             case .event(let event):
+                if case .revision = event, epoch != 0, !capabilities.contains("richReply") { throw ClientError.invalidFrame }
                 if case .stopping(let info) = event {
                     guard epoch == 0 || capabilities.contains("serviceStop") else { throw ClientError.invalidFrame }
                     stopping = info
                 }
+                if case .tool = event, !supportsTools { throw ClientError.invalidFrame }
                 onEvent?(event)
             }
         } catch {
@@ -187,16 +197,18 @@ public final class Connection {
         var before: Int?
         repeat {
             let page = try await runs(conversation, before: before)
-            newest = newest ?? page.first
-            if supportsQueue, let live = page.first(where: { $0.state.inFlight && $0.state != .queued }) {
-                return live
+            // Sequence is admission order. A removed follow-up or a resolved
+            // steer can be newer than the next run which still needs review.
+            guard page.count <= 100 else { throw ClientError.invalidFrame }
+            for run in page {
+                guard run.conversation == conversation, run.seq < (before ?? Int.max) else {
+                    throw ClientError.invalidFrame
+                }
+                before = run.seq
+                newest = newest ?? run
+                if run.state != .queued && !run.state.isTerminal { return run }
             }
-            if let started = page.first(where: { $0.state != .queued }) {
-                return started.state.isTerminal ? newest : started
-            }
-            guard page.count == 100, let next = page.last?.seq else { return newest }
-            guard next < (before ?? Int.max) else { throw ClientError.invalidFrame }
-            before = next
+            if page.count < 100 { return newest }
         } while !Task.isCancelled
         throw CancellationError()
     }
@@ -207,25 +219,22 @@ public final class Connection {
 
     public func submit(_ text: String, conversation: String, request: String,
                        version: String? = nil, images: [SelectedImage] = [], model: String? = nil,
-                       chips: [PromptChip] = []) async throws -> Run {
+                       effort: String? = nil, taskModel: String? = nil, chips: [PromptChip] = [], working: Bool = false) async throws -> Run {
         struct Params: Encodable {
             let conversation, request, text: String
             let version: String?
             let images: [String]?
-            let model: String?
+            let model, effort, taskModel: String?
             let chips: [PromptChip]?
+            let working: Bool?
         }
+        guard taskModel == nil || supportsModelCenter else { throw ClientError.incompatible }
         let manifest = try await upload(images, conversation: conversation, request: request)
         try Task.checkCancellation()
         let params = Params(conversation: conversation, request: request, text: text, version: version,
-                            images: manifest, model: model, chips: chips.isEmpty ? nil : chips)
+                            images: manifest, model: model, effort: effort, taskModel: taskModel,
+                            chips: chips.isEmpty ? nil : chips, working: working ? true : nil)
         return try await call("runs.submit", params)
-    }
-
-    public func checkout(conversation: String, target: String, version: String, request: String) async throws -> Run {
-        try await call("sessions.checkout", [
-            "conversation": conversation, "request": request, "target": target, "version": version
-        ])
     }
 
     public func cancel(_ id: String) async throws -> Run { try await call("runs.cancel", ["id": id]) }

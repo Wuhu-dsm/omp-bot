@@ -48,7 +48,21 @@ export async function scan(directory: string, binding: Binding) {
   return load;
 }
 
-async function readJournal(path: string, binding: Binding, version: string) {
+// The SDK owns a separate session id for this single named advisor. The
+// exact parent binding, regular directory and SDK filename bound our read.
+export async function advisorJournal(directory: string, parent: Binding, file: string) {
+  const folder = sessionPath(directory, parent).slice(0, -".jsonl".length);
+  const dir = lstatSync(folder, { throwIfNoEntry: false });
+  if (!dir) return;
+  if (!dir.isDirectory()) throw Error("unsafe_artifacts");
+  const path = sessionPath(folder, { file, sdk: "" });
+  const meta = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!meta) return;
+  if (meta.nlink !== 1n) throw Error("unsafe_advisor");
+  return readJournal(path, undefined, stamp(meta));
+}
+
+async function readJournal(path: string, binding: Binding | undefined, version: string) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const meta = await file.stat({ bigint: true });
@@ -92,7 +106,8 @@ async function readJournal(path: string, binding: Binding, version: string) {
           )
             throw Error("bad_title_slot");
         } else if (!header) {
-          if (row.type !== "session" || row.id !== binding.sdk || row.version !== 3)
+          if (row.type !== "session" || !row.id || typeof row.id !== "string" ||
+              binding && row.id !== binding.sdk || row.version !== 3)
             throw Error("wrong_session");
           header = true;
         } else {

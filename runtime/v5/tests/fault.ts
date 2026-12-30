@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadOptions } from "../profile.ts";
 import { serve } from "../server/main.ts";
 
 function barrier() {
@@ -21,4 +22,5 @@ if (
   hook !== "afterFinish"
 )
   throw Error("bad hook");
-serve({ diagnostics: true, ...(hook !== "none" && { [hook]: barrier }) });
+serve({ diagnostics: true, ...(hook !== "none" && { [hook]: barrier }) },
+  process.argv.includes("--project") ? loadOptions(["--loopback", "--project"]) : undefined);

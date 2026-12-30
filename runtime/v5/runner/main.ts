@@ -1,24 +1,46 @@
+import { permittedProviders, readPrivateKey, loginAccess, readDomain, readCatalog, readerChannel } from "./access.ts";
+import { inspectAliases, resolveGrants } from "./managed.ts";
+import { projectGrant, configurationKey } from "../project.ts";
 import { createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
-import { constants, openSync, fstatSync, readSync, closeSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
-import { credential, loadOptions, privateKeyFile } from "../profile.ts";
+import { credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
-import { parallelism } from "../execution.ts";
-import type { Decision } from "../protocol.ts";
-import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts";
-
+import { parallelism, type Command, type Key, type Notice, type Prepare, type Snapshot, type Result } from "../execution.ts";
+import { ApprovalQueue } from "./approvals.ts";
 import { predict } from "./prediction.ts";
+import { diagnostics, trustedDiagnostics } from "./diagnostics.ts";
+import { localMcp } from "./local-mcp.ts";
 
-if (process.argv[2] === "--mentions") {
-  const { p, sdkRoot } = loadOptions();
-  const isolated = process.env.PI_CODING_AGENT_DIR;
-  if (!process.send || !process.connected || !isolated || dirname(isolated) !== p.temp ||
-      !basename(isolated).startsWith("mentions-")) throw Error("invalid_completion_profile");
-  const provider = OmpAdapter.mentionProvider(sdkRoot, p.workspace, p.agent);
-  const closed = new Promise<void>(resolve => process.once("disconnect", resolve));
+const mode = process.argv[2];
+if (mode === "--project-mcp") {
+  if (process.argv.length === 5) await localMcp(process.argv[3], process.argv[4]);
+  process.exit(0);
+}
+
+if (mode === "--diagnostics") {
+  await diagnostics();
+  process.exit(0);
+}
+
+if (mode === "--predict") {
+  await predict(loadOptions(), OmpAdapter.predictor);
+  process.exit(0);
+}
+
+const options = loadOptions(process.argv.slice(
+  mode === "--catalog" || mode === "--preferences" || mode === "--dashboard" || mode === "--mentions" || mode === "--sign-in" ? 3 : 2));
+const { p, sdkRoot } = options;
+const providers = await permittedProviders(options, OmpAdapter.modelFormatter);
+const readCredential = () => readPrivateKey(p);
+
+if (process.env.OMP_BOT_HOME !== p.bot || process.env.HOME !== p.home || process.env.OMP_DAEMON_DIR !== p.daemon)
+  throw Error("invalid_runner_profile");
+
+if (mode === "--mentions") {
+  const closed = readerChannel(p, "mentions-");
+  const provider = OmpAdapter.mentionProvider(sdkRoot, () => readDomain(options, providers));
   process.on("message", async job => {
     const input = job as Parameters<Awaited<typeof provider>>[0] & { id: string };
     const value = await provider.then(run => run(input)).catch(() => undefined);
@@ -28,59 +50,71 @@ if (process.argv[2] === "--mentions") {
   process.exit(0);
 }
 
-if (process.argv[2] === "--predict") {
-  await predict(loadOptions(), OmpAdapter.predictor);
+if (mode === "--sign-in") {
+  const input = JSON.parse(await Bun.stdin.text());
+  const { access, scratch, current } = loginAccess(options, providers, input);
+  const value = await OmpAdapter.signIn(sdkRoot, access, input.action ? {
+    current, scratch, port: options.port!, action: input.action, method: input.method, account: input.account,
+  } : undefined);
+  await Bun.write(Bun.stdout, JSON.stringify(value));
   process.exit(0);
 }
 
-const isDashboard = process.argv[2] === "--dashboard";
-const options = loadOptions(process.argv.slice(isDashboard ? 3 : 2)),
-  { p } = options;
-
-if (process.env.OMP_BOT_HOME !== p.bot || process.env.HOME !== p.home || process.env.OMP_DAEMON_DIR !== p.daemon)
-  throw Error("invalid_runner_profile");
-
-// A one-shot read has no execution endpoint, lease, writable session or model.
-if (isDashboard) {
-  const isolated = process.env.PI_CODING_AGENT_DIR;
-  if (!process.send || !process.connected || !isolated || dirname(isolated) !== p.temp ||
-      !basename(isolated).startsWith("usage-")) throw Error("invalid_dashboard_profile");
-  const closed = new Promise<void>(resolve => process.once("disconnect", resolve));
+if (mode === "--catalog") {
+  await readCatalog(options, providers, OmpAdapter.catalog);
+  process.exit(0);
+}
+if (mode === "--preferences") {
+  if (process.env.PI_CODING_AGENT_DIR !== p.agent) throw Error("invalid_catalog");
+  const input = JSON.parse(await Bun.stdin.text());
+  const domain = readDomain(options, providers, input?.scratch);
+  const result = input.center ? await OmpAdapter.catalog(sdkRoot, domain, input) :
+    input.secrets ? await inspectAliases(options, OmpAdapter.named, input.scratch, input.secrets) :
+    await OmpAdapter.preferences(sdkRoot, domain, input);
+  await Bun.write(Bun.stdout, JSON.stringify(result));
+  process.exit(0);
+}
+if (mode === "--dashboard") {
+  const closed = readerChannel(p, "usage-");
   const query = new Promise<Parameters<typeof OmpAdapter.dashboard>[2]>(resolve => process.once("message", resolve));
   const sources = await Promise.race([closed, query]);
   if (sources) {
     const result = await Promise.race([
-      closed, OmpAdapter.dashboard(options.sdkRoot, p.sessions, sources, options.kimi ? kimiKey : undefined),
+      closed, OmpAdapter.dashboard(options.sdkRoot, p.sessions, sources,
+        options.personal && providers[0]?.usage ?
+          { provider: providers[0].id, endpoint: providers[0].usage, key: readCredential } : undefined,
+        options.project ? { agent: p.agent, workspace: p.workspace, accounts: projectGrant(p).accounts ?? [] } : undefined),
     ]);
-    if (result && process.connected) process.send(result);
+    if (result && process.connected) process.send?.(result);
   }
   await closed;
   process.exit(0);
 }
-if ((!options.kimi && !options.port) || process.env.PI_CODING_AGENT_DIR !== p.agent)
+if ((!options.personal && !options.port) || process.env.PI_CODING_AGENT_DIR !== p.agent)
   throw Error("invalid_runner_profile");
-
-function kimiKey() {
-  const fd = openSync(join(p.root, "kimi.key"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const st = fstatSync(fd);
-    if (!privateKeyFile(st)) throw Error("invalid_credential");
-    const data = Buffer.alloc(st.size + 1);
-    if (readSync(fd, data) !== st.size) throw Error("invalid_credential");
-    const key = data.toString("latin1", 0, st.size);
-    if (!/^[!-~]{16,512}\n?$/.test(key)) throw Error("invalid_credential");
-    return key.trimEnd();
-  } finally {
-    closeSync(fd);
-  }
-}
 
 const listen = ownEndpoint(options, "runner");
 const secret = credential(p, "runner");
 const adapter = new OmpAdapter({
   ...p,
   sdkRoot: options.sdkRoot,
-  model: options.kimi ? { kimiKey, kimiPro: options.kimiPro } : { port: options.port },
+  project: options.project,
+  authorization: options.project ? () => {
+    const grant = projectGrant(p);
+    if (grant.tools?.includes("lsp") && !trustedDiagnostics(p, options.sdkRoot, import.meta.path))
+      grant.tools = grant.tools.filter(name => name !== "lsp");
+    return grant;
+  } : undefined,
+  diagnosticRunner: options.project ? import.meta.path : undefined,
+  revision: () => configurationKey(p, options.project),
+  inventoryChanged(conversation) {
+    const job = [...jobs.values()].find(j => j.input.conversation === conversation && j.view.phase === "executing");
+    if (!job?.view.tools || job.abort) return;
+    job.view.tools.inventory = adapter.tools(conversation);
+    publish(job);
+  },
+  model: options.personal !== undefined ? { personal: options.personal, providers, key: readCredential } :
+    { port: options.port, project: options.project, providers },
   offsets: (sdk, hint) => {
     // The controller may be disconnected at completion. Keep at most one bounded
     // offset list on the job until ACK. A later disposal may refresh it separately.
@@ -102,9 +136,14 @@ type Job = {
   seq: number;
   abort: boolean;
   unlock?: () => void;
-  settle?: (answer: Decision) => void;
+  approvals: ApprovalQueue;
+  withdrawing: boolean;
+  toolSeq: number;
 };
 const jobs = new Map<string, Job>();
+// An image transfer or an older prediction can precede Job registration.
+// Consume only the matching attempt. A replacement never inherits this mark.
+const unopened = new Map<string, Key>();
 const predicting = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
 function suggest(id: string, conversation: string, turn: string) {
@@ -133,7 +172,7 @@ function publish(job: Job) {
   current?.send({ op: "update", job: job.view, resident: adapter.resident });
 }
 function complete(job: Job, result: Result) {
-  job.settle?.("deny");
+  job.approvals.close();
   job.unlock?.();
   delete job.unlock;
   job.view.phase = "ended";
@@ -141,10 +180,17 @@ function complete(job: Job, result: Result) {
   job.input.input = "";
   delete job.input.images;
   delete job.input.chips;
+  delete job.input.replaced;
   // Prefer live redelivery. Without a controller only a durable successful
   // outcome can be handed off to a later scan of the SDK journal.
   publish(job);
   if (!current) armIdle();
+}
+async function withdrawBeforeDispatch(job: Job) {
+  job.withdrawing = false;
+  job.approvals.close();
+  await adapter.revoke(job.input.conversation, true);
+  if (job.view.tools) job.view.tools.inventory = adapter.tools(job.input.conversation);
 }
 async function prepare(input: Prepare) {
   if (closing) return;
@@ -152,7 +198,7 @@ async function prepare(input: Prepare) {
     const { parent, id, attempt, conversation } = input;
     const owner = jobs.get(parent.id);
     if (owner && !owner.abort && owner.view.phase === "executing" && owner.view.attempt === parent.attempt &&
-        owner.input.conversation === conversation && adapter.steer(conversation, id, input.input, input.images, input.chips))
+        owner.input.conversation === conversation && await adapter.steer(conversation, id, input.input, input.images, input.chips, input.replaced))
       current?.send({ op: "steer_queued", id, attempt, parent });
     return;
   }
@@ -169,8 +215,15 @@ async function prepare(input: Prepare) {
   }
   if ([...jobs.values()].some((x) => x.input.conversation === input.conversation)) throw Error("busy");
   clearTimeout(idle);
+  const pending = unopened.get(input.conversation);
+  unopened.delete(input.conversation);
   const job: Job = {
-    input,
+    input, withdrawing: pending?.id === input.id && pending.attempt === input.attempt,
+    toolSeq: 0,
+    approvals: new ApprovalQueue(options.approvalMs, head => {
+      job.view.pending = head;
+      publish(job);
+    }),
     seq: 0,
     abort: false,
     view: { id: input.id, attempt: input.attempt, phase: "preparing" },
@@ -180,57 +233,58 @@ async function prepare(input: Prepare) {
     // The reviewed evidence may have changed during a restart or while queued.
     // A committed retry is scoped to the version that the reviewer actually saw.
     if (input.rewind && !input.retryVersion) throw Error("stale_version");
-    if (options.kimi && !input.checkout) kimiKey();
+    if (input.action && (!options.project || !input.binding)) throw Error("cannot_open_session");
+    if (options.personal && !input.checkout) readCredential();
     if (input.binding) job.unlock = adapter.reserve(input.binding);
     job.view.binding = await adapter.prepare(
       input.conversation,
       input.binding,
-      input.retryVersion ?? input.checkout?.version,
+      input.retryVersion ?? input.action?.version ?? input.checkout?.version,
+      input,
     );
     job.unlock ??= adapter.reserve(job.view.binding);
+    if (job.withdrawing) await withdrawBeforeDispatch(job);
     job.view.checkpoint = await adapter.checkpoint(input.conversation, input.checkout, input.rewind);
     if (job.abort) {
       complete(job, { state: "cancelled" });
       return;
     }
+    const inventory = adapter.tools(input.conversation);
+    if (inventory) job.view.tools = { inventory, items: [] };
     job.view.phase = "ready";
     publish(job);
   } catch (e) {
     console.error("prepare failed:", e instanceof Error ? e.name : "unknown");
     const reason =
       e instanceof Error &&
-      ["invalid_branch", "stale_version", "missing_checkpoint", "read_only"].includes(e.message)
+      ["invalid_branch", "stale_version", "missing_checkpoint", "read_only", "not_configured",
+        "attachment_unavailable", "unsupported_effort"].includes(e.message)
         ? e.message
         : "cannot_open_session";
     complete(job, { state: input.rewind ? "uncertain" : "failed", reason });
   }
 }
-function ask(job: Job, description: string): Promise<Decision> {
-  if (job.abort || job.settle || Buffer.byteLength(description) > 8192) return Promise.resolve("deny");
-  const expires = Date.now() + options.approvalMs;
-  job.view.pending = { call: randomUUID(), description, expires };
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => job.settle?.("deny"), options.approvalMs);
-    job.settle = (answer) => {
-      clearTimeout(timer);
-      delete job.view.pending;
-      delete job.settle;
-      publish(job);
-      resolve(!job.abort && Date.now() < expires && answer === "once" ? "once" : "deny");
-    };
-    publish(job);
-  });
-}
-async function execute(job: Job) {
+async function execute(job: Job, grants?: import("../execution.ts").Grants) {
   if (job.view.phase !== "ready" || job.abort) return;
   job.view.phase = "executing";
   publish(job);
   try {
-    const result = await adapter.execute(job.input, {
-      delta: (text) => {
+    if (job.withdrawing) {
+      await withdrawBeforeDispatch(job);
+      if (job.abort) return complete(job, { state: "cancelled" });
+      publish(job);
+    }
+    const authorized = grants && await resolveGrants(options, OmpAdapter.named, grants).catch(() => null);
+    if (job.abort) return complete(job, { state: "cancelled" });
+    if (authorized === null) return complete(job, { state: "failed", reason: "attachment_unavailable" });
+    const result = await adapter.execute({ ...job.input, grants: authorized }, {
+      delta: (text, kind, replaceBytes) => {
         const send = (part: string) => {
           const seq = ++job.seq;
-          current?.send({ op: "delta", id: job.view.id, attempt: job.view.attempt, text: part, seq });
+          current?.send({ op: "delta", id: job.view.id, attempt: job.view.attempt, text: part, seq,
+            ...(kind && { kind }), ...(kind === "replace" && { replaceBytes }) });
+          // Later chunks append to the replacement. Keep the kind for legacy readers.
+          replaceBytes = 0;
         };
         if (Buffer.byteLength(text) < 64 * 1024) {
           send(text);
@@ -245,7 +299,34 @@ async function execute(job: Job) {
           start = end;
         }
       },
-      approve: (description) => ask(job, description),
+      approve: (description, id, signal, session) => job.approvals.ask(description, id, signal, session),
+      progress: row => {
+        const tools = job.view.tools;
+        if (!tools || job.abort) return;
+        const { id, attempt, conversation } = job.input;
+        const progress = { ...row, id, conversation, seq: ++job.toolSeq };
+        const index = tools.items.findIndex(item => item.toolCallId === row.toolCallId);
+        if (index >= 0) tools.items[index] = progress;
+        else {
+          if (tools.items.length >= 64) tools.items.shift();
+          tools.items.push(progress);
+        }
+        current?.send({ op: "tool", id, attempt, progress });
+      },
+      pause: event => {
+        const tools = job.view.tools;
+        if (!tools) return;
+        if (event === "auto_retry_start" || event === "auto_retry_end") {
+          tools.retrying = event === "auto_retry_start";
+        } else {
+          const paused = event === "agent_pause";
+          if (!!tools.paused === paused && !tools.retrying) return;
+          tools.paused = paused;
+          if (paused) tools.pauses = (tools.pauses ?? 0) + 1;
+          else tools.retrying = false;
+        }
+        publish(job);
+      },
       cancelled: () => job.abort,
     });
     complete(job, result);
@@ -289,6 +370,27 @@ function armIdle() {
   if (idleEligible()) idle = setTimeout(() => void release(), options.idleMs);
 }
 function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
+  if (cmd.op === "mcp") {
+    const client = current;
+    const { id, request, conversation } = cmd;
+    void adapter.mcp(conversation, request).then(result => {
+      if (client === current) client?.send({ op: "mcp", id, result });
+    }, error => {
+      if (client === current) client?.send({ op: "mcp", id, error: error?.message === "busy" ? "busy" : "forbidden" });
+    });
+    return;
+  }
+  if (cmd.op === "revoke") {
+    const owner = current, stopped = adapter.revoke(cmd.conversation);
+    if (cmd.preparing && !jobs.has(cmd.preparing.id)) unopened.set(cmd.conversation, cmd.preparing);
+    for (const job of jobs.values()) if (job.input.conversation === cmd.conversation) {
+      job.approvals.close();
+      if (job.view.phase === "preparing" || job.view.phase === "ready") job.withdrawing = true;
+    }
+    void Promise.resolve(stopped).then(() => owner?.send({ op: "revoked", id: cmd.id }),
+      () => owner?.socket.destroy());
+    return;
+  }
   if (cmd.op === "sentence") return suggest(cmd.id, cmd.conversation, cmd.turn);
   if (cmd.op === "release") {
     void release();
@@ -302,7 +404,7 @@ function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
   if (!job || job.input.attempt !== cmd.attempt) return;
   switch (cmd.op) {
     case "execute":
-      void execute(job);
+      void execute(job, cmd.grants);
       break;
     case "ack":
       if (job.view.phase === "ended") {
@@ -311,12 +413,12 @@ function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
       }
       break;
     case "decision":
-      if (job.view.pending?.call === cmd.call) job.settle?.(cmd.decision);
+      job.approvals.decide(cmd.call, cmd.decision);
       break;
     case "abort":
       if (job.view.phase === "ended" || job.abort) return;
       job.abort = true;
-      job.settle?.("deny");
+      job.approvals.close();
       if (job.view.phase === "ready") complete(job, { state: "cancelled" });
       else if (job.view.phase === "executing")
         void adapter.abort(job.input.conversation).catch(() => console.error("abort not confirmed"));
@@ -382,6 +484,10 @@ listen(
         clearTimeout(timeout);
         if (current?.socket === socket) {
           current = undefined;
+          for (const { input, view } of jobs.values()) {
+            if (view.phase === "executing" && input.chips?.some(chip => chip.reference?.grant))
+              command({ op: "abort", id: input.id, attempt: input.attempt });
+          }
           // Keep the original approval deadline. Start the disconnected grace
           // period as well when the peer disappeared between completion and ACK.
           if (jobs.size) armIdle();

@@ -1,21 +1,9 @@
 import AppKit
 import OmpClient
 
-struct TranscriptLine: Equatable {
-    let id: String
-    let role: String
-    let text: String
-    let thinking: String?
-    var category: BlockCategory = .markdownText
-    var images: [Data] = []
-    var imageNames: [String] = []
-    var imageIndices: [Int] = []
-    var chips: [PromptChip] = []
-}
-
 final class TranscriptDocument: NSTextView {
     struct Block {
-        enum Kind { case body, media, summary, disclosure, earlier }
+        enum Kind { case body, media, summary, disclosure, earlier, tool }
         let id: String
         let kind: Kind
         let range: NSRange
@@ -138,7 +126,7 @@ final class TranscriptDocument: NSTextView {
         let p = theme.palette
         linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                               .cursor: NSCursor.pointingHand]
-        let font = theme.font(.body)
+        let font = theme.chatFont(.body)
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 0.75
         shadow.shadowOffset = NSSize(width: 0, height: -1)
@@ -171,8 +159,8 @@ final class TranscriptDocument: NSTextView {
 
         func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false, chips: [PromptChip] = []) {
             let style = NSMutableParagraphStyle()
-            let control = kind == .disclosure || kind == .earlier
-            let lineHeight: CGFloat = control ? 34 : (scenic && kind == .body ? 25 : 22)
+            let control = kind == .disclosure || kind == .earlier || kind == .tool
+            let lineHeight: CGFloat = control ? 34 : max(scenic && kind == .body ? 25 : 22, font.pointSize + 8)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
@@ -213,7 +201,7 @@ final class TranscriptDocument: NSTextView {
                 span.addAttribute(.paragraphStyle, value: edge.copy(), range: first)
                 edge.paragraphSpacingBefore = 0
             }
-            edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
+            edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : kind == .tool ? 0 : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
             span.addAttribute(.paragraphStyle, value: edge, range: last)
             doc.append(span)
             var row = Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1), bubbleWidth: bubble)
@@ -226,6 +214,11 @@ final class TranscriptDocument: NSTextView {
 
         if earlier && prefix == 0 { append("", "", .earlier) }
         for line in lines.dropFirst(prefix) {
+            if line.operation != nil {
+                append("", line.id, .tool)
+                blocks[blocks.count - 1].prompt = line
+                if !open.contains(line.id) { lineEnds.append(blocks.count); continue }
+            }
             if let thinking = line.thinking, !thinking.isEmpty {
                 append("", line.id, .disclosure)
                 if open.contains(line.id) { append(thinking, line.id, .summary) }
@@ -272,6 +265,13 @@ final class TranscriptDocument: NSTextView {
                 let actions = BubbleActions(theme, bubble: frame, source: row.source ?? "", board: clipboard)
                 blocks[i].control = actions
                 addSubview(actions)
+            } else if row.kind == .tool, let operation = row.prompt?.operation {
+                let button = operation.disclosure(theme, expanded: open.contains(row.id), frame: frame) {
+                    [weak self, id = row.id] in self?.onToggle?(id)
+                }
+                blocks[i].control = button
+                addSubview(button)
+                frame = button.frame
             } else if row.kind == .body {
                 blocks[i].inlineCode = InlineCode.frames(in: self, range: row.range)
             } else if row.kind == .earlier || row.kind == .disclosure {

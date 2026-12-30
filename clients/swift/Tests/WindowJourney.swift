@@ -12,7 +12,7 @@ func wait(_ line: Int = #line, until ready: () -> Bool) async throws {
 }
 
 @MainActor
-private func enter(_ client: ChatWindow, _ text: String) throws {
+func enter(_ client: ChatWindow, _ text: String) throws {
     let editor = client.body.editor
     try check(editor.input.isEditable && editor.input.string.isEmpty, "editor not ready")
     editor.input.insertText(text, replacementRange: editor.input.selectedRange())
@@ -49,11 +49,20 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         }
         defer { first.window.close() }
         let session = first.session
+        let changed = session.onChange
+        var premature = false
+        session.onChange = { [weak first] in
+            changed?()
+            if starts == 2, let first, first.body.state.canSend,
+               first.session.connection?.supportsPreferences == true && first.body.shortcutsDefault == nil {
+                premature = true
+            }
+        }
         session.connection?.close()
-        try await wait { starts == 2 && session.canSend }
+        try await wait { starts == 2 && session.canSend && first.body.state.canSend }
+        try check(!premature, "composer was ready before shortcut recovery")
         try await session.select(nil)
         var draining = false
-        let changed = session.onChange
         session.onChange = { [weak first] in
             changed?()
             if let view = first?.body, view.state.connected, view.state.service?.active == 1,
@@ -74,6 +83,9 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     let first = try await window()
     defer { first.window.close() }
+    if action == "private-picker" || action == "private-picker-reopen" {
+        return try await inspectPrivatePicker(first, reopen: action == "private-picker-reopen")
+    }
     if action == "prediction" {
         let editor = first.body.editor, panel = first.body.completions, input = editor.input
         try await first.session.focus(true)
@@ -114,6 +126,19 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         try check(first.body.handle(key(124, "")), "could not accept model hint")
         return [first.session.selection ?? "", input.string]
     }
+    if action == "baseline-reopen" {
+        let bytes = try Data(contentsOf: root.appendingPathComponent("expected.png"))
+        try await wait { first.transcript.lines.last(where: { $0.role == "user" })?.images.first == bytes }
+        try check(!first.window.isVisible && first.session.active?.state == .completed &&
+                  first.session.service?.running == false, "reading required a live run")
+        return first.transcript.lines.map(\.text)
+    }
+    if action == "baseline-browse" || action == "baseline-chat" {
+        return try await baseline(first, root: root, browse: action == "baseline-browse")
+    }
+    if action.hasPrefix("input-revoke-") { return try await capabilityRevocation(first, current: action == "input-revoke-current") }
+    if action == "input-capabilities" { return try await capabilityJourney(first, root: root) }
+    if action.hasPrefix("input-") { return try await inputJourney(first, action: action, root: root) }
     if action == "queue-window" { return try await queueJourney(first, root: root) }
     if action == "queue-reopen" { return try await queueReopen(first, root: root) }
     if action.hasPrefix("aside-") { return try await inspectAsideJourney(action, first) }
@@ -237,13 +262,31 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     if action == "mentions" {
         let editor = first.body.editor, panel = first.body.completions, input = editor.input
+        func aliasTitles() async throws -> [String] {
+            guard let page = try await panel.resolve?("@s:demo", "s") else {
+                throw InspectionFailure("missing secret completion source")
+            }
+            return page.items.map(\.title)
+        }
+        func rememberAlias() async throws {
+            first.window.makeFirstResponder(input)
+            editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("DEMO-Key"))
+            await editor.pendingAlias?.value
+            try check(input.string == "@s:demo-key" && editor.secretNames == ["demo-key"], "SDK did not canonicalize the alias")
+            input.deleteBackward(nil)
+            let titles = try await aliasTitles()
+            try check(input.string.isEmpty && titles == ["demo-key"], "deleted chip lost the local alias")
+        }
         try await first.session.focus(true)
         try enter(first, "合成标题 V5_SOURCE")
         try await wait { first.session.active?.state == .completed }
         guard let source = first.session.selection else { throw InspectionFailure("missing source session") }
+        try await rememberAlias()
         first.window.setContentSize(NSSize(width: 640, height: 480))
         try await first.session.select(nil)
         try await wait { first.session.canSend && first.body.sidebar.host.rootView.names[source] != nil }
+        let adjacent = try await aliasTitles()
+        try check(adjacent.isEmpty, "alias crossed into another editable draft")
         first.body.layoutSubtreeIfNeeded()
         first.window.makeFirstResponder(input)
         first.body.toggleSidebar()
@@ -268,10 +311,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             try await wait { panel.isHidden }
             try check(input.chipRanges().count == index && first.session.active == nil, "failed to insert \(token) exactly once")
         }
-        editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("DEMO-Key"))
-        await editor.pendingAlias?.value
-        try check(input.string == "@s:demo-key" && editor.secretNames == ["demo-key"], "SDK did not canonicalize the alias")
-        input.deleteBackward(nil)
+        try await rememberAlias()
         type("📎 Check ")
         try await select("@中文", "@\"中文 样例.md\"", 1)
         try await select("@m:loop", "^validation/loopback", 2)
@@ -311,9 +351,15 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
                       "reference metadata lost in history")
         }
         try await inspect(first)
+        try await rememberAlias()
         let other = try await window()
         defer { other.window.close() }
         try await inspect(other)
+        try check(other.session.access == .observe, "unrequested edit ownership")
+        try await other.session.takeover()
+        try await wait { first.session.access == .observe && other.session.access == .edit }
+        let revoked = try await aliasTitles()
+        try check(revoked.isEmpty, "read-only window retained alias candidates")
         guard let name = first.session.selection else { throw InspectionFailure("no mention conversation") }
         return [name, draft, source]
     }
@@ -711,4 +757,82 @@ private func feedback(_ client: ChatWindow) async throws -> [String] {
     session.disconnect()
     try check(!working(client), "disconnect left a waiting state")
     return messages
+}
+
+@MainActor
+private func baseline(_ client: ChatWindow, root: URL, browse: Bool) async throws -> Any {
+    let session = client.session, editor = client.body.editor
+    let data = try Data(contentsOf: root.appendingPathComponent("input.json"))
+    let inputs = try JSONDecoder().decode([String].self, from: data)
+    try check(!inputs.isEmpty && !client.window.isVisible && session.conversations.isEmpty, "expected fresh window")
+    if browse {
+        let card = client.body.card
+        try check(session.service?.configured == false && card.setupAvailable, "missing provider setup")
+        var labels: [String] = []
+        for attempt in 0..<2 {
+            if attempt == 1 {
+                guard let button = card.buttons.first else { throw InspectionFailure("missing setup action") }
+                labels.append(button.title)
+                button.performClick(nil)
+            }
+            try check(client.body.settingsPanel?.route == .setup, "missing setup wizard")
+            try client.enableSettingsAccess()
+            try await client.pressSetting("稍后设置")
+            labels.append("稍后设置")
+            try await wait { client.body.settingsPanel == nil && client.window.firstResponder === editor.input }
+            try check(card.state == .setup(false) && !editor.send.isEnabled && session.conversations.isEmpty,
+                      "wizard dismissal lost offline browsing")
+            if attempt == 0 {
+                editor.replace(inputs[0])
+                editor.input.setSelectedRange(NSRange(location: 1, length: 0))
+            } else {
+                try check(editor.input.selectedRange() == NSRange(location: 1, length: 0), "draft cursor lost")
+            }
+            editor.send.performClick(nil)
+        }
+        try await session.refresh()
+        try check(!session.canSend && !editor.send.isEnabled && card.state == .setup(false) &&
+                  session.active == nil && session.conversations.isEmpty && editor.input.string == inputs[0],
+                  "browse submitted or lost draft")
+        return labels
+    }
+    try check(session.service?.chatOnly == true && session.service?.model == "Kimi K3.2 Flash", "wrong chat domain")
+    try check(editor.modelReady && client.body.completions.modelsMenu.sessionModel == "k3.2-flash",
+              "open completed before restoring the private model")
+    var runs: [String] = []
+    for (index, text) in inputs.enumerated() {
+        try await wait { session.canSend && editor.input.string.isEmpty }
+        let previous = session.active?.id
+        editor.input.insertText(text, replacementRange: editor.input.selectedRange())
+        let file = root.appendingPathComponent("selected.png")
+        if index == inputs.count - 1 && FileManager.default.fileExists(atPath: file.path) {
+            editor.addFiles([file])
+            await editor.pendingRead?.value
+            let chips = editor.input.chipRanges()
+            try check(editor.attachments.items.count == 1 && chips.count == 1 &&
+                      chips.first?.location == text.utf16.count && editor.input.string.hasPrefix(text) &&
+                      session.active?.id == previous, "misplaced selection")
+        }
+        try check(editor.send.isEnabled, "cannot send first turn")
+        editor.input.keyDown(with: key(36, "\r"))
+        if inputs.count == 1 {
+            try await wait {
+                session.active?.state == .running && !session.streaming.isEmpty &&
+                client.transcript.lines.last?.role == "assistant" && client.transcript.lines.last?.text == session.streaming
+            }
+            try check(!working(client), "waiting state survived first visible delta")
+            try check(session.streaming.hasSuffix(" "), "missing first word boundary")
+            try String(session.streaming.dropLast()).write(to: root.appendingPathComponent("displayed"),
+                                                          atomically: true, encoding: .utf8)
+        }
+        try await wait {
+            session.active?.id != previous && session.active?.state == .completed &&
+            client.transcript.lines.count == 2 * (index + 1) &&
+            client.transcript.lines.last?.id == session.snapshot.items.last?.id
+        }
+        guard let current = session.active else { throw InspectionFailure("missing accepted run") }
+        runs.append(current.id)
+    }
+    return ["pid": ProcessInfo.processInfo.processIdentifier, "runs": runs,
+            "lines": client.transcript.lines.map(\.text), "roles": client.transcript.lines.map(\.role)] as [String: Any]
 }

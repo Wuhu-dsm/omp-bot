@@ -1,0 +1,129 @@
+/* Sign-in uses the app's existing glass sheet and theme, with compact Tern rows. */
+.sheet.login {width:min(682px,100%);height:min(546px,100%);border-radius:18px}
+.sheet.login .loginbar {padding:11px 18px 11px 20px;min-height:51px;gap:12px}
+.sheet.login.method .loginbar {align-items:flex-start;padding-block:15px 14px}
+.sheet.login .loginbar .copy {gap:4px}
+.sheet.login .loginbar .copy strong {font-weight:590;font-size:15px;line-height:1.42}
+.sheet.login .loginbar .copy small {font-size:12.5px}
+.sheet.login .loginbar>small {font-size:12px;font-variant-numeric:tabular-nums}
+.sheet.login .loginbar .search {padding-inline:3px}
+.sheet.login .loginlist {padding:3px 9px 6px 10px;scroll-padding-block:4px}
+.sheet.login .loginlist .listrow {padding:7px 13px;gap:14px;min-height:54px;border-radius:9px;transition:background-color .16s}
+.sheet.login .loginlist .copy {gap:1px}
+.sheet.login .loginlist .copy strong {font-size:14px;line-height:1.45}
+.sheet.login .loginlist .copy small {font-size:12.5px;line-height:1.45}
+.sheet.login .loginlist .copy small:before {display:none}
+.loginlist .connectionMark {position:relative;display:grid;place-items:center;flex:none;width:20px;height:20px}
+.loginlist .connectionMark:after {content:"";position:absolute;bottom:-4px;right:-4px;width:5px;height:5px;border:1.3px solid var(--muted);border-radius:50%}
+.loginlist .connectionMark.connected:after {background:var(--ok);border-color:var(--ok)}
+.connectionKind {display:flex;align-items:center;gap:9px;color:var(--sub);font-size:12px;font-weight:400}
+.connectionKind .ok {font-weight:550}
+.sheet.login footer {padding:9px 13px;min-height:49px}
+.sheet.login footer .quiet,.sheet.login footer .primary {padding:6px 12px;min-width:auto;border-radius:7px;font-size:13px}
+.sheet.login footer .quiet:not(:hover) {background:transparent;box-shadow:none}
+.sheet.login.authorize {width:min(562px,100%)}
+.sheet.login.authorize .pad {padding:20px 19px 20px 21px}
+.sheet.login.authorize .pad .section-title {margin-bottom:9px}
+.sheet.login.authorize .pad .section-title:first-child {margin-top:0}
+.connectionNotice {display:flex;align-items:flex-start;gap:11px}
+.connectionNotice>svg {margin-top:1px;color:var(--sub)}
+.connectionNotice .copy {gap:5px}
+.connectionNotice .copy strong {font-size:15px;font-weight:590}
+.connectionNotice .copy small {font-size:13px;line-height:1.65}
+.connectionDetails {display:grid;grid-template-columns:1fr 1fr;background:var(--soft);gap:12px;border-radius:10px;padding:12px 15px}
+.connectionDetails .copy strong {font-size:12px;color:var(--sub)}
+.connectionDetails .copy small {color:var(--ink);font-size:13px}
+.connectionNotice+.connectionDetails,.connectionNotice+.group {margin-top:15px}
+.blockedBindings .row {background:color-mix(in srgb,var(--warm) 6%,transparent)}
+.sheet.setup .steps span[aria-current=step] {font-weight:650}
+.sheet.setup .stepbody .section-title {margin-top:17px}
+.sheet.setup .stepbody .listrow {padding-block:10px}
+.sheet.setup .stepbody .listrow.selected {background:var(--wash);color:var(--ink)}
+.sheet.setup .stepbody .listrow.selected>svg:last-child {color:var(--accent)}
+.sheet.setup .stepbody .listrow .copy strong {font-size:14px}
+.sheet.setup .stepbody .row {padding-block:13px}
+.sheet.setup .stepbody .listrow:focus-visible {outline-offset:-3px}
+.sheet.setup .stepbody .tag {font-size:11.5px}
+@media(max-width:575px) {
+ .sheet.login .loginlist .listrow {padding-inline:10px}
+ .loginlist .connectionKind {display:none}
+ .sheet.setup .steps {gap:6px}
+ .sheet.setup .mast {gap:8px;padding-inline:15px}
+ .sheet.setup .steps u {width:9px}
+ .sheet.setup .intro {margin-inline:18px}
+ .sheet.setup .intro h1 {font-size:21px}
+ .sheet.setup .stepbody {padding-inline:16px}
+ .sheet.setup footer {padding-inline:16px}
+}
+@media(max-width:430px) {
+ .sheet.setup .steps span:not([aria-current]) {font-size:0;gap:0}
+ .sheet.setup .steps i {font-size:12px}
+ .sheet.login footer .quiet,.sheet.login footer .primary {padding-inline:8px}
+ .sheet.login .right {gap:5px}
+ .sheet.login .loginbar {gap:8px;padding-inline:13px}
+}
+@media(prefers-reduced-motion:reduce) {
+ .sheet.login .listrow,.sheet.setup .listrow {transition:none}
+}
+/* Preserve the settings panel's native spacing and narrow-width behavior. */
+.inlineUsage {container-type:inline-size}
+.inlineUsage .toolsline.compact {gap:9px;margin-bottom:16px}
+.inlineUsage .toolsline.compact .select {max-width:none}
+.inlineUsage .toolsline.compact .segments button {padding-inline:12px}
+.inlineUsage .toolsline.compact .quiet {padding-inline:10px}
+.inlineUsage .toolsline.compact+.note {margin:0 0 14px}
+.inlineUsage .tiles {grid-template-columns:1fr 1fr 1.12fr 1.12fr}
+.inlineUsage .tiles strong {font-size:clamp(16px,3cqi,21px);line-height:1.6;white-space:nowrap}
+.inlineUsage .tiles .miniChart {width:24%;height:23px;bottom:4px;right:11px}
+.inlineUsage .tiles>div {padding-inline:16px}
+.inlineUsage .tiles>div:nth-child(n+3) strong {font-size:clamp(15px,2.53cqi,18px)}
+.inlineUsage .legend {flex-wrap:wrap;gap:6px 10px}
+.inlineUsage .legend small {font-size:11.5px;font-variant-numeric:tabular-nums}
+.inlineUsage .legend .cell {width:9px}
+.inlineUsage .week {grid-template-rows:repeat(3,2fr) 1fr}
+.inlineUsage .grid>.cell:focus-visible {outline:1.5px solid var(--focus);outline-offset:1px}
+.inlineUsage .days {padding-bottom:1px}
+.inlineUsage .tablewrap {margin:0}
+.inlineUsage :is(td,th) {padding:11px 10px;font-size:12px}
+.inlineUsage .tablewrap .copy {min-width:130px}
+.inlineUsage .tablewrap .copy strong {font-size:12.5px}
+.inlineUsage .tablewrap .copy small {font-size:11.5px}
+.inlineUsage .usageAllowance>.bar {margin:0 15px 11px;height:5px}
+.inlineUsage .usageAllowance>.bar+.row {border-top:1px solid var(--line)}
+.usageBudget,.usagePolicy {font-variant-numeric:tabular-nums}
+.usageBudget .budgetGauge {width:28%;flex:none}
+.usageBudget>.copy:last-child,.usagePolicy>.copy:not(:first-of-type) {flex:0 1 98px;text-align:right}
+.usagePolicy>.copy:not(:first-of-type) {flex-basis:22%}
+.providerWindows {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.providerWindow {background:var(--btn);border-radius:15px;box-shadow:inset 0 1px 0 var(--edge);padding:16px 18px}
+.providerWindow .quotaNumber {margin:11px 0 8px;color:var(--sub);font-size:15px;font-variant-numeric:tabular-nums}
+.providerWindow .quotaNumber b {font-size:27px;color:var(--ink)}
+.providerWindow small {margin-top:10px}
+@container(max-width:610px) {
+ .inlineUsage .toolsline.compact>small {display:none}
+ .inlineUsage .toolsline.compact .segments button {padding-inline:8px}
+ .inlineUsage .tiles>div {padding-inline:11px}
+ .inlineUsage .tiles small {font-size:11px}
+ .inlineUsage .tiles strong {font-size:16px}
+ .inlineUsage .tiles>div:nth-child(n+3) strong {font-size:14px}
+ .inlineUsage .grid,.inlineUsage .months {gap:1.5px}
+ .inlineUsage .week span {line-height:1;font-size:9px}
+ .inlineUsage .legend small {font-size:10.5px}
+}
+@container(max-width:490px) {
+ .inlineUsage .tiles {grid-template-columns:1fr 1fr;row-gap:15px}
+ .inlineUsage .tiles>div:nth-child(3) {border:none}
+ .inlineUsage .tiles>div:nth-child(n+3) strong {font-size:16px}
+ .inlineUsage .tiles>div {padding-inline:15px}
+ .inlineUsage .toolsline.compact .segments {order:3;width:100%}
+ .inlineUsage .toolsline.compact .segments button {flex:1}
+ .inlineUsage .calendar {overflow:auto;padding-block:2px;direction:rtl}
+ .inlineUsage .calendar>div {direction:ltr}
+ .inlineUsage .months {min-width:399px}
+ .inlineUsage .days {min-width:424px;padding-right:1px}
+ .inlineUsage .legend #dayHint {order:3;flex-basis:100%}
+ .inlineUsage .usageBudget .budgetGauge {width:18%}
+ .inlineUsage .providerWindows {grid-template-columns:1fr}
+ .inlineUsage .section-title h3 {font-size:13px}
+ .inlineUsage .section-title>span {font-size:10.5px}
+}

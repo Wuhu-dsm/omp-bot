@@ -125,6 +125,11 @@ final class ReadingTools {
 }
 
 extension Workspace {
+    func updateReadingMask() {
+        let area = transcript.readingRect
+        scenery.readingRect = state.welcome || area.isEmpty ? .zero : scenery.convert(area, from: transcript)
+    }
+
     func openReadingSearch(_ query: String = "") { reading.start(query) }
     func openReadingURL(_ url: URL) {
         guard card.state?.token == nil, state.approval == nil, state.review == nil else { return }

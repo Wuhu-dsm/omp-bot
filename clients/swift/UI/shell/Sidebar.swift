@@ -94,7 +94,14 @@ final class Sidebar: Plane {
     private var repeated = Set<String>()
     private var focused = false
     private(set) lazy var host = NSHostingView(rootView: content())
-    var onCreate, onSettings: (() -> Void)?
+    var onCreate, onSettings, onAccount: (() -> Void)?
+    var settingsAvailable = false {
+        didSet { if settingsAvailable != oldValue { host.rootView = content() } }
+    }
+    var accountsAvailable = false {
+        didSet { if accountsAvailable != oldValue { host.rootView = content() } }
+    }
+    var onProject: (() -> Void)? { didSet { host.rootView = content() } }
     var onSelect, onTitle: ((String) -> Void)?
     var settingsSelected = false {
         didSet { if oldValue != settingsSelected { host.rootView = content() } }
@@ -115,6 +122,8 @@ final class Sidebar: Plane {
                        settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
                        palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass,
                        motion: theme.animatesControls && focused,
+                       project: onProject, account: accountsAvailable ? onAccount : nil,
+                       settingsAvailable: settingsAvailable,
                        create: { [weak self] in self?.onCreate?() },
                        settings: { [weak self] in self?.onSettings?() },
                        select: { [weak self] in self?.onSelect?($0) },
@@ -164,6 +173,8 @@ struct SidebarContent: View {
     let settingsSelected, visible: Bool
     let palette: Palette
     let dark, glass, motion: Bool
+    let project, account: (() -> Void)?
+    let settingsAvailable: Bool
     let create, settings: () -> Void
     let select, title: (String) -> Void
 
@@ -188,18 +199,43 @@ struct SidebarContent: View {
             .background { GlassInset(palette: palette) }
             .accessibilityLabel("新建会话")
             heading("项目").padding(.top, 17)
-            HStack(spacing: 9) {
-                Image(systemName: "folder").frame(width: 16)
-                Text(workspace).font(.glass(.bodyStrong)).foregroundStyle(ink).truncationMode(.middle)
+            let workspaceName = Text(workspace).font(.glass(.bodyStrong)).foregroundStyle(ink)
+                .lineLimit(1).truncationMode(.middle)
+            if let project {
+                Button(action: project) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "folder").frame(width: 16).foregroundStyle(accent)
+                        workspaceName
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+                    }.padding(.horizontal, 10).frame(height: 32)
+                }
+                .help("在新窗口打开本地回环项目…")
+                .accessibilityLabel("打开本地回环项目，当前为" + workspace)
+            } else {
+                HStack(spacing: 9) {
+                    Image(systemName: "folder").frame(width: 16)
+                    workspaceName
+                }
+                .padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
+                .help(workspace)
             }
-            .padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
-            .help(workspace)
             heading("会话").padding(.top, 10)
             conversations
+            if let account {
+                Button(action: account) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "person.crop.circle").frame(width: 16)
+                        Text("供应商与账号")
+                        Spacer()
+                    }.padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
+                }
+            }
+            let settingsTitle = settingsAvailable ? "设置" : "外观设置"
             Button(action: settings) {
                 HStack(spacing: 9) {
                     Image(systemName: "gearshape").frame(width: 16)
-                    Text("外观设置")
+                    Text(settingsTitle)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                 }
@@ -207,7 +243,7 @@ struct SidebarContent: View {
                 .foregroundStyle(settingsSelected ? accent : secondary)
             }
             .background { if settingsSelected { highlight } }
-            .accessibilityLabel("外观设置")
+            .accessibilityLabel(settingsTitle)
             .accessibilityAddTraits(settingsSelected ? .isSelected : [])
             .padding(.top, 8)
         }

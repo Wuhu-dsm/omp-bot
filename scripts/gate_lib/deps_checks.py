@@ -17,7 +17,7 @@ RETIRED = ('crates/', 'runtime/omp-worker/', 'runtime/omp-compat/', 'scripts/pac
            'scripts/bench/', 'docs/proposals/pi-roam/', '.agents/skills/omp-bot-ui-qa/e2e/')
 RETIRED_FILES = {'Cargo.toml', 'Cargo.lock', 'scripts/setup.py', 'scripts/bench_4_0.py',
                  'scripts/gate_lib/rust_strip.py'}
-BANNED = re.compile(r'(?i)\b(?:runRpcMode|electron|tauri|wry|cef|gen:rpc)\b|ui-reference[/\\]')
+BANNED = re.compile(r'(?i)\b(?:runRpcMode|electron|tauri|wry|cef|gen:rpc)\b|(?:ui-reference|ui-signed)[/\\]')
 OLD = re.compile(r'omp-(?:compat|worker)|package_portable|scripts/pack|smoke:worker|cargo (?:run|build|test)')
 IMPORT = re.compile(r"""(?:\bfrom\s*|\b(?:require|import)\s*\(?\s*)["']([^"'\r\n]+)["']""")
 
@@ -212,6 +212,28 @@ def viewer_manifest(export: Path) -> str:
     return file_hash(path)
 
 
+# The comparison starts from a real CLI in the export, independently of the adapter.
+SDK_INPUTS = (
+    'Cargo.lock', 'bun.lock', 'bunfig.toml', 'packages/coding-agent/package.json',
+    'packages/catalog/src/compat/rules/classes/kimi.kdl', 'packages/ai/src/providers/anthropic.ts',
+    'packages/ai/src/providers/anthropic-wire.ts',
+    *('packages/coding-agent/src/' + name for name in (
+        'index.ts', 'modes/runtime-init.ts', 'cli.ts', 'main.ts', 'modes/controllers/input-controller.ts',
+        'sdk.ts', 'session/agent-session.ts', 'session/date-cwd-reminder.ts', 'system-prompt.ts',
+        'secrets/provider-stream.ts', 'secrets/obfuscator.ts',
+        'prompts/system/project-prompt.md', 'prompts/system/date-cwd-reminder.md',
+    )),
+)
+
+
+def compare_entries(source: Path, export: Path):
+    export = export.resolve()
+    for item in SDK_INPUTS:
+        entry = export / item
+        require(entry.is_file() and entry.resolve() == entry and file_hash(source / item) == file_hash(entry),
+                f'SDK export differs: {item}')
+
+
 def upstream(root: Path, export: Path | None = None) -> dict:
     check_pin(git(root, 'ls-files', '--stage', '--', SDK),
               (root / 'docs/fork-ledger.md').read_text(encoding='utf-8'),
@@ -226,9 +248,7 @@ def upstream(root: Path, export: Path | None = None) -> dict:
     result = {'revision': REVISION, 'checkout': 'clean'}
     if export is not None:
         require(export.resolve() != source.resolve(), 'use an isolated SDK export for PR')
-        for item in ('Cargo.lock', 'bun.lock', 'packages/coding-agent/package.json',
-                     'packages/coding-agent/src/index.ts', 'packages/coding-agent/src/modes/runtime-init.ts'):
-            require(file_hash(source / item) == file_hash(export / item), f'SDK export differs: {item}')
+        compare_entries(source, export)
         native = export / 'packages/natives/native'
         addons = {p.name: file_hash(p) for p in native.glob('pi_natives.*.node')}
         require(addons and (export / 'node_modules').is_dir(), 'build pinned SDK first in V5_SDK_ROOT')

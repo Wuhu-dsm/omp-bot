@@ -441,11 +441,13 @@ test(
         )
         .map((t) => t.name);
       expect(tables).toEqual([
+        "allowance_usage",
         "aside_topics",
         "controller",
         "conversations",
         "decisions",
         "display_offsets",
+        "model_choices",
         "resolutions",
         "runs",
       ]);
@@ -455,6 +457,7 @@ test(
         );
       }
       expect(lab.sql("SELECT * FROM aside_topics")).toEqual([]);
+      expect(lab.sql("SELECT * FROM model_choices")).toEqual([]);
       expect(lab.sql("SELECT request,state,input,checkpoint FROM runs")).toEqual([
         { request: "independent-intent", state: "completed", input: null, checkpoint: null },
       ]);

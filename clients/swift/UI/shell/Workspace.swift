@@ -11,6 +11,11 @@ final class Workspace: Plane {
     let aside: AsidePanel
     let editor: Composer
     var shortcuts: ShortcutPanel?
+    weak var quickPicker: QuickPicker?
+    weak var settingsPanel: SettingsPanel?
+    var showSettings: ((SettingsRoute) -> Bool)?
+    var shortcutsDefault: DesktopShortcuts?
+    weak var sessionSheet: SessionSheet?
     lazy var completions = Completions(self)
     lazy var outbox = Outbox(self)
     let card: DecisionCard
@@ -18,7 +23,7 @@ final class Workspace: Plane {
     let status: StatusBar
     let connectionLine = ConnectionLine(frame: .zero)
     let cat: CatboyView
-    private(set) lazy var heading = HeadingHost(rootView: titleControls())
+    private(set) lazy var heading = HeadingHost(rootView: WindowHeading(self, expanded: showSidebar))
     var changingSpace = false { didSet { needsLayout = true } }
     private var fullScreen = false
     private var titleTravel: CGFloat = 0 { didSet { needsLayout = true } }
@@ -28,7 +33,7 @@ final class Workspace: Plane {
     private let strip: ConversationHeading
     private let sky = Wash()
     private let railStrip = TitleStrip()
-    private let inspector: Inspector
+    let inspector: Inspector
     private(set) var state = WorkspaceState()
     private var wantsSidebar = true
     private var overlay = false
@@ -36,10 +41,11 @@ final class Workspace: Plane {
     private var resumeInput: NSRange?
     private var pendingArrival = false
     private var narrow: Bool { bounds.width < 840 }
+    var titleHeight: CGFloat { narrow ? 66 : 44 }
     private var showSidebar: Bool { narrow ? overlay : wantsSidebar }
-    private var showInspector = false
+    private(set) var showInspector = false
     private var wasNarrow: Bool?
-    private var shielded: Bool { narrow && (overlay || side > 0) }
+    var shielded: Bool { narrow && (overlay || side > 0) }
     private var animating: Bool {
         state.focused && look.animatesControls && !inLiveResize
     }
@@ -87,6 +93,7 @@ final class Workspace: Plane {
         strip = ConversationHeading(look, workspace: path.lastPathComponent, scenery: scenery)
         super.init(frame: .zero)
         wantsLayer = true
+        backdrop.wantsLayer = true
         backdrop.passesClicks = true
         install(scenery, backdrop)
         sky.wantsLayer = true
@@ -109,7 +116,6 @@ final class Workspace: Plane {
         }
         aside.onHome = { [weak self] in self?.window?.makeFirstResponder(self?.editor.input) }
         reading.localText = { [weak editor] url in editor?.localText(url) }
-        editor.completionSecretNames = { [weak editor] in editor?.secretNames ?? [] }
         heading.matchContainer()
         railStrip.install(heading)
         veil.isBordered = false
@@ -142,12 +148,16 @@ final class Workspace: Plane {
         card.onChoice = { [weak self] action in
             guard let self else { return }
             if case .setup(let value) = action {
+                if card.setupAvailable, showSettings?(.setup) == true { return }
                 expanded = value
                 update(state)
             } else { onChoice?(action) }
         }
         sidebar.onCreate = { [weak self] in self?.onHome?() }
-        sidebar.onSettings = { [weak self] in self?.toggleInspector(appearance: true) }
+        sidebar.onSettings = { [weak self] in
+            guard let self, !backdrop.coveredByPanel, showSettings?(.settings) != true else { return }
+            toggleInspector(appearance: true)
+        }
         inspector.onPreview = { [weak scenery] in scenery?.toggleImmersive() }
         inspector.onClue = { [weak scenery] in scenery?.triggerEgg() }
         inspector.onClose = { [weak self] in
@@ -228,17 +238,8 @@ final class Workspace: Plane {
         window?.childWindows?.compactMap { $0 as? GalleryPanel }.forEach { $0.apply(look) }
         layer?.backgroundColor = look.palette.stock.cgColor
         let p = look.palette
-        sky.isHidden = !look.hasScenery && (look.reduceTransparency ||
-            NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
-            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-        sky.gradient.startPoint = CGPoint(x: 0, y: 0)
-        sky.gradient.endPoint = CGPoint(x: look.hasScenery ? 0 : 0.8, y: 1)
-        sky.gradient.colors = look.hasScenery ?
-            [p.stock.withAlphaComponent(look.isDark ? 0.70 : 0.46).cgColor, p.stock.withAlphaComponent(0).cgColor] :
-            [p.prism[2].withAlphaComponent(look.isDark ? 0.065 : 0.085).cgColor,
-             p.stock.withAlphaComponent(0).cgColor,
-             p.prism[1].withAlphaComponent(look.isDark ? 0.065 : 0.055).cgColor]
-        heading.rootView = titleControls()
+        sky.applyWorkspace(look, palette: p)
+        heading.rootView = WindowHeading(self, expanded: showSidebar)
         strip.apply()
         navigationGlass.apply(look)
         sidebar.apply()
@@ -254,6 +255,9 @@ final class Workspace: Plane {
         reading.drawer.apply()
         reading.search?.apply()
         shortcuts?.apply()
+        quickPicker?.apply()
+        settingsPanel?.apply()
+        sessionSheet?.apply()
         error.apply()
         card.apply()
         needsLayout = true
@@ -265,17 +269,7 @@ final class Workspace: Plane {
         let lostFocus = state.focused && !value.focused
         let finished = !switched && value.active?.state == .completed && state.active?.state.inFlight == true &&
             state.active?.id == value.active?.id
-        if switched || value.approval != nil || value.review != nil || !value.editable || !value.connected || lostFocus {
-            completions.dismiss()
-        }
-        if switched || value.approval != nil || value.review != nil || !value.editable && shortcuts?.page == .history {
-            closeShortcuts(focus: false)
-        }
-        if switched || value.approval != nil || value.review != nil {
-            status.closeUsage(restoreFocus: false)
-            reading.close(focus: false)
-            aside.close(focus: false)
-        }
+        dismissInvalidPanels(for: value, switched: switched, lostFocus: lostFocus)
         if switched {
             resumeInput = nil
             pendingArrival = !value.welcome && !value.waitingForReceipt
@@ -287,8 +281,9 @@ final class Workspace: Plane {
         sidebar.setFocused(value.focused)
         aside.update(value)
         transcript.isHidden = value.welcome
-        let request = value.card(expanded: expanded)
-        if lostFocus { settle() }
+        let request = value.card(expanded: expanded && !card.setupAvailable)
+        if lostFocus { card.cancelTakeover(); settle() }
+        card.waiting = value.active?.state == .waiting
         if request?.token != nil {
             scenery.revealWorkspace()
             layer?.removeAnimation(forKey: "palette")
@@ -313,20 +308,14 @@ final class Workspace: Plane {
         outbox.update(value)
         inspector.update(value)
         status.update(value.service, connected: value.connected)
+        completions.modelsMenu.sync()
         needsLayout = true
     }
 
     func list(_ runs: [Run], titles: [String: String]) {
-        sidebar.update(runs, current: state.selected, names: titles)
-        strip.page = state.selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
-        window?.title = "catboy · " + strip.page
-    }
-
-    private func titleControls() -> WindowHeading {
-        WindowHeading(look, expanded: showSidebar,
-                      home: { [weak self] in self?.onHome?() },
-                      newWindow: { [weak self] in self?.onNewWindow?() },
-                      toggleSidebar: { [weak self] in self?.toggleSidebar() })
+        let page = state.welcome ? nil : state.selected
+        sidebar.update(runs, current: page, names: titles)
+        strip.updatePage(page, titles: titles)
     }
 
     func setFullScreen(_ enabled: Bool) {
@@ -345,7 +334,7 @@ final class Workspace: Plane {
     private func revealPanels() {
         sidebar.settingsSelected = showInspector && inspector.showingAppearance
         protectControls()
-        if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
+        if heading.rootView.expanded != showSidebar { heading.rootView = WindowHeading(self, expanded: showSidebar) }
         animate(GlassMotion.panelDuration, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0),
                 (\.panelWidth, preferredPanelWidth))
     }
@@ -404,33 +393,13 @@ final class Workspace: Plane {
         revealPanels()
     }
 
-    func handle(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
-        if status.usage.isPresented {
-            if event.keyCode == 53 { status.closeUsage(); return true }
-            // Leave standard controls and window shortcuts to AppKit, without rerouting them to chat.
-            return false
-        }
-        if event.keyCode == 53 && completions.handle(event) { return true }
-        if aside.presented {
-            if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
-            if event.keyCode == 53 { aside.close(); return true }
-            if let target = window?.firstResponder as? NSView, target.isDescendant(of: aside) { return false }
-        }
-        if let shortcuts { return shortcuts.handle(event) }
-        if reading.search != nil { return reading.handle(event) }
-        if backdrop.suspended { return scenery.handleKey(event) }
-        if outbox.draft?.input.hasMarkedText() == true { return false }
-        return routeKey(event, shielded: shielded, inspector: inspector, showInspector: showInspector)
-    }
-
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
         if narrow != wasNarrow {
             wasNarrow = narrow
             overlay = false
-            if heading.rootView.expanded != showSidebar { heading.rootView = titleControls() }
+            if heading.rootView.expanded != showSidebar { heading.rootView = WindowHeading(self, expanded: showSidebar) }
             animate(0, (\.side, showSidebar ? 1 : 0))
         }
         let rail = min(286, max(252, (w * 0.183 / 2).rounded() * 2))
@@ -485,11 +454,11 @@ final class Workspace: Plane {
         let origin = left + (area - col) / 2
         let collapsedTitle = leading + compact + 16
         let titleLeft = narrow ? padding : (collapsedTitle + (rail + padding - collapsedTitle) * side).rounded()
-        let top: CGFloat = narrow ? 66 : 44
+        let top = titleHeight
         strip.position(width: w - right, height: top, leading: titleLeft, covered: shielded)
         let head = top + (error.isHidden ? 0 : 48)
         error.place(left + 16, top, area - 32, 38)
-        let notice = card.height > 0 ? card.height + 8 : 0
+        let notice = card.notice
         let room = floor - head - notice - 20
         let reserve = completions.isHidden ? 0 : completions.minimumHeight + Completions.editorGap
         let home = WelcomeLayout(height: h, head: head, floor: floor, notice: notice, narrow: narrow,
@@ -501,6 +470,8 @@ final class Workspace: Plane {
         let ceiling = head + (state.welcome ? 0 : notice)
         let inputY = max(ceiling + (state.welcome ? 0 : reserve), dock + (home.trayTop - dock) * welcome)
         editor.place(origin, inputY, col, draft)
+        quickPicker?.needsLayout = true
+        settingsPanel?.needsLayout = true
         editor.alignLight(in: scenery, rail: visibleSide)
         completions.alphaValue = suggestions
         let free = max(0, editor.frame.minY - ceiling - reserve)
@@ -515,22 +486,15 @@ final class Workspace: Plane {
         let atTop = card.state == .locked
         let promptY = state.welcome ? editor.frame.maxY + 8 : atTop ? head :
             (completions.isHidden ? inputY : completions.frame.minY) - notice
-        card.place(origin, promptY, col, card.height)
+        card.position(x: origin, y: promptY, width: col)
         for layer in [outbox as NSView, connectionLine] { layer.alphaValue = completions.isHidden ? 1 : 0 }
         let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
-        scenery.panels = [inspector, content, card, outbox].compactMap { (view: NSView?) in
-            guard let view, !view.isHidden, !view.bounds.isEmpty, view.alphaValue > 0 else { return nil }
-            let radius = view === card || view === outbox ? Panel.Kind.notice.radius : GlassMetrics.railRadius
-            return .init(frame: scenery.convert(view.bounds, from: view), radius: radius, opacity: view.alphaValue)
-        } + completions.panes
+        let radius = Panel.Kind.notice.radius
+        scenery.panels = [scenery.pane(inspector), scenery.pane(content), scenery.pane(card, radius: radius),
+                          scenery.pane(outbox, radius: radius)].compactMap { $0 } + completions.panes
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
         transcript.place(origin, head + (atTop ? notice : 0), col, inputY - queueHeight - notice - head - progressHeight - 9)
         updateReadingMask()
-    }
-
-    private func updateReadingMask() {
-        let area = transcript.readingRect
-        scenery.readingRect = state.welcome || area.isEmpty ? .zero : scenery.convert(area, from: transcript)
     }
 }

@@ -13,6 +13,16 @@ extension ShellChecks {
                   "native insertion point \(point.frame) not at badge edge \(badge.frame)")
     }
 
+    static func page(_ scope: String, _ items: [(String, String, String)], typed: String? = nil) throws -> MentionPage {
+        let rows: [[String: Any]] = items.map { title, detail, value in
+            ["title": title, "detail": detail, "value": value, "kind": scope,
+             "directory": false, "replacement": value + " "]
+        }
+        var page: [String: Any] = ["scope": scope, "items": rows]
+        page["typed"] = typed
+        return try JSONDecoder().decode(MentionPage.self, from: JSONSerialization.data(withJSONObject: page))
+    }
+
     static func completionChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
         body.update(try state())
         let input = body.editor.input, panel = body.completions
@@ -26,14 +36,6 @@ extension ShellChecks {
         func awaitResult() async throws {
             try await Task.sleep(for: .milliseconds(250))
             body.layoutSubtreeIfNeeded()
-        }
-        func page(_ scope: String, _ items: [(String, String, String)], typed: String = "") throws -> MentionPage {
-            let rows: [[String: Any]] = items.map { title, detail, value in
-                ["title": title, "detail": detail, "value": value, "kind": scope,
-                 "directory": false, "replacement": value + " "]
-            }
-            return try JSONDecoder().decode(MentionPage.self, from: JSONSerialization.data(
-                withJSONObject: ["scope": scope, "items": rows, "typed": typed]))
         }
         switch action {
         case "completion-placement":
@@ -59,6 +61,9 @@ extension ShellChecks {
                     for symbol in ["/", "@", "^"] {
                         body.editor.replace("")
                         type(symbol)
+                        if symbol == "^" {
+                            try check(panel.rows.isEmpty && panel.modelsMenu.once == nil, "offered an unnegotiated display label")
+                        }
                         if symbol == "@" { try await frame(body, "missing file candidates") { panel.rows.count == 20 } }
                         body.layoutSubtreeIfNeeded()
                         let editor = body.editor.frame, menu = panel.frame
@@ -377,7 +382,6 @@ extension ShellChecks {
                 if token == "@int:browser" { return try page("int", [("Browser use", "", "help://eval/browser")], typed: "browser") }
                 return try page("file", [("中文 1.md", "子目录", "@\"子目录/中文 1.md\"")])
             }
-            body.editor.completionSecretNames = { ["工作"] }
             body.editor.replace("前文  后文")
             input.setSelectedRange(.init(location: 3, length: 0))
             type("@")
@@ -395,7 +399,9 @@ extension ShellChecks {
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try tap(36)
             scopes.append(input.string)
-            body.layoutSubtreeIfNeeded()
+            try await frame(body, "file marker did not acquire its inline badge") {
+                input.subviews.contains { $0 is NSHostingView<GlassBadge> }
+            }
             let selected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
             try check(input.chipRanges() == [NSRange(location: 3, length: 14)] &&
                       selected.map(\.title) == ["中文 1.md"] && body.editor.attachments.height == 0,
@@ -480,19 +486,23 @@ extension ShellChecks {
                 return (sentence ? "Thank you" : "u", UUID().uuidString)
             }
             panel.feedback = { _, accepted in feedback.append(accepted ? "accept" : "reject") }
+            let menu = panel.modelsMenu
+            try await wait { menu.options.count == 1 }
+            let before = menu.sessionModel
             panel.pickModel()
+            try check(body.quickPicker != nil && before == menu.options.first?.id, "missing negotiated catalog")
             try tap(53)
-            try check(panel.sessionModel == nil, "cancel changed model")
+            try check(menu.sessionModel == before && menu.initial == nil, "cancel changed model")
             type("^")
             try tap(124, .shift)
-            try check(panel.rows.first?.status == "无其他档位", "invented thinking level")
+            try check(panel.rows.first?.status == "无推理档位", "invented thinking level")
             try tap(36)
-            guard let model = panel.once else { throw InspectionFailure("missing one turn model") }
-            try check(panel.sessionModel == nil, "one turn changed session")
+            guard let model = menu.once?.model else { throw InspectionFailure("missing one turn model") }
+            try check(menu.sessionModel == before && menu.initial == nil, "one turn changed session")
             body.editor.replace("")
             panel.pickModel()
             try tap(36)
-            try check(panel.sessionModel == model && panel.once == nil, "not confirmed for session")
+            try check(menu.sessionModel == model && menu.initial?.model == model && menu.once == nil, "not confirmed for session")
             type("Thank yo")
             try await frame(body, "word prediction did not arrive") { !panel.ghost.isHidden }
             try check(!panel.ghost.isHidden && modes == [false], "default word completion")

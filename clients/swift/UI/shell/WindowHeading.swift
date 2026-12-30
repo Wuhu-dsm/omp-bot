@@ -29,12 +29,12 @@ struct WindowHeading: View {
     private let palette: Palette
     private let dark, glass, motion: Bool
 
-    init(_ look: DesktopAppearance, expanded: Bool, home: @escaping () -> Void,
-         newWindow: @escaping () -> Void, toggleSidebar: @escaping () -> Void) {
+    init(_ workspace: Workspace, expanded: Bool) {
+        let look = workspace.look
         self.expanded = expanded
-        self.home = home
-        self.newWindow = newWindow
-        self.toggleSidebar = toggleSidebar
+        home = { [weak workspace] in workspace?.onHome?() }
+        newWindow = { [weak workspace] in workspace?.onNewWindow?() }
+        toggleSidebar = { [weak workspace] in workspace?.toggleSidebar() }
         mark = look.wordmark
         palette = look.palette
         dark = look.isDark
@@ -108,7 +108,13 @@ final class ConversationHeading: TitleStrip {
     private let theme, art: Action
     private let breadcrumb = caption()
     private var measuredWidth: CGFloat = 0
-    var page = "新建会话" { didSet { updateTitle() } }
+    private var page = "新建会话"
+
+    func updatePage(_ selected: String?, titles: [String: String]) {
+        page = selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
+        window?.title = "catboy · " + page
+        updateTitle()
+    }
 
     init(_ look: DesktopAppearance, workspace: String, scenery: SceneryView) {
         self.look = look

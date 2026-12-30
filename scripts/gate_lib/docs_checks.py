@@ -57,17 +57,24 @@ def links(docs: dict[str, str], files: set[str]) -> int:
 def prototypes(text: str, files: set[str]) -> dict:
     table = rows(section(text, '## 原型状态矩阵', '\n## '))[2:]
     allowed = {'Signed', 'TextDecisionOnly', 'Draft', 'Unprototyped'}
-    mapping, seen, assets = {}, set(), set()
+    mapping, seen, assets, m5 = {}, set(), set(), {}
     for name, status, dirs, refs in table:
         require(status in allowed and name not in seen, f'{name}: invalid prototype status or duplicate')
         seen.add(name)
+        if match := re.fullmatch(r'M5\.([1-5])(?:–M5\.([1-5]))?', name):
+            for part in range(int(match[1]), int(match[2] or match[1]) + 1):
+                key = f'M5.{part}'
+                require(key not in m5, f'{key}: duplicate M5 prototype')
+                m5[key] = status
         prefixes = re.findall(r'`(clients/swift/UI/[\w/-]+)`', dirs)
         require(prefixes, f'{name}: missing Swift module')
         for prefix in prefixes:
             require(prefix not in mapping, f'duplicate module: {prefix}')
             mapping[prefix] = status
-        sources = [p.split('?')[0] for p in re.findall(r'`(ui-reference/[^`]+)`', refs)]
+        sources = [p.split('?')[0] for p in re.findall(r'`((?:ui-reference|docs/ui-signed)/[^`]+)`', refs)]
         for p in sources:
+            if p.startswith('docs/ui-signed/'):
+                require(status == 'Signed' and p.endswith('.html'), f'{name}: only approved HTML belongs here')
             require(p in files and Path(p).suffix.lower() in {'.html', '.css', '.js', '.json', '.md', '.wgsl', '.svg'},
                     f'{name}: missing or invalid source {p}')
         if status == 'Signed':
@@ -82,7 +89,7 @@ def prototypes(text: str, files: set[str]) -> dict:
         matches = [p for p in mapping if path == p + '.swift' or path.startswith(p + '/')]
         require(matches and mapping[max(matches, key=len)] in {'Signed', 'TextDecisionOnly'},
                 f'{path}: prototype missing or not approved')
-    return dict(statuses=dict(Counter(r[1] for r in table)), sources=len(assets))
+    return dict(statuses=dict(Counter(r[1] for r in table)), sources=len(assets), m5=m5)
 
 
 def contracts(source: str, router: str, doc: str) -> dict:

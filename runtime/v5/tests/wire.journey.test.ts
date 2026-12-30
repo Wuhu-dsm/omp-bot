@@ -6,8 +6,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { sentinel } from "./loopback.ts";
 import { appendFileSync, existsSync, readFileSync, symlinkSync } from "node:fs";
-import { childEnv } from "../profile.ts";
-import { Peer, run, until } from "./fixture.ts";
+import { writer, Peer, run, until } from "./fixture.ts";
 
 test("negotiate desktop permissions without leaking diagnostics", () =>
   run(async (lab) => {
@@ -133,25 +132,14 @@ test(
       const client = await desktop(lab.p.api, lab.secret);
       const open = { conversation: "a" };
       const edit = { ...open, access: "edit" };
-      const fileLock = `
-import fcntl, sys
-with open(sys.argv[1], "r+b") as f:
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit(73)
-    print("locked", flush=True)
-    sys.stdin.read()
-`;
       try {
         expect(await client.rpc("sessions.edit", open)).toEqual(edit);
         const first = await client.submit("V5_HOLD1");
         await until(() => lab.model.posts.length === 1, 16000, "first request");
         const row = lab.sql<{ file: string }>("SELECT file FROM conversations WHERE id='a'")[0]!;
         const file = join(lab.p.sessions, row.file);
-        const command = ["/usr/bin/python3", "-Ic", fileLock, file];
-        const env = childEnv(lab.options);
-        expect(Bun.spawnSync(command, { env, stdin: "ignore" }).exitCode).toBe(73);
+        const lock = writer(lab.options, file);
+        expect(lock.locked()).toBeTrue();
         await client.rpc("sessions.edit", { conversation: "b" });
         expect(await client.rpc("sessions.edit", open)).toEqual(edit);
         lab.model.release("V5_HOLD1");
@@ -162,10 +150,7 @@ with open(sys.argv[1], "r+b") as f:
           await until(async () => (await control.status()).runnerPid === null);
         };
         const bytes = readFileSync(file);
-        const writer = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe" });
-        try {
-          const result = await writer.stdout.getReader().read();
-          expect(new TextDecoder().decode(result.value).trim()).toBe("locked");
+        await lock.hold(async () => {
           await release(1);
           expect(readFileSync(file).equals(bytes)).toBe(true);
           const before = await control.status();
@@ -176,14 +161,11 @@ with open(sys.argv[1], "r+b") as f:
             access: "locked",
           });
           expect((await client.page()).items.map((row) => row.role)).toEqual(["user", "assistant"]);
-          expect(Bun.spawnSync(command, { env, stdin: "ignore" }).exitCode).toBe(73);
+          expect(lock.locked()).toBeTrue();
           expect(readFileSync(file)).toEqual(bytes);
           expect(await control.status()).toEqual(before);
           expect(lab.model.posts).toHaveLength(1);
-        } finally {
-          writer.stdin.end();
-          expect(await writer.exited).toBe(0);
-        }
+        });
         await expect(client.submit("after release")).rejects.toThrow("read_only");
         expect(await client.rpc("sessions.edit", { ...open, takeover: true })).toEqual(edit);
         const last = await client.submit("V5_AGAIN");

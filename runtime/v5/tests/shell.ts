@@ -22,7 +22,7 @@ async function compile() {
     ...(await compileClient()),
     "-whole-module-optimization",
     ...source,
-    ...["Shell", "ScenePixels", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments", "Queue", "Aside"].map((name) => join(swift, "Tests", name + ".swift")),
+    ...["Shell", "Appearance", "ScenePixels", "ModelHub", "RuntimeSettings", "ProviderPanel", "QuickSelection", "SettingsRoutes", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments", "Queue", "Aside", "Project", "Paired", "Tools", "ProjectJourney", "ProjectSurfaces", "SessionJourney", "InputJourney", "InputChecks", "InputAside", "SessionReading", "SessionOwnership", "InputPrivacy", "CapabilityJourney", "InputPrediction", "InputReferences", "InputDocuments"].map((name) => join(swift, "Tests", name + ".swift")),
     "-o",
     shellBinary,
   ]);

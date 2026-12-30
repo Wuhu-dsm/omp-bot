@@ -57,12 +57,13 @@ class SceneryView: ArtView, NSPopoverDelegate {
         let frame: CGRect
         let radius, opacity: CGFloat
     }
-    var panels = [Pane]() { didSet { if panels != oldValue { needsLayout = true } } }
-    var overlay: Pane? { didSet { if overlay != oldValue { needsLayout = true } } }
-    private var visiblePanes: [Pane] {
-        guard let overlay else { return panels }
-        return panels + [overlay]
+    func pane(_ view: NSView?, radius: CGFloat = GlassMetrics.railRadius, opacity: CGFloat = 1) -> Pane? {
+        guard let view, !view.isHidden, !view.bounds.isEmpty, opacity > 0, view.alphaValue > 0 else { return nil }
+        return .init(frame: convert(view.bounds, from: view), radius: radius, opacity: view.alphaValue * opacity)
     }
+    var panels = [Pane]() { didSet { if panels != oldValue { needsLayout = true } } }
+    var overlays = [Pane]() { didSet { if overlays != oldValue { needsLayout = true } } }
+    private var visiblePanes: [Pane] { overlays + panels }
     private var pendingReveal = false
     private var picker: NSPopover?
     private var controls: ImmersiveControls?

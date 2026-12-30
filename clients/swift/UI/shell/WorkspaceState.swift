@@ -14,16 +14,21 @@ struct WorkspaceState {
     var focused = false
     var canApprove = false
     var waitingForReceipt = false
+    var unsent = false
 
-    var welcome: Bool { selected == nil }
-    var editable: Bool { welcome || (rights == .edit && active?.state != .uncertain) }
+    // Presentation only. All access decisions use the actual selection.
+    var welcome: Bool { selected == nil || unsent }
+    var editable: Bool { selected == nil || (rights == .edit && active?.state != .uncertain) }
     var interruptible: Bool { connected && rights == .edit && active?.state.inFlight == true && approval == nil }
 
     func card(expanded: Bool) -> Card? {
         guard connected, !loading, let service else { return nil }
-        if !welcome {
+        if selected != nil {
             if rights == .locked { return .locked }
-            if rights == .observe { return .observer(false) }
+            if rights == .observe {
+                if waitingForReceipt || active?.state == .uncertain || review != nil || service.stopping { return .checking }
+                return .observer(false)
+            }
             if let approval { return approval }
             if let run = active, run.state == .uncertain { return review ?? .unknown(run.id) }
         }
@@ -33,7 +38,7 @@ struct WorkspaceState {
     var placeholder: String {
         if loading { return "正在读取会话…" }
         if !connected { return "连接恢复后可以发送" }
-        if !welcome && rights != .edit { return "只读会话不可输入…" }
+        if selected != nil && rights != .edit { return "只读会话不可输入…" }
         if active?.state == .uncertain { return "请先核对上次执行结果" }
         if waitingForReceipt { return "正在核对发送回执…" }
         if service?.stopping == true { return "服务正在停止…" }
@@ -67,5 +72,30 @@ struct WelcomeLayout {
         logoHeight = min(logo, max(0, trayTop - gap - head))
         logoTop = trayTop - gap - logoHeight
         limit = bottom - trayTop
+    }
+}
+
+extension Workspace {
+    func dismissInvalidPanels(for value: WorkspaceState, switched: Bool, lostFocus: Bool) {
+        let blocked = value.approval != nil || value.review != nil
+        let lostContext = switched || !value.editable || !value.connected
+        if lostContext { editor.secretAliases.removeAll() }
+        if lostContext || blocked || lostFocus { completions.dismiss() }
+        if let panel = settingsPanel, !value.connected || blocked ||
+            !panel.claiming && (switched || state.editable && !value.editable) {
+            panel.close(focus: false)
+        }
+        if switched || !value.canSend || !value.editable || lostFocus {
+            sessionSheet?.close(focus: false)
+            quickPicker?.close(focusInput: false)
+        }
+        let historyUnavailable = !value.editable && shortcuts?.page == .history
+        let branchesUnavailable = (!value.canSend || !value.connected) && shortcuts?.page == .branches
+        if switched || blocked || historyUnavailable || branchesUnavailable { closeShortcuts(focus: false) }
+        if switched || blocked {
+            status.closeUsage(restoreFocus: false)
+            reading.close(focus: false)
+            aside.close(focus: false)
+        }
     }
 }

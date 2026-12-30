@@ -12,7 +12,9 @@ final class Completions: Plane {
     private var submenu: DesktopCommand?
     private var generation = 0
     private var references: Bool { token.hasPrefix("@") }
+    var choosingModel: Bool { !isHidden && token.hasPrefix("^") }
     var scope: String { roles[active] }
+    var resourceGeneration: String?
     private var token = ""
     private var range = NSRange()
     private var message = ""
@@ -22,14 +24,14 @@ final class Completions: Plane {
     private var origin = NSRange()
     private var pending: String?
     private var predictedTurn: String?
-    private var selectedModels = [String?: String]()
-    var sessionModel: String? { selectedModels[body.state.selected] }
-    private(set) var once: String?
+    lazy var modelsMenu = ModelMenu(body)
+    private var levels = [String: String]()
     private(set) var sentences = false
+    let projectMenu = ProjectCommands()
+    var handleWorkflow: ((String, String) -> Bool)?
     private var locked: String?
     private var typed: String? = ""
     private var navigated = false
-    private var candidates = [MentionPage.Item]()
     var resolve: ((String, String?) async throws -> MentionPage)?
     var predict: ((String, String, Bool) async throws -> (String, String)?)?
     var feedback: ((String, Bool) -> Void)?
@@ -59,51 +61,22 @@ final class Completions: Plane {
 
     required init?(coder: NSCoder) { nil }
 
-    func bind(_ session: DesktopSession) {
-        resolve = { [weak self, weak session] token, scope in
-            guard let self, let connection = session?.connection else { throw ClientError.disconnected }
-            let list = body.sidebar.host.rootView
-            var visible = [String: String]()
-            for run in list.runs where run.conversation != session?.selection {
-                guard let title = list.names[run.conversation], !title.isEmpty, title.utf16.count <= 256,
-                      !ProtectedPaste.matches(title) else { continue }
-                visible[run.conversation] = title
-                if visible.count == 128 { break }
-            }
-            let page = try await connection.mentions(token: token, scope: scope,
-                aliases: Array(body.editor.completionSecretNames().prefix(128)), sessions: visible)
-            guard session?.connection === connection else { throw ClientError.disconnected }
-            return page
-        }
-        predict = { [weak session, weak self] before, prefix, sentence in
-            guard let session, let connection = session.connection else { return nil }
-            let selected = session.selection
-            return try await connection.predict(before: before, prefix: prefix,
-                after: sentence ? session.active?.id : nil, conversation: selected) { [weak self, weak session] value in
-                guard session?.connection === connection, session?.selection == selected else { return }
-                self?.body.editor.usage.account(value)
-            }
-        }
-        feedback = { [weak session] ticket, accepted in
-            if let connection = session?.connection { Task { try? await connection.feedback(ticket, accepted: accepted) } }
-        }
-    }
-
     override func scrollWheel(with event: NSEvent) {
         guard rows.count > capacity, event.scrollingDeltaY != 0 else { return }
         start = min(rows.count - capacity, max(0, start + (event.scrollingDeltaY < 0 ? 1 : -1)))
         index = min(start + capacity - 1, max(index, start))
-        tabs.rootView = categories()
-        list.rootView = content()
+        refreshRows()
     }
 
     func apply() {
         surface.apply()
         ghost.textColor = body.look.palette.muted
-        if !isHidden {
-            tabs.rootView = categories()
-            list.rootView = content()
-        }
+        if !isHidden { refreshRows() }
+    }
+
+    private func refreshRows() {
+        tabs.rootView = categories()
+        list.rootView = content()
     }
 
     private func categories() -> ReferenceTabs {
@@ -131,8 +104,7 @@ final class Completions: Plane {
 
     private func revealSelection() {
         start = min(max(0, rows.count - capacity), min(index, max(start, index - capacity + 1)))
-        tabs.rootView = categories()
-        list.rootView = content()
+        refreshRows()
     }
 
     private static let listInset: CGFloat = 8
@@ -146,18 +118,15 @@ final class Completions: Plane {
     private var controlsHeight: CGFloat { references ? Self.referenceControlsHeight : 0 }
 
     var panes: [SceneryView.Pane] {
-        guard !isHidden, alphaValue > 0 else { return [] }
-        return [surface, tabs].compactMap { (part: NSView) in
-            guard !part.isHidden else { return nil }
-            return .init(frame: body.scenery.convert(part.bounds, from: part),
-                         radius: part === surface ? GlassMetrics.railRadius : part.bounds.height / 2,
-                         opacity: alphaValue)
-        }
+        guard !isHidden else { return [] }
+        return [body.scenery.pane(surface, opacity: alphaValue),
+                body.scenery.pane(tabs, radius: tabs.bounds.height / 2, opacity: alphaValue)].compactMap { $0 }
     }
 
     var minimumHeight: CGFloat {
         if references { return Self.referenceReserve - Self.editorGap }
-        let visible = min(2, CGFloat(max(1, rows.count)))
+        let count = body.state.welcome && body.state.service?.project == true && token.hasPrefix("/") ? 10 : 2
+        let visible = CGFloat(min(count, max(1, rows.count)))
         return 2 * Self.listInset + CommandMenu.rowHeight * visible
     }
 
@@ -188,17 +157,17 @@ final class Completions: Plane {
         start = 0
         isHidden = false
         body.resizeForCompletions()
-        tabs.rootView = categories()
-        list.rootView = content()
+        refreshRows()
     }
 
     func reset() {
-        once = nil
+        modelsMenu.setOnce(nil)
         locked = nil
         dismiss()
     }
 
     func dismiss(accepted: Bool = false) {
+        projectMenu.cancel()
         task?.cancel()
         task = nil
         if let pending { feedback?(pending, accepted) }
@@ -207,7 +176,7 @@ final class Completions: Plane {
         body.editor.suggesting = false
         if !isHidden { isHidden = true; body.resizeForCompletions() }
         rows = []
-        candidates = []
+        levels = [:]
         submenu = nil
     }
 
@@ -216,7 +185,7 @@ final class Completions: Plane {
         locked = nil
         dismiss()
         origin = input.selectedRange()
-        guard !body.editor.insertingCompletion, input.isEditable, !input.hasMarkedText(), origin.length == 0,
+        guard !body.editor.insertingCompletion, !body.editor.literalDraft, input.isEditable, !input.hasMarkedText(), origin.length == 0,
               let selection = Range(origin, in: input.string) else { return }
         let source = input.string
         let prefix = source[..<selection.lowerBound]
@@ -246,19 +215,17 @@ final class Completions: Plane {
         switch token.first {
         case "/": commands()
         case "^":
-            let status = body.state.service?.chatOnly == true ? "思考 · 低" : "无推理档位"
-            show(models(query).map { CompletionItem($0, "仅本轮", "shippingbox", status: status) })
+            show(models(query).compactMap { id in
+                guard let option = modelsMenu.option(id) else { return nil }
+                let level = modelsMenu.preview(option)
+                let status = option.levels.isEmpty ? "无推理档位" : "⇧ ← →  思考 · " + ModelSelection.label(level)
+                return CompletionItem(id, "仅本轮 · " + option.capability, "shippingbox", title: option.title, status: status)
+            }, "没有匹配的模型，按 Esc 收起")
         default:
             if oldLocation == range.location { locked = previous }
             if oldLocation != range.location || token == "@" && locked == nil { active = 0 }
             lookup()
         }
-    }
-
-    private func models(_ query: String) -> [String] {
-        guard let model = body.state.service?.model, body.state.connected, body.state.service?.configured == true,
-              query.isEmpty || model.localizedCaseInsensitiveContains(query) else { return [] }
-        return [model]
     }
 
     private func category(_ selected: Int) {
@@ -270,7 +237,6 @@ final class Completions: Plane {
 
     private func lookup() {
         task?.cancel()
-        candidates = []
         typed = token == "@" ? "" : nil
         guard let resolve, token.utf16.count <= 512 else { show([], "引用服务不可用"); return }
         show([], "正在查找…")
@@ -284,48 +250,79 @@ final class Completions: Plane {
                       origin == input.selectedRange() else { return }
                 typed = page.typed ?? ""
                 if let selected = roles.firstIndex(of: page.scope) { active = selected }
-                candidates = page.items.filter { roles.contains($0.kind) && !ProtectedPaste.matches($0.value) &&
-                    !ProtectedPaste.matches($0.title) && !ProtectedPaste.matches($0.detail) }
-                let choices = candidates.map { item in
-                    let slot = roles.firstIndex(of: item.kind) ?? active
-                    return CompletionItem(item.value, item.detail, item.directory ? "folder" : ReferenceTabs.icons[slot],
-                        title: item.title, status: item.directory ? "进入目录" : item.facts?.price ?? "",
-                        context: item.facts?.context ?? "")
-                }
+                resourceGeneration = page.generation
+                let choices = page.items.compactMap { CompletionItem(mention: $0) }
                 let category = typed == "" ? ReferenceTabs.labels[active] : ""
-                show(choices, "没有可用的" + category + "匹配项")
+                if body.editor.attachments.project && choices.isEmpty && (scope == "int" || scope == "ssh") {
+                    show([], "当前项目没有已授权且接通的" + ReferenceTabs.labels[active])
+                } else { show(choices, "没有可用的" + category + "匹配项") }
             } catch {
                 if !Task.isCancelled { self?.show([], "读取失败，请重新输入") }
             }
         }
     }
 
-    private func insert(_ value: String) {
-        body.editor.insertCompletion(value, replacing: range)
-    }
+    private func insert(_ value: String) { body.editor.insertCompletion(value, replacing: range) }
 
-    func select(_ row: Int, execute: Bool) {
+    func select(_ row: Int, execute: Bool, completing: Bool = false) {
         guard rows.indices.contains(row), !rows[row].disabled, !isHidden,
               input.isEditable, !input.hasMarkedText(), origin == input.selectedRange(),
               let at = Range(range, in: input.string), input.string[at] == token else { return }
         let value = rows[row].value
         if window?.firstResponder !== input { window?.makeFirstResponder(input) }
         if references {
-            guard candidates.indices.contains(row) else { return }
-            let item = candidates[row]
+            guard let item = rows[row].mention else { return }
             locked = nil
-            dismiss()
             if item.directory {
+                dismiss()
                 input.insertText(item.replacement, replacementRange: range)
+                return
+            }
+            let separated = input.string[at.upperBound...].first?.isWhitespace == true
+            let insertion = separated ? item.value : item.replacement
+            if body.editor.attachments.project && (item.kind == "s" || item.kind == "int") {
+                show([], item.kind == "s" ? "正在确认保护引用…" : "正在确认集成资源…")
+                task = confirmReference(item, insertion: insertion, replacing: range) { [weak self] in self?.show([], $0) }
             } else {
-                let separated = input.string[at.upperBound...].first?.isWhitespace == true
-                body.editor.insertReference(separated ? item.value : item.replacement,
-                                            kind: item.kind, title: item.title, replacing: range)
+                dismiss()
+                body.editor.insertReference(insertion, kind: item.kind, title: item.title, replacing: range)
             }
             return
         }
         if token.hasPrefix("/") {
-            guard let command = DesktopCommand(rawValue: value), !catalog.item(command).disabled else { return }
+            guard let command = DesktopCommand(rawValue: value) else {
+                if let nav = projectMenu.navigation(value, token: token, completing: completing) {
+                    guard NSMaxRange(range) == input.string.utf16.count else { return }
+                    let original = token
+                    dismiss()
+                    if let completion = nav.completion {
+                        insert(completion)
+                        changed()
+                    } else if !nav.argument.isEmpty && (nav.value == "/model" || nav.value == "/switch") {
+                        show([], "正在核对模型和思考档位…")
+                        projectMenu.resolve(nav.argument, body: body) { [weak self] choice in
+                            guard let self else { return }
+                            dismiss()
+                            guard let choice else {
+                                body.error.present("找不到已授权的模型或档位，已保留输入。")
+                                return
+                            }
+                            insert("")
+                            modelsMenu.request(choice)
+                        }
+                    } else {
+                        insert("")
+                        if handleWorkflow?(nav.value, nav.argument) != true {
+                            body.editor.insertCompletion(original, replacing: input.selectedRange())
+                        }
+                    }
+                } else if let text = projectMenu.action(value, token: token, run: handleWorkflow) {
+                    dismiss()
+                    insert(text)
+                }
+                return
+            }
+            guard !catalog.item(command).disabled else { return }
             if command == .usage && !execute {
                 submenu = command
                 commands()
@@ -341,11 +338,12 @@ final class Completions: Plane {
             }
             return
         }
-        dismiss()
         if token.hasPrefix("^") {
-            once = value
+            guard models("").contains(value) else { dismiss(); return }
+            let choice = ModelSelection(model: value, effort: levels[value])
+            dismiss()
             insert("")
-            body.editor.showModel(value + " · 本轮")
+            modelsMenu.setOnce(choice)
         }
     }
 
@@ -354,6 +352,7 @@ final class Completions: Plane {
     }
 
     private func submit() -> Bool {
+        if body.editor.literalDraft { dismiss(); return false }
         guard !isHidden else {
             if bareSideTag {
                 guard !catalog.item(.aside).disabled else { return true }
@@ -362,11 +361,17 @@ final class Completions: Plane {
                 return true
             }
             // A dismissed action or restored filter cannot bypass list selection and reach the model.
-            guard DesktopCommand.isAction(input.string) else { return false }
+            guard DesktopCommand.isAction(input.string) ||
+                  body.state.service?.project == true && projectMenu.isUnavailable(input.string) else { return false }
             changed()
             return true
         }
-        if rows.isEmpty && !references { dismiss(); return false }
+        if rows.isEmpty && projectMenu.deferSubmit() { return true }
+        if rows.isEmpty && !references && !token.hasPrefix("^") {
+            let blocked = projectMenu.isUnavailable(input.string)
+            dismiss()
+            return blocked
+        }
         select(index, execute: true)
         return true
     }
@@ -399,10 +404,15 @@ final class Completions: Plane {
                let caret = Range(origin, in: input.string)?.lowerBound,
                input.string[caret...].first?.isNewline ?? true {
                 if !event.isARepeat { select(index, execute: false) }
-            } else if token.hasPrefix("^"), flags == .shift {
+            } else if choosingModel, flags == .shift {
                 if rows.indices.contains(index) {
-                    rows[index].status = "无其他档位"
-                    list.rootView = content()
+                    let id = rows[index].value
+                    if let option = modelsMenu.option(id),
+                       let next = option.nextLevel(after: levels[id] ?? modelsMenu.preview(option), forward: event.keyCode == 124) {
+                        levels[id] = next
+                        rows[index].status = "⇧ ← →  思考 · " + ModelSelection.label(next)
+                        list.rootView = content()
+                    }
                 }
             } else if event.keyCode == 123, token.hasPrefix("/"),
                       let parent = submenu ?? rows.first.flatMap({ DesktopCommand(rawValue: $0.value)?.parent }) {
@@ -419,7 +429,7 @@ final class Completions: Plane {
             category((active + (flags == .shift ? roles.count - 1 : 1)) % roles.count)
         case 48 where references && flags == .shift: return true
         case 48:
-            if !event.isARepeat { select(index, execute: token.hasPrefix("/") && rows.count == 1) }
+            if !event.isARepeat { select(index, execute: token.hasPrefix("/") && rows.count == 1, completing: true) }
         case 36, 76: return event.isARepeat || submit()
         default: return false
         }
@@ -455,21 +465,28 @@ final class Completions: Plane {
             ghost.font = input.font
             ghost.textColor = body.look.palette.muted
             ghost.stringValue = suffix
-            ghost.place(point.x, point.y + 1, input.bounds.width - point.x, body.look.hasScenery ? 23 : 22)
+            ghost.place(point.x, point.y + 1, input.bounds.width - point.x, input.defaultParagraphStyle?.minimumLineHeight ?? body.look.composerRole.lineHeight)
             body.editor.suggesting = true
             ghost.isHidden = false
         }
     }
-}
 
-extension Completions {
     private var catalog: CommandMenu {
         let service = body.state.service
         return CommandMenu(predictable: body.state.connected && service?.configured == true,
                            sentences: sentences, canAsk: body.state.connected && body.state.editable)
     }
 
-    private func commands() { show(catalog.matching(token, parent: submenu)) }
+    private func commands() {
+        let local = catalog.matching(token, parent: submenu)
+        show(local)
+        guard submenu == nil else { projectMenu.cancel(); return }
+        projectMenu.search(token, body: body, bound: handleWorkflow != nil) { [weak self] additional, deferred in
+            guard let self, !isHidden else { return }
+            show(local + additional)
+            if deferred { body.editor.submit() }
+        }
+    }
 
     private func perform(_ command: DesktopCommand) {
         switch command {
@@ -478,21 +495,5 @@ extension Completions {
         case .context: body.status.showUsage(.context)
         case .prediction: sentences.toggle()
         }
-    }
-
-    var modelRows: [ShortcutPanel.Row] {
-        let source = body.state.service?.chatOnly == true ? "Kimi" : "本地回环"
-        return models("").map { .init(key: $0, label: "\(source)   ·   \($0)    当前对话   ·   暂无性能指标") }
-    }
-
-    func pickModel() {
-        guard input.isEditable, !input.hasMarkedText(), !modelRows.isEmpty else { return }
-        body.openShortcuts(.model)
-    }
-
-    func confirmModel(_ model: String) {
-        guard input.isEditable, models("").contains(model), sessionModel != model else { return }
-        selectedModels[body.state.selected] = model
-        if once == nil { body.editor.showModel(model) }
     }
 }

@@ -4,22 +4,22 @@ import OmpClient
 enum Card: Equatable {
     case setup(Bool)
     case observer(Bool)
-    case locked
-    case approve(token: String, description: String)
+    case locked, checking
+    case approve(token: String, description: String, session: Bool = false)
     case unknown(String)
     case review(id: String, evidence: String, canRetry: Bool)
     case risk(String)
 
     var height: CGFloat {
         switch self {
-        case .setup(false), .observer(false), .locked, .unknown: return 44
-        case .setup(true), .observer(true), .risk: return 120
-        case .approve, .review: return 156
+        case .setup(false), .observer(false), .locked, .unknown, .checking: return 44
+        case .setup(true), .risk: return 120
+        case .approve, .review, .observer(true): return 156
         }
     }
 
     var token: String? {
-        if case .approve(let token, _) = self { return token }
+        if case .approve(let token, _, _) = self { return token }
         return nil
     }
 }
@@ -42,16 +42,26 @@ final class DecisionCard: Plane {
     private(set) var buttons: [Action] = []
     private var allow: Action?
     private var refusal: Action?
+    private var more: Action?
+    private var scope: Action?
     private var sent = false
     private var pausedReview: Card?
+    private weak var predecessor: NSView?
+    var setupAvailable = false
     var onChoice: ((Choice) -> Void)?
     var onLayout: (() -> Void)?
     var visible: ((String?) -> Void)?
     var height: CGFloat { state?.height ?? 0 }
+    var confirmingTakeover: Bool { state == .observer(true) }
+    var waiting = false {
+        didSet { if state == .observer(false) { updateObserver() } }
+    }
+    var notice: CGFloat { confirmingTakeover ? 52 : height > 0 ? height + 8 : 0 }
     var covered = false {
         didSet {
             guard covered != oldValue else { return }
-            for button in buttons { button.isEnabled = !covered && !sent && button !== allow }
+            if covered { cancelTakeover(); showScope(false) }
+            for button in buttons { button.isEnabled = !covered && !sent && button !== allow && button !== scope }
             reportVisibility()
         }
     }
@@ -61,6 +71,7 @@ final class DecisionCard: Plane {
         surface = Panel(theme, .notice)
         super.init(frame: .zero)
         isHidden = true
+        wantsLayer = true
         preview.isEditable = false
         preview.isSelectable = true
         preview.drawsBackground = false
@@ -85,6 +96,7 @@ final class DecisionCard: Plane {
 
     func apply() {
         let p = theme.palette
+        layer?.backgroundColor = confirmingTakeover ? p.scrim.cgColor : nil
         surface.apply()
         heading.font = theme.font(.labelStrong)
         heading.textColor = p.ink
@@ -102,6 +114,7 @@ final class DecisionCard: Plane {
             show(next)
         }
         allow?.isEnabled = canApprove && !sent && !covered
+        scope?.isEnabled = canApprove && !sent && !covered && scope?.isHidden == false
         refusal?.isEnabled = !covered && !sent
         if state?.token != nil { hint.stringValue = canApprove ? "仅本次有效" : "请先核对请求" }
     }
@@ -110,11 +123,20 @@ final class DecisionCard: Plane {
         if state?.token != nil { visible?(nil) }
         pausedReview = nil
         sent = false
+        let wasConfirming = confirmingTakeover
         state = next
+        if confirmingTakeover != wasConfirming, let parent = superview {
+            if confirmingTakeover, let index = parent.subviews.firstIndex(of: self), index > 0 {
+                predecessor = parent.subviews[index - 1]
+            }
+            parent.addSubview(self, positioned: .above, relativeTo: confirmingTakeover ? nil : predecessor)
+        }
         for button in buttons { button.removeFromSuperview() }
         buttons.removeAll()
         allow = nil
         refusal = nil
+        scope = nil
+        more = nil
         isHidden = next == nil
         hint.stringValue = ""
         preview.string = ""
@@ -130,29 +152,41 @@ final class DecisionCard: Plane {
         switch next {
         case .setup(let expanded):
             heading.stringValue = expanded ? "还没有配置模型" : "未配置模型，可以浏览已有会话"
-            preview.string = "当前版本不在窗口中接收密钥。可先浏览会话，或使用已配置的本机服务。"
-            add(expanded ? "取消" : "配置凭据", .accent) { [weak self] in self?.onChoice?(.setup(!expanded)) }
+            preview.string = setupAvailable ? "" : "当前版本不在窗口中接收密钥。可先浏览会话，或使用已配置的本机服务。"
+            add(setupAvailable ? "连接供应商" : expanded ? "取消" : "配置凭据", .accent) { [weak self] in self?.onChoice?(.setup(!expanded)) }
         case .observer(false):
             icon.image = symbol("eye")
-            heading.stringValue = "只读 · 另一窗口正在编辑"
+            updateObserver()
             add("接管编辑", .accent) { [weak self] in self?.show(.observer(true)) }
         case .observer(true):
             heading.stringValue = "在此窗口接管编辑？"
             preview.string = "另一窗口将变为只读。两边的草稿各自保留，待审批请求转到这里。"
-            add("确认接管", .primary) { [weak self] in self?.onChoice?(.takeover) }
-            add("取消") { [weak self] in self?.show(.observer(false)) }
+            add("确认接管", .primary) { [weak self] in
+                self?.cancelTakeover()
+                self?.onChoice?(.takeover)
+            }
+            add("取消") { [weak self] in self?.cancelTakeover() }
             pausedReview = .observer(false)
+        case .checking:
+            icon.image = symbol("eye")
+            heading.stringValue = "只读 · 等待服务核对结果后可以接管"
         case .locked:
             icon.image = symbol("lock")
             heading.stringValue = "只读 · 其他程序正在写入此会话"
             add("重新检查", .accent) { [weak self] in self?.onChoice?(.refreshLock) }
-        case .approve(let token, let description):
+        case .approve(let token, let description, let session):
             icon.image = symbol("checkmark.shield")
-            heading.stringValue = description.hasPrefix("bash\n") ? "允许运行这条命令吗？" : "允许本次工具请求吗？"
+            heading.stringValue = session || description.hasPrefix("bash\n") ? "允许运行这条命令吗？" : "允许本次工具请求吗？"
             preview.string = description
             allow = add("允许一次  ⌃↵", .primary) { [weak self] in self?.answer(.once, token) }
             allow?.isEnabled = false
             refusal = add("拒绝") { [weak self] in self?.answer(.deny, token) }
+            if session {
+                more = add("更多范围", .accent) { [weak self] in self?.toggleScope() }
+                scope = add("本会话允许受限命令", .line) { [weak self] in self?.answer(.session, token) }
+                scope?.isHidden = true
+                scope?.isEnabled = false
+            }
         case .unknown(let id):
             icon.image = symbol("exclamationmark.triangle")
             heading.stringValue = "执行结果待核对，已暂停发送"
@@ -176,26 +210,72 @@ final class DecisionCard: Plane {
         }
     }
 
+    private func updateObserver() {
+        heading.stringValue = waiting ? "只读 · 另一窗口正在等待审批" : "只读 · 另一窗口正在编辑"
+    }
+
+    func cancelTakeover() {
+        if confirmingTakeover { show(.observer(false)) }
+    }
+
+    func position(x: CGFloat, y: CGFloat, width: CGFloat) {
+        if confirmingTakeover, let host = superview { frame = host.bounds }
+        else { place(x, y, width, height) }
+    }
+
+    private func toggleScope() {
+        guard let scope, !covered, !sent else { return }
+        showScope(scope.isHidden)
+    }
+
+    private func showScope(_ expanded: Bool) {
+        guard let scope, let more else { return }
+        scope.isHidden = !expanded
+        scope.isEnabled = expanded && allow?.isEnabled == true && !sent && !covered
+        more.title = expanded ? "收起范围" : "更多范围"
+        more.identify(more.title)
+        more.setAccessibilityExpanded(expanded)
+        needsLayout = true
+    }
+
     private func answer(_ decision: ApprovalDecision, _ token: String) {
         guard !sent, !covered, state?.token == token, decision == .deny || allow?.isEnabled == true else { return }
+        guard decision != .session || scope?.isEnabled == true && scope?.isHidden == false else { return }
         sent = true
         for action in buttons { action.isEnabled = false }
         onChoice?(.respond(decision, token))
     }
 
     func key(_ event: NSEvent) -> Bool {
+        if confirmingTakeover {
+            if event.modifierFlags.contains(.command) { return false }
+            if event.keyCode == 53 { cancelTakeover() }
+            if event.keyCode == 48 && !event.isARepeat {
+                let focused = buttons.first { window?.firstResponder === $0 }
+                window?.makeFirstResponder(focused === buttons.last ? buttons.first : buttons.last)
+            }
+            if [36, 49, 76].contains(event.keyCode), !event.isARepeat {
+                if window?.firstResponder === buttons.first { buttons.first?.performClick(nil) }
+                else { cancelTakeover() }
+            }
+            return true
+        }
         guard let allow, let refusal else { return false }
         let flags = event.modifierFlags.intersection([.shift, .option, .control, .command])
         if event.keyCode == 53 && flags.isEmpty {
             if !event.isARepeat { refusal.performClick(nil) }
             return true
         }
-        if event.keyCode == 36 && flags == .control {
+        if event.keyCode == 31 && flags == .control && scope != nil {
+            if !event.isARepeat { toggleScope() }
+            return true
+        }
+        if (event.keyCode == 36 || event.keyCode == 12) && flags == .control {
             if allow.isEnabled && !event.isARepeat { allow.performClick(nil) }
             return true
         }
         if event.keyCode == 36 || event.keyCode == 76 { return flags != .shift }
-        return event.keyCode == 49 && (window?.firstResponder === allow || window?.firstResponder === refusal)
+        return event.keyCode == 49 && buttons.contains { window?.firstResponder === $0 }
     }
 
     @discardableResult
@@ -220,10 +300,11 @@ final class DecisionCard: Plane {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
-        let w = bounds.width, h = bounds.height
+        let w = confirmingTakeover ? max(0, min(440, bounds.width - 32)) : bounds.width
+        let h = confirmingTakeover ? height : bounds.height
+        surface.place((bounds.width - w) / 2, (bounds.height - h) / 2, w, h)
         var edge = w - 10
-        for button in buttons {
+        for button in buttons where button !== scope {
             let width = max(54, ceil((button.title as NSString).size(withAttributes: [.font: button.font!]).width) + 26)
             edge -= width
             button.place(edge, h - 37, width, 30)
@@ -231,8 +312,11 @@ final class DecisionCard: Plane {
         }
         icon.place(14, 12, 18, 18)
         heading.place(38, 12, (h > 44 ? w - 14 : edge) - 38, 21)
-        hint.place(16, h - 31, edge - 20, 20)
-        document.place(12, 39, w - 24, h - 82)
+        hint.isHidden = edge < 118
+        hint.place(16, h - 31, max(0, edge - 20), 20)
+        let expanded = scope?.isHidden == false
+        if expanded { scope?.place(w - 184, h - 72, 172, 30) }
+        document.place(12, 39, w - 24, h - (expanded ? 116 : 82))
         documentGlass.frame = document.frame
         if state?.token != nil { reportVisibility() }
     }

@@ -14,6 +14,15 @@ public struct AsideRecord: Codable, Sendable {
 }
 
 extension Connection {
+    public struct AsideRouting: Decodable, Sendable {
+        public let automatic: Bool
+        public let files: [String]
+    }
+
+    public func asideRouting() async throws -> AsideRouting {
+        try await call("asides.routing", [String: String]())
+    }
+
     public func asides() async throws -> (records: [AsideRecord], automatic: Bool) {
         struct Page: Decodable {
             let items: [AsideRecord]

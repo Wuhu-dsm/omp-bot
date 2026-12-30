@@ -1,0 +1,22 @@
+{
+  "personal": {
+    "directory": "kimi",
+    "credential": "kimi.key",
+    "targets": ["kimi-code/k3.2-flash", "kimi-code/k3.1-pro"]
+  },
+  "providers": [
+    {
+      "id": "kimi-code",
+      "label": "Kimi",
+      "models": ["k3.2-flash", "k3.1-pro"],
+      "endpoint": "https://api.kimi.com/coding/v1/messages",
+      "usage": "https://api.kimi.com/coding/v1/usages",
+      "auxiliary": true
+    },
+    {
+      "id": "openai",
+      "models": ["gpt-5.4-mini", "gpt-4.1-nano", "gpt-4"],
+      "endpoint": "https://api.openai.com/v1/responses"
+    }
+  ]
+}
