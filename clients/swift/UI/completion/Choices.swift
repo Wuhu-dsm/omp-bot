@@ -61,8 +61,7 @@ struct ChoiceList: View {
         .frame(maxWidth: .infinity)
         .background(alignment: .top) {
             if items.indices.contains(selected) {
-                RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                    .fill(Color(nsColor: p.picked))
+                GlassSelection(palette: p)
                     .frame(height: CommandMenu.rowHeight)
                     .offset(y: CGFloat(selected) * CommandMenu.rowHeight)
                     .animation(motion && !reduceMotion ? GlassMotion.selection : nil, value: selected)

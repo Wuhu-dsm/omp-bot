@@ -214,8 +214,10 @@ struct ShellChecks {
               !path.isHiddenOrHasHiddenAncestor, path.stringValue.contains("   /   ") else {
             throw InspectionFailure("missing workspace and conversation title")
         }
-        let tools = strip.subviews.compactMap { $0 as? GlassHost }.first
-        try check(tools?.rootView.glass == view.look.usesGlass && tools?.rootView.clearGlass == true &&
+        let hosts = strip.subviews.compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
+        try check(hosts.count == 2 && hosts.allSatisfy { $0.rootView.glass == view.look.usesGlass } &&
+                  hosts.contains { $0.frame.contains(path.frame) && $0.frame.width <= path.intrinsicContentSize.width + 24 &&
+                      $0.hitTest(path.frame.origin) == nil } &&
                   view.sidebar.host.rootView.glass == view.look.usesGlass, "header or sidebar ignored theme")
         if let selected = view.state.selected {
             try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip == path.stringValue &&
@@ -307,6 +309,16 @@ struct ShellChecks {
         resize(view, 1160, 760)
         try check(view.transcript.frame.width == view.editor.frame.width &&
                   view.transcript.frame.minX == view.editor.frame.minX, "transcript and editor columns are not aligned")
+        let transcript = view.transcript
+        for count in [1, 9, 0] {
+            let lines: [TranscriptLine] = count == 0 ? [] : [
+                .init(id: "stream", role: "assistant", text: String(repeating: "同一列内追加新行\n", count: count), thinking: nil)
+            ]
+            transcript.render(lines, conversation: "A", streamingID: "stream")
+            transcript.layoutSubtreeIfNeeded()
+            let expected = count == 0 ? NSRect.zero : view.scenery.convert(transcript.readingRect, from: transcript)
+            try check(view.scenery.readingRect == expected, "stale reading mask after \(count) lines")
+        }
         let bar = view.status
         for scene: String? in ["wulin", nil, "wulin"] {
             view.look.select(scene)
@@ -322,7 +334,7 @@ struct ShellChecks {
             try check(bar.model.frame.maxX < bar.memory.frame.minX && bar.memory.frame.maxX <= bar.bounds.width,
                       "status labels collided")
         }
-        for scene: String? in [nil, "unity"] {
+        for scene: String? in [nil, "wulin"] {
             view.look.select(scene)
             for width in [1440, 1160, 840, 839, 640] {
                 resize(view, width, 800)
@@ -347,14 +359,14 @@ struct ShellChecks {
         resize(view, 640, 480)
         try checkPath(view)
         try await view.scenery.ready()
-        view.scenery.triggerEgg()
+        view.scenery.toggleImmersive()
         try check(view.handle(key(49, " ")) && !view.look.motion && view.editor.isHiddenOrHasHiddenAncestor,
-                  "could not pause Paris")
-        chat.approval = .approve(token: "paris", description: "需要确认")
+                  "could not pause immersive scenery")
+        chat.approval = .approve(token: "immersive", description: "需要确认")
         view.update(chat)
         view.layoutSubtreeIfNeeded()
         try check(!view.card.isHiddenOrHasHiddenAncestor && !view.card.covered && !view.look.motion,
-                  "approval hidden by paused Paris")
+                  "approval hidden by paused immersive scenery")
         try check(view.card.state == chat.approval && view.card.buttons.first?.isEnabled == false,
                   "resumed without approval guard")
         return widths
@@ -367,20 +379,19 @@ struct ShellChecks {
         view.layoutSubtreeIfNeeded()
         let input = view.editor
         let panels = { input.subviews.compactMap { $0 as? Panel }.filter { !$0.isHidden } }
-        try check(panels().count == 2 && panels().first?.frame == input.bounds, "missing workspace shell")
+        try check(panels().count == 1 && panels().first?.frame == input.bounds, "missing single workspace shell")
         for scenery in [false, true] {
             if scenery { view.look.restoreScene() }
             view.layoutSubtreeIfNeeded()
             let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
             try check(sources.count == (view.look.usesGlass ? 1 : 0) &&
-                      sources.allSatisfy { $0.rootView.clearGlass } && input.bar.rootView.glass == view.look.usesGlass,
+                      sources.allSatisfy { $0.rootView.glass } && input.bar.rootView.glass == view.look.usesGlass,
                       "welcome glass stacked, opaque or absent")
-            guard let editor = panels().last, let layout = input.input.layoutManager,
-                  let scroll = input.input.enclosingScrollView else { throw InspectionFailure("editor absent") }
-            let washes = editor.subviews.compactMap { $0 as? Wash }
+            guard let layout = input.input.layoutManager, let scroll = input.input.enclosingScrollView,
+                  let editor = scroll.superview else { throw InspectionFailure("editor absent") }
             let rims = input.subviews.compactMap { $0 as? GlassRimView }
-            try check(editor.embedded && (editor.layer?.shadowOpacity ?? 0) == 0 &&
-                      washes.allSatisfy { $0.gradient.borderWidth == 0 } &&
+            try check(!(editor is Panel) && (editor.layer?.shadowOpacity ?? 0) == 0 &&
+                      !editor.subviews.contains { $0 is Wash || $0 is GlassHost } &&
                       rims.count == 1 && rims[0].frame == input.bounds && rims[0].outer,
                       "a second outline surrounds the draft within the welcome surface")
             let edge: CGFloat = scenery ? 3 : 5
@@ -441,17 +452,40 @@ struct ShellChecks {
         }
         input.replace("可以发送")
         try check(input.send.isEnabled && input.send.pointer == NSCursor.pointingHand, "enabled cursor")
+        guard let original = panels().first,
+              let glass = original.subviews.compactMap({ $0 as? GlassHost }).first,
+              let wash = original.subviews.compactMap({ $0 as? Wash }).first,
+              let window = input.window, window.makeFirstResponder(input.input) else {
+            throw InspectionFailure("missing initial editor")
+        }
+        func stableSurface(_ radius: CGFloat) throws {
+            view.layoutSubtreeIfNeeded()
+            try check(panels().first === original && !original.isHidden && original.frame == input.bounds &&
+                      glass.superview === original && wash.superview === original && !wash.isHidden &&
+                      glass.isHidden != view.look.usesGlass && wash.gradient.cornerRadius == radius &&
+                      (!view.look.usesGlass || (glass.rootView.radius == radius &&
+                          (wash.gradient.backgroundColor?.alpha ?? 1) < 0.16)),
+                      "restoring a session replaced the visible editor backing")
+            try check(input.input.string == "可以发送" && window.firstResponder === input.input,
+                      "surface switch reset the draft or insertion focus")
+        }
+        try stableSurface(26)
         var chat = try state()
         chat.selected = "聊天"
         chat.rights = .edit
         view.update(chat)
         view.layoutSubtreeIfNeeded()
+        try stableSurface(23)
+        view.update(try state())
+        try stableSurface(26)
+        view.update(chat)
+        try stableSurface(23)
         try check(panels().count == 1 && input.workspace.isHidden, "second layer in conversation")
         let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
         try check(sources.count == (view.look.usesGlass ? 1 : 0), "chat lost single glass surface")
         if view.look.usesGlass {
             let wash = panels().first?.subviews.compactMap { $0 as? Wash }.first
-            try check(sources.first?.rootView.clearGlass == true && input.bar.rootView.glass &&
+            try check(sources.first?.rootView.glass == true && input.bar.rootView.glass &&
                       (wash?.gradient.backgroundColor?.alpha ?? 1) <= 0.16, "editor obscures clear glass")
             let tones = (wash?.gradient.colors as? [CGColor])?.map(\.alpha) ?? []
             try check(tones.count == 2 && tones[0] >= 0.15 && tones[0] < tones[1] && tones[1] < 0.45,
@@ -1016,7 +1050,7 @@ struct ShellChecks {
 
     static func stage(_ view: Workspace) async throws -> [String] {
         var live = try state()
-        view.look.select("unity")
+        view.look.select("wulin")
         try await view.scenery.ready()
         view.update(live)
         let editor = view.editor
@@ -1138,7 +1172,7 @@ extension ShellChecks {
                       "rail flush with window or status bar: \(box)")
         }
         var seen = [String]()
-        for id in ["toussaint", "unity", nil] {
+        for id in ["toussaint", "wulin", nil] {
             view.look.select(id)
             for _ in 0..<2 {
                 view.layoutSubtreeIfNeeded()
@@ -1168,8 +1202,8 @@ extension ShellChecks {
                               "no continuous corners or lifted shadow")
                     if !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
                         try check(layer.borderWidth == GlassStroke.none &&
-                                  layer.sublayers?.contains { !$0.isHidden && $0.borderWidth == GlassStroke.hairline } == true,
-                                  "solid outer border or missing inner light")
+                                  (!glass || layer.sublayers?.allSatisfy { $0.isHidden || $0.borderWidth == 0 } == true),
+                                  "extra border over system glass")
                     }
                     try check([alpha(0, 0), alpha(0, h-1), alpha(w-1, 0), alpha(w-1, h-1)].allSatisfy { $0 == 0 },
                               "square corner leaks tint")
@@ -1177,8 +1211,7 @@ extension ShellChecks {
                     if glass {
                         try check(ends.min()! > 32 && ends.max()! < 230 && abs(ends[0] - ends[1]) > 6,
                                   "flat or opaque glass \(ends)")
-                        try check(max(alpha(0, h/2), alpha(w - 1, h/2)) > alpha(w/2, h/2),
-                                  "missing light along the inner edge")
+                        try check((layer.backgroundColor?.alpha ?? 1) <= 0.15, "dense tint covers the glass")
                     } else {
                         try check(ends == [255, 255], "solid panel leaked artwork")
                     }
@@ -1190,7 +1223,7 @@ extension ShellChecks {
         }
         view.list([], titles: [:])
         try check(view.window?.title == "catboy · 新建会话", "wrong app title")
-        view.look.select("neon")
+        view.look.select("wulin")
         view.layoutSubtreeIfNeeded()
         try await checkChrome(view)
         resize(view, 640, 480)
@@ -1207,6 +1240,9 @@ extension ShellChecks {
         let frame = host.convert(host.bounds, to: view)
         let floor = view.status.frame.minY, edge = view.sidebar.frame.maxX
         let path = host.rootView.shape.path(in: frame)
+        let tint = host.rootView.washColors.map(\.alphaComponent)
+        try check(glass ? (tint.count == 2 && tint[0] < 0.42 && tint[0] > tint[1] && tint[1] >= 0.24)
+                        : tint == [1, 1], "navigation wash hides scenery or leaks in solid mode")
         func covered(_ x: CGFloat, _ y: CGFloat) -> Bool { path.contains(.init(x: x, y: y)) }
         try check(!host.isHiddenOrHasHiddenAncestor && host.window === view.window &&
                   host.rootView.glass == glass && host.hitTest(CGPoint(x: 7, y: 50)) == nil,
@@ -1261,7 +1297,12 @@ extension ShellChecks {
         func ink(_ pixels: NSBitmapImageRep, _ xs: Range<Int>, _ y: Int) -> Bool {
             xs.contains { x in ((y - 6)...(y + 6)).contains { alpha(pixels, x, $0) > 0.9 } }
         }
-        let first = Int(area.minY) + 17
+        // Two 12 pt heading glyphs must end before the 14 pt session text would.
+        let groupStart = Int(area.minY) - 28
+        try check(!(groupStart..<Int(area.minY)).contains { y in
+            (51..<61).contains { alpha(empty, $0, y) > 0.65 }
+        }, "session heading still competes with row titles")
+        let first = Int(area.minY) + 16
         try check(ink(empty, 45..<90, 28) && ink(empty, 45..<90, Int(host.bounds.height) - 27) &&
                   ink(empty, 20..<60, 77) && ink(empty, 20..<60, Int(area.minY) - 13) &&
                   ink(empty, 20..<75, first) && !ink(empty, 20..<150, Int(area.maxY) - 20),
@@ -1293,7 +1334,8 @@ extension ShellChecks {
             ["id": "r\(i)", "conversation": "q\(i)", "seq": 80 - i, "state": i == 0 ? "waiting" : "running"]
         }
         let rows = try JSONDecoder().decode([Run].self, from: JSONSerialization.data(withJSONObject: raw))
-        let names = ["q0": String(repeating: "很长的标题", count: 12), "q1": "第二个会话"]
+        let names = ["q0": String(repeating: "很长的标题", count: 12), "q1": "第二个会话",
+                     "q2": "你好", "q3": "你好"]
         var requests = [String]()
         sidebar.onTitle = { requests.append($0) }
         sidebar.onSelect = { sidebar.update(rows, current: $0, names: names) }
@@ -1304,17 +1346,20 @@ extension ShellChecks {
         try check(requests.isEmpty, "read titles while collapsed")
         sidebar.isHidden = false
         let a = try image()
+        try check(host.rootView.detail(for: "q2") == "q2" && host.rootView.detail(for: "q3") == "q3" &&
+                  host.rootView.detail(for: "q1") == nil && host.rootView.detail(for: "q4") == nil,
+                  "duplicate conversation names must be distinguishable without relabeling other rows")
         let before = requests
         host.rootView.select("q1")
         host.rootView.settings()
         let b = try image()
         try check(sidebar.host === host && findList(host) === list && host.rootView.settingsSelected &&
-                  alpha(a, 18, first) > 0.05 && alpha(a, 18, first + 36) == 0 &&
-                  alpha(b, 18, first) == 0 && alpha(b, 18, first + 36) > 0.05 &&
+                  alpha(a, 18, first) > 0.05 && alpha(a, 18, first + 34) == 0 &&
+                  alpha(b, 18, first) == 0 && alpha(b, 18, first + 34) > 0.05 &&
                   alpha(b, 18, Int(host.bounds.height) - 27) > 0.05 &&
                   ink(a, (Int(area.maxX) - 42)..<(Int(area.maxX) - 10), first),
                   "lost list, settings, active row or run state with long title")
-        let missing = Set(rows.prefix(Int(ceil(area.height / 36))).map(\.conversation)).subtracting(names.keys)
+        let missing = Set(rows.prefix(Int(ceil(area.height / 34))).map(\.conversation)).subtracting(names.keys)
         try check(Set(before) == missing && before.count == missing.count && before == requests,
                   "unexpected title requests \(before) -> \(requests)")
         guard let doc = list.documentView else { throw InspectionFailure("missing conversation scroll content") }
@@ -1389,7 +1434,7 @@ extension ShellChecks {
 
     static func appearanceDrawer(_ view: Workspace) async throws -> [String] {
         resize(view, 640, 480)
-        view.look.select("unity")
+        view.look.select("wulin")
         view.update(try state())
         view.editor.replace("保留我的草稿")
         view.toggleSidebar()
@@ -1416,8 +1461,8 @@ extension ShellChecks {
         guard let preview = descendants(document).compactMap({ $0 as? ScenicButton }).first,
               let picker = descendants(document).compactMap({ $0 as? NSSegmentedControl }).first,
               picker.selectedSegment == 1,
-              content.showingAppearance, drawer.scene?.label == "巴黎暮钟",
-              preview.scene?.label == "巴黎暮钟", preview.bounds.width > 140 else {
+              content.showingAppearance, drawer.scene?.label == "庞镇夜雨",
+              preview.scene?.label == "庞镇夜雨", preview.bounds.width > 140 else {
             throw InspectionFailure("missing postcard, theme or native switches")
         }
         preview.performClick(nil)
@@ -1429,12 +1474,13 @@ extension ShellChecks {
         try check(view.scenery.immersive && view.handle(key(53, "\u{1b}")) && !view.scenery.immersive, "preview or Esc")
         try await view.scenery.ready()
         drawer.clue()
-        try check(view.look.clock.egg == 0 && view.handle(key(53, "\u{1b}")), "drawer scene action or Esc")
+        try check(view.look.clock.egg == 0 && !view.scenery.immersive && !preview.isHiddenOrHasHiddenAncestor,
+                  "drawer scene action hid the workspace")
         for i in [0, 1] {
             picker.selectedSegment = i
             try check(picker.sendAction(picker.action, to: picker.target), "missing theme command")
             view.layoutSubtreeIfNeeded()
-            try check(view.look.isDark == (i == 1) && preview.scene?.id == (i == 1 ? "unity" : "toussaint"), "theme or preview mismatch")
+            try check(view.look.isDark == (i == 1) && preview.scene?.id == (i == 1 ? "wulin" : "toussaint"), "theme or preview mismatch")
         }
         let toggles = switches()
         let edges = toggles.map { $0.convert($0.bounds, to: document).maxX }
@@ -1446,14 +1492,14 @@ extension ShellChecks {
         try check(view.window?.makeFirstResponder(toggles[0]) == true && view.window?.firstResponder === toggles[0],
                   "cannot focus a drawer switch")
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
-                  && view.look.sceneID == "unity", "drawer navigation changed scenery")
+                  && view.look.sceneID == "wulin", "drawer navigation changed scenery")
         guard view.window?.makeFirstResponder(view.heading) == true,
               let focus = view.window?.firstResponder as? NSView,
               focus === view.heading || focus.isDescendant(of: view.heading) else {
             throw InspectionFailure("no heading focus \(String(describing: view.window?.firstResponder))")
         }
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
-                  && view.look.sceneID == "unity", "heading navigation changed scenery")
+                  && view.look.sceneID == "wulin", "heading navigation changed scenery")
         view.window?.makeFirstResponder(nil)
         try check(view.handle(key(49, " ")) && !view.look.motion && view.handle(key(49, " ")) && view.look.motion,
                   "lost scenery shortcuts outside controls")
@@ -1486,7 +1532,7 @@ extension ShellChecks {
                   !descendants(inspector.host).contains(where: { $0 is NSSwitch || $0 is ScenicButton }), "drawer overlap")
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
-        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "unity",
+        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "wulin",
                   "lost state on drawer changes")
         let input = view.editor.input
         try check(view.window?.makeFirstResponder(input) == true, "focus before overlay")

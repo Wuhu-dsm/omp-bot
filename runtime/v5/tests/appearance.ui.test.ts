@@ -37,9 +37,7 @@ test("load native icons fonts and both plain palettes", async () => {
 
 test("select all gallery entries and restore appearance choices", async () => {
   expect(await appearance("gallery")).toEqual([
-    "陶森特 #892849", "联邦废土 #105645", "庞镇夜雨 #ffc28b", "巴黎暮钟 #ffcf8a", "霓虹港 #49e3ef",
-    "月球表面 #a2d6ff", "暮色穹顶 #f6c579", "春日农场 #396818", "风之旷野 #006653", "蘑菇浅滩 #b73241",
-    "西部牧场 #983b24", "无背景",
+    "陶森特 #892849", "庞镇夜雨 #ffc28b", "无背景",
   ]);
 }, 95000);
 
@@ -47,15 +45,12 @@ test("render both cat coats and stop the clock without focus", async () => {
   expect(await appearance("cat")).toEqual(["light 220", "light 318", "dark 220", "dark 318"]);
 }, 95000);
 
-test("hit eleven landmarks and restore chrome after the Paris leap", async () => {
+test("hit both landmarks without hiding the workspace", async () => {
   expect(await appearance("landmarks")).toEqual([
-    "toussaint toussaint 7 暮色蝠群", "commonwealth commonwealth 8 辐射风暴", "wulin wulin 9 七星连斩",
-    "unity unity 10 信仰之跃", "neon landscape 0 港湾末班车", "lunar landscape 1 卫星过境",
-    "rooftops landscape 2 山城灯火", "farm landscape 3 雨后彩虹", "wild landscape 4 旷野长风",
-    "mushroom landscape 5 浮光气泡", "frontier landscape 6 台地落日",
+    "toussaint toussaint 暮色蝠群", "wulin wulin 七星连斩",
   ]);
 }, 95000);
 
 test("protect reading and editor edges while routing scene commands", async () => {
-  expect(await appearance("commands")).toEqual(["toussaint", "commonwealth", "wulin", "unity"]);
+  expect(await appearance("commands")).toEqual(["toussaint", "wulin"]);
 }, 95000);

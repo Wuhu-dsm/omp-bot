@@ -134,14 +134,17 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         view.apply()
         show([answer(source)], live: true)
         show([answer(source)])
+        let shade = store.attribute(.shadow, at: try offset("前"), effectiveRange: nil) as? NSShadow
+        let opacity = (shade?.shadowColor as? NSColor)?.alphaComponent ?? 0
+        try check((0.3...0.5).contains(opacity), "scenery text shadow alpha \(opacity)")
         let fragments = doc.blocks.flatMap(\.inlineCode)
         try check(fragments.count > 1 && fragments.allSatisfy { $0.height <= 22 && doc.bounds.contains($0) } &&
                   zip(fragments, fragments.dropFirst()).allSatisfy { $0.maxY < $1.minY },
                   "wrapped code backgrounds overlap or cover the fenced block: \(fragments)")
         func codeGlass() -> [NSView] {
             view.subviews.filter {
-                if #available(macOS 26, *) { return $0 is NSGlassEffectView }
-                return $0 is NSVisualEffectView
+                if #available(macOS 26, *) { return ($0 as? NSGlassEffectView)?.cornerRadius == InlineCode.radius }
+                return $0 is NSVisualEffectView && $0.layer?.cornerRadius == InlineCode.radius
             }
         }
         if theme.usesGlass {
@@ -149,6 +152,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             try check(surfaces.count == fragments.count, "missing inline code glass")
             for (frame, surface) in zip(fragments, surfaces) {
                 try check(view.convert(frame, from: doc) == surface.frame, "code background detached")
+                try check((0.45...0.75).contains(surface.alphaValue), "inline glass as prominent as a bubble")
                 if #available(macOS 26, *) {
                     let effect = surface as? NSGlassEffectView
                     try check(effect?.style == .clear && effect?.cornerRadius == 6, "inline material")
@@ -367,6 +371,31 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         show([answer(theorem)], name: "narrow")
         try check(doc.string == visible && (doc.layoutManager?.usedRect(for: doc.textContainer!).width ?? .infinity) <= doc.columnWidth + 1,
                   "narrow theorem clipped or changed")
+        guard let layout = doc.layoutManager, let container = doc.textContainer else {
+            throw InspectionFailure("no equation layout")
+        }
+        func line(_ word: String) throws -> NSRect {
+            layout.lineFragmentUsedRect(forGlyphAt: layout.glyphIndexForCharacter(at: try offset(word)), effectiveRange: nil)
+        }
+        show([answer("已知\n\n条件\n\n$$W^2$$\n\n其中")])
+        let equation = try line("W")
+        try check(try (4...6).contains(equation.minY - line("条件").maxY), "detached formula above")
+        try check(try (4...6).contains(line("其中").minY - equation.maxY), "detached formula below")
+        try check(try line("条件").minY - line("已知").maxY == 11 && doc.string == "已知\n\n条件\n\nW²\n\n其中\n",
+                  "formula spacing changed prose or newlines: \(doc.string)")
+        for prefix in ["正文", "`flash`"] {
+            let body = String(repeating: "版本功能说明与使用示例", count: 6)
+            show([answer("- " + prefix + body)])
+            let first = layout.glyphIndexForCharacter(at: 3)
+            var row = NSRange()
+            _ = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: &row)
+            let start = layout.boundingRect(forGlyphRange: NSRange(location: first, length: 1), in: container)
+            let next = layout.boundingRect(forGlyphRange: NSRange(location: NSMaxRange(row), length: 1), in: container)
+            try check(next.minY > start.minY && abs(start.minX - next.minX) <= 1,
+                      "list hangs under bullet \(prefix): \(start) and \(next)")
+            try check(doc.string == "•  " + prefix.replacingOccurrences(of: "`", with: "") + body + "\n",
+                      "list indentation changed content")
+        }
         let prose = #"费用 $5 和 $20，`$x_1$`，\$7，$x^2$ 与 $\unknown{a}$。"#
         show([answer(prose)])
         try check(doc.string.contains("$5 和 $20") && doc.string.contains("$x_1$") &&

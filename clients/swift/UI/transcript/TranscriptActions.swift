@@ -76,8 +76,9 @@ final class TranscriptCopy: Action {
 }
 
 final class BubbleActions: Plane {
-    static let clearance: CGFloat = 32
+    static let clearance: CGFloat = 24
     private let button: TranscriptCopy
+    private var backing: GlassHost?
     private var hovered = false
     private var focused = false
     private var active: Bool { hovered || focused || NSWorkspace.shared.isVoiceOverEnabled }
@@ -89,10 +90,11 @@ final class BubbleActions: Plane {
         super.init(frame: area)
         passesClicks = true
         button.style = theme.hasScenery ? .subtle : .plain
-        button.radius = 13
-        button.place(bounds.width - 29, bubble.height + 3, 26, 26)
+        button.radius = Self.clearance / 2
+        button.place(bounds.width - Self.clearance - 2, bubble.height, Self.clearance, Self.clearance)
         addSubview(button)
         button.alphaValue = active ? 1 : 0
+        if active { highlight() }
         button.onFocus = { [weak self] focused in
             self?.focused = focused
             self?.highlight()
@@ -110,12 +112,21 @@ final class BubbleActions: Plane {
 
     private func highlight() {
         let alpha: CGFloat = active ? 1 : 0
+        if active && button.theme.usesGlass && backing == nil {
+            let glass = GlassHost(button.theme, radius: button.radius)
+            glass.frame = button.frame
+            glass.alphaValue = button.alphaValue
+            addSubview(glass, positioned: .below, relativeTo: button)
+            backing = glass
+        }
         guard button.theme.animatesControls, window?.isKeyWindow == true else {
+            backing?.alphaValue = alpha
             button.alphaValue = alpha
             return
         }
         NSAnimationContext.runAnimationGroup {
             $0.duration = GlassMotion.hoverDuration
+            backing?.animator().alphaValue = alpha
             button.animator().alphaValue = alpha
         }
     }

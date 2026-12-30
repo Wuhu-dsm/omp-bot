@@ -271,10 +271,22 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             view.layoutSubtreeIfNeeded()
             try check(pane.frame == original && input.isEditable, "restore changed drawer size")
         }
+        func checkGlass(_ container: NSView, under target: NSView) throws {
+            let rect = target.convert(target.bounds, to: container)
+            let hosts = container.subviews.compactMap { $0 as? GlassHost }
+            try check(hosts.contains { !$0.isHiddenOrHasHiddenAncestor && $0.frame.height <= 36 && $0.frame.contains(rect) &&
+                $0.rootView.glass == view.look.usesGlass && $0.hitTest(rect.origin) == nil },
+                "missing or stale glass under " + (target.accessibilityLabel() ?? target.description))
+        }
         for w in [1280, 960, 640] {
+            view.look.select(w == 1280 ? "wulin" : w == 960 ? "toussaint" : nil)
             ShellChecks.resize(view, w, 680)
             view.aside.show(topic)
             view.layoutSubtreeIfNeeded()
+            try checkGlass(view.aside.panel, under: view.aside.closeButton)
+            for control in [topic.note, topic.save, topic.transfer, topic.copyReply, topic.branch] as [NSView] {
+                try checkGlass(topic, under: control)
+            }
             let side = view.aside.frame
             let close = try frame("关闭", view.aside)
             view.openReadingURL(url)
@@ -282,6 +294,8 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             let drawer = reader.drawer
             try check(view.aside.isHidden && !drawer.isHidden && side == drawer.frame,
                       "switch displaced drawer \(side) / \(drawer.frame)")
+            try checkGlass(drawer.panel, under: drawer.tabs)
+            try checkGlass(drawer.panel, under: drawer.closeButton)
             let readingClose = try frame("关闭", drawer)
             try check(readingClose == close, "mismatched close controls")
             let readingZoom = try? frame("放大", drawer)
@@ -601,6 +615,8 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         let browserRef = NSHashTable<WKWebView>.weakObjects()
         if let browser = reader.drawer.browser as? WKWebView { browserRef.add(browser) }
         var browser: WKWebView? { browserRef.anyObject }
+        try check(browser?.isHidden == true && browser?.underPageBackgroundColor.alphaComponent == 0,
+                  "uncommitted web page obscured drawer glass")
         try await until { browser?.title == "静态页" && browser?.isLoading == false }
         try check(requests.contains(style) && requests.allSatisfy { $0 == source || $0 == style },
                   "local stylesheet missing or unauthorized resource exposed")
@@ -615,6 +631,11 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             return sample.y > sample.x + 0.25 && sample.y > sample.z + 0.25
         }
         try await ShellChecks.frame(view, "preview never painted its style") { drawer.alphaValue == 1 && showsPage() }
+        let requestCount = requests.count
+        view.look.toggleTheme()
+        view.layoutSubtreeIfNeeded()
+        try check(browser === drawer.browser && browser?.isHidden == false && requests.count == requestCount,
+                  "theme switch replaced the loaded page")
         try check(view.handle(key(53, "")) && drawer.browser == nil && browser?.superview == nil, "preview dismissal")
         if view.look.animatesControls {
             try await ShellChecks.frame(view, "missing preview transition") {

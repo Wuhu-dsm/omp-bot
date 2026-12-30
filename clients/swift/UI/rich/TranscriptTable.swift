@@ -17,7 +17,7 @@ extension NSAttributedString {
 
 struct TranscriptTable {
     static let before: CGFloat = 6
-    static let after: CGFloat = 18
+    static let after: CGFloat = 30
     private let alignment: [NSTextAlignment]
     private let rows: [[String]]
     let end: Int

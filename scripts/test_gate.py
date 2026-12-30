@@ -62,6 +62,15 @@ class GateChecksTest(unittest.TestCase):
         base = gate.ROOT / 'assets/desktop'
         assets = {Path(p).relative_to('assets/desktop') for p in gate.paths(gate.ROOT)
                   if p.startswith('assets/desktop/')}
+        self.assertEqual(macos.SCENES, ('toussaint', 'wulin'))
+        palettes = json.loads((base / 'theme-colors.json').read_text(encoding='utf-8'))['landscapes']
+        self.assertEqual([(entry['id'], entry['mode']) for entry in palettes],
+                         [('toussaint', 'light'), ('wulin', 'dark')])
+        self.assertEqual({p.as_posix() for p in assets if p.suffix == '.webp'},
+                         {f'{folder}{scene}.webp' for scene in macos.SCENES for folder in ('', 'previews/')})
+        self.assertEqual({p.as_posix() for p in assets if p.suffix == '.wgsl'},
+                         {'catboy.wgsl', 'glass.wgsl', 'scrim.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
+                          'scenery/toussaint.wgsl', 'scenery/wulin.wgsl'})
         self.assertEqual(assets, set(map(Path, macos.DESKTOP)))
         for name in assets:
             original = base / name
@@ -295,9 +304,9 @@ class GateChecksTest(unittest.TestCase):
         folder.mkdir(parents=True)
         files = {}
         names = ('prototype.webp', 'wide.webp', 'motion.webp', 'narrow.webp', 'package.webp')
-        for name, example in zip(names, ('unity', 'wulin', 'toussaint', 'neon', 'lunar')):
+        for name in names:
             target = folder / name
-            shutil.copyfile(gate.ROOT / f'assets/desktop/previews/{example}.webp', target)
+            shutil.copyfile(gate.ROOT / 'docs/acceptance-assets/macos' / name, target)
             files[name] = file_hash(target)
         record = {
             'run_id': 'build-one', 'evidence': files,
@@ -378,7 +387,7 @@ class GateChecksTest(unittest.TestCase):
         attestation = self.write('evidence/attestation.json', json.dumps(identity))
         artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
         image = self.root / 'evidence/window.webp'
-        shutil.copyfile(gate.ROOT / 'assets/desktop/previews/unity.webp', image)
+        shutil.copyfile(gate.ROOT / 'assets/desktop/previews/wulin.webp', image)
         files = {f.name: file_hash(f) for f in (attestation, artifact, image)}
         expected = {'L3.5a': ['A'], 'L3.5b': ['B'], 'L4-ONLY': ['C']}
         a = dict(status='passed', observation='第二问包含原消息和已完成的回答',
@@ -500,6 +509,23 @@ class GateChecksTest(unittest.TestCase):
         for s in ('\n'*801, 'runRpcMode()', 'import "electron"', 'gen:rpc'):
             with self.assertRaises(ValueError):
                 deps.repository_rules(source, s)
+        kit = 'clients/swift/UI/shell/Appearance/GlassKit.swift'
+        sample = 'tile.glassEffect(.clear, in: tile)\nglass.style = .clear'
+        self.assertEqual(deps.repository_rules(kit, sample), [])
+        for bad in (sample.replace('.clear', '.regular', 1), sample.replace('= .clear', '= .regular')):
+            with self.assertRaisesRegex(ValueError, 'Glass'):
+                deps.repository_rules(kit, bad)
+        pane = 'clients/swift/UI/shell/NewCard.swift'
+        self.assertEqual(deps.repository_rules(pane, 'struct NewCard: View { var body: some View { '
+                                                     'GlassSurface(theme, radius: 16) } }'), [])
+        self.assertEqual(deps.repository_rules(pane, 'struct Card: Codable { let title: String }'), [])
+        for value in ('struct NewCard: View { var body: some View { Color.gray } }',
+                      'final class NewPanel: NSView { }', 'struct NewDrawerView: View { }',
+                      '.glassEffect(.regular, in: tile)', '.background(.thinMaterial)',
+                      'let host = NSGlassEffectView()', 'let host = NSVisualEffectView()',
+                      'GlassSurface(theme, radius: 16, clearGlass: false)'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Glass'):
+                deps.repository_rules(pane, value)
         link = f'160000 {REVISION} 0\t{SDK}'
         cfg = (gate.ROOT / '.gitmodules').read_text(encoding='utf-8')
         deps.check_pin(link, REVISION + VERSION, cfg)

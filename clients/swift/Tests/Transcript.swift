@@ -446,6 +446,22 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         reader.view.apply()
         reader.view.layoutSubtreeIfNeeded()
     }
+    func checkCardGlass() throws {
+        let surfaces = reader.view.subviews.filter {
+            if #available(macOS 26, *) { return $0 is NSGlassEffectView }
+            return $0 is NSVisualEffectView
+        }
+        let cards = doc.blocks.compactMap { $0.rich?.cardBounds }.filter { !$0.isNull }
+        try check(cards.count == 1 && surfaces.count == (theme.usesGlass ? 1 : 0),
+                  "expected a single backing for the visible card")
+        if let surface = surfaces.first {
+            try check(surface.frame == reader.view.convert(cards[0], from: doc), "card glass detached")
+            if #available(macOS 26, *) {
+                let effect = surface as? NSGlassEffectView
+                try check(effect?.style == .clear && effect?.cornerRadius == 16, "card lost clear glass")
+            }
+        }
+    }
     let literal = "  let x = 1\n    print(x)"
     let fence = "```swift\n" + literal + "\n```"
     let table = "| **姓名** | 年龄 | 科目 | 成绩 |\n|---|---|---|---|\n| 小明 | 15 | 数学 | 92 |\n| 小红同学的名字比较长 | 14 | 物理 | 95 |\n| 小刚 | 16 | 英语 | 88 |"
@@ -458,9 +474,10 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             guard let copy = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
                 throw ReadingFailure("missing code control")
             }
+            try checkCardGlass()
             let content = try pixel(.init(x: doc.bounds.midX, y: point("print").y))
             let header = try pixel(.init(x: doc.bounds.midX, y: copy.frame.midY))
-            try check(!theme.usesGlass || (0.25...0.74).contains(content.alphaComponent),
+            try check(!theme.usesGlass || (0.25...0.52).contains(content.alphaComponent),
                       "code occludes scenery \(scene) alpha \(content.alphaComponent)")
             try check(header != content && (theme.isDark ? content.redComponent < 0.4 : content.redComponent > 0.7),
                       "flat code surface or stale palette")
@@ -472,6 +489,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                       "reduced transparency left a hole")
             theme.toggleTransparency()
             change(nil)
+            try checkCardGlass()
             try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
                       "plain code surface is translucent")
         }
@@ -480,6 +498,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         reader.show([answer(table)])
         for (scene, width) in [("wulin", 344), ("toussaint", 808)] {
             change(scene, width)
+            try checkCardGlass()
             let name = try point("小红"), age = try point("14"), subject = try point("物理")
             let heading = try point("年龄")
             try check(abs(name.y - age.y) < 2 && abs(age.y - subject.y) < 2 && abs(age.x - heading.x) < 2,
@@ -503,6 +522,22 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         doc.selectAll(nil)
         return [cells, try reader.copy()]
     case "rich-spacing":
+        let reply = TranscriptLine(id: "next", role: "assistant", text: String(repeating: "回答", count: 32), thinking: nil)
+        reader.show([answer("上轮回复"), question, reply])
+        for (scene, width) in [(Optional("wulin"), 808), ("toussaint", 344), (nil, 640)] {
+            change(scene, width)
+            guard doc.blocks.count == 3, let area = doc.blocks[1].control as? BubbleActions,
+                  let copy = area.subviews.first(where: { $0 is TranscriptCopy }) else {
+                throw ReadingFailure("missing copy control")
+            }
+            let frames = doc.blocks.map(\.frame)
+            let before = frames[1].minY - frames[0].maxY, after = frames[2].minY - frames[1].maxY
+            try check((28...36).contains(before), "new question too close to last answer: \(before)")
+            try check((18...24).contains(after), "answer too far from its question: \(after)")
+            let hit = doc.convert(copy.bounds, from: copy)
+            try check(hit.height >= 22 && hit.minY >= frames[1].maxY && hit.maxY <= frames[2].minY,
+                      "copy crowds first line of answer: \(hit) and \(frames)")
+        }
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="36"><rect width="100" height="25" fill="red"/></svg>"#
         var checked = [String]()
         for (name, text) in [("代码", fence), ("表格", table), ("预览", "```svg\n" + svg + "\n```")] {

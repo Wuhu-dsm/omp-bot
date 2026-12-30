@@ -13,6 +13,7 @@ final class StatusBar: Plane {
     private(set) var overlay: UsageOverlay?
     private var conversation: String?
     let memory = ActionLabel()
+    private var hostNotice = false
 
     init(_ theme: DesktopAppearance, usage: UsageState) {
         self.usage = usage
@@ -100,14 +101,20 @@ final class StatusBar: Plane {
         divider.backgroundColor = (contrast ? p.ink : p.border).cgColor
         model.apply(theme)
         usageButton.needsDisplay = true
-        memory.apply(theme)
+        memory.apply(theme, role: .caption, attention: hostNotice)
         needsLayout = true
     }
 
-    func update(_ info: ServiceInfo?, connected: Bool) {
+    func update(_ service: ServiceInfo?, connected: Bool) {
+        let info = connected ? service : nil
         let name = info?.model ?? (connected ? "未配置" : "未连接")
-        model.value = "用量 · " + name
+        model.value = info?.model == nil ? "用量 · " + name : "用量"
         usageButton.identify("查看用量 · " + name)
+        let notice = info == nil || info?.stopping == true
+        if notice != hostNotice {
+            hostNotice = notice
+            memory.apply(theme, role: .caption, attention: notice)
+        }
         let client = Self.resident().map { "\($0) MiB" } ?? "未知"
         let server: String
         if let info {
@@ -116,7 +123,7 @@ final class StatusBar: Plane {
             else { server = info.memoryMiB.map { "\($0) MiB" } ?? "运行中" }
         } else { server = "未连接" }
         memory.value = "客户端 \(client) · 宿主 \(server)"
-        memory.toolTip = "驻留内存。宿主待机时执行进程未驻留，仍可浏览会话。"
+        memory.toolTip = memory.value + "。宿主待机时执行进程未驻留，仍可浏览会话。"
         needsLayout = true
     }
 

@@ -2,6 +2,7 @@ import AppKit
 
 class ContentDrawer: Plane {
     let panel: Panel
+    private let headingGlass: GlassHost
     let theme: DesktopAppearance
     let zoom, closeButton: Action
     private let subject: String
@@ -18,11 +19,13 @@ class ContentDrawer: Plane {
         self.theme = theme
         self.subject = subject
         panel = Panel(theme, .right)
+        headingGlass = GlassHost(theme, radius: 16)
         zoom = Action(theme, "放大\(subject)", icon: "arrow.up.left.and.arrow.down.right")
         closeButton = Action(theme, "关闭\(subject)", icon: "xmark")
         super.init(frame: .zero)
         isHidden = true
         install(panel, zoom, closeButton)
+        panel.install(headingGlass)
         closeButton.perform = { [weak self] in self?.onClose?() }
         zoom.perform = { [weak self] in
             guard let self else { return }
@@ -41,6 +44,7 @@ class ContentDrawer: Plane {
 
     func apply() {
         panel.apply()
+        headingGlass.apply(theme)
         zoom.needsDisplay = true
         closeButton.needsDisplay = true
     }
@@ -99,6 +103,7 @@ class ContentDrawer: Plane {
     override func layout() {
         super.layout()
         panel.frame = bounds
+        headingGlass.place(8, 8, bounds.width - 16, 32)
         zoom.place(bounds.width - 73, 9, 30, 30)
         closeButton.place(bounds.width - 40, 9, 30, 30)
     }

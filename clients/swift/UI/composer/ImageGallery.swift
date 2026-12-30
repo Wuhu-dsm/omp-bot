@@ -135,7 +135,7 @@ private struct GalleryView: View {
 
     private var glass: some View {
         GlassSurface(glass: theme.usesGlass, dark: theme.isDark, radius: GlassMetrics.railRadius,
-                     solid: theme.palette.chrome, border: theme.palette.border, clearGlass: false)
+                     solid: theme.palette.chrome, border: theme.palette.border)
     }
 
     var body: some View {

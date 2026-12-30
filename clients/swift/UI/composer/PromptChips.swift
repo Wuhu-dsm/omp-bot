@@ -183,13 +183,13 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
     private static func badge(_ token: String, reference: PromptReference?, theme: DesktopAppearance) -> GlassBadge {
         if let reference {
             return GlassBadge(title: reference.safeTitle, symbol: reference.symbol,
-                              palette: theme.palette, inline: true, glass: theme.usesGlass)
+                              palette: theme.palette, style: .inline, glass: theme.usesGlass)
         }
         let side = token == PromptChips.sidePrefix
         let title = side ? DesktopCommand.aside.rawValue : PromptChips.title(token)
         let icon = side ? "bubble.left.and.bubble.right" : token.hasPrefix("〔图片") ? "photo"
             : token.hasPrefix("〔文档") ? "doc.text" : "doc.on.clipboard"
-        return GlassBadge(title: title, symbol: icon, palette: theme.palette, inline: true, glass: theme.usesGlass)
+        return GlassBadge(title: title, symbol: icon, palette: theme.palette, style: .inline, glass: theme.usesGlass)
     }
 
     // Measure the visible pill in place of its backing string, even when it is the only item on a line.

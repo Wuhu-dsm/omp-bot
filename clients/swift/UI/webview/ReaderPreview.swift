@@ -8,6 +8,7 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
     private let origin: URL
     private let local: (URL) -> String?
     private weak var active: WKWebView?
+    var loadingMessage: ((String?) -> Void)?
 
     init(origin: URL, local: @escaping (URL) -> String?) {
         self.origin = origin
@@ -22,6 +23,10 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         if origin.scheme == "local" { configuration.setURLSchemeHandler(self, forURLScheme: "local") }
         let web = WKWebView(frame: .zero, configuration: configuration)
+        // Keep the uncommitted, blank web canvas out of the drawer.
+        web.underPageBackgroundColor = .clear
+        web.isHidden = true
+        loadingMessage?("正在载入网页…")
         web.navigationDelegate = self
         web.allowsLinkPreview = false
         active = web
@@ -36,6 +41,19 @@ final class ReaderPreview: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
         active?.navigationDelegate = nil
         active?.removeFromSuperview()
         active = nil
+        loadingMessage = nil
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === active else { return }
+        webView.isHidden = false
+        loadingMessage?(nil)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        guard webView === active, webView.isHidden else { return }
+        loadingMessage?("网页载入失败")
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

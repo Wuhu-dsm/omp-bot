@@ -42,12 +42,15 @@ struct NavigationGlass: View {
 
     var shape: NavigationOutline { NavigationOutline(rail: rail) }
 
+    var washColors: [NSColor] {
+        let tint = palette.chrome, foot = palette.statusBar
+        guard glass else { return [tint, dark ? foot : tint] }
+        return [tint.withAlphaComponent(dark ? 0.34 : 0.39), foot.withAlphaComponent(dark ? 0.26 : 0.32)]
+    }
+
     var body: some View {
-        let tint = Color(nsColor: palette.chrome)
-        let foot = Color(nsColor: palette.statusBar)
-        let wash = LinearGradient(colors: glass ?
-            [tint.opacity(dark ? 0.46 : 0.54), foot.opacity(dark ? 0.36 : 0.43)] : [tint, dark ? foot : tint],
-            startPoint: .top, endPoint: .bottom)
+        let wash = LinearGradient(colors: washColors.map { Color(nsColor: $0) },
+                                  startPoint: .top, endPoint: .bottom)
         ZStack {
             if glass { shape.systemGlass() }
             shape.fill(wash)

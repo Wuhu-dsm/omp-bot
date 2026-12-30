@@ -91,6 +91,7 @@ final class Sidebar: Plane {
     private var runs = [Run]()
     private var current: String?
     private var titles = [String: String]()
+    private var repeated = Set<String>()
     private var focused = false
     private(set) lazy var host = NSHostingView(rootView: content())
     var onCreate, onSettings: (() -> Void)?
@@ -110,7 +111,7 @@ final class Sidebar: Plane {
     required init?(coder: NSCoder) { nil }
 
     private func content() -> SidebarContent {
-        SidebarContent(workspace: workspace, runs: runs, current: current, names: titles,
+        SidebarContent(workspace: workspace, runs: runs, current: current, names: titles, repeated: repeated,
                        settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
                        palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass,
                        motion: theme.animatesControls && focused,
@@ -126,6 +127,13 @@ final class Sidebar: Plane {
 
     func update(_ list: [Run], current: String?, names: [String: String]) {
         guard list != runs || current != self.current || names != titles else { return }
+        if list != runs || names != titles {
+            var seen = Set<String>()
+            repeated.removeAll(keepingCapacity: true)
+            for run in list {
+                if let name = names[run.conversation], !seen.insert(name).inserted { repeated.insert(name) }
+            }
+        }
         runs = list
         self.current = current
         titles = names
@@ -152,6 +160,7 @@ struct SidebarContent: View {
     let runs: [Run]
     let current: String?
     let names: [String: String]
+    let repeated: Set<String>
     let settingsSelected, visible: Bool
     let palette: Palette
     let dark, glass, motion: Bool
@@ -162,37 +171,8 @@ struct SidebarContent: View {
     @Environment(\.colorSchemeContrast) var contrast
     private var ink: Color { Color(nsColor: palette.ink) }
     private var accent: Color { contrast == .increased ? ink : Color(nsColor: palette.accent) }
-    private var secondary: Color { contrast == .increased || glass ? ink : Color(nsColor: palette.secondary) }
-    private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous) }
-    @ViewBuilder private var highlight: some View {
-        let fill = LinearGradient(colors: [accent.opacity(dark ? 0.22 : 0.15), accent.opacity(0.055)],
-                                  startPoint: .topLeading, endPoint: .bottomTrailing)
-        if glass {
-            tile.systemGlass()
-                .overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.28 : 0.16)))
-                .overlay(tile.fill(fill))
-        } else {
-            tile.fill(fill).overlay {
-                tile.strokeBorder(contrast == .increased ? ink : accent.opacity(0.24),
-                                  lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
-            }
-        }
-    }
-
-    @ViewBuilder private var createFace: some View {
-        if glass {
-            tile.systemGlass().overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.25 : 0.12)))
-        } else {
-            tile.fill(Color(nsColor: palette.popover))
-                .overlay(tile.fill(LinearGradient(colors: [accent.opacity(0.075), accent.opacity(0.015)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing)))
-                .overlay {
-                    tile.strokeBorder(contrast == .increased ? ink : ink.opacity(0.16),
-                                      lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.hairline)
-                }
-                .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.14 : 0.07), radius: 3, y: 1)
-        }
-    }
+    private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
+    private var highlight: some View { GlassSelection(palette: palette) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -205,7 +185,7 @@ struct SidebarContent: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
             }
-            .background { createFace }
+            .background { GlassInset(palette: palette) }
             .accessibilityLabel("新建会话")
             heading("项目").padding(.top, 17)
             HStack(spacing: 9) {
@@ -241,9 +221,9 @@ struct SidebarContent: View {
     }
 
     private func heading(_ label: String) -> some View {
-        Text(label).font(.glass(.title))
+        Text(label).font(.glass(.captionStrong))
             .foregroundStyle(contrast == .increased ? ink : Color(nsColor: palette.secondary))
-            .padding(.horizontal, 10).frame(height: 32)
+            .padding(.horizontal, 10).frame(height: 28)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -280,9 +260,16 @@ struct SidebarContent: View {
         }
     }
 
+    func detail(for key: String) -> String? {
+        guard let name = names[key], repeated.contains(name) else { return nil }
+        return String(key.prefix(6))
+    }
+
     private func row(_ run: Run) -> some View {
         let key = run.conversation
         let name = names[key] ?? "会话 · " + String(key.prefix(8))
+        let detail = detail(for: key)
+        let label = detail.map { name + " · " + $0 } ?? name
         let selected = current == key
         return Button { select(key) } label: {
             HStack(spacing: 9) {
@@ -291,25 +278,28 @@ struct SidebarContent: View {
                         Circle().fill(accent).frame(width: 6, height: 6)
                             .background(Circle().fill(accent.opacity(dark && glass ? 0 : 0.12)).padding(-3))
                     } else {
-                        Image(systemName: "bubble.left").font(.system(size: 12))
+                        Image(systemName: "bubble.left").font(.system(size: 12)).foregroundStyle(secondary)
                     }
                 }
                 .frame(width: 16)
                 Text(name).font(.glass(selected ? .bodyStrong : .body))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let detail {
+                    Text(detail).font(.glass(.caption)).foregroundStyle(secondary).fixedSize()
+                }
                 RunStatusMark(state: run.state, palette: palette, motion: motion)
                     .id(run.state)
                     .transition(.opacity)
                     .animation(motion ? GlassMotion.hover : nil, value: run.state)
             }
-            .padding(.horizontal, 10).frame(height: 34)
-            .foregroundStyle(selected ? ink : secondary)
+            .padding(.horizontal, 10).frame(height: 32)
+            .foregroundStyle(ink)
         }
         .background {
             if selected { highlight.matchedGeometryEffect(id: "selected", in: selection) }
         }
-        .help(name + " · " + run.state.label)
-        .accessibilityLabel(Text(name))
+        .help(label + " · " + run.state.label)
+        .accessibilityLabel(Text(label))
         .accessibilityValue(Text(run.state.label))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

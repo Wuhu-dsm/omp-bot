@@ -104,7 +104,7 @@ class TitleStrip: Plane {
 final class ConversationHeading: TitleStrip {
     private let look: DesktopAppearance
     private let workspace: String
-    private let tools: GlassHost
+    private let path, tools: GlassHost
     private let theme, art: Action
     private let breadcrumb = caption()
     var page = "新建会话" { didSet { updateTitle() } }
@@ -115,10 +115,11 @@ final class ConversationHeading: TitleStrip {
         theme = Action(look, "切换明暗主题", icon: "moon")
         art = Action(look, "选择风景", style: .feature)
         art.image = Emblem.mountains.image
+        path = GlassHost(look, radius: 15)
         tools = GlassHost(look, radius: 15)
         super.init(frame: .zero)
         wantsLayer = true
-        install(breadcrumb, tools, art, theme)
+        install(path, breadcrumb, tools, art, theme)
         scenery.pickerAnchor = art
         theme.perform = { [weak look] in look?.toggleTheme() }
         art.perform = { [weak art, weak scenery] in
@@ -133,7 +134,8 @@ final class ConversationHeading: TitleStrip {
         layer?.shadowOffset = .init(width: 0, height: 1)
         layer?.shadowRadius = 2
         layer?.shadowOpacity = look.hasScenery ? 0.85 : 0
-        tools.rootView = GlassSurface(look, radius: 15)
+        path.apply(look)
+        tools.apply(look)
         theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
         for button in [theme, art] { button.needsDisplay = true }
         updateTitle()
@@ -147,6 +149,7 @@ final class ConversationHeading: TitleStrip {
         breadcrumb.attributedStringValue = text
         breadcrumb.lineBreakMode = .byTruncatingMiddle
         breadcrumb.toolTip = text.string
+        fitPath()
     }
 
     func position(width: CGFloat, height: CGFloat, leading: CGFloat, covered: Bool) {
@@ -158,6 +161,16 @@ final class ConversationHeading: TitleStrip {
         }
         tools.place(x - 4, 3, width - x - 11, 30)
         breadcrumb.isHidden = covered
-        breadcrumb.place(leading, height > 44 ? 39 : 9, x - leading - 14, 24)
+        path.isHidden = covered
+        breadcrumb.place(leading, height > 44 ? 39 : 9, 0, 24)
+        fitPath()
+    }
+
+    private func fitPath() {
+        let origin = breadcrumb.frame.origin
+        let available = tools.frame.minX - origin.x - 18
+        let width = min(ceil(breadcrumb.intrinsicContentSize.width), max(0, available))
+        breadcrumb.place(origin.x, origin.y, width, 24)
+        path.frame = breadcrumb.frame.insetBy(dx: -10, dy: -3)
     }
 }

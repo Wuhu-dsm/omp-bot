@@ -31,6 +31,8 @@ private struct ThemeFile: Decodable {
 }
 
 struct Palette {
+    // Capture the window's accessibility and transparency policy with its colors.
+    fileprivate(set) var usesGlass = false
     let hasScenery: Bool
     let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
     let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
@@ -106,47 +108,17 @@ struct Landscape {
 }
 
 struct Landmark {
-    let id, spell, target, interaction: String
-    let shader: Int
+    let shader: ArtShader
+    let spell, target: String
     let point: CGPoint
     let radius: CGFloat
-    let duration: TimeInterval
-
-    private init(_ id: String, _ spell: String, _ shader: Int, _ x: CGFloat, _ y: CGFloat,
-                 _ radius: CGFloat, _ duration: TimeInterval = 4.8, target: String, interaction: String) {
-        self.id = id
-        self.spell = spell
-        self.target = target
-        self.interaction = interaction
-        self.shader = shader
-        self.point = CGPoint(x: x, y: y)
-        self.radius = radius
-        self.duration = duration
-    }
+    let glow: ArtVector
 
     static let gallery = [
-        Landmark("toussaint", "暮色蝠群", 7, 0.79, 0.35, 0.16, 6.5,
-                 target: "鲍克兰宫殿", interaction: "指针掠过湖面会带起细波。轻点葡萄园，看风卷起花瓣。"),
-        Landmark("commonwealth", "辐射风暴", 8, 0.786, 0.355, 0.195, 5.3,
-                 target: "红火箭", interaction: "靠近车棚，让油泵通电。轻点公路，跟着绿光找出废车的轮廓。"),
-        Landmark("wulin", "七星连斩", 9, 0.824, 0.405, 0.092, 2.32,
-                 target: "客栈红灯", interaction: "指针掠过石板，雨水会沿指尖荡开。轻点长街试刀，留意灯火上方的红绳。"),
-        Landmark("unity", "信仰之跃", 10, 0.802, 0.301, 0.093, 5.3,
-                 target: "塔楼木梁", interaction: "轻点屋顶，让蓝色波纹掠过石墙。找找三色旗下的木梁和街边的干草车。"),
-        Landmark("neon", "港湾末班车", 0, 0.816, 0.459, 0.162,
-                 target: "右岸高塔", interaction: "指针掠过港湾，倒影会随波折射。等列车穿过高架，看岸灯依次亮起。"),
-        Landmark("lunar", "卫星过境", 1, 0.697, 0.330, 0.128,
-                 target: "地球", interaction: "沿着陨石坑滑动，观察月壤的亮边。卫星会从地球背面绕出。"),
-        Landmark("rooftops", "山城灯火", 2, 0.890, 0.529, 0.136,
-                 target: "铜穹顶", interaction: "远山雾带沿着河谷缓缓移动。点亮穹顶，观察三道金光掠过窗棂。"),
-        Landmark("farm", "雨后彩虹", 3, 0.846, 0.657, 0.117,
-                 target: "红谷仓", interaction: "沿溪流移动指针，让两岸的草叶摇摆。等彩虹升起，看看溪面的倒影。"),
-        Landmark("wild", "旷野长风", 4, 0.840, 0.464, 0.166,
-                 target: "石拱", interaction: "轻点草坡，看草浪从落点散开。石拱里的风会一直吹到湖畔。"),
-        Landmark("mushroom", "浮光气泡", 5, 0.896, 0.570, 0.142,
-                 target: "大蘑菇", interaction: "轻点浅滩，远处的小岛随水波弹起。看看气泡里弯曲的地平线。"),
-        Landmark("frontier", "台地落日", 6, 0.900, 0.579, 0.105,
-                 target: "牧场风车", interaction: "滑过河谷，让薄雾染上暖色。太阳落下时，河面会流过一片碎金。")
+        Landmark(shader: .toussaint, spell: "暮色蝠群", target: "鲍克兰宫殿",
+                 point: CGPoint(x: 0.79, y: 0.35), radius: 0.16, glow: ArtVector(1.56, 4.92, 7.32, 0)),
+        Landmark(shader: .wulin, spell: "七星连斩", target: "客栈红灯",
+                 point: CGPoint(x: 0.824, y: 0.405), radius: 0.092, glow: ArtVector(0.16, 1.65, 2.83, 0))
     ]
 }
 
@@ -165,9 +137,6 @@ final class DesktopAppearance {
         var scenery = false
         var motion = true
         var reduceTransparency = false
-        var lightScene = "toussaint"
-        var darkScene = "unity"
-        var lastID: String { dark ? darkScene : lightScene }
 
         init() {}
 
@@ -178,8 +147,6 @@ final class DesktopAppearance {
             scenery = try values.decodeIfPresent(Bool.self, forKey: .scenery) ?? false
             motion = try values.decodeIfPresent(Bool.self, forKey: .motion) ?? true
             reduceTransparency = try values.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? false
-            lightScene = try values.decodeIfPresent(String.self, forKey: .lightScene) ?? "toussaint"
-            darkScene = try values.decodeIfPresent(String.self, forKey: .darkScene) ?? "unity"
         }
     }
 
@@ -208,9 +175,14 @@ final class DesktopAppearance {
     var animatesControls: Bool {
         motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
-    var sceneID: String? { hasScenery ? settings.lastID : nil }
-    var currentScene: Landscape? { scenes.first { $0.id == sceneID } }
-    var palette: Palette { currentScene?.palette ?? (isDark ? darkPalette : lightPalette) }
+    // Each mode has one landscape. Legacy lightScene and darkScene keys can be ignored.
+    var currentScene: Landscape? { hasScenery ? scenes.first { $0.isDark == isDark } : nil }
+    var sceneID: String? { currentScene?.id }
+    var palette: Palette {
+        var colors = currentScene?.palette ?? (isDark ? darkPalette : lightPalette)
+        colors.usesGlass = usesGlass
+        return colors
+    }
     var cat: NSImage { isDark ? darkCat : lightCat }
 
     init(directory: URL, defaults: any AppearancePreferences) throws {
@@ -259,7 +231,7 @@ final class DesktopAppearance {
         lightPalette = try Palette(file, dark: false)
         darkPalette = try Palette(file, dark: true)
         scenes = try Landmark.gallery.map { landmark in
-            let id = landmark.id
+            let id = landmark.shader.rawValue
             guard let colors = file.landscapes.first(where: { $0.id == id }),
                   ["light", "dark"].contains(colors.mode),
                   FileManager.default.isReadableFile(atPath: directory.appendingPathComponent("\(id).webp").path)
@@ -269,11 +241,12 @@ final class DesktopAppearance {
                              palette: try Palette(file, dark: dark, colors: colors),
                              preview: try image("previews/\(id).webp"), landmark: landmark)
         }
+        guard scenes.filter(\.isDark).count == 1, scenes.filter({ !$0.isDark }).count == 1 else {
+            throw DesktopAssetError("theme-colors.json")
+        }
         var restored = defaults.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode(Settings.self, from: $0)
         } ?? Settings()
-        if !scenes.contains(where: { !$0.isDark && $0.id == restored.lightScene }) { restored.lightScene = "toussaint" }
-        if !scenes.contains(where: { $0.isDark && $0.id == restored.darkScene }) { restored.darkScene = "unity" }
         if restored.version < Settings.currentVersion {
             restored.version = Settings.currentVersion
             restored.motion = true
@@ -301,13 +274,12 @@ final class DesktopAppearance {
         if let id {
             guard let scene = scenes.first(where: { $0.id == id }) else { return }
             settings.dark = scene.isDark
-            if scene.isDark { settings.darkScene = id } else { settings.lightScene = id }
         }
         settings.scenery = id != nil
         changed()
     }
 
-    func restoreScene() { select(settings.lastID) }
+    func restoreScene() { settings.scenery = true; changed() }
     func toggleTheme() { settings.dark.toggle(); changed() }
     func toggleMotion() { settings.motion.toggle(); changed() }
     func toggleTransparency() { settings.reduceTransparency.toggle(); changed() }

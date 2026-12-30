@@ -2,14 +2,12 @@ import Foundation
 import Metal
 
 enum ArtShader: String, CaseIterable {
-    case catboy, glass, landscape, toussaint, commonwealth, wulin, unity
+    case catboy, glass, toussaint, wulin
 
     private var sources: [String] {
         switch self {
         case .glass, .catboy: return [rawValue]
-        default:
-            let paint = self == .landscape ? rawValue : "scenery/\(rawValue)"
-            return ["scenery/base", "scrim", paint, "scenery/finish"]
+        case .toussaint, .wulin: return ["scenery/base", "scrim", "scenery/\(rawValue)", "scenery/finish"]
         }
     }
 
@@ -43,7 +41,6 @@ enum ArtShader: String, CaseIterable {
         rewrite(#"const (\w+) = (float\d)\("#, "$2 $1 = $2(")
         rewrite(#"\blet\b"#, "const auto")
         rewrite(#"\bvar\b"#, "auto")
-        rewrite(#"\bthread\b"#, "silkThread")
         rewrite(#"(\w+)\s*%\s*([0-9.]+)"#, "fmod($1, $2)")
         rewrite(#"u_rune\.tex\[(\d)\]\.atlas_uv"#, "extent(t_tex$1)")
         rewrite(#"\bselect\("#, "choose(")

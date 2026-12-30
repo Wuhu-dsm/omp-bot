@@ -18,6 +18,10 @@ final class AsideDetail: Plane {
     lazy var retry = Action(look, "重试侧问", icon: "arrow.clockwise")
     lazy var pasteboard: NSPasteboard = .general
     lazy var copyReply = Action(look, "复制回答", icon: "doc.on.doc")
+    private lazy var retryGlass = GlassHost(look, radius: 14)
+    private lazy var actionsGlass = GlassHost(look, radius: 15)
+    private lazy var noteGlass = GlassHost(look, radius: 15)
+    private lazy var previewGlass = GlassHost(look, radius: GlassMetrics.controlRadius)
     private lazy var heading = caption()
     private lazy var status = caption()
     private lazy var preview = NSScrollView()
@@ -62,7 +66,8 @@ final class AsideDetail: Plane {
     func prepare() {
         guard !prepared else { apply(); return }
         prepared = true
-        install(overview, heading, retry, copyReply, transfer, branch, transcript, note, save, editor, status,
+        install(retryGlass, actionsGlass, noteGlass, previewGlass, overview, heading, retry, copyReply, transfer, branch,
+                transcript, note, save, editor, status,
                 preview, confirm, dismiss)
         note.setAccessibilityLabel("本地便笺")
         note.stringValue = savedNote
@@ -109,6 +114,7 @@ final class AsideDetail: Plane {
 
     func apply() {
         guard prepared else { return }
+        for host in [retryGlass, actionsGlass, noteGlass, previewGlass] { host.apply(look) }
         editor.apply()
         transcript.apply()
         status.textColor = look.palette.secondary
@@ -151,9 +157,12 @@ final class AsideDetail: Plane {
         branch.isEnabled = writable && (promoted || ok && allowed)
         retry.isEnabled = allowed && session.canSend && (!submitted.isEmpty || !submittedItems.isEmpty)
         retry.isHidden = ![.cancelled, .failed].contains(session.active?.state)
-        for item: NSView in [dismiss, confirm, preview] { item.isHidden = !checking }
-        for item: NSView in [transcript, editor, note, save, transfer, copyReply, branch] { item.isHidden = checking }
+        for item: NSView in [dismiss, confirm, preview, previewGlass] { item.isHidden = !checking }
+        for item: NSView in [transcript, editor, noteGlass, note, save, actionsGlass, transfer, copyReply, branch] {
+            item.isHidden = checking
+        }
         if checking { retry.isHidden = true }
+        retryGlass.isHidden = retry.isHidden
         editor.update(welcome: false, editable: editing && (!session.connected || allowed),
                       ready: allowed && session.canSend && !sending, active: active, stopping: false,
                       chatOnly: session.service?.chatOnly == true, model: session.service?.model,
@@ -169,17 +178,21 @@ final class AsideDetail: Plane {
         overview.place(10, 9, 30, 30)
         heading.place(46, 13, w - 126, 24)
         retry.place(12, 47, 30, 28)
+        retryGlass.frame = retry.frame
+        actionsGlass.place(w - 196, 46, 186, 30)
         copyReply.place(w - 192, 47, 30, 28)
         branch.place(w - 158, 47, 30, 28)
         transfer.place(w - 121, 47, 108, 28)
         editor.limit = max(108, min(h * 0.45, 245))
         let top = h - min(editor.preferredHeight, editor.limit) - 12
         editor.place(11, top, w - 22, h - top - 12)
-        note.place(15, top - 36, w - 95, 25)
+        noteGlass.place(11, top - 39, w - 22, 30)
+        note.place(21, top - 36, w - 105, 25)
         save.place(w - 79, top - 38, 68, 28)
         status.place(16, confirmation == nil ? top - 63 : 47, w - 32, 21)
         transcript.place(4, 82, w - 8, top - 147)
         preview.place(12, 77, w - 24, h - 138)
+        previewGlass.frame = preview.frame
         dismiss.place(w - 190, h - 46, 70, 30)
         confirm.place(w - 111, h - 46, 95, 30)
     }

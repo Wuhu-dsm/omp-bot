@@ -112,7 +112,12 @@ struct InspectorContent: View {
                 .buttonStyle(GlassPress(motion: appearance.motion, radius: 14))
                 .accessibilityLabel(Text(name)).help(Text(name))
             }
-            .padding(.leading, 17).padding(.trailing, 10).frame(height: 46)
+            .padding(.leading, 9).padding(.trailing, 2).frame(height: 32)
+            .background {
+                GlassSurface(glass: palette.usesGlass, dark: appearance.dark, radius: 16,
+                             solid: palette.control, border: palette.border)
+            }
+            .padding(.horizontal, 8).frame(height: 48)
 
             ScrollView {
                 Group {

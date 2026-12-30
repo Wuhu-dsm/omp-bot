@@ -119,8 +119,10 @@ extension ShellChecks {
                         let glass = surface.subviews.contains { $0 is GlassHost && !$0.isHiddenOrHasHiddenAncestor }
                         try check(abs(expected.x - actual.x) + abs(expected.y - actual.y) + abs(expected.z - actual.z) < 0.05,
                                   "stale popup theme \(symbol) \(id ?? "plain")")
-                        try check(glass == body.look.usesGlass && (glass ? (0.1...0.45).contains(actual.w) : actual.w == 1),
+                        try check(glass == body.look.usesGlass && (glass ? (0.1...0.20).contains(actual.w) : actual.w == 1),
                                   "popup material or tint \(actual) inconsistent")
+                        let list = surface.subviews.compactMap { $0 as? NSHostingView<ChoiceList> }.first
+                        try check(list?.rootView.palette.usesGlass == glass, "stale candidate highlight")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")
                         if symbol == "@" {
                             guard let host = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {

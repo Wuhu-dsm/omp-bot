@@ -142,7 +142,7 @@ final class TranscriptDocument: NSTextView {
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 2
         shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.shadowColor = p.stock.withAlphaComponent(0.76)
+        shadow.shadowColor = p.stock.withAlphaComponent(0.45)
         let doc = NSMutableAttributedString()
         let inset = floor((size.width - width) / 2)
         selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(theme.isDark ? 0.43 : 0.28)]

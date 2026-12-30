@@ -1,6 +1,5 @@
 @fragment
 fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
-    classic = i32(u_rune.params[0].x);
     time = u_rune.params[0].y;
     hover = u_rune.params[0].z;
     egg = u_rune.params[0].w;

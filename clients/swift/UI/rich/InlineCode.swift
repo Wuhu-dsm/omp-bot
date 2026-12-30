@@ -3,12 +3,15 @@ import AppKit
 /// Back only visible text fragments. Both bubbles and inline code stay behind the selectable text.
 @MainActor
 final class TextGlass {
-    private let radius: CGFloat
+    private let radius, opacity: CGFloat
     private var surfaces = [NSView]()
     // Keep a few detached views for reversals, independent of the length of a code-heavy reply.
     private var spare = [NSView]()
 
-    init(radius: CGFloat) { self.radius = radius }
+    init(radius: CGFloat, opacity: CGFloat = 1) {
+        self.radius = radius
+        self.opacity = opacity
+    }
 
     func position(_ frames: [NSRect], below pane: NSView) {
         while surfaces.count > frames.count {
@@ -18,34 +21,12 @@ final class TextGlass {
         }
         for (index, frame) in frames.enumerated() {
             if index == surfaces.count {
-                let surface = spare.popLast() ?? makeSurface()
+                let surface = spare.popLast() ?? GlassHost.textSurface(radius: radius, opacity: opacity)
                 pane.superview?.addSubview(surface, positioned: .below, relativeTo: pane)
                 surfaces.append(surface)
             }
             if surfaces[index].frame != frame { surfaces[index].frame = frame }
         }
-    }
-
-    private func makeSurface() -> NSView {
-        let surface: NSView
-        if #available(macOS 26, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .clear
-            glass.cornerRadius = radius
-            surface = glass
-        } else {
-            let material = NSVisualEffectView()
-            material.blendingMode = .withinWindow
-            material.material = .underWindowBackground
-            material.state = .active
-            material.wantsLayer = true
-            material.layer?.cornerRadius = radius
-            material.layer?.masksToBounds = true
-            surface = material
-        }
-        surface.wantsLayer = true
-        surface.setAccessibilityElement(false)
-        return surface
     }
 }
 
@@ -100,15 +81,15 @@ enum InlineCode {
         let p = theme.palette
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let glass = theme.usesGlass
-        let fill = glass ? p.accent.withAlphaComponent(0.11) :
-            (p.control.blended(withFraction: 0.12, of: p.accent) ?? p.control).withAlphaComponent(1)
+        let fill = glass ? p.accent.withAlphaComponent(0.09) :
+            (p.control.blended(withFraction: 0.07, of: p.accent) ?? p.control).withAlphaComponent(1)
         for frame in frames where frame.intersects(dirty) {
             let shape = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
             fill.setFill()
             shape.fill()
-            if !glass {
-                (contrast ? p.ink : p.border).setStroke()
-                shape.lineWidth = contrast ? GlassStroke.contrast : GlassStroke.hairline
+            if contrast {
+                p.ink.setStroke()
+                shape.lineWidth = GlassStroke.contrast
                 shape.stroke()
             }
         }

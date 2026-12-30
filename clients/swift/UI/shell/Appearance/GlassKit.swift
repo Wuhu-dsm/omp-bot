@@ -149,23 +149,22 @@ struct GlassFeedback: ViewModifier {
 }
 
 extension Shape {
-    @ViewBuilder func systemGlass(clear: Bool = true) -> some View {
+    @ViewBuilder func systemGlass() -> some View {
         if #available(macOS 26, *) {
-            fill(.clear).glassEffect(clear ? .clear : .regular, in: self)
+            fill(.clear).glassEffect(.clear, in: self)
         } else {
             fill(.thinMaterial)
         }
     }
 }
 
-/// Use clear glass for the conversation chrome, regular for dense floating panels.
+/// One material for cards and panels. Density belongs to the content, not the glass.
 struct GlassSurface: View {
     let glass: Bool
     let dark: Bool
     let radius: CGFloat
     let solid: NSColor
     let border: NSColor
-    var clearGlass = true
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -183,7 +182,7 @@ struct GlassSurface: View {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
             } else {
-                shape.systemGlass(clear: clearGlass)
+                shape.systemGlass()
                 if #unavailable(macOS 26) {
                     shape.strokeBorder(rim, lineWidth: GlassStroke.hairline)
                 }
@@ -212,7 +211,7 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
     field.wantsLayer = true
     field.layer?.cornerCurve = .continuous
     field.layer?.cornerRadius = GlassMetrics.controlRadius
-    field.layer?.backgroundColor = p.hover.cgColor
+    field.layer?.backgroundColor = nil
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     field.layer?.borderColor = (contrast ? p.ink : p.line).cgColor
     field.layer?.borderWidth = contrast ? GlassStroke.contrast : GlassStroke.none
@@ -223,22 +222,50 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
 
 /// Only the backing is hosted here. The AppKit text, focus and scroll views stay mounted.
 final class GlassHost: NSHostingView<GlassSurface> {
-    convenience init(_ theme: DesktopAppearance, radius: CGFloat, clearGlass: Bool = true) {
-        self.init(rootView: GlassSurface(theme, radius: radius, clearGlass: clearGlass))
+    convenience init(_ theme: DesktopAppearance, radius: CGFloat) {
+        self.init(rootView: GlassSurface(theme, radius: radius))
         matchContainer()
+    }
+
+    func apply(_ theme: DesktopAppearance) {
+        rootView = GlassSurface(theme, radius: rootView.radius)
+    }
+
+    // TextKit positions many independent fragments beneath selectable text.
+    static func textSurface(radius: CGFloat, opacity: CGFloat) -> NSView {
+        let surface: NSView
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = radius
+            surface = glass
+        } else {
+            let material = NSVisualEffectView()
+            material.blendingMode = .withinWindow
+            material.material = .underWindowBackground
+            material.state = .active
+            material.wantsLayer = true
+            material.layer?.cornerRadius = radius
+            material.layer?.masksToBounds = true
+            surface = material
+        }
+        surface.alphaValue = opacity
+        surface.wantsLayer = true
+        surface.setAccessibilityElement(false)
+        return surface
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 extension GlassSurface {
-    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat, clearGlass: Bool = true) {
+    @MainActor init(_ theme: DesktopAppearance, radius: CGFloat) {
         self.init(glass: theme.usesGlass, dark: theme.isDark, radius: radius,
-                  solid: theme.palette.control, border: theme.palette.border, clearGlass: clearGlass)
+                  solid: theme.palette.control, border: theme.palette.border)
     }
 }
 
-/// Local highlights, not a second material. Keep read-only badges flatter than actions.
+/// Solid and accessibility fallback for inset cards and labels.
 private struct InsetFinish<Tile: InsettableShape>: View {
     let tile: Tile
     let palette: Palette
@@ -249,7 +276,7 @@ private struct InsetFinish<Tile: InsettableShape>: View {
 
     var body: some View {
         let dark = scheme == .dark
-        if contrast == .increased || reduceTransparency {
+        if contrast == .increased || reduceTransparency || (palette.hasScenery && !palette.usesGlass) {
             tile.fill(Color(nsColor: palette.control))
                 .overlay {
                     if contrast == .increased {
@@ -275,35 +302,72 @@ struct GlassInset: View {
     let palette: Palette
 
     var body: some View {
-        InsetFinish(tile: RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous),
-                    palette: palette, badge: false)
+        let tile = RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
+        if palette.usesGlass {
+            tile.systemGlass().allowsHitTesting(false).accessibilityHidden(true)
+        } else {
+            InsetFinish(tile: tile, palette: palette, badge: false)
+        }
+    }
+}
+
+/// Move one highlight between rows. Idle rows share the list's backing.
+struct GlassSelection: View {
+    let palette: Palette
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var dark: Bool { scheme == .dark }
+    private var ink: Color { Color(nsColor: palette.ink) }
+    private var accent: Color { contrast == .increased ? ink : Color(nsColor: palette.accent) }
+    private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous) }
+    var body: some View {
+        let fill = LinearGradient(colors: [accent.opacity(dark ? 0.22 : 0.15), accent.opacity(0.055)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        if palette.usesGlass {
+            tile.systemGlass()
+                .overlay(tile.fill(Color(nsColor: palette.chrome).opacity(dark ? 0.28 : 0.16)))
+                .overlay(tile.fill(fill))
+        } else {
+            tile.fill(fill).overlay {
+                tile.strokeBorder(contrast == .increased ? ink : accent.opacity(0.24),
+                                  lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.selection)
+            }
+        }
     }
 }
 
 /// Model, attachment and prompt labels share the same material and keep their own metrics.
 struct GlassBadge: View {
+    enum Style { case standard, inline, model, information }
     static let inlineHeight: CGFloat = 20
     let title: String
     let symbol: String
     let palette: Palette
-    var inline = false
+    var style: Style = .standard
+    var inline: Bool { style == .inline }
     let glass: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let passive = style == .information
+        let ink = passive && contrast != .increased ? palette.secondary : palette.ink
+        let role: GlassTextRole = passive ? .caption : style == .standard ? .labelStrong : .captionStrong
         HStack(spacing: inline ? 4 : 6) {
-            Image(systemName: symbol).symbolRenderingMode(.monochrome).foregroundStyle(Color(nsColor: palette.accent))
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).foregroundStyle(Color(nsColor: passive ? ink : palette.accent))
             Text(title).lineLimit(1).truncationMode(.middle)
         }
-        .font(.glass(inline ? .captionStrong : .labelStrong))
-        .foregroundStyle(Color(nsColor: palette.ink))
-        .padding(.horizontal, inline ? 7 : 10).frame(height: inline ? Self.inlineHeight : 27)
+        .font(.glass(role))
+        .foregroundStyle(Color(nsColor: ink))
+        .padding(.horizontal, inline ? 7 : 10)
+        .frame(height: inline ? Self.inlineHeight : style == .standard ? 27 : 25)
         .background {
             if glass && !reduceTransparency && contrast != .increased {
-                Capsule().systemGlass()
+                Capsule().systemGlass().opacity(passive ? 0.38 : style == .model ? 0.68 : 1)
                     .overlay(Capsule().fill(Color(nsColor: palette.chrome).opacity(scheme == .dark ? 0.28 : 0.15)))
+            } else if passive && contrast != .increased {
+                Capsule().fill(Color(nsColor: palette.control))
             } else if inline {
                 GlassSurface(glass: false, dark: scheme == .dark, radius: Self.inlineHeight / 2,
                              solid: palette.control, border: palette.border)

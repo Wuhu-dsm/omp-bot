@@ -34,12 +34,13 @@ struct ComposerBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ComposerAction(button: examples).frame(width: 30, height: 30)
-            let badge = GlassBadge(title: model, symbol: "shippingbox", palette: palette, glass: glass)
+            let badge = GlassBadge(title: model, symbol: "shippingbox", palette: palette,
+                                   style: choose == nil ? .information : .model, glass: glass)
             Group {
                 if let choose {
-                    Button(action: choose) { badge }
+                    Button(action: choose) { badge.frame(height: 30) }
                         .buttonStyle(GlassPress(motion: motion))
-                        .help("选择会话模型")
+                        .help("选择会话模型 · " + model)
                         .accessibilityLabel("当前模型，\(model)")
                 } else {
                     badge
@@ -54,8 +55,8 @@ struct ComposerBar: View {
                 }
             }
             .foregroundStyle(Color(nsColor: glass ? palette.ink : palette.secondary))
-            .font(.glass(.captionStrong))
-            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.85 : 0), radius: 1, y: 1)
+            .font(.glass(.caption))
+            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.52 : 0), radius: 1, y: 1)
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")

@@ -47,7 +47,7 @@ func symbol(_ name: String, _ size: CGFloat = 14) -> NSImage? {
 class Action: MotionButton {
     // These controls paint to their entire bounds, with no AppKit bezel margins.
     override var alignmentRectInsets: NSEdgeInsets { .init() }
-    enum Look { case plain, feature, primary, subtle, line, picked, danger, accent }
+    enum Look { case plain, feature, primary, send, subtle, line, picked, danger, accent }
     var style: Look { didSet { needsDisplay = true } }
     var radius: CGFloat = 8
     var leading = false
@@ -86,23 +86,27 @@ class Action: MotionButton {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         let tint: NSColor
         let background: NSColor
+        let prominent = style == .primary || (style == .send && isEnabled)
         switch style {
         case .plain: tint = hot > 0.4 ? p.ink : p.secondary; background = .clear
         case .feature: tint = p.accent; background = .clear
         case .subtle:
             tint = p.ink
-            background = theme.usesGlass ? p.stock.withAlphaComponent(0.87 + hot * 0.13) : p.control
+            background = theme.usesGlass ? p.hover : p.control
         case .picked: tint = p.accent; background = p.picked
         case .line: tint = p.secondary; background = .clear
         case .accent: tint = p.accent; background = p.accent.withAlphaComponent(0.12)
         case .danger: tint = p.error; background = p.error.withAlphaComponent(0.08)
-        case .primary:
+        case .send where !isEnabled:
+            tint = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? p.ink : p.secondary
+            background = p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
+        case .primary, .send:
             tint = p.sendForeground
             background = p.primary.withAlphaComponent(isEnabled ? 1 : 0.69)
         }
         background.setFill()
         shape.fill()
-        if style == .primary {
+        if prominent {
             let top = NSColor.white.withAlphaComponent(0.27 + 0.14 * hot)
             let y: CGFloat = isFlipped ? 0 : bounds.height
             NSGraphicsContext.saveGraphicsState()
@@ -112,7 +116,7 @@ class Action: MotionButton {
             NSGraphicsContext.restoreGraphicsState()
         }
         if down || hot > 0 {
-            let effect = style == .primary ? NSColor.white.withAlphaComponent(0.12) : p.hover
+            let effect = prominent ? NSColor.white.withAlphaComponent(0.12) : p.hover
             (down ? p.picked : effect.withAlphaComponent(effect.alphaComponent * hot)).setFill()
             shape.fill()
         }
@@ -121,7 +125,7 @@ class Action: MotionButton {
             p.ink.setStroke()
             shape.stroke()
         }
-        let color = isEnabled || style == .primary || style == .line ? tint : p.muted
+        let color = isEnabled || style == .primary || style == .send || style == .line ? tint : p.muted
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let body = NSAttributedString(string: title, attributes: [.font: font ?? theme.font(.label),

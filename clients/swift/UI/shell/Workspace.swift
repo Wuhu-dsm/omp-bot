@@ -126,6 +126,7 @@ final class Workspace: Plane {
             protectControls()
             animate(0.23, (\.visibility, enabled ? 0 : 1))
         }
+        transcript.onReadingLayout = { [weak self] in self?.updateReadingMask() }
         transcript.onBackdrop = { [weak self] point in
             guard let self else { return }
             scenery.click(at: scenery.convert(point, from: transcript))
@@ -517,6 +518,11 @@ final class Workspace: Plane {
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
         transcript.place(origin, head + (atTop ? notice : 0), col, inputY - queueHeight - notice - head - progressHeight - 9)
-        scenery.readingRect = state.welcome ? .zero : scenery.convert(transcript.readingRect, from: transcript)
+        updateReadingMask()
+    }
+
+    private func updateReadingMask() {
+        let area = transcript.readingRect
+        scenery.readingRect = state.welcome || area.isEmpty ? .zero : scenery.convert(area, from: transcript)
     }
 }

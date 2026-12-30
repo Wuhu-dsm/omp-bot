@@ -5,6 +5,9 @@ final class AsidePanel: ContentDrawer {
     let home, back, new: Action
     private let header = caption("侧问概览")
     private let blank = caption("还没有侧问")
+    private lazy var navigation = GlassHost(theme, radius: 15)
+    private lazy var createGlass = GlassHost(theme, radius: 15)
+    private lazy var selection = GlassHost(theme, radius: GlassMetrics.controlRadius)
     private let index = Plane()
     private let scroll = NSScrollView()
     private let rows = Plane()
@@ -26,7 +29,7 @@ final class AsidePanel: ContentDrawer {
         super.init(theme, subject: "侧问")
         setAccessibilityLabel("侧边聊天")
         panel.install(index)
-        index.install(header, home, back, new, scroll, blank)
+        index.install(navigation, createGlass, header, home, back, new, scroll, blank)
         scroll.drawsBackground = false
         scroll.documentView = rows
         scroll.hasVerticalScroller = true
@@ -43,6 +46,7 @@ final class AsidePanel: ContentDrawer {
 
     override func apply() {
         super.apply()
+        for host in [navigation, createGlass, selection] { host.apply(theme) }
         header.font = theme.font(.bodyStrong)
         header.textColor = theme.palette.ink
         blank.font = theme.font(.label)
@@ -55,6 +59,7 @@ final class AsidePanel: ContentDrawer {
         available = state.connected && state.review == nil && state.approval == nil
         writable = state.editable && available
         new.isHidden = !writable
+        createGlass.isHidden = new.isHidden
         visible?.writable = writable
     }
 
@@ -132,6 +137,7 @@ final class AsidePanel: ContentDrawer {
         back.isHidden = last == nil
         blank.isHidden = !topics.isEmpty
         rows.subviews.forEach { $0.removeFromSuperview() }
+        if last != nil { rows.addSubview(selection) }
         for topic in topics {
             let label = topic.title.isEmpty ? "新侧问" : topic.title
             let row = Action(theme, label, icon: topic.promoted ? "arrow.triangle.branch" : "bubble.left",
@@ -156,12 +162,17 @@ final class AsidePanel: ContentDrawer {
         index.frame = bounds
         let w = bounds.width, h = bounds.height
         header.place(19, 13, w - 100, 24)
+        navigation.place(10, 46, back.isHidden ? 85 : 188, 30)
         home.place(10, 46, 85, 30)
         back.place(98, 46, 100, 30)
         new.place(w - 114, 46, 100, 30)
+        createGlass.frame = new.frame
         scroll.place(10, 85, w - 20, h - 100)
         blank.place(19, 105, w - 38, 22)
         rows.place(0, 0, scroll.contentSize.width, CGFloat(topics.count) * 38)
-        for (i, row) in rows.subviews.enumerated() { row.place(0, CGFloat(i) * 38, rows.bounds.width, 34) }
+        for (i, row) in rows.subviews.compactMap({ $0 as? Action }).enumerated() {
+            row.place(0, CGFloat(i) * 38, rows.bounds.width, 34)
+            if row.style == .picked { selection.frame = row.frame }
+        }
     }
 }

@@ -57,20 +57,22 @@ final class ReadingMarkup {
         let end = (text.string as NSString).paragraphRange(for: NSRange(location: last, length: 0))
         if let style = text.attribute(.paragraphStyle, at: last, effectiveRange: nil) as? NSParagraphStyle,
            style.textBlocks.isEmpty, let copy = style.mutableCopy() as? NSMutableParagraphStyle {
-            copy.paragraphSpacing += 14
+            // Rich blocks already reserve a trailing gap. Keep one interval between turns.
+            if line.role == "assistant", relativeTo == nil { copy.paragraphSpacing = 30 }
+            else { copy.paragraphSpacing += 14 }
             text.addAttribute(.paragraphStyle, value: copy, range: end)
         }
     }
 
     private func append(_ body: NSAttributedString, height: CGFloat, indent: CGFloat = 0,
-                        gap: CGFloat = 0) {
+                        gap: CGFloat = 0, hanging: CGFloat = 0) {
         let start = text.length
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = height
         style.maximumLineHeight = height
         style.paragraphSpacing = gap
         style.firstLineHeadIndent = indent
-        style.headIndent = indent
+        style.headIndent = indent + hanging
         style.tailIndent = -indent
         text.append(body)
         text.append(NSAttributedString(string: "\n", attributes: [.font: theme.font(.readingBody)]))
@@ -152,6 +154,19 @@ final class ReadingMarkup {
             append(inline(prose.joined(separator: "\n")), height: lineHeight)
             prose.removeAll(keepingCapacity: true)
         }
+        // Preserve blank paragraphs in the selection, compacting only the ones next to display math.
+        let compact: CGFloat = 5
+        var blank: Int?, formulaEnd: Int?
+        func display(_ literal: String) {
+            if let blank, blank + 1 == text.length {
+                let style = NSMutableParagraphStyle()
+                style.minimumLineHeight = compact
+                style.maximumLineHeight = compact
+                text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: blank, length: 1))
+            }
+            append(formula(literal), height: 32, indent: 12)
+            formulaEnd = text.length
+        }
         var i = 0
         while i < lines.count {
             let raw = lines[i]
@@ -163,7 +178,7 @@ final class ReadingMarkup {
                     let source = lines[(i - 1)...end].joined(separator: "\n").trimmingCharacters(in: .whitespaces)
                     let literal = String(source.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
                     flushProse()
-                    append(formula(literal), height: 32, indent: 12)
+                    display(literal)
                     i = end + 1
                     continue
                 }
@@ -182,7 +197,7 @@ final class ReadingMarkup {
                     ((opening.hasPrefix("<?xml ") || opening.hasPrefix("<!--")) && opening.contains("<svg")) {
                     fence(literal, language: "svg", key: "\(id):\(start)", sources: sources, incomplete: incomplete)
                 } else if !incomplete, ["math", "latex", "tex"].contains(language) {
-                    append(formula(literal), height: 32, indent: 12)
+                    display(literal)
                 } else {
                     fence(literal, language: language, key: "\(id):\(start)", sources: sources, incomplete: incomplete)
                 }
@@ -246,13 +261,17 @@ final class ReadingMarkup {
                 append(quote, height: lineHeight, indent: 16)
             } else if raw.hasPrefix("- ") || raw.hasPrefix("* ") {
                 flushProse()
-                append(inline("•  " + raw.dropFirst(2)), height: lineHeight, indent: 6)
+                let marker = "•  "
+                let item = inline(marker + raw.dropFirst(2))
+                let prefix = item.attributedSubstring(from: NSRange(location: 0, length: marker.utf16.count))
+                append(item, height: lineHeight, indent: 6, hanging: prefix.size().width)
             } else if raw.contains("\u{1b}[") {
                 flushProse()
                 append(CodeStyle.attributed(raw, language: "ansi", theme: theme), height: lineHeight)
             } else if trimmed.isEmpty {
                 flushProse()
-                append(inline(raw), height: raw.isEmpty ? 11 : lineHeight)
+                if raw.isEmpty { blank = text.length }
+                append(inline(raw), height: raw.isEmpty ? (formulaEnd == text.length ? compact : 11) : lineHeight)
             } else {
                 prose.append(raw)
             }

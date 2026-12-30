@@ -80,6 +80,7 @@ extension ShellChecks {
 
     static func editorSize(_ body: Workspace) throws -> [Int] {
         let input = try start(body, text: "")
+        try checkEditorEmphasis(body)
         guard let scroll = input.enclosingScrollView else { throw InspectionFailure("scroll host") }
         var widths = [Int]()
         for (width, height) in [(1280, 900), (640, 480)] {
@@ -99,6 +100,46 @@ extension ShellChecks {
             widths.append(Int(body.bounds.width))
         }
         return widths
+    }
+
+    private static func checkEditorEmphasis(_ body: Workspace) throws {
+        let editor = body.editor, send = editor.send
+        func buttonChroma() throws -> CGFloat {
+            let area = NSRect(x: 5, y: send.bounds.midY, width: 1, height: 1)
+            guard let pixels = send.bitmapImageRepForCachingDisplay(in: area) else {
+                throw InspectionFailure("missing send surface")
+            }
+            send.cacheDisplay(in: area, to: pixels)
+            guard let c = pixels.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5
+            else { throw InspectionFailure("invisible send surface") }
+            return max(c.redComponent, c.greenComponent, c.blueComponent) - min(c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let scene = body.look.sceneID
+        defer { body.look.select(scene) }
+        for id in ["wulin", "toussaint"] {
+            body.look.select(id)
+            body.layoutSubtreeIfNeeded()
+            let empty = try buttonChroma()
+            editor.replace("发送")
+            let active = try buttonChroma()
+            try check(send.isEnabled && empty < 0.20 && active > empty + 0.14, "send emphasis \(id) \(empty), \(active)")
+            editor.replace("")
+            let reset = try buttonChroma()
+            try check(!send.isEnabled && abs(reset - empty) < 0.015, "clearing draft left active send color")
+            guard let tray = editor.subviews.compactMap({ $0 as? Panel }).first(where: { !$0.embedded && !$0.isHidden }),
+                  let layer = tray.layer, let window = body.window else { throw InspectionFailure("missing tray") }
+            try check(window.makeFirstResponder(nil), "resign input")
+            let resting = layer.shadowOpacity
+            try check(window.makeFirstResponder(editor.input) && tray.focused && layer.shadowOpacity > resting + 0.10,
+                      "editor shadow did not distinguish keyboard focus")
+        }
+        var readOnly = try state()
+        readOnly.selected = "只读"
+        readOnly.rights = .observe
+        body.update(readOnly)
+        try check(editor.bar.rootView.choose == nil && editor.bar.rootView.model == "loopback", "model button in read-only conversation")
+        body.update(try state())
+        try check(editor.bar.rootView.choose != nil && body.window?.makeFirstResponder(editor.input) == true, "model or focus lost")
     }
 
     static func clipboard(_ body: Workspace) throws -> [String] {

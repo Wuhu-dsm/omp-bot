@@ -137,11 +137,13 @@ final class TranscriptView: Plane {
 
     private let theme: DesktopAppearance
     private let bubbleSurfaces = TextGlass(radius: GlassMetrics.bubbleRadius)
-    private let codeSurfaces = TextGlass(radius: InlineCode.radius)
+    private let cardSurfaces = TextGlass(radius: RichControls.radius)
+    private let codeSurfaces = TextGlass(radius: InlineCode.radius, opacity: 0.6)
     private let pane = ReadingPane()
     private let document: TranscriptDocument
     private let rail: ScrollRail
     private let jump: Action
+    private lazy var jumpGlass = GlassHost(theme, radius: 14)
     private(set) var lines: [TranscriptLine] = []
     var visibleSources: Set<String> { document.sources }
     var onLinesChanged: (() -> Void)?
@@ -210,7 +212,7 @@ final class TranscriptView: Plane {
         jump.perform = { [weak self] in self?.returnToTail() }
         rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
         rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
-        install(pane, rail, jump)
+        install(pane, rail, jumpGlass, jump)
         apply()
     }
 
@@ -218,6 +220,7 @@ final class TranscriptView: Plane {
 
     func apply() {
         rail.thumb.layer?.backgroundColor = theme.palette.secondary.withAlphaComponent(1).cgColor
+        jumpGlass.apply(theme)
         jump.needsDisplay = true
         invalidate()
     }
@@ -340,6 +343,7 @@ final class TranscriptView: Plane {
         let preferred = bounds.width - 48
         let jumpX = preferred >= right + 4 ? preferred : right - BubbleActions.clearance - 4 - 28
         jump.place(max(0, jumpX), bounds.height - 32, 28, 28)
+        jumpGlass.frame = jump.frame
         var target = limit
         if let anchor {
             if let block = document.blocks.first(where: { $0.id == anchor.id && $0.kind == anchor.kind }) {
@@ -443,7 +447,7 @@ final class TranscriptView: Plane {
             while firstBlock > 0 && blocks[firstBlock - 1].frame.maxY >= top { firstBlock -= 1 }
             while firstBlock < blocks.count && blocks[firstBlock].frame.maxY < top { firstBlock += 1 }
         } else { firstBlock = 0 }
-        var bubbles = [NSRect](), code = [NSRect]()
+        var bubbles = [NSRect](), code = [NSRect](), cards = [NSRect]()
         if theme.usesGlass {
             // A sent bubble can still be entering just below its final position.
             for row in blocks[max(0, firstBlock - 1)...] {
@@ -451,14 +455,19 @@ final class TranscriptView: Plane {
                 if row.bubbleWidth > 0 {
                     let frame = document.bubbleFrame(row)
                     if frame.intersects(visible) { bubbles.append(convert(frame, from: document)) }
-                } else if !row.inlineCode.isEmpty && row.frame.intersects(visible) {
-                    for frame in row.inlineCode where frame.intersects(visible) {
+                } else if row.frame.intersects(visible) {
+                    let frames = row.rich?.cardFrames ?? []
+                    for frame in frames where frame.intersects(visible) {
+                        cards.append(convert(frame, from: document))
+                    }
+                    for frame in row.inlineCode where frame.intersects(visible) && !frames.contains(where: { $0.contains(frame) }) {
                         code.append(convert(frame, from: document))
                     }
                 }
             }
         }
         bubbleSurfaces.position(bubbles, below: pane)
+        cardSurfaces.position(cards, below: pane)
         codeSurfaces.position(code, below: pane)
     }
 
@@ -469,6 +478,7 @@ final class TranscriptView: Plane {
         let atLast = visibleRows.upperBound == lines.count
         let bottom = atLast && limit - y <= 5
         jump.isHidden = bottom
+        jumpGlass.isHidden = bottom || !theme.usesGlass
         rail.isHidden = limit <= 1 || rail.bounds.height < 12
         if !rail.isHidden {
             let height = min(rail.bounds.height, max(24, rail.bounds.height * pane.contentSize.height / document.frame.height))

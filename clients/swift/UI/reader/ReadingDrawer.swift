@@ -40,7 +40,10 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     let tabs = NSPopUpButton(frame: .zero, pullsDown: false)
     let text = ReadingDocument()
     private let scroll = NSScrollView()
+    private let webStatus = caption()
     private let source: Action
+    private lazy var outlineGlass = GlassHost(theme, radius: 14)
+    private lazy var sourceGlass = GlassHost(theme, radius: 15)
     private let outline = NSPopUpButton(frame: .zero, pullsDown: true)
     private var headings = [NSRange]()
     private var locations = [URL]()
@@ -58,7 +61,11 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         source = Action(theme, "显示原文", icon: "chevron.left.forwardslash.chevron.right")
         super.init(theme, subject: "预览")
         setAccessibilityLabel("阅读抽屉")
-        panel.install(tabs, outline, source, scroll)
+        panel.install(outlineGlass, sourceGlass, tabs, outline, source, scroll, webStatus)
+        webStatus.alignment = .center
+        webStatus.font = theme.font(.body)
+        webStatus.textColor = theme.palette.secondary
+        webStatus.isHidden = true
         tabs.isBordered = false
         tabs.font = theme.font(.bodyStrong)
         outline.font = theme.font(.label)
@@ -95,7 +102,10 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
 
     override func apply() {
         super.apply()
+        outlineGlass.apply(theme)
+        sourceGlass.apply(theme)
         source.needsDisplay = true
+        webStatus.textColor = theme.palette.secondary
         // Never navigate the WebView or re-fetch its content on a palette change.
         guard let current, presented, browser == nil, current.scheme == "local" else { return }
         let range = text.selectedRange(), offset = scroll.contentView.bounds.origin
@@ -167,6 +177,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         preview?.close()
         preview = nil
         browser = nil
+        webStatus.isHidden = true
         current = url
         let content = url.scheme == "local" ? local(url) : nil
         let html = ["html", "htm"].contains(url.pathExtension.lowercased())
@@ -183,6 +194,10 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         text.string = ""
         if web {
             let host = ReaderPreview(origin: url, local: local)
+            host.loadingMessage = { [weak self] message in
+                self?.webStatus.stringValue = message ?? ""
+                self?.webStatus.isHidden = message == nil
+            }
             preview = host
             let child = host.open()
             browser = child
@@ -209,6 +224,8 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
             text.string = content ?? "未授权或文档已失效"
         }
         outline.isHidden = headings.isEmpty
+        outlineGlass.isHidden = outline.isHidden
+        sourceGlass.isHidden = source.isHidden
         text.scrollRangeToVisible(NSRange(location: 0, length: 0))
         needsLayout = true
     }
@@ -226,7 +243,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         attachmentWidth = nil
         current = nil
         dismissDrawer()
-        if !isHidden, let browser, !browser.bounds.isEmpty,
+        if !isHidden, let browser, !browser.isHidden, !browser.bounds.isEmpty,
            let pixels = browser.bitmapImageRepForCachingDisplay(in: browser.bounds) {
             browser.cacheDisplay(in: browser.bounds, to: pixels)
             let image = NSImage(size: browser.bounds.size)
@@ -272,10 +289,13 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         tabs.place(12, 11, width - 94, 26)
         outline.place(12, 47, 78, 26)
         source.place(width - 40, 46, 30, 30)
+        outlineGlass.frame = outline.frame.insetBy(dx: -2, dy: -1)
+        sourceGlass.frame = source.frame
         let top: CGFloat = source.isHidden && outline.isHidden ? 46 : 82
         scroll.place(10, top, width - 20, bounds.height - top - 12)
         text.setFrameSize(.init(width: scroll.contentSize.width, height: max(text.frame.height, scroll.contentSize.height)))
         text.layoutTables()
+        webStatus.place(12, scroll.frame.midY - 11, width - 24, 22)
         browser?.frame = scroll.frame
         closingPage?.frame = scroll.frame
     }

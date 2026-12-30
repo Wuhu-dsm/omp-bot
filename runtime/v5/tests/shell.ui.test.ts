@@ -174,11 +174,11 @@ test("restore the editor after reversing welcome and immersive transitions", asy
 });
 
 test("keep both rails translucent over scenery and solid on request", async () => {
-  expect(await windowCase("rails")).toEqual(["toussaint", "unity", "plain"]);
+  expect(await windowCase("rails")).toEqual(["toussaint", "wulin", "plain"]);
 });
 
 test("change scenery in the appearance drawer without losing the draft", async () => {
-  expect(await windowCase("drawer")).toEqual(["unity", "plain", "unity"]);
+  expect(await windowCase("drawer")).toEqual(["wulin", "plain", "wulin"]);
 });
 
 test("isolate the provisioned desktop profile from other workspaces", async () => {

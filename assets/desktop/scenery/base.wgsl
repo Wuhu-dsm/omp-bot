@@ -7,7 +7,6 @@ var<private> pointer: vec2<f32>;
 var<private> resolution: vec2<f32>;
 var<private> click: vec3<f32>;
 var<private> crop: vec4<f32>;
-var<private> classic: i32;
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
     let rect = u_rune.tex[0].atlas_uv;

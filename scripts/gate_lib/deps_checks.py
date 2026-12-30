@@ -82,6 +82,26 @@ def is_production_code(path: str) -> bool:
             and path.endswith(SOURCES))
 
 
+def glass_surfaces(path: str, source: str):
+    """Guard the native material boundary and obvious unbacked panel declarations."""
+    source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+    require(not re.search(r'\bclearGlass\s*:', source), f'{path}: GlassKit forbids material overrides')
+    if path == 'clients/swift/UI/shell/Appearance/GlassKit.swift':
+        require(re.search(r'\.glassEffect\s*\(\s*\.clear\s*,', source)
+                and not re.search(r'\.glassEffect\s*\((?!\s*\.clear\s*,)', source)
+                and re.search(r'\.style\s*=\s*\.clear\b', source),
+                f'{path}: GlassKit must use clear glass in SwiftUI and AppKit')
+        return
+    require(not re.search(r'\bNS(?:Glass|Visual)EffectView\b|\.glassEffect\s*\(|'
+                          r'\.(?:ultraThin|thin|regular|thick|ultraThick)Material\b', source),
+            f'{path}: use GlassKit for cards and panels')
+    # Data models named Card and native controllers do not paint their own surfaces.
+    for view in re.finditer(r'\b(?:struct|class)\s+(\w*(?:Card|Panel|Drawer)(?:View)?)\s*(?:<[^{}]+>)?\s*:\s*'
+                            r'(?:View|NSView|Plane)\b.*?(?=^\}|\Z)', source, re.M | re.S):
+        require(re.search(r'\b(?:Panel|GlassHost|GlassSurface|GlassInset|systemGlass)\s*\(', view[0]),
+                f'{path}: {view[1]} must share a GlassKit backing')
+
+
 def import_boundaries(path: str, source: str):
     def reject(condition, reason):
         require(not condition, f'{path}: {reason}')
@@ -96,6 +116,8 @@ def import_boundaries(path: str, source: str):
                          r'@omp-bot/|vendor/|runtime/', source), 'client must use public IPC')
         if re.search(r'\bimport\s+(?:SwiftUI|AppKit|WinUI)\b', source):
             reject(not path.startswith('clients/swift/UI/'), 'visible module missing from Swift UI tree')
+        if path.startswith('clients/swift/UI/') and path.endswith('.swift'):
+            glass_surfaces(path, source)
         if re.search(r'WKWebView|WebView2', source):
             reject(not path.startswith('clients/swift/UI/webview/'), 'system preview only')
         reject(re.search(r'AddHostObjectToScript|WebMessageReceived|PostWebMessageAs|'

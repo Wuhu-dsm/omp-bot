@@ -32,7 +32,27 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     let measured = String(json.dropLast()) + #","context":"# + detail + "}"
     let report = try JSONDecoder().decode(UsageReport.self, from: Data(measured.utf8))
     let status = body.status, meter = status.usage
-    body.update(try ShellChecks.state())
+    let ready = try ShellChecks.state()
+    body.update(ready)
+    try check(status.model.value == "用量" && status.usageButton.accessibilityLabel() == "查看用量 · loopback" &&
+              status.usageButton.toolTip == status.usageButton.accessibilityLabel(), "duplicate model or missing accessible usage")
+    let memory = status.memory.subviews.compactMap { $0 as? NSTextField }.first
+    try check(memory?.font?.pointSize == 12 && status.memory.value.hasSuffix("宿主 待机"), "memory label is not secondary")
+    status.update(ready.service, connected: false)
+    try check(status.model.value.contains("未连接") && status.memory.value.hasSuffix("宿主 未连接") &&
+              status.usageButton.toolTip?.contains("loopback") == false, "stale host after disconnect")
+    status.update(try ShellChecks.state(false).service, connected: true)
+    try check(status.model.value.contains("未配置"), "missing setup state")
+    let stopping = try JSONDecoder().decode(ServiceInfo.self, from: Data(
+        #"{"configured":true,"running":true,"active":1,"model":"loopback","stopping":true}"#.utf8))
+    status.update(stopping, connected: true)
+    body.look.toggleTheme()
+    try check(status.memory.value.hasSuffix("宿主 正在停止") && memory?.textColor == body.look.palette.ink,
+              "stopping status faded across themes")
+    body.look.toggleTheme()
+    status.update(ready.service, connected: true)
+    body.layoutSubtreeIfNeeded()
+    try check(status.model.value == "用量" && status.memory.value.hasSuffix("宿主 待机"), "stale reconnect state")
     status.setUsage(report, for: "a")
     try check(body.window?.makeFirstResponder(body.editor.input) == true, "editor focus before usage")
     var fetched = [Bool]()

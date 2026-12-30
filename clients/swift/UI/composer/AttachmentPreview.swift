@@ -67,6 +67,9 @@ final class AttachmentPreview: NSPanel {
         scroll.documentView = field
         surface.install(badge, note, background, scroll, dismiss)
         dismiss.place(width - (editable ? 152 : 80), height - 46, 64, 30)
+        let dismissGlass = GlassHost(theme, radius: dismiss.radius)
+        dismissGlass.frame = dismiss.frame
+        surface.addSubview(dismissGlass, positioned: .below, relativeTo: dismiss)
         dismiss.keyEquivalent = "\u{1b}"
         dismiss.keyEquivalentModifierMask = []
         dismiss.perform = { [weak self] in self?.cancelOperation(nil) }

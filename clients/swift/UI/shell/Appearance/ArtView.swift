@@ -245,15 +245,18 @@ class ArtView: NSView {
             buffer.commit()
             if canvas.isHidden {
                 canvas.isHidden = false
-                needsDisplay = true
+                if !keepsBackdrop { needsDisplay = true }
             }
         } catch { report(error) }
     }
 
+    // Opaque scenery can keep its still beneath the first drawable. Transparent
+    // artwork (logo, rim) must clear its fallback when the canvas appears.
+    var keepsBackdrop: Bool { false }
     var fallbackFrame: NSRect { bounds }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard canvas.isHidden, let image else { return }
+        guard canvas.isHidden || keepsBackdrop, let image else { return }
         image.draw(in: fallbackFrame, from: .zero, operation: .sourceOver, fraction: 1,
                    respectFlipped: true, hints: nil)
     }

@@ -2,7 +2,7 @@
 
 [架构分工](architecture.md#macos-界面选型) · [原型与校对](ui-spec.md#macos-校对顺序) · [同版实拍](acceptance/m1.md#macos-界面校对)
 
-[GlassKit.swift](../clients/swift/UI/shell/Appearance/GlassKit.swift) 是共享样式入口。所有颜色从当前风景或纯色主题的 `Palette` 取得。窗口内的动态风景继续由同一张 Metal 画布绘制。
+[GlassKit.swift](../clients/swift/UI/shell/Appearance/GlassKit.swift) 是共享样式入口。所有颜色从当前风景或纯色主题的 `Palette` 取得。同一张 Metal 画布只保留浅色陶森特和深色庞镇夜雨。恢复旧配置以明暗和显示风景开关为准。两种无背景模式独立保留。
 
 ## 视觉令牌
 
@@ -25,7 +25,7 @@
 
 - 助手阅读正文保持 16/25 pt，用户正文保持 14/22 pt，风景输入保持 15/23 pt。普通说明与操作不得低于 12 pt。仓耳今楷02 正文使用 Kami 今楷基线的 0.3 pt 字距，标题与操作文字不添加编辑排版字距。衬线只用 400/500，禁止 100、900 和合成 700；Markdown 普通强调与强强调均使用 W05，再按字身的 1% 与 2.6% 加厚笔画，不改变字宽和行距。
 - 字体资源固定为仓耳官方 `TsangerJinKai02-W04.ttf` 与 `TsangerJinKai02-W05.ttf`，授权说明随正式包分发，文件摘要见 `assets/desktop/TsangerJinKai02.sha256`。官方允许个人非商业免费使用，本项目仅在该场景嵌入原始文件，不做子集或改名，商业使用另行取得授权，缺资源或静默回退均视为失败。
-- 普通玻璃与实色面板不画深色实线外框。`GlassStroke.none` 为常态；旧系统材质和低透明度表面用 `GlassStroke.hairline` 的渐变亮边，选中用 `GlassStroke.selection`，焦点用 `GlassStroke.focus`，提高对比度用 `GlassStroke.contrast`。内嵌控件不重复描边。
+- 清透玻璃与实色面板不画深色实线外框。`GlassStroke.none` 为常态；旧系统材质和低透明度表面用 `GlassStroke.hairline` 的渐变亮边，选中用 `GlassStroke.selection`，焦点用 `GlassStroke.focus`，提高对比度用 `GlassStroke.contrast`。内嵌控件不重复描边。
 - 分隔线只用于表达信息分组，采用 `GlassStroke.separator`，不能拿通栏实线代替面板层次。按下、悬停、选中和面板转场继续共用 `GlassMotion`，新组件不得另写时长或弹簧。
 - 组件只显示当前决策所需的信息。重复运行与流转状态优先使用一致图形，不用文字占据常态空间；对象名称、必要错误、风险、权限与无障碍说明保留文字。图标已明确表达时，不在同一组件重复堆叠标题、副标题和快捷键，图形状态必须有悬停说明和 VoiceOver 名称。
 
@@ -51,11 +51,11 @@
 
 | 组件 | 适用位置 | 用法 |
 | --- | --- | --- |
-| `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。顶栏左右各用一片清透玻璃，收展不改材质 |
-| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的清透异形玻璃。会话和设置选中态保留主题色，使用同款清透玻璃，普通会话行不采样。收起时整片平移。底部铺满窗口，用透明渐变、渐隐亮边和读数间的细分隔形成独立区域，不叠加第二层模糊 |
-| [Panel](../clients/swift/UI/shell/Panel.swift) | `.right`、`.tray`、`.editor`、`.notice` | 首问和追问用清透玻璃与薄着色，常态不重复描边，键盘焦点保持柔光。右侧面板和通知保留常规材质。欢迎页托盘中的编辑器用 `embedded` 关闭第二次采样 |
-| `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者提供内层按钮底色。状态变化仍由使用方负责 |
-| `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中 |
+| `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。顶栏工具组和工作区路径分别使用清透玻璃。路径随内容收宽，收展不改文字起点，遮挡时同步隐藏 |
+| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的清透异形玻璃。会话和设置选中态保留主题色，使用同款清透玻璃，普通会话行不采样。分组标题用 `captionStrong`，会话行高 32 pt、间隔 2 pt，保留 16 pt 状态槽。已载入标题重名时在状态槽前附会话标识前六位，使用次要字色，悬停与辅助功能同步区分。新建按钮使用 `GlassInset`。收起时整片平移。底部铺满窗口，用透明渐变、渐隐亮边和读数间的细分隔形成独立区域，不叠加第二层模糊。底栏正常连接仅显示「用量」，悬停与辅助功能保留模型名，内存用 12 pt 次要字色，停止和断连保持突出 |
+| [Panel](../clients/swift/UI/shell/Panel.swift) | `.right`、`.tray`、`.editor`、`.notice` | 首问和追问用清透玻璃与薄着色，常态不重复描边，键盘焦点保持柔光。候选列表、空态、右侧抽屉、通知与编辑器共用同一清透材质。新卡片和面板必须走 GlassKit，禁止独立引入模糊材质或用厚底色覆盖玻璃。欢迎和追问复用同一个 `Panel`、`GlassHost` 和着色层。切换时只更新几何、外观和内容。队列内的编辑器用 `embedded` 复用队列底板 |
+| `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者承托按钮和内层卡片。选中态用 `GlassSelection`，未选中的行和同组图标共用父层。侧问与阅读共用标题工具玻璃，操作组、便笺与预览按组铺底。网页宿主仅处理装载和空白状态，不改网页本身。状态变化仍由使用方负责 |
+| `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中。模型胶囊高 25 pt，可操作热区高 30 pt，只读信息弱化。空稿发送按钮采用中性色，有效内容恢复强调色 |
 | `GlassMetrics`、`GlassMotion` | 两栏、编辑框、列表、标题与[原生按钮](../clients/swift/UI/shell/Appearance/MotionButton.swift) | 统一边距、弧度、回弹参数与动效时长。面板位置由[同一个窗口时钟](../clients/swift/UI/shell/WorkspaceMotion.swift)驱动 |
 | `RunStatusMark` | [会话行](../clients/swift/UI/shell/Sidebar.swift) | 16 pt 固定状态槽。排队为时钟，准备为原生活动指示，生成中为三点节奏，待审批为举手，中断为停止，失败为感叹号，已中断为斜线圆，待核对为问号；完成与已处理留白。颜色只辅助形状，减动时保留静态图形 |
 
@@ -75,13 +75,13 @@
 - [行内标签](../clients/swift/UI/composer/PromptChips.swift)在输入区、待发列表、队列编辑和用户气泡复用 `GlassBadge`，占位标签、模型与附件胶囊共用清透玻璃，保留强调色图标和 12 pt 中等字重，按正文行高收紧内距。行内标签标题与同一行正文共用文字基线，图标在胶囊内居中。按实际排版逐行定位，换行、换肤、气泡入场中段和落定后均保持对齐。沿用有景、纯色和辅助功能的材质切换规则。附件显示类型和序号，侧问显示 `/btw`，引用显示可读名称或安全别名。点击气泡标签打开对应本地预览，保护标签仅展示别名。TextKit 保留原文与选区，整块换行和删除。标签排版后的原生插入点必须对齐可见胶囊边缘。正文示例不套样式。
 - [内容抽屉](../clients/swift/UI/shell/ContentDrawer.swift)负责阅读和侧问的外框、缩放与关闭。窄窗与放大态保留窗口标题操作区。退场时正文与外框一起淡出，立即归还焦点并停止响应。切会话或撤销文件时立即清除旧内容。顶栏保留外观操作。
 - [公式](../clients/swift/UI/rich/MathText.swift)在正文、列表、表格与块级表达式里共用原生排版。核对中文下标、分数、幂和复合分母的分组。无法解析的表达式保留原文。金额和反引号内的示例保留字面值。
-- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)使用 TextKit 的实际文字范围绘制轻底；[表格](../clients/swift/UI/rich/TranscriptTable.swift)以留白为主、细分隔线为辅，只有表头保留极轻底色，行高与阅读正文一致。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
+- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)按 TextKit 的实际边界为可见代码块和表格铺 16 pt 圆角清透玻璃，裁掉滚出可视区的部分，保留可选文字与轻薄分层；[表格](../clients/swift/UI/rich/TranscriptTable.swift)以留白为主、细分隔线为辅，只有表头保留极轻底色，行高与阅读正文一致。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
 - [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。阅读列右侧容不下回到底部按钮时，将它固定在复制热区左侧，与滚动条分开。悬停、聚焦和滚动不改变按钮横向位置。
-- [会话正文](../clients/swift/UI/multi_window/Conversation.swift)与编辑框共用 `Workspace` 的列宽和中心线。风景下每个可见用户气泡用一片 21 pt 圆角的清透液态玻璃，边缘高光跟随系统材质。与正文同帧移动，不再绘制独立描边或叠加实底。旧系统用原生模糊材质，纯色、减少透明度与高对比度下回到实底。气泡内文字与标签按实际行高和字体升降部统一基线，排除段前距，单行、多行都垂直居中。助手正文保持通透，[行内代码](../clients/swift/UI/rich/InlineCode.swift)按 TextKit 换行拆成 6 pt 圆角底，复用气泡材质。纯色与降低透明度下使用主题实底，阅读抽屉沿用共享面板。主答已保存时，插话下方只显示插话的增量。核对同文消息、同轮连续追加、切回后补图和真正损坏的记录，见 [M67](manual-acceptance/m67.md)。
+- [会话正文](../clients/swift/UI/multi_window/Conversation.swift)与编辑框共用 `Workspace` 的列宽和中心线。风景下每个可见用户气泡用一片 21 pt 圆角的清透液态玻璃，边缘高光跟随系统材质。与正文同帧移动，不再绘制独立描边或叠加实底。旧系统用原生模糊材质，纯色、减少透明度与高对比度下回到实底。气泡内文字与标签按实际行高和字体升降部统一基线，排除段前距，单行、多行都垂直居中。助手正文保持通透，风景下文字阴影强度为 0.45。按 TextKit 实排范围更新柔边遮罩，列外和末行下方渐隐。列表续行按首行标记实际宽度缩进，块级公式紧邻的空行高 5 pt。同轮预留 24 pt 供复制操作，跨轮留白 30 pt。[行内代码](../clients/swift/UI/rich/InlineCode.swift)按 TextKit 换行拆成 6 pt 圆角底，玻璃高光透明度为气泡的 60%，普通主题不再叠加边线。纯色与降低透明度下使用主题实底，阅读抽屉沿用共享面板。主答已保存时，插话下方只显示插话的增量。核对同文消息、同轮连续追加、切回后补图和真正损坏的记录，见 [M67](manual-acceptance/m67.md)。
 
 ## 加一个面板内操作
 
-在已有玻璃面板中复用内层填色。下例中的 `palette`、`motion` 和 `retry` 来自外观快照和上层命令。
+新建卡片、抽屉和浮层时，用 `Panel`、`GlassSurface` 或 `GlassHost` 承托内容。内层操作组用 `GlassInset`，选中行用 `GlassSelection`。同一轮廓只铺一层玻璃。所有状态使用窗口当前的 `DesktopAppearance.palette` 快照，避免减透明后仍有玻璃。下例中的 `palette`、`motion` 和 `retry` 来自外观快照和上层命令。
 
 ```swift
 Button(action: retry) {
@@ -95,7 +95,7 @@ Button(action: retry) {
 ## 布局与材质
 
 - 左上角给交通灯、字标和开合按钮留出 40 pt 高的操作区。导航底面从顶端向下延伸，沿 20 pt 的内弧转入 30 pt 高的状态栏。内容区与拖动区独立命中。底栏切换背景后立即按新字体重新量宽。
-- 右侧抽屉包含自己的标题，距上下边界与右侧各 10 pt，连续圆角 20 pt。内层操作常用 12 pt 圆角。
+- 左栏着色从顶部到底部逐渐减淡。庞镇夜雨从 34% 降至 26%，陶森特从 39% 降至 32%。右栏的底色分别为 14% 和 12%，保留渐变。纯色和辅助功能回退不透景。右侧抽屉包含自己的标题，距上下边界与右侧各 10 pt，连续圆角 20 pt。内层操作常用 12 pt 圆角。
 - 普通边缘依靠浅高光、填色与柔投影。浅色风景降低面板着色，纯色界面保留微弱的明暗过渡。高对比度与键盘焦点保留易辨认的边界。
 - 编辑框圆角 23 pt，欢迎页托盘 26 pt。项目、草稿、工具行共用一个外轮廓和焦点柔光。内嵌编辑区只负责排版，关闭内部采样、描边和投影。欢迎页字标不绘制镜像。猫咪与托盘按空草稿确定起点，未发送不因输入或候选开合下移。首问和追问候选都在托盘上方，给候选预留完整行，避免遮住标志和标题。缩略图内不叠标题条，名称留在预览与辅助说明。气泡按可见内容布局。纯图也用同款标签，正文留空。正文、选择区和代码不铺整层玻璃。行内代码不改变原文索引、选择、搜索或复制。
 

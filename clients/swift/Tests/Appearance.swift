@@ -224,8 +224,14 @@ private struct AppearanceTests {
 
     static func gallery(_ look: DesktopAppearance, _ domain: String) throws -> [String] {
         var choices: [String] = []
-        let tiles = ScenePicker(look).items
-        try require(tiles.count == 12 && tiles.last?.selected == true, "plain selection")
+        let picker = ScenePicker(look)
+        let tiles = picker.items
+        try require(tiles.count == 3 && tiles.last?.selected == true, "expected two landscapes and a plain choice")
+        for panel in [picker, ScenePicker(look, includePlain: false)] {
+            try require(panel.items.count == (panel === picker ? 3 : 2) && panel.bounds.height < 180 &&
+                        panel.items.allSatisfy { panel.bounds.contains($0.frame) && $0.frame.minY == 40 } &&
+                        panel.bounds.maxX - panel.items.last!.frame.maxX < 20, "unused picker space or clipping")
+        }
         guard let renderer = look.renderer else { throw Failure("no renderer") }
         let picked = SceneTile(look: look, scene: look.scenes[0], selected: true)
         picked.frame = tiles[0].frame
@@ -252,7 +258,7 @@ private struct AppearanceTests {
                 choices.append(tile.title)
             }
         }
-        try require(thumbnails.count == 11 && !look.hasScenery, "thumbnail reuse or no-background failed")
+        try require(thumbnails.count == 2 && !look.hasScenery, "thumbnail reuse or no-background failed")
         let keyboard = ScenePicker(look)
         keyboard.keyDown(with: key(124))
         keyboard.keyDown(with: key(36))
@@ -260,12 +266,12 @@ private struct AppearanceTests {
         let cancelled = ScenePicker(look)
         cancelled.keyDown(with: key(53))
         let next = ScenePicker(look)
-        next.items[7].performClick(nil)
-        try require(look.sceneID == "farm", "new picker did not select")
-        keyboard.items[1].performClick(nil)
-        try require(look.sceneID == "farm", "replayed dismissed selection")
+        next.items[1].performClick(nil)
+        try require(look.sceneID == "wulin", "new picker did not select")
+        keyboard.items[0].performClick(nil)
+        try require(look.sceneID == "wulin", "replayed dismissed selection")
         cancelled.items[2].performClick(nil)
-        try require(look.sceneID == "farm", "replayed cancelled selection")
+        try require(look.sceneID == "wulin", "replayed cancelled selection")
         look.select("wulin")
         look.select("../unknown")
         look.toggleMotion()
@@ -274,12 +280,22 @@ private struct AppearanceTests {
         try require(restored.sceneID == "wulin" && restored.isDark && !restored.motion && restored.reduceTransparency,
                     "preference reload")
         restored.toggleTheme()
-        try require(restored.sceneID == "farm" && !restored.isDark, "light scene memory")
+        try require(restored.sceneID == "toussaint" && !restored.isDark, "light scene memory")
         restored.select(nil)
         restored.toggleTheme()
         try require(!restored.hasScenery && restored.isDark, "plain mode should stay plain")
         restored.restoreScene()
         try require(restored.sceneID == "wulin", "dark scene memory")
+        let defaults = UserDefaults(suiteName: domain)!
+        for dark in [false, true] {
+            let old = #"{"version":1,"dark":\#(dark),"scenery":true,"motion":false,"reduceTransparency":true,"lightScene":"farm","darkScene":"unity"}"#
+            defaults.set(Data(old.utf8), forKey: "desktop.appearance")
+            let fallback = try DesktopAppearance(directory: look.directory, defaults: defaults)
+            try require(fallback.sceneID == (dark ? "wulin" : "toussaint") && fallback.isDark == dark &&
+                        !fallback.motion && fallback.reduceTransparency, "retired scene or lost preferences")
+            fallback.toggleTheme()
+            try require(fallback.sceneID == (dark ? "toussaint" : "wulin"), "retired opposite scene")
+        }
         return choices
     }
 
@@ -342,10 +358,15 @@ private struct AppearanceTests {
             try require(try Pixels.capture(face).difference(Pixels.capture(still)) < 8, "hover did not settle")
             advance(look, 2.06)
         }
-        let dark = try Pixels.capture(face)
-        look.select("unity")
-        try require(try Pixels.capture(face).difference(dark, CGRect(x: 352, y: 36, width: 46, height: 68),
-                                                       threshold: 45) > 500, "missing Paris ear ribbon")
+        for scene in look.scenes {
+            look.select(nil)
+            if scene.isDark != look.isDark { look.toggleTheme() }
+            try await face.ready()
+            let plain = try Pixels.capture(face)
+            look.select(scene.id)
+            try require(try Pixels.capture(face).difference(plain, CGRect(x: 352, y: 36, width: 46, height: 92),
+                                                           threshold: 45) > 340, "missing charm \(scene.id)")
+        }
         var triples = 0
         face.onTripleClick = { triples += 1 }
         [1.0, 1.27, 2.31, 2.49].forEach { face.tap(at: $0) }
@@ -367,8 +388,8 @@ private struct AppearanceTests {
         var events: [Bool] = []
         scenery.onImmersiveChange = { events.append($0) }
         var results: [String] = []
-        let points: [(Double, Double)] = [(506, 126), (503, 128), (527, 146), (513, 108),
-            (522, 165), (446, 119), (570, 190), (541, 237), (538, 167), (573, 205), (576, 208)]
+        let points: [(Double, Double)] = [(506, 126), (527, 146)]
+        try require(look.scenes.count == points.count, "untested landmark")
         for (scene, pixel) in zip(look.scenes, points) {
             look.select(scene.id)
             try await scenery.ready()
@@ -390,46 +411,20 @@ private struct AppearanceTests {
             try require(look.clock.egg == 0, "landmark did not trigger \(scene.id)")
             try require(hypot(look.clock.impact.x - reference.x, look.clock.impact.y - reference.y) < 0.003,
                         "landmark position \(scene.id)")
-            if scene.id == "unity" {
-                try require(scenery.handleKey(key(53)) && events == [true, false], "escape narrow frame")
-                events.removeAll()
-            }
             advance(look, 0.35)
             scenery.setFrameSize(NSSize(width: 640, height: 360))
             let hit = CGPoint(x: pixel.0, y: pixel.1)
             scenery.click(at: hit)
-            if scene.id == "unity" {
-                try require(events == [true], "Paris must hide chrome once")
-                advance(look, 0.68)
-                let launch = try Pixels.capture(scenery)
-                advance(look, 1.4)
-                let flight = try Pixels.capture(scenery)
-                let wingspan = flight.count(CGRect(x: 352, y: 118, width: 80, height: 66)) { index in
-                    Int(flight.bytes[index]) + Int(flight.bytes[index + 1]) + Int(flight.bytes[index + 2]) < 113
-                }
-                try require(wingspan > 90 && wingspan < 890, "missing jumper \(wingspan)")
-                advance(look, 1.65)
-                let landing = try Pixels.capture(scenery)
-                try require(launch.difference(flight) > 60_000 && flight.difference(landing) > 60_000, "Paris sequence")
-                try require(events == [true], "chrome returned before landing")
-                advance(look, 1.6)
-                try require(events == [true, false], "Paris failed to restore chrome")
-                scenery.triggerEgg()
-                try require(scenery.handleKey(key(53)) && events.suffix(2) == [true, false], "escape during leap")
-                scenery.triggerEgg()
-            } else {
-                try require(look.clock.egg == 0, "wide hit after resize \(scene.id)")
-                advance(look, scene.id == "wulin" ? 0.85 : 2.2)
-                let effect = try Pixels.capture(scenery)
-                let withoutEgg = scenery.frameData(revealingEgg: false)
-                let difference = try effect.difference(Pixels.capture(scenery, frame: withoutEgg), threshold: 4)
-                try require(difference > 50, "missing effect \(scene.id) \(difference)")
-                scenery.triggerEgg()
-            }
+            try require(look.clock.egg == 0, "wide hit after resize \(scene.id)")
+            advance(look, scene.id == "wulin" ? 0.85 : 2.2)
+            let effect = try Pixels.capture(scenery)
+            let withoutEgg = scenery.frameData(revealingEgg: false)
+            let difference = try effect.difference(Pixels.capture(scenery, frame: withoutEgg), threshold: 4)
+            try require(difference > 50, "missing effect \(scene.id) \(difference)")
             let shader = scenery.shader?.rawValue ?? ""
-            results.append("\(scene.id) \(shader) \(Int(scenery.frameData().params[0].x)) \(scene.spell)")
+            results.append("\(scene.id) \(shader) \(scene.spell)")
         }
-        try require(events == [true, false, true, false, true, false], "selection must end cinema")
+        try require(events.isEmpty, "landmark hid the workspace")
         return results
     }
 
@@ -438,18 +433,21 @@ private struct AppearanceTests {
         scenery.setFrameSize(NSSize(width: 640, height: 360))
         rim.setFrameSize(NSSize(width: 400, height: 90))
         var selected: [String] = []
-        for n in 1...4 {
+        for n in 1...2 {
             try require(scenery.handleKey(key(18, "\(n)")), "direct key")
             selected.append(look.sceneID ?? "missing")
         }
-        var cinema: [Bool] = []
-        scenery.onImmersiveChange = { cinema.append($0) }
+        for n in ["0", "3", "4", "9"] {
+            try require(!scenery.handleKey(key(18, n)) && look.sceneID == "wulin", "unexpected key \(n)")
+        }
+        var immersiveChanges: [Bool] = []
+        scenery.onImmersiveChange = { immersiveChanges.append($0) }
         scenery.triggerEgg()
-        try require(cinema.isEmpty, "hidden before artwork ready")
-        try require(scenery.handleKey(key(124)) && look.sceneID == "neon", "next")
+        try require(immersiveChanges.isEmpty, "hidden before artwork ready")
+        try require(scenery.handleKey(key(124)) && look.sceneID == "toussaint", "next")
         try await scenery.ready()
-        try require(cinema.isEmpty && look.clock.egg > 10, "late effect crossed scene")
-        try require(scenery.handleKey(key(123)) && look.sceneID == "unity", "previous")
+        try require(immersiveChanges.isEmpty && look.clock.egg > 10, "late effect crossed scene")
+        try require(scenery.handleKey(key(123)) && look.sceneID == "wulin", "previous")
         for flag: NSEvent.ModifierFlags in [.option, .command, .control] {
             try require(!scenery.handleKey(key(14, "e", flags: flag)), "modified key fired")
         }
@@ -457,11 +455,27 @@ private struct AppearanceTests {
         try require(scenery.handleKey(key(3, "f")) && scenery.immersive, "F")
         try require(scenery.handleKey(key(53)) && !scenery.immersive, "Esc")
         try require(scenery.handleKey(key(49, " ")) && !look.motion, "Space")
-        look.select("farm")
+        look.select("toussaint")
         try await rim.ready()
         try await scenery.ready()
         try require(scenery.prior == nil, "paused scene blended")
         scenery.layoutSubtreeIfNeeded()
+        guard let canvas = scenery.layer?.sublayers?.compactMap({ $0 as? CAMetalLayer }).first,
+              let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 360,
+                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: image) else { throw Failure("startup canvas") }
+        // A visible drawable layer has no pixels until the first frame is presented.
+        canvas.isHidden = false
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.clear(scenery.bounds)
+        scenery.draw(scenery.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        canvas.isHidden = true
+        try require((image.colorAt(x: 320, y: 180)?.alphaComponent ?? 0) > 0.99 &&
+                    image.colorAt(x: 160, y: 180) != image.colorAt(x: 480, y: 180),
+                    "missing scenic backing before first presentation")
         let plain = try Pixels.capture(scenery)
         scenery.frames.removeAll()
         scenery.workspaceRight = 600
@@ -478,6 +492,34 @@ private struct AppearanceTests {
         let near = scrim.difference(plain, CGRect(x: 180, y: 55, width: 280, height: 55), threshold: 20)
         let tail = scrim.difference(plain, CGRect(x: 180, y: 300, width: 280, height: 55), threshold: 20)
         try require(near > 1000 && near > tail * 2, "reading gradient \(near) \(tail)")
+        for id in ["wulin", "toussaint"] {
+            look.select(id)
+            try await scenery.ready()
+            scenery.readingRect = .zero
+            let full = try Pixels.capture(scenery)
+            scenery.readingRect = CGRect(x: 142, y: 8, width: 360, height: 320)
+            let reading = try Pixels.capture(scenery)
+            let edge = CGRect(x: 455, y: 200, width: 44, height: 110)
+            let paper = look.palette.stock.rgba * 255
+            func distance(_ image: Pixels, _ offset: Int) -> Int {
+                abs(Int(image.bytes[offset]) - Int(paper.z)) +
+                abs(Int(image.bytes[offset + 1]) - Int(paper.y)) +
+                abs(Int(image.bytes[offset + 2]) - Int(paper.x))
+            }
+            let exposed = full.count(edge) { i in
+                let delta = distance(full, i)
+                return delta > 36 && distance(reading, i) * 100 > delta * 66
+            }
+            try require(full.count(edge) { distance(full, $0) > 36 } > 100 && exposed < 24,
+                        "unprotected reading edge \(id) \(exposed)")
+            try require(reading.difference(full, CGRect(x: 0, y: 10, width: 30, height: 320), threshold: 3) == 0,
+                        "scrim reached the far margin \(id)")
+            scenery.toggleImmersive()
+            let natural = try Pixels.capture(scenery)
+            try require(natural.difference(full, threshold: 2) == 0, "scrim in immersive mode")
+            scenery.toggleImmersive()
+        }
+        try await rim.ready()
         let unfocused = try Pixels.capture(rim)
         rim.focused = true
         let focused = try Pixels.capture(rim)

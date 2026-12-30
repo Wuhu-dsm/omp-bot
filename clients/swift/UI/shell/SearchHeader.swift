@@ -112,8 +112,7 @@ struct SearchResult: View {
             .padding(.horizontal, 10).padding(.vertical, 7).frame(minHeight: 35)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                        .fill(Color(nsColor: palette.picked))
+                    GlassSelection(palette: palette)
                 }
             }
         }
@@ -140,8 +139,7 @@ struct PanelTabs: View {
                         .fixedSize().padding(.horizontal, 12).frame(height: 30)
                         .background {
                             if index == selected {
-                                RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                                    .fill(Color(nsColor: palette.picked)).matchedGeometryEffect(id: "selection", in: selection)
+                                GlassSelection(palette: palette).matchedGeometryEffect(id: "selection", in: selection)
                             }
                         }
                 }

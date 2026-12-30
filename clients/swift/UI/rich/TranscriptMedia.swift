@@ -65,6 +65,8 @@ final class RichControls {
     }
     private var controls: [NSView] = []
     private var cards: [Card] = []
+    static let radius = GlassMetrics.controlRadius + 4
+    var cardFrames: [NSRect] { cards.map(\.rect) }
     var cardBounds: NSRect { cards.reduce(.null) { $0.union($1.rect) } }
 
     func openImage(at index: Int) {
@@ -81,7 +83,7 @@ final class RichControls {
     func draw(_ dirty: NSRect, theme: DesktopAppearance) {
         let p = theme.palette
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let radius = GlassMetrics.controlRadius + 4
+        let radius = Self.radius
         for card in cards where card.rect.intersects(dirty) {
             let rect = card.rect
             let body = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
@@ -91,7 +93,7 @@ final class RichControls {
             shadow.shadowOffset = .init(width: 0, height: -2)
             shadow.shadowBlurRadius = 7
             shadow.set()
-            p.control.withAlphaComponent(theme.usesGlass ? (theme.isDark ? 0.56 : 0.54) : 1).setFill()
+            p.control.withAlphaComponent(theme.usesGlass ? 0.28 : 1).setFill()
             body.fill()
             NSGraphicsContext.restoreGraphicsState()
             NSGraphicsContext.saveGraphicsState()
@@ -107,7 +109,7 @@ final class RichControls {
                 p.ink.setStroke()
                 body.lineWidth = GlassStroke.contrast
                 body.stroke()
-            } else {
+            } else if !theme.usesGlass {
                 let edge = NSBezierPath()
                 edge.move(to: NSPoint(x: rect.minX + radius, y: rect.minY + GlassStroke.hairline))
                 edge.line(to: NSPoint(x: rect.maxX - radius, y: rect.minY + GlassStroke.hairline))

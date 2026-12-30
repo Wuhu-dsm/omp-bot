@@ -89,9 +89,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private let examples: Action
     private let prompt = caption()
     private let scroll = NSScrollView()
-    private let envelope: Panel
-    private let card: Panel
-    func useParentSurface() { card.embedded = true }
+    // One live backing from first display through recent-session restoration.
+    private let surface: Panel
+    private let content = Plane()
+    func useParentSurface() { surface.embedded = true }
     private let rim: GlassRimView
     let theme: DesktopAppearance
     private var ready = false
@@ -101,6 +102,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             guard covered != oldValue else { return }
             input.isEditable = editable && !covered
             examples.isEnabled = editable && !covered
+            bar.rootView = controls()
             updateButton()
         }
     }
@@ -119,11 +121,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
         self.theme = theme
-        send = Action(theme, "发送", icon: "arrow.up", style: .primary)
+        send = Action(theme, "发送", icon: "arrow.up", style: .send)
         examples = Action(theme, "添加附件或插入示例提问", style: .feature)
         examples.image = symbol("plus", 16)
-        envelope = Panel(theme, .tray)
-        card = Panel(theme)
+        surface = Panel(theme, .tray)
         rim = GlassRimView(theme)
         super.init(frame: .zero)
         let menu = NSMenu()
@@ -161,8 +162,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.textStorage?.delegate = self
         input.onFocus = { [weak self] value in
             if !value { self?.pendingAlias?.cancel() }
-            self?.card.focused = value
-            self?.envelope.focused = value
+            self?.surface.focused = value
             self?.rim.focused = value
         }
         input.onSubmit = { [weak self] in self?.submit() }
@@ -175,10 +175,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
-        install(envelope, machine, workspace, branch, card, rim)
+        install(surface, machine, workspace, branch, content, rim)
         bar.matchContainer()
         strip.matchContainer()
-        card.install(prompt, scroll, bar, strip)
+        content.install(prompt, scroll, bar, strip)
         startAttachments()
         apply()
     }
@@ -193,7 +193,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     private func controls() -> ComposerBar {
         ComposerBar(usage: usage.onContext == nil ? nil : usage, examples: examples, send: send,
-                    model: modelOverride ?? model, chatOnly: chatOnly, choose: onModel, motion: theme.animatesControls,
+                    model: modelOverride ?? model, chatOnly: chatOnly, choose: input.isEditable ? onModel : nil,
+                    motion: theme.animatesControls,
                     enqueue: { [weak self] in self?.submit() }, steer: interruptible ? onSteer : nil,
                     palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass)
     }
@@ -205,8 +206,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     func apply() {
         let p = theme.palette
         strip.rootView = attachmentStrip()
-        envelope.apply()
-        card.apply()
+        surface.apply()
         let scenic = theme.hasScenery
         let role: GlassTextRole = scenic ? .input : .body
         prompt.font = theme.font(role)
@@ -254,8 +254,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             send.image = symbol(active ? "stop.fill" : editable ? "arrow.up" : "lock", active ? 12 : 15)
         }
         send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
-        envelope.isHidden = !welcome
-        card.embedded = welcome
+        surface.setWelcome(welcome)
         rim.outer = welcome
         for item in [machine, workspace, branch] { item.isHidden = !welcome }
         updateButton()
@@ -334,15 +333,15 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         let controls: CGFloat = scenic ? 65 : 59
         let shelf = attachments.height
         let fixed = header + edge + controls + shelf
-        envelope.frame = bounds
+        surface.frame = bounds
         let row: CGFloat = scenic ? 4 : 6
         machine.place(20, row, 58, 28)
         let room = max(0, w - 116)
         let project = min(room * 0.58, max(64, workspace.idealWidth))
         workspace.place(86, row, project, 28)
         branch.place(98 + project, row, room - project, 28)
-        card.place(edge, header, w - 2 * edge, bounds.height - header - edge)
-        let width = card.bounds.width, h = card.bounds.height
+        content.place(edge, header, w - 2 * edge, bounds.height - header - edge)
+        let width = content.bounds.width, h = content.bounds.height
         rim.frame = bounds
         strip.isHidden = shelf == 0
         strip.place(14, 9, width - 28, shelf)
@@ -382,10 +381,11 @@ final class ActionLabel: Plane {
         install(glyph, label)
     }
 
-    func apply(_ theme: DesktopAppearance) {
-        label.font = theme.font(.label)
-        label.textColor = theme.palette.secondary
-        glyph.contentTintColor = theme.palette.accent
+    func apply(_ theme: DesktopAppearance, role: GlassTextRole = .label, attention: Bool = false) {
+        label.font = theme.font(role)
+        label.textColor = attention || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            ? theme.palette.ink : theme.palette.secondary
+        glyph.contentTintColor = role == .caption && !attention ? label.textColor : theme.palette.accent
     }
 
     override func layout() {

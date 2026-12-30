@@ -3,7 +3,6 @@ import AppKit
 @MainActor
 final class ScenePicker: NSView {
     private let look: DesktopAppearance
-    private let columns = 4
     private(set) var items: [SceneTile] = []
     private var focus: Int
     private var dismissed = false
@@ -14,21 +13,24 @@ final class ScenePicker: NSView {
 
     init(_ look: DesktopAppearance, includePlain: Bool = true) {
         self.look = look
+        var choices = look.scenes.map(Optional.some)
+        if includePlain { choices.append(nil) }
         let selected = look.scenes.firstIndex { $0.id == look.sceneID } ?? look.scenes.count
         focus = min(selected, includePlain ? selected : look.scenes.count - 1)
-        super.init(frame: NSRect(x: 0, y: 0, width: 612, height: 404))
+        super.init(frame: NSRect(x: 0, y: 0, width: 16 + 149 * choices.count, height: 160))
         wantsLayer = true
-        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.88 : 1).cgColor
+        let background = GlassHost(look, radius: GlassMetrics.railRadius)
+        background.frame = bounds
+        background.autoresizingMask = [.width, .height]
+        addSubview(background)
         let title = NSTextField(labelWithString: "全部风景")
         title.font = look.font(.title)
         title.textColor = look.palette.ink
-        title.frame = NSRect(x: 17, y: 13, width: 320, height: 22)
+        title.frame = NSRect(x: 17, y: 13, width: bounds.width - 34, height: 22)
         addSubview(title)
-        var choices = look.scenes.map(Optional.some)
-        if includePlain { choices.append(nil) }
         for (i, scene) in choices.enumerated() {
             let tile = SceneTile(look: look, scene: scene, selected: i == selected)
-            tile.frame = NSRect(x: 9 + (i % columns) * 149, y: 40 + (i / columns) * 117,
+            tile.frame = NSRect(x: 9 + i * 149, y: 40,
                                 width: 147, height: 112)
             tile.target = self
             tile.action = #selector(pick(_:))
@@ -57,10 +59,8 @@ final class ScenePicker: NSView {
         switch event.keyCode {
         case 53: dismiss(); return
         case 36, 49, 76: items[focus].performClick(nil); return
-        case 123: step = -1
-        case 124: step = 1
-        case 125: step = columns
-        case 126: step = -columns
+        case 123, 126: step = -1
+        case 124, 125: step = 1
         default: super.keyDown(with: event); return
         }
         items[focus].focused = false
@@ -136,16 +136,20 @@ final class SceneTile: MotionButton {
 @MainActor
 final class ImmersiveControls: NSView {
     private weak var scenery: SceneryView?
+    private let background: GlassHost
     let choice: MotionButton
     private let play: MotionButton
     private var timer: Timer?
 
     init(_ scenery: SceneryView) {
         self.scenery = scenery
+        background = GlassHost(scenery.look, radius: 13)
         choice = MotionButton(scenery.look)
         play = MotionButton(scenery.look)
         super.init(frame: NSRect(x: 0, y: 0, width: 266, height: 42))
         wantsLayer = true
+        background.frame = bounds
+        addSubview(background)
         layer?.cornerRadius = 13
         layer?.masksToBounds = true
         func button(_ icon: String?, _ title: String, _ action: Selector, _ x: Int, _ existing: MotionButton? = nil) {
@@ -179,7 +183,7 @@ final class ImmersiveControls: NSView {
 
     func refresh() {
         guard let look = scenery?.look else { return }
-        layer?.backgroundColor = look.palette.stock.withAlphaComponent(look.usesGlass ? 0.87 : 1).cgColor
+        background.apply(look)
         subviews.compactMap { $0 as? NSButton }.forEach { $0.contentTintColor = look.palette.ink }
         choice.attributedTitle = NSAttributedString(string: look.currentScene?.label ?? "", attributes: [
             .font: look.font(.label), .foregroundColor: look.palette.ink

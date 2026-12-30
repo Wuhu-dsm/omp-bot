@@ -24,9 +24,10 @@ struct ArtFrame {
         params[1] = palette.prism[1].rgba
         params[2] = palette.prism[2].rgba
         params[3] = ArtVector(Float(clock.time), Float(pointer.x), Float(pointer.y), hover)
-        params[4] = ArtVector(Float(look.currentScene?.landmark.shader ?? -1),
+        params[4] = ArtVector(look.hasScenery ? 1 : 0,
                               Float(clock.egg), Float(clock.pat), Float(clock.pulse))
         params[6] = palette.stock.rgba
+        params[8] = look.currentScene?.landmark.glow ?? .zero
     }
 }
 

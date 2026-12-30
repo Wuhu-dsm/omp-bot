@@ -24,11 +24,10 @@ ASSETS = (
     'Geist.ttf', 'IoskeleyMono.ttf', 'TsangerJinKai02-W04.ttf', 'TsangerJinKai02-W05.ttf',
     'TsangerJinKai02-LICENSE.txt', 'TsangerJinKai02.sha256', 'theme-colors.json',
     'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
-    'landscape.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
+    'scenery/base.wgsl', 'scenery/finish.wgsl',
 )
-SCENES = ('toussaint', 'commonwealth', 'wulin', 'unity', 'neon', 'lunar', 'rooftops',
-          'farm', 'wild', 'mushroom', 'frontier')
-DESKTOP = (*ASSETS, *(f'scenery/{name}.wgsl' for name in SCENES[:4]),
+SCENES = ('toussaint', 'wulin')
+DESKTOP = (*ASSETS, *(f'scenery/{name}.wgsl' for name in SCENES),
            *(f'{folder}{name}.webp' for name in SCENES for folder in ('', 'previews/')))
 
 

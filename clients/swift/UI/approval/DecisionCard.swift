@@ -36,6 +36,7 @@ final class DecisionCard: Plane {
     private let icon = NSImageView()
     private let preview = NSTextView()
     private let document = NSScrollView()
+    private lazy var documentGlass = GlassHost(theme, radius: 9)
     private let hint = caption()
     private(set) var state: Card?
     private(set) var buttons: [Action] = []
@@ -71,11 +72,12 @@ final class DecisionCard: Plane {
         document.hasVerticalScroller = true
         document.scrollerStyle = .overlay
         document.autohidesScrollers = true
+        document.drawsBackground = false
         document.wantsLayer = true
         document.layer?.cornerRadius = 9
         document.documentView = preview
         install(surface)
-        surface.install(heading, icon, document, hint)
+        surface.install(heading, icon, documentGlass, document, hint)
         apply()
     }
 
@@ -91,7 +93,7 @@ final class DecisionCard: Plane {
         icon.contentTintColor = p.accent
         preview.textColor = p.ink
         preview.font = theme.font(state?.token != nil ? .code : .label)
-        document.backgroundColor = p.hover
+        documentGlass.apply(theme)
         for button in buttons { button.needsDisplay = true }
     }
 
@@ -124,6 +126,7 @@ final class DecisionCard: Plane {
         guard let next else { return }
         icon.image = symbol("info.circle")
         document.isHidden = next.height <= 44
+        documentGlass.isHidden = document.isHidden
         switch next {
         case .setup(let expanded):
             heading.stringValue = expanded ? "还没有配置模型" : "未配置模型，可以浏览已有会话"
@@ -230,6 +233,7 @@ final class DecisionCard: Plane {
         heading.place(38, 12, (h > 44 ? w - 14 : edge) - 38, 21)
         hint.place(16, h - 31, edge - 20, 20)
         document.place(12, 39, w - 24, h - 82)
+        documentGlass.frame = document.frame
         if state?.token != nil { reportVisibility() }
     }
 }
