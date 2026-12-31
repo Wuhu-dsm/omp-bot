@@ -2,7 +2,7 @@ import authorization from "./authorizations.json";
 import { Database } from "bun:sqlite";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { oauthBinding, type OAuthBinding } from "./public-values.ts";
 
 function privateDir(dir: string) {
@@ -57,6 +57,11 @@ export function profile(root: string, workspace?: string) {
 }
 export type Profile = ReturnType<typeof profile>;
 export type Role = "server" | "runner";
+
+export function isDesktopPersonalProfile(p: Profile) {
+  const parent = basename(dirname(p.root));
+  return basename(p.root) === "default" && (parent === "omp-bot" || parent === ".omp-bot");
+}
 
 export function credential(p: Profile, role: Role, create = true) {
   const file = join(p.bot, role + ".token");
@@ -156,8 +161,9 @@ export function loadOptions(args: string[] = []): Options {
     throw Error("invalid_options");
   const selection = target(args, env.V5_MODEL_PORT);
   if (selection.personal && p.workspace !== join(p.root, "workspace")) throw Error("invalid_workspace");
+  const temporary = ["/private/tmp/", "/private/var/folders/"].some(root => p.root.startsWith(root));
   if (selection.oauth && (process.platform !== "darwin" ||
-      !["/private/tmp/", "/private/var/folders/"].some(root => p.root.startsWith(root)))) throw Error("insecure_profile");
+      !temporary && (selection.personal !== true || !isDesktopPersonalProfile(p)))) throw Error("insecure_profile");
   if (selection.project) {
     const directory = env.V5_WORKSPACE;
     if (!directory || resolve(directory) !== p.workspace || p.workspace === "/" ||

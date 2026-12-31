@@ -11,7 +11,7 @@
 | 关注点 | 当前实现与边界 |
 | --- | --- |
 | 启动与工作区 | [ServiceLaunch](../clients/swift/UI/shell/ServiceLaunch.swift) 对工作区取规范路径并选择私有目录。默认位置为用户的 `Library/Application Support/omp-bot`。套接字路径过长时使用 `.omp-bot`。同一目录复用服务。[宿主](../runtime/v5/host/main.ts)核对版本、身份和就绪回执。无登录常驻项。 |
-| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)从签名包读取已授权的个人目录名，外部工作区不继承。[授权清单](../runtime/v5/authorizations.json)限定本机调试和无认证回环的范围，不提供模型语义。[注册表](../runtime/omp-adapter/src/model.ts)按授权取 SDK 可用模型。个人域仅允许选定的一项。Runner 在受理许可前重验单个凭据，发送时核对实际目标和端点。档位按 SDK 的有效选择处理，保留空系统提示、禁工具与引用展开、禁重定向、禁自动重发及换模。 |
+| 本机对话 | [启动入口](../clients/swift/UI/shell/ServiceLaunch.swift)默认使用持久的个人域。隔离验收用自己的 HOME 进入同一套浏览器授权和模型选择。外部工作区使用自己绑定的授权域。[注册表](../runtime/omp-adapter/src/model.ts)按已连接供应商取锁定 SDK 的可用模型。Runner 在受理许可前重验单个凭据，发送时核对实际目标和端点。档位按 SDK 的有效选择处理，保留空系统提示及外发边界。 |
 | 账号和模型 | [供应商与登录](../runtime/v5/server/sign-in.ts)、[模型选择](../runtime/v5/server/models.ts)经公开 IPC 复核编辑权、授权与版本。[SDK 模型中心](../runtime/omp-adapter/src/model-center.ts)提供目录、角色和预设。浏览焦点与生效选择分开。 |
 | 设置和用量 | [设置服务](../runtime/v5/server/preferences.ts)分开预览与确认，[用量看板](../runtime/v5/server/dashboard.ts)按授权展示活动、归属和额度。设置来源、权限、未知值和限额由实际消费者核对。 |
 | 图文输入 | 原生编辑器保留标签样式和位置。Server 验证范围与附件索引。[适配器](../runtime/omp-adapter/src/rich-input.ts)把原子交给 SDK 绑定引用、生成用户原文和模型提示。侧问复用上游问题包装。界面位置、来源路径和工作区提醒不进入请求。 |

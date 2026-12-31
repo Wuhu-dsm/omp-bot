@@ -182,10 +182,6 @@ test("switch the open appearance drawer without losing the draft or exposing sce
   expect(await windowCase("drawer")).toEqual(["dark", "light", "dark"]);
 });
 
-test("isolate the provisioned desktop profile from other workspaces", async () => {
-  expect(await windowCase("personal")).toEqual(["default", "kimi", "workspace"]);
-});
-
 test("jump by grapheme and rotate adjacent kills without stealing marked input", async () => {
   expect(await windowCase("editing")).toEqual(["甲 alpha beta", "甲 乙甲", "甲 alpha beta\n输入测试"]);
 });

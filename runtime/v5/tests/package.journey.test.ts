@@ -44,7 +44,7 @@ test("M5.1 open the signed OAuth login directory in an empty local profile", () 
     await expect(peer.submit("包内空配置")).rejects.toThrow("not_configured");
     expect(existsSync(options.p.internal)).toBe(false);
   } finally { peer.close(); }
-}));
+}, { desktop: true }));
 
 test("run the signed application outside the checkout and reopen after a stopped stream", async () => {
   // Check the actual signed outputs. A name absent even as a token cannot

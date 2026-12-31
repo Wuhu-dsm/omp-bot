@@ -21,6 +21,7 @@ import { api, desktopCapabilities, errors, notify, failure, success, type Reques
 import { ProtectedInputs } from "./protected-input.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
+import { mayUpgradeBrowseStore } from "./migration.ts";
 
 export type Hooks = {
   diagnostics?: boolean;
@@ -37,7 +38,7 @@ export type Hooks = {
 /** Test injection happens at construction only. No fault-control methods exist on either wire. */
 export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics ? ["--loopback"] : [])) {
   const { p } = options;
-  const listen = ownEndpoint(options, "server");
+  const listen = ownEndpoint(options, "server", () => mayUpgradeBrowseStore(p.db));
   const secret = credential(p, "server");
   const db = new Ledger(p.db, binding => sessionReference(p.sessions, binding),
     options.project ? model => projectGrant(p).limits?.[model] : undefined),

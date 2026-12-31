@@ -5,6 +5,10 @@ import { compileShell, windowCase } from "./shell.ts";
 
 beforeAll(compileShell, 360000);
 
+test("isolate the provisioned desktop profile from other workspaces", async () => {
+  expect(await windowCase("personal")).toEqual(["default", "default", "kimi", "workspace"]);
+});
+
 async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "device-code") {
   const writes: unknown[] = [], reads: string[] = [];
   let linked = false, fixed: string | undefined, pending: (() => void) | undefined;

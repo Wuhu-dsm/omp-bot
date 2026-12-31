@@ -107,7 +107,7 @@ T 编号用于安排工程工作。它们不替代 M50 的现有断言，也不�
 
 当前工作区基线 `62e6dfbee0d5`，macOS。各阶段沿用自己的冻结候选。原号结论、失败和取证范围见[验收总表](../../acceptance.md#m5-与-m30-进度)。
 
-- **T24 · M5.1、M5.2**　[账号引导](../../../clients/swift/UI/onboarding/ProviderFlow.swift)、[模型快选](../../../clients/swift/UI/settings/picker/QuickPicker.swift)、[模型中心](../../../clients/swift/UI/settings/models/ModelHubView.swift)和[预设](../../../clients/swift/UI/settings/models/PresetPanel.swift)已接入。会话角色、档位、临时覆盖、轮换与备用链沿用 SDK。交互登录限授权的合成回环，真实密钥录入、浏览器登录与远端撤销未开放。
+- **T24 · M5.1、M5.2**　[账号引导](../../../clients/swift/UI/onboarding/ProviderFlow.swift)、[模型快选](../../../clients/swift/UI/settings/picker/QuickPicker.swift)、[模型中心](../../../clients/swift/UI/settings/models/ModelHubView.swift)和[预设](../../../clients/swift/UI/settings/models/PresetPanel.swift)已接入。会话角色、档位、临时覆盖、轮换与备用链沿用 SDK。macOS 的个人模式支持 SDK 浏览器授权和本地退出。真实密钥录入及远端撤销按验收项跟踪。[个人供应商验收](../../acceptance/m5.md#m51-个人供应商开放)
 - **T25 · M5.3–M5.5**　[设置](../../../clients/swift/UI/settings/preferences/RuntimeSettingsView.swift)、[权限与信任](../../../clients/swift/UI/settings/preferences/PreferencesAccess.swift)、[用量与额度](../../../clients/swift/UI/settings/billing/BillingPanel.swift)已接入。冻结包复验通过常规页正文按钮的辅助功能语义和窄窗分类菜单。真实额度联调待授权，向导单步的原始真窗辅助功能属性待补证。[M5 真窗记录](../../acceptance/m5.md#macos-m5-界面校对)
 - **T24 与 T25 · F15**　[跨功能旅程](../../manual-acceptance/m84.md)覆盖引导、单轮快捷键覆盖、取消、重开、用量和失权。M5 macOS 工程验收已通过。冻结候选的 112 项自动验证、独立真窗、签名包复验和新 L3 挑战见 [M5 明细](../../acceptance/m5.md#冻结候选自动验证)。
 - **T32 · M3.0**　冻结候选 `20261231-185616-9bcc47c95b` 已完成 macOS 工程验收。25 项 SDK 职责沿收尾规则核查。后续产品阶段按路线图进入 T20、T21。[同候选签收记录](../../acceptance/m3.0.md#macos-m30-界面校对) · [收尾复核](../../manual-acceptance/m3.0/README.md#收尾复核)

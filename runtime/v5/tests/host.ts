@@ -50,14 +50,15 @@ export async function attach(options: Options, conversation?: string, capabiliti
   return peer;
 }
 
-export async function withPrivateProfile<T>(testBody: (opts: Options & { port: number }) => Promise<T>) {
-  const p = profile(mkdtempSync("/private/tmp/ob-host-"));
+export async function withPrivateProfile<T>(testBody: (opts: Options & { port: number }) => Promise<T>, { desktop = false } = {}) {
+  const root = mkdtempSync(desktop ? "/Users/Shared/ob-host-" : "/private/tmp/ob-host-");
+  const p = profile(desktop ? join(root, "Library", "Application Support", "omp-bot", "default") : root);
   const options = { p, sdkRoot: process.env.V5_SDK_ROOT!, port: 17238, approvalMs: 5000, idleMs: 1000 };
   try {
     return await testBody(options);
   } finally {
     if (existsSync(p.api) && existsSync(join(p.bot, "server.instance"))) await stopPrivateService(options);
-    rmSync(p.root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 

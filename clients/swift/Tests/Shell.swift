@@ -1574,15 +1574,28 @@ extension ShellChecks {
     }
 
     static func localLaunch(_ home: URL, _ view: Workspace) throws -> [String] {
-        let old = try ServiceLaunch.local(home: home, project: nil)
-        let profile = old.root.deletingLastPathComponent().appendingPathComponent("kimi", isDirectory: true)
+        let environment = ["HOME": home.path]
+        let regular = try ServiceLaunch.current([], environment: environment)
+        let lab = home.appendingPathComponent("lab", isDirectory: true)
+        try FileManager.default.createDirectory(at: lab, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let isolated = try ServiceLaunch.current([], environment: ["HOME": lab.path])
+        try check(regular.mode == .oauth(nil) && isolated.mode == regular.mode &&
+                  isolated.root != regular.root && isolated.workspace != regular.workspace,
+                  "a different home changed the personal login mode")
+
+        let profile = regular.root.deletingLastPathComponent().appendingPathComponent("kimi", isDirectory: true)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        let personal = try ServiceLaunch.local(home: home, project: nil, profileName: profile.lastPathComponent)
-        let external = try ServiceLaunch.local(home: home, project: old.workspace, profileName: profile.lastPathComponent)
-        try check(personal.mode == .personal(nil) && personal.root.path == profile.path && personal.workspace != old.workspace, "new launch reused the old service")
-        try check(old.mode == .browse && external.mode == .browse && external.root == old.root, "explicit workspace inherited personal provider")
-        let loop = try ServiceLaunch(root: home, workspace: old.workspace, mode: .loopback(12345))
+        let selector = "kimi-code/k3.2-flash"
+        let personal = try ServiceLaunch.local(home: home, project: nil, selection: selector, profileName: profile.lastPathComponent)
+        let reopened = try ServiceLaunch.current([], environment: environment)
+        try check(personal.mode == .personal(selector) && personal.root == profile && reopened.root == regular.root &&
+                  reopened.mode == regular.mode, "the legacy profile changed the default personal launch")
+        let external = try ServiceLaunch.current(["--workspace", isolated.workspace.path], environment: environment)
+        try check(external.mode == .browse && external.root != regular.root && external.root != isolated.root &&
+                  external.workspace == isolated.workspace, "an explicit workspace inherited a personal provider")
+        let loop = try ServiceLaunch(root: home, workspace: regular.workspace, mode: .loopback(12345))
         try check(loop.mode == .loopback(12345) && loop.root == home && loop.root != personal.root, "loopback changed profile")
         var live = try state()
         let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","chatOnly":true}"#
@@ -1624,7 +1637,7 @@ extension ShellChecks {
         try FileManager.default.moveItem(at: profile, to: away)
         try FileManager.default.createSymbolicLink(at: profile, withDestinationURL: away)
         do {
-            _ = try ServiceLaunch.local(home: home, project: nil, profileName: profile.lastPathComponent)
+            _ = try ServiceLaunch.local(home: home, project: nil, selection: selector, profileName: profile.lastPathComponent)
             throw InspectionFailure("followed redirected model directory")
         } catch ClientError.unsafeProfile {}
         for name in [nil, "absent", "../away"] {
@@ -1633,6 +1646,7 @@ extension ShellChecks {
                 throw InspectionFailure("explicit model selection fell back to another profile")
             } catch ClientError.unsafeProfile {}
         }
-        return [old.root.lastPathComponent, personal.root.lastPathComponent, personal.workspace.lastPathComponent]
+        return [regular.root.lastPathComponent, isolated.root.lastPathComponent, personal.root.lastPathComponent,
+                personal.workspace.lastPathComponent]
     }
 }

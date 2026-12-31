@@ -2,34 +2,55 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { channel } from "../channel.ts";
-import { acquire, childEnv, credential, loadOptions, modelArgs, type Options } from "../profile.ts";
+import { acquire, childEnv, credential, isDesktopPersonalProfile, loadOptions, modelArgs, type Options } from "../profile.ts";
 import { success } from "../protocol.ts";
 import { checkWorkspace, instance } from "./endpoint.ts";
 
 type Ready = { version: 1; epoch: number };
+type Retiring = { retiring: string };
 
-async function discover({ p, port, personal, project, oauth }: Options): Promise<Ready | undefined> {
+async function discover({ p, port, personal, project, oauth }: Options): Promise<Ready | Retiring | undefined> {
   const owner = instance(p, "server");
   if (!owner) return;
   // Two first launches can race before the winning server binds its workspace.
   checkWorkspace(p);
   const token = credential(p, "server", false);
+  const upgrading = personal === true && isDesktopPersonalProfile(p) &&
+    owner.port === 0 && !owner.personal && !owner.project && !owner.oauth;
   return new Promise((resolve, reject) => {
     const socket = connect(p.api);
     let connected = false;
+    let stopping = false;
     const timer = setTimeout(() => socket.destroy(), 2000);
     const send = channel(socket, (raw) => {
+      if (stopping) {
+        const frame = success("service.stop", raw);
+        if (frame.id === 2 && (frame.result as { active: number }).active === 0) resolve({ retiring: owner.socket });
+        else reject(Error("incompatible_service"));
+        socket.destroy();
+        return;
+      }
       const frame = success("hello", raw);
       const ready = frame.result as Ready;
-      if (frame.id !== 1 || ready.version !== owner.version || owner.port !== port ||
-          owner.personal !== personal || owner.project !== project || owner.oauth !== oauth)
+      if (frame.id !== 1 || ready.version !== owner.version) reject(Error("incompatible_service"));
+      else if (upgrading) {
+        // Retire only the authenticated browse instance at this desktop profile.
+        if (instance(p, "server")?.socket === owner.socket) {
+          stopping = true;
+          send({ jsonrpc: "2.0", id: 2, method: "service.stop", params: {} });
+          return;
+        }
+        resolve(undefined);
+      } else if (owner.port !== port || owner.personal !== personal || owner.project !== project || owner.oauth !== oauth)
         reject(Error("incompatible_service"));
       else resolve({ version: ready.version, epoch: ready.epoch });
       socket.destroy();
     }, () => {
       clearTimeout(timer);
-      if (connected) reject(Error("handshake_failed"));
-      else resolve(undefined);
+      try {
+        if (!connected || upgrading && instance(p, "server")?.socket !== owner.socket) resolve(undefined);
+        else reject(Error("handshake_failed"));
+      } catch (error) { reject(error); }
     });
     socket.once("error", (error: NodeJS.ErrnoException) => {
       if (!["ENOENT", "ECONNREFUSED"].includes(error.code ?? "")) reject(Error("endpoint_unavailable"));
@@ -68,10 +89,16 @@ async function start(options: Options) {
   let lock: ReturnType<typeof acquire> = null;
   const until = performance.now() + 7000;
   let child: ReturnType<typeof launch> | undefined;
+  let retiring: string | undefined;
   try {
     while (performance.now() < until) {
+      if (retiring && instance(p, "server")?.socket === retiring) {
+        await Bun.sleep(35);
+        continue;
+      }
       const ready = await discover(options);
-      if (ready) return ready;
+      if (ready && !("retiring" in ready)) return ready;
+      retiring = ready?.retiring;
       if (child?.exitCode != null) throw Error("service_start_failed");
       // A contender may release the startup lease without publishing a service.
       lock ??= acquire(p, "host");

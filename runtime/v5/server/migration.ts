@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, closeSync, fsyncSync, mkdtempSync, openSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdtempSync, openSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const active = "('preparing','running','waiting','cancelling')";
@@ -235,6 +235,15 @@ export function retainedInputs(db: Database) {
 
   expire();
   return { schedule, forget, close: () => clearTimeout(timer) };
+}
+
+// A browse profile may contain settings and history metadata, but no admitted runs.
+export function mayUpgradeBrowseStore(file: string) {
+  if (!existsSync(file)) return true;
+  const db = new Database(file, { readonly: true, strict: true });
+  try {
+    return schema(db) === "empty" || !db.query("SELECT 1 FROM runs LIMIT 1").get();
+  } finally { db.close(); }
 }
 
 export function openStore(file: string) {

@@ -5,7 +5,8 @@ import authorization from "../authorizations.json";
 import { oauthDirectory, type Options } from "../profile.ts";
 import type { authorizing, deviceStatus, loginGroups } from "../public-values.ts";
 import { until, type Peer } from "./fixture.ts";
-import { attach, launch, redirectSdk, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, instance, launch, redirectSdk, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { Loopback } from "./loopback.ts";
 import { responseText } from "./project-reply.ts";
 
 const method = authorization.personal.oauth.method;
@@ -73,6 +74,7 @@ function authorize(revision: string, id = method) {
 async function start(options: Options, selection = args) {
   const child = launch(options, selection);
   expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+  return JSON.parse(await new Response(child.stdout).text()) as { epoch: number };
 }
 
 async function begin(peer: Peer, id = method) {
@@ -224,7 +226,15 @@ test("M5.1 connect a second SDK provider in an unpinned personal profile", () =>
   const browsing = [...capabilities, "modelCenter"];
   let peer: Peer | undefined;
   try {
-    await start(options, unpinned);
+    const old = await start(options, []);
+    const pid = instance(options).pid;
+    const browser = await attach(options, undefined, capabilities);
+    try {
+      expect((await methods(browser, codex)).entry.browser).toBeUndefined();
+      const opened = await Promise.all([start(options, unpinned), start(options, unpinned)]);
+      expect(opened.map(entry => entry.epoch)).toEqual([old.epoch + 1, old.epoch + 1]);
+      expect(instance(options).pid).not.toBe(pid);
+    } finally { browser.close(); }
     peer = await attach(options, "a", browsing);
     expect((await methods(peer, codex)).entry).toMatchObject({
       kind: "oauth-code", browser: true, available: true, accounts: [{ id: "local", state: "signedOut" }],
@@ -309,4 +319,29 @@ test("M5.1 connect a second SDK provider in an unpinned personal profile", () =>
     expect((await peer.page()).items.at(-1)?.text).toBe(answer);
     expect(provider.messages).toEqual([{ model: chosen.slice(method.length + 1), bearer: Bun.hash("Bearer " + accessToken).toString() }]);
   } finally { peer?.close(); provider.close(); }
-}), 75000);
+}, { desktop: true }), 75000);
+
+test("M5.1 keep an existing execution profile separate from desktop login", () => withPrivateProfile(async base => {
+  const model = new Loopback();
+  const loopback = { ...base, port: model.port }, desktop = { ...base, port: 0 };
+  let peer: Peer | undefined;
+  try {
+    model.configure(base.p.agent, base.p.workspace);
+    const local = await start(loopback, ["--loopback"]);
+    peer = await attach(loopback, "a", capabilities);
+    const sent = await peer.submit("V5_BROWSEUPGRADE");
+    await peer.wait(sent.id);
+    expect(model.posts).toHaveLength(1);
+    expect(await launch(desktop, unpinned).exited).not.toBe(0);
+    expect((await start(loopback, ["--loopback"])).epoch).toBe(local.epoch);
+    peer.close();
+    await stopPrivateService(loopback);
+
+    expect(await launch(desktop, unpinned).exited).not.toBe(0);
+    expect((await start(loopback, ["--loopback"])).epoch).toBe(local.epoch + 1);
+    peer = await attach(loopback, "a", capabilities);
+    expect(await peer.get(sent.id)).toMatchObject({ state: "completed" });
+    expect((await peer.page()).items.at(-1)?.text).toBe("REPLY_V5_BROWSEUPGRADE FINISH_V5_BROWSEUPGRADE");
+    expect(model.posts).toHaveLength(1);
+  } finally { peer?.close(); model.stop(); }
+}, { desktop: true }), 45000);

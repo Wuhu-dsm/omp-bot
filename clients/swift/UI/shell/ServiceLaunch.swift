@@ -13,9 +13,8 @@ struct ServiceLaunch: Sendable {
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
 
-    static func current() throws -> ServiceLaunch {
-        let args = Array(CommandLine.arguments.dropFirst())
-        let env = ProcessInfo.processInfo.environment
+    static func current(_ args: [String] = Array(CommandLine.arguments.dropFirst()),
+                        environment env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServiceLaunch {
         if args == ["--loopback"] || args == ["--loopback", "--project"] {
             guard let root = env["V5_ROOT"], let path = env["V5_WORKSPACE"],
                   let port = UInt16(env["V5_MODEL_PORT"] ?? ""), port != 0 else { throw ClientError.unsafeProfile }
@@ -32,15 +31,9 @@ struct ServiceLaunch: Sendable {
             else { throw ClientError.unsafeProfile }
             return try local(home: home, project: nil, selection: args.dropFirst().first, oauth: mode == "--personal-oauth")
         }
-        let project: URL?
-        if args.isEmpty {
-            let cwd = try directory(FileManager.default.currentDirectoryPath)
-            project = cwd.path == "/" || cwd == home || insideBundle(cwd) ? nil : cwd
-        } else {
-            guard args.count == 2, args[0] == "--workspace" else { throw ClientError.unsafeProfile }
-            project = try directory(args[1])
-        }
-        return try local(home: home, project: project)
+        if args.isEmpty { return try local(home: home, project: nil) }
+        guard args.count == 2, args[0] == "--workspace" else { throw ClientError.unsafeProfile }
+        return try local(home: home, project: directory(args[1]))
     }
 
     static func local(home: URL, project: URL?, selection: String? = nil, oauth: Bool = false,
@@ -49,31 +42,27 @@ struct ServiceLaunch: Sendable {
             let support = home.appendingPathComponent("Library/Application Support/omp-bot")
             return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
         }
-        if project == nil, let name = profileName {
-            guard name.range(of: "^[a-z][a-z0-9_-]{0,31}$", options: .regularExpression) != nil else {
+        // Explicit diagnostic launches still address their original private profiles.
+        if selection != nil || oauth {
+            guard project == nil, let name = profileName,
+                  name.range(of: "^[a-z][a-z0-9_-]{0,31}$", options: .regularExpression) != nil else {
                 throw ClientError.unsafeProfile
             }
-            let personal = location(name).appendingPathComponent(name, isDirectory: true)
-            var st = stat()
-            if lstat(personal.path, &st) == 0 {
-                let base = try privateDirectory(personal.deletingLastPathComponent())
-                let root = try privateDirectory(base.appendingPathComponent(name))
-                guard root.path == personal.path else { throw ClientError.unsafeProfile }
-                let space = try privateDirectory(root.appendingPathComponent("workspace"))
-                let mode = oauth ? Mode.oauth(selection) : .personal(selection)
-                return try ServiceLaunch(root: root, workspace: space, mode: mode)
-            }
+            let base = location(name)
+            let personal = base.appendingPathComponent(name, isDirectory: true)
+            guard try directory(personal.path).path == personal.path else { throw ClientError.unsafeProfile }
+            _ = try privateDirectory(base)
+            let root = try privateDirectory(personal)
+            let space = try privateDirectory(root.appendingPathComponent("workspace"))
+            return try ServiceLaunch(root: root, workspace: space, mode: oauth ? .oauth(selection) : .personal(selection))
         }
-        guard !oauth, selection == nil else { throw ClientError.unsafeProfile }
-        let standard = try? directory(location("default").appendingPathComponent("default/workspace").path)
-        let external = project == standard ? nil : project
-        let name = external.map {
+        let name = project.map {
             SHA256.hash(data: Data($0.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         } ?? "default"
         let base = try privateDirectory(location(name))
         let root = try privateDirectory(base.appendingPathComponent(name))
-        let workspace = try external ?? privateDirectory(root.appendingPathComponent("workspace"))
-        return try ServiceLaunch(root: root, workspace: workspace, mode: .browse)
+        let workspace = try project ?? privateDirectory(root.appendingPathComponent("workspace"))
+        return try ServiceLaunch(root: root, workspace: workspace, mode: project == nil ? .oauth(nil) : .browse)
     }
 
     static func directory(_ path: String) throws -> URL {
@@ -115,9 +104,6 @@ struct ServiceLaunch: Sendable {
         switch mode {
         case .project(let port), .loopback(let port):
             guard port > 0, root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/")
-            else { throw ClientError.unsafeProfile }
-        case .oauth:
-            guard root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/")
             else { throw ClientError.unsafeProfile }
         default: break
         }

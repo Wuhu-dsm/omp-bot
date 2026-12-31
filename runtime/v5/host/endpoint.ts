@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:net";
-import { acquire, privateFile, type Options, type Profile, type Role, type Target } from "../profile.ts";
+import { acquire, isDesktopPersonalProfile, privateFile, type Options, type Profile, type Role, type Target } from "../profile.ts";
 
 const version = 1;
 const socketPath = (p: Profile, role: Role) => role === "server" ? p.api : p.internal;
@@ -86,7 +86,25 @@ export function releasedRunner(p: Profile) {
   }
 }
 
-export function ownEndpoint(options: Options, role: Role) {
+function bindDomain({ p, personal, project, oauth }: Options, mayUpgradeBrowse?: () => boolean) {
+  const path = join(p.bot, "domain");
+  const scope = project ? "project" : oauth ? "personal-oauth" : "local";
+  if (!privateFile(path)) {
+    if (project && lstatSync(p.db, { throwIfNoEntry: false })) throw Error("incompatible_domain");
+    writeFileSync(path, scope, { flag: "wx", mode: 0o600 });
+    return;
+  }
+  const previous = readFileSync(path, "utf8");
+  if (previous === scope) return;
+  if (previous !== "local" || personal !== true || !isDesktopPersonalProfile(p) || !mayUpgradeBrowse?.())
+    throw Error("incompatible_domain");
+  const staging = path + "." + randomBytes(5).toString("hex");
+  writeFileSync(staging, scope, { flag: "wx", mode: 0o600, flush: true });
+  try { renameSync(staging, path); }
+  finally { rmSync(staging, { force: true }); }
+}
+
+export function ownEndpoint(options: Options, role: Role, mayUpgradeBrowse?: () => boolean) {
   const { p, port, personal, project, oauth } = options;
   const lock = acquire(p, role);
   if (!lock) throw Error("instance_alive");
@@ -105,14 +123,7 @@ export function ownEndpoint(options: Options, role: Role) {
     }
     for (const suffix of ["", "-wal", "-shm", "-journal", ".pre-v1"]) privateFile(p.db + suffix, 0o022);
     checkWorkspace(p, true);
-    const mode = join(p.bot, "domain");
-    const scope = project ? "project" : oauth ? "personal-oauth" : "local";
-    if (privateFile(mode)) {
-      if (readFileSync(mode, "utf8") !== scope) throw Error("incompatible_domain");
-    } else {
-      if (project && lstatSync(p.db, { throwIfNoEntry: false })) throw Error("incompatible_domain");
-      writeFileSync(mode, scope, { flag: "wx", mode: 0o600 });
-    }
+    bindDomain(options, mayUpgradeBrowse);
   }
   retire(p, role, previous);
   const stage = randomBytes(5).toString("hex");
