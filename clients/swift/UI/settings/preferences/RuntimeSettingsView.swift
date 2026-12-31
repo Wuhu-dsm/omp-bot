@@ -64,7 +64,7 @@ struct RuntimeSettingsView: View {
                 .foregroundStyle(Color(nsColor: p.ink))
             if !form.query.isEmpty {
                 Button { form.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    .buttonStyle(.plain).accessibilityLabel("清除搜索").help("清除搜索")
             } else if !compact { Text("⌘F").font(.glass(.caption)) }
         }
         .accessibilityElement(children: .contain)
@@ -72,7 +72,7 @@ struct RuntimeSettingsView: View {
         .foregroundStyle(Color(nsColor: p.secondary))
         .padding(.horizontal, 9).frame(height: 32)
         .background(GlassInset(palette: p))
-        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius)
+        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
             .strokeBorder(Color(nsColor: p.glassFocus).opacity(searching ? 1 : 0), lineWidth: GlassStroke.focus))
     }
 
@@ -119,7 +119,7 @@ struct RuntimeSettingsView: View {
         let disabled = section.route != nil && !form.canOpen(section.route)
         return Button { form.navigate(section) } label: {
             HStack(spacing: compact ? 7 : 10) {
-                Image(systemName: item.icon).font(.system(size: 15)).frame(width: 18)
+                Image(systemName: item.icon).settingsSymbol()
                     .accessibilityHidden(true)
                 Text(section == .config ? "查看配置" : item.title)
                     .font(.glass(active ? .labelStrong : .label))
@@ -133,7 +133,7 @@ struct RuntimeSettingsView: View {
             .padding(.horizontal, compact ? 8 : 10).frame(height: 36)
             .background {
                 if active {
-                    GlassInset(palette: p).matchedGeometryEffect(id: "category", in: selection)
+                    GlassSelection(palette: p).matchedGeometryEffect(id: "category", in: selection)
                 }
             }
         }
@@ -162,6 +162,7 @@ struct RuntimeSettingsView: View {
         .menuStyle(.borderlessButton)
         .frame(width: 103)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(showingResults ? "搜索结果" : "当前分类，" + form.section.heading.title)
         .accessibilityIdentifier("settings.categories")
     }
 
@@ -231,7 +232,7 @@ struct RuntimeSettingsView: View {
             }
             Button { form.leave() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
                 .buttonStyle(GlassPress(motion: animates))
-                .accessibilityLabel("关闭设置").accessibilityIdentifier("settings.close")
+                .accessibilityLabel("关闭设置").help("关闭设置").accessibilityIdentifier("settings.close")
         }
         .foregroundStyle(Color(nsColor: p.secondary))
         .padding(2).background(GlassInset(palette: p))
@@ -340,7 +341,7 @@ private struct PreferenceDialog: View {
                 .buttonStyle(.borderless)
             }
             .padding(22).frame(maxWidth: 428)
-            .background(Color(nsColor: p.popover), in: RoundedRectangle(cornerRadius: 17))
+            .background(Color(nsColor: p.popover), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
             .shadow(color: Color(nsColor: p.shadow), radius: 14, y: 6)
         }
     }

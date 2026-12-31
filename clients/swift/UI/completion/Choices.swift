@@ -29,8 +29,8 @@ struct ChoiceList: View {
         let item = items[index]
         let content = HStack(spacing: 9) {
             Image(systemName: item.icon).symbolRenderingMode(.monochrome)
-                .font(.system(size: CommandMenu.iconSize)).frame(width: 20)
-                .foregroundStyle(Color(nsColor: p.accent))
+                .font(.system(size: CommandMenu.iconSize, weight: .medium)).frame(width: 20)
+                .foregroundStyle(Color(nsColor: index == selected ? p.accent : p.secondary))
             Text(item.title).font(.glass(.labelStrong)).layoutPriority(1)
             Text(item.detail).foregroundStyle(Color(nsColor: p.secondary)).truncationMode(.middle)
             Spacer(minLength: 0)
@@ -103,33 +103,11 @@ struct ReferenceTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var selectionFinish: some View {
-        let capsule = Capsule()
-        let light = Color(nsColor: palette.shine)
-        let tint = Color(nsColor: palette.accent)
-        let edge = Color(nsColor: palette.line)
-        return capsule.fill(
-            LinearGradient(colors: [light.opacity(glass ? 0.08 : dark ? 0.09 : 0.30), tint.opacity(dark ? 0.06 : 0.025)],
-                           startPoint: .top, endPoint: .bottom)
-        )
-        .overlay {
-            capsule.strokeBorder(
-                LinearGradient(colors: [light.opacity(glass ? 0.26 : dark ? 0.32 : 0.85), edge.opacity(dark ? 0.45 : 0.65)],
-                               startPoint: .top, endPoint: .bottom),
-                lineWidth: GlassStroke.selection
-            )
-        }
-    }
-
     private func shape(_ diameter: CGFloat, active: Bool) -> some View {
-        let edge = active ? palette.accent.withAlphaComponent(0.30) : palette.ink.withAlphaComponent(0.12)
-        return GlassSurface(glass: glass, dark: dark, radius: diameter / 2, solid: palette.popover, border: edge)
+        GlassSurface(glass: glass, dark: dark, radius: diameter / 2, solid: palette.popover, border: palette.border)
             .overlay {
-                if active && contrast != .increased { selectionFinish }
-            }
-            .overlay {
-                if contrast == .increased {
-                    Capsule().strokeBorder(Color(nsColor: palette.ink), lineWidth: GlassStroke.contrast)
+                if active {
+                    Capsule().fill(Color(nsColor: palette.accent).opacity(contrast == .increased ? 0.22 : dark ? 0.14 : 0.09))
                 }
             }
             .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.16 : 0.08), radius: 4, y: 2)
@@ -149,7 +127,7 @@ struct ReferenceTabs: View {
                 HStack(spacing: 7) {
                     Image(systemName: searching ? "magnifyingglass" : Self.icons[selected])
                         .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: CommandMenu.iconSize, weight: .medium))
                         .foregroundStyle(Color(nsColor: palette.accent))
                     if let typed, !typed.isEmpty {
                         Text(typed).lineLimit(1).truncationMode(.middle).layoutPriority(1)
@@ -159,7 +137,7 @@ struct ReferenceTabs: View {
                     Spacer(minLength: 0)
                     if let price = highlighted?.status, !price.isEmpty {
                         Text(price).monospacedDigit().lineLimit(1)
-                            .foregroundStyle(Color(nsColor: palette.accent))
+                            .foregroundStyle(Color(nsColor: palette.secondary))
                     }
                 }
                 .font(.glass(.labelStrong))
@@ -180,7 +158,7 @@ struct ReferenceTabs: View {
                 Button { pick(index) } label: {
                     Image(systemName: Self.icons[index])
                         .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: CommandMenu.iconSize, weight: .medium))
                         .foregroundStyle(Color(nsColor: palette.ink))
                         .frame(width: diameter, height: diameter)
                         .background { shape(diameter, active: false) }

@@ -8,12 +8,12 @@ import { configurationKey, isolatedCommand } from "../project.ts";
 import { projected } from "../server/models.ts";
 import { settingsProjection, shortcutMap } from "../preference-values.ts";
 import { compileDesktop, desktop } from "./desktop.ts";
-import { attach, launch, start, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, instance, launch, start, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
 import { withoutRunner } from "./parity.ts";
 import { projectHost } from "./project-host.ts";
 import { settingSource } from "./setting-source.ts";
-import { callTools, command, lastResults, nonce, startProject, text } from "./tool-scenario.ts";
-import type { Peer } from "./fixture.ts";
+import { callTools, command, lastResults, nonce, serviceChild, startProject, text } from "./tool-scenario.ts";
+import { alive, until, type Peer } from "./fixture.ts";
 import { photo, upload } from "./photo.ts";
 import { responseText } from "./project-reply.ts";
 import type { Catalog } from "../protocol.ts";
@@ -70,7 +70,7 @@ test("M5.3 apply cancel reset and reopen settings against their real consumers",
   const config = "steeringTarget: aside\ndefaultThinkingLevel: max\n";
   const path = "workspace/.omp/config.yml", local = "steeringTarget: steer\ndefaultThinkingLevel: high\n";
   const filename = nonce() + ".txt";
-  await projectHost({ conversation: "", config, files: { [path]: local, ["workspace/" + filename]: nonce() } },
+  await projectHost({ conversation: "", config, idleMs: 1000, files: { [path]: local, ["workspace/" + filename]: nonce() } },
     async ({ options, p, posts, restart, sources }) => {
       const disk = join(p.agent, "desktop/config.yml");
       const system = join(p.agent, "config.yml"), original = readFileSync(system);
@@ -103,6 +103,25 @@ test("M5.3 apply cancel reset and reopen settings against their real consumers",
       };
       try {
         await withoutRunner(p, async () => {
+          const server = instance(options).pid, query = { query: "defaultThinkingLevel" };
+          const effort = async () => (await page(client, query)).items.find(row => row.id === query.query);
+          expect(await effort()).toMatchObject({ effective: "high", source: "project" });
+          const reader = () => serviceChild(options, "server", "/runner/main\\.ts --preferences-reader( |$)");
+          const pid = reader();
+          expect(pid).toBeGreaterThan(0);
+          const parked = join(p.root, "parked-workspace");
+          renameSync(p.workspace, parked);
+          try { await expect(page(client, query)).rejects.toThrow("unavailable"); }
+          finally { renameSync(parked, p.workspace); }
+          expect(reader()).toBe(pid);
+          expect(await effort()).toMatchObject({ effective: "high", source: "project" });
+          await until(() => !alive(pid), options.idleMs + 5000, "idle preferences reader exit");
+          const project = join(p.root, path);
+          writeFileSync(project, local.replace("defaultThinkingLevel: high", "defaultThinkingLevel: low"));
+          try { expect(await effort()).toMatchObject({ effective: "low", source: "project" }); }
+          finally { writeFileSync(project, local); }
+          expect(instance(options).pid).toBe(server);
+          expect(posts).toHaveLength(0);
           await change(client, { key: "defaultThinkingLevel", value: "low" }, false);
           await change(client, { key: "steeringTarget", value: "aside" }, false);
           expect(existsSync(disk)).toBe(false);

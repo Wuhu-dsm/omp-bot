@@ -111,39 +111,25 @@ extension ShellChecks {
             for symbol in ["/", "@"] {
                 body.editor.replace("")
                 type(symbol)
-                for id in ["wulin", "lujia", nil, "toussaint", nil] {
-                    body.look.select(id)
+                for mode in [DesktopTheme.Mode.dark, .light] {
+                    body.look.setTheme(mode)
                     for _ in 0..<2 {
                         body.layoutSubtreeIfNeeded()
                         guard let surface = panel.subviews.compactMap({ $0 as? Panel }).first,
-                              let wash = surface.subviews.compactMap({ $0 as? Wash }).first else {
+                              let host = surface.subviews.compactMap({ $0 as? GlassHost }).first,
+                              !host.isHiddenOrHasHiddenAncestor else {
                             throw InspectionFailure("missing popup finish")
                         }
-                        let glass = surface.subviews.contains { $0 is GlassHost && !$0.isHiddenOrHasHiddenAncestor }
-                        let colors = (wash.gradient.colors as? [CGColor]) ?? []
-                        let base = wash.gradient.backgroundColor
+                        let glass = host.rootView.glass
                         let expected = body.look.palette.chrome
-                        try check(glass == body.look.usesGlass && (glass ? base == nil && colors.count == 2 :
-                            base == expected.cgColor && base?.alpha == 1), "popup material inconsistent")
-                        for color in colors where glass {
-                            try check((0.15...0.20).contains(color.alpha) &&
-                                      color == expected.withAlphaComponent(color.alpha).cgColor,
-                                      "stale popup theme \(symbol) \(id ?? "plain")")
-                        }
+                        try check(glass == body.look.usesGlass && host.rootView.dark == body.look.isDark &&
+                                  host.rootView.solid == expected && expected.alphaComponent == 1,
+                                  "stale popup theme \(symbol) \(mode)")
                         let list = surface.subviews.compactMap { $0 as? NSHostingView<ChoiceList> }.first
                         try check(list?.rootView.palette.usesGlass == glass, "stale candidate highlight")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")
-                        if glass {
-                            let scene = body.scenery
-                            try await scene.ready()
-                            let picture = try Pixels.capture(scene)
-                            for part in panel.subviews where !part.isHidden {
-                                let area = scene.convert(part.bounds, from: part).insetBy(dx: 14, dy: 11)
-                                try check(!area.isEmpty && scene.bounds.contains(area), "popup sampling outside scene")
-                                let sample = picture.highlights(area, ink: body.look.palette.secondary, dark: body.look.isDark)
-                                try check(sample.contrast >= 4.5, "\(symbol) popup contrast \(id ?? "plain") \(sample)")
-                            }
-                        }
+                        try check(contrast(body.look.palette.secondary, expected) >= 4.5,
+                                  "\(symbol) popup contrast \(mode)")
                         if symbol == "@" {
                             guard let host = panel.subviews.compactMap({ $0 as? NSHostingView<ReferenceTabs> }).first else {
                                 throw InspectionFailure("reference controls are missing")

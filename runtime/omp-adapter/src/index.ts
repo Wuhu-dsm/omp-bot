@@ -19,6 +19,7 @@ import { canSelect } from "./entry.ts";
 import { applyCurrent, modelCenter } from "./model-center.ts";
 import { modelEdit, preview, type Commands, type EditAPI } from "./model-edits.ts";
 import { signIn, type LoginJob, type LoginScope, type SignInAPI } from "./sign-in.ts";
+import { changeOAuthAccount, oauthKeyResolver, type BrowserChallenge, type OAuthGrant } from "./personal-oauth.ts";
 import { modelAccess } from "./accounts.ts";
 import type { PromptImage } from "./model.ts";
 import { dlopen } from "bun:ffi";
@@ -132,7 +133,7 @@ function configAPI(load: ReturnType<typeof sdkModules>, menus = false) {
   return load<ConfigurationAPI & Partial<CommandAPI>>(
     "index", "config/all-settings", "thinking/levels", "modes/view-model/overlays/model-picker",
     "config/model-resolver", "config/model-presets", "config/model-selector", "task/settings",
-    "../../ai/src/providers/vision-guard", "session/auth-broker-config", "../../ai/src/auth/policy",
+    "../../ai/src/providers/vision-guard", "../../ai/src/providers/transform-messages", "session/auth-broker-config", "../../ai/src/auth/policy",
     "session/retry-fallback-chains", "session/settings", "capability/index",
     ...menus ? ["slash-commands/builtin-registry", "extensibility/slash-commands", "extensibility/skills",
       "extensibility/settings", "config/prompt-templates"] : [],
@@ -217,7 +218,7 @@ export class OmpAdapter {
           "modes/view-model/overlays/model-frontier", "../../catalog/src/types", "../../catalog/src/compat/auth",
           "session/model-controls", "session/model-mention-syntax", "config/model-settings", "../../ai/src/types",
         ));
-        applyCurrent(browser, view, resolved.available, query.edit);
+        applyCurrent(browser, view, resolved, query.edit);
         if (query.selection) {
           // A role pick pins the SDK's resolved slot, including an implicit
           // default. A reset or preset assignment carries no role cursor.
@@ -239,13 +240,30 @@ export class OmpAdapter {
     } finally { close(); }
   }
 
-  static async signIn(root: string, scope: LoginScope, job?: LoginJob) {
+  private static async loginSDK(root: string, session = false, quiet = false) {
     const sdk = await sdkModules(root)<SignInAPI>(
       "../../ai/src/registry/oauth/index", "../../catalog/src/compat/auth", "../../ai/src/registry/engine/common",
-      "session/auth-storage", "config/settings", "config/model-settings", "modes/view-model/overlays/model-browser",
-      ...job ? ["index", "slash-commands/helpers/logout"] : [],
+      "../../catalog/src/models", "../../ai/src/providers/transform-messages",
+      "session/auth-storage", "config/settings", "config/model-settings", "config/model-resolver", "modes/view-model/overlays/model-browser",
+      ...session ? ["index", "slash-commands/helpers/logout"] : [],
+      ...quiet ? ["config/model-registry", "../../utils/src/logger"] : [],
     );
-    return signIn(sdk, scope, job);
+    if (quiet) sdk.setTransports({ file: false, console: false });
+    return sdk;
+  }
+
+  static async signIn(root: string, scope: LoginScope, job?: LoginJob) {
+    return signIn(await OmpAdapter.loginSDK(root, !!job), scope, job);
+  }
+
+  static async changeOAuthAccount(root: string, grant: OAuthGrant,
+    store: { database: string; agent: string; workspace: string }, action: "login" | "logout",
+    signal: AbortSignal, show: (challenge: BrowserChallenge) => void) {
+    return changeOAuthAccount(await OmpAdapter.loginSDK(root, true, true), grant, store, action, signal, show);
+  }
+
+  static async oauthKey(root: string, grant: OAuthGrant, database: string) {
+    return oauthKeyResolver(await OmpAdapter.loginSDK(root, false, true), grant, database);
   }
 
   static async dashboard(root: string, directory: string, sources: Binding[],

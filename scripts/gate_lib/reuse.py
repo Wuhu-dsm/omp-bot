@@ -1,16 +1,18 @@
 """Local, content-addressed functional receipts. Never cache independent QA or L3."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 import subprocess
 import sys
 
-from . import SAFE_KEYS, cases, file_hash, milestone, reject_private
+from . import SAFE_KEYS, cases, file_hash, milestone, reject_private, shard_count
 from .deps_checks import load, require
 
 
@@ -18,35 +20,44 @@ def sha(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def tree(root: Path, boundary=None):
+def tree(root: Path, boundary=None, *, linked_roots=()):
     """Include real dependencies and symlink destinations, without following cycles."""
     root = root.resolve(strict=True)
-    boundary = boundary or root
+    boundaries = (boundary or root, *linked_roots)
     result = hashlib.sha256()
+    buffer = memoryview(bytearray(256 * 1024))
 
-    def visit(directory):
+    def visit(directory, parent=''):
         with os.scandir(directory) as entries:
             for entry in sorted(entries, key=lambda item: item.name):
-                path = Path(entry.path)
+                name = os.path.join(parent, entry.name)
                 mode = entry.stat(follow_symlinks=False).st_mode
-                if entry.is_symlink():
-                    target = path.resolve()
-                    require(target.is_relative_to(boundary), f'external dependency link: {path.name}')
-                    content = os.readlink(path)
-                elif entry.is_dir(follow_symlinks=False):
-                    visit(path)
+                if S_ISLNK(mode):
+                    target = Path(entry.path).resolve()
+                    require(any(target.is_relative_to(path) for path in boundaries),
+                            f'external dependency link: {entry.name}')
+                    content = os.readlink(entry.path)
+                elif S_ISDIR(mode):
+                    visit(entry.path, name)
                     content = ''
                 else:
-                    require(entry.is_file(follow_symlinks=False), 'unexpected dependency type')
-                    reject_private(path)
-                    content = file_hash(path)
-                result.update(json.dumps([str(path.relative_to(root)), mode, content]).encode())
+                    require(S_ISREG(mode), 'unexpected dependency type')
+                    reject_private(entry.name)
+                    content = file_hash(entry.path, buffer=buffer)
+                result.update(json.dumps([name, mode, content]).encode())
 
     visit(root)
     return result.hexdigest()
 
 
 def environment(root, sdk, env):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        export = pool.submit(tree, Path(sdk))
+        local = installed_environment(root, env)
+        return dict(local, sdk=str(sdk), export=export.result())
+
+
+def installed_environment(root, env):
     def probe(*cmd):
         return subprocess.check_output(cmd, env=env, text=True, stderr=subprocess.STDOUT, timeout=15).strip()
 
@@ -54,16 +65,18 @@ def environment(root, sdk, env):
     frontend = str(Path(swift).parent / 'swift-frontend')
     tools = [sys.executable, swift, frontend, *(shutil.which(name, path=env['PATH']) for name in ('bun', 'swiftc', 'git')),
              '/usr/bin/codesign', '/usr/bin/sips', '/usr/bin/iconutil', '/usr/bin/otool']
+    targets = {str(tool): Path(tool).resolve(strict=True) for tool in tools}
+    tool_hashes = {target: file_hash(target) for target in dict.fromkeys(targets.values())}
     installs = [root / d / 'node_modules' for d in ('.', 'runtime/v5', 'runtime/omp-adapter')]
     for directory in installs:
         require(not directory.is_symlink(), 'use project-local dependencies')
     return dict(os=[platform.system(), platform.release(), platform.version(), platform.machine(),
                     probe('/usr/bin/sw_vers', '-buildVersion')],
-                tools={str(t): file_hash(Path(t)) for t in tools},
+                tools={tool: tool_hashes[target] for tool, target in targets.items()},
                 swift=probe('swiftc', '--version'), bun=probe('bun', '--no-env-file', '--version'),
                 python=sys.version, sdk_build=probe('/usr/bin/xcrun', '--show-sdk-build-version'),
-                env=sha({k: env[k] for k in SAFE_KEYS if k in env}), root=str(root), sdk=str(sdk),
-                deps={str(p): tree(p, root) for p in installs if p.is_dir()}, export=tree(Path(sdk)))
+                env=sha({k: env[k] for k in SAFE_KEYS if k in env}), root=str(root),
+                deps={str(p): tree(p, root) for p in installs if p.is_dir()})
 
 
 def key(data, ids, full):
@@ -78,7 +91,10 @@ def pointer(root, identifier):
 
 
 def files(directory, data):
-    names = ['result.json', 'run.log']
+    names = ['result.json', 'run.log', 'types.log']
+    stages = {row['name'] for row in data['stages']}
+    if 'Swift fixture dependencies' in stages:
+        names.append('swift-dependencies.log')
     groups = data['workers']
     require(all(row['result'] == 'passed' for row in groups), 'unfinished group')
     for number in range(1, len(groups) + 1):
@@ -91,10 +107,18 @@ def files(directory, data):
 
 def valid(data, full):
     expected = {'pr': 'pr-passed', 'milestone': 'incomplete'} if full else {'dev': 'dev-passed'}
+    swift = data.get('swift_required', bool(data['bun_passed']))
+    require(type(swift) is bool and (not data['bun_passed'] or swift or not data['selection']['full']),
+            'full Bun evidence requires shared Swift fixtures')
     required = {'static', 'pinned SDK, Bun and Swift', 'gate unit tests', 'SDK settings registry',
-                'TypeScript', 'Swift IPC and Bun functional tests', 'case evidence', 'same candidate'}
-    if data['bun_passed']:
-        required.add('Swift offscreen fixture')
+                'TypeScript', 'case evidence', 'same candidate'}
+    if swift:
+        required.update({'Swift offscreen fixture', 'Swift IPC and Bun functional tests'})
+        require(all(len(data.get(key, '')) == 64 for key in ('window_sha256', 'desktop_sha256')), 'missing Swift digests')
+    else:
+        required.add('Bun functional tests')
+        if data['bun_passed']:
+            required.add('Swift fixture dependencies')
     if data['mode'] == 'milestone':
         required.update({'macOS application', 'external workspace self-test'})
     require(required <= {row['name'] for row in data['stages']}, 'missing stage evidence')
@@ -126,6 +150,9 @@ def read(root, identifier, plan, full):
     data = load(directory / 'result.json')
     require(receipt['hashes'] == files(directory, data), 'functional evidence changed')
     valid(data, full)
+    graph = 'swift-dependencies.log'
+    if graph in receipt['hashes']:
+        require(load(directory / graph) is data['swift_required'], 'wrong Swift dependency evidence')
     require(data['seconds'] > 0, 'missing elapsed time')
     require(data['run_id'] == source and identifier == data['cache']['key'] == key(data, sorted(plan), full)
             and data['selection']['ids'] == sorted(plan), 'wrong receipt inputs')
@@ -138,9 +165,10 @@ def read(root, identifier, plan, full):
         passed.extend(tests)
         total += count
     if data['bun_passed']:
-        require(len(data['workers']) == min(3, len({c.ref.partition('::')[0] for c in plan.values()
-                                                   if '.test.ts::' in c.ref})), 'missing Bun shard')
-        require(all(len(data[k]) == 64 for k in ('window_sha256', 'desktop_sha256')), 'missing Swift digests')
+        bun_files = {c.ref.partition('::')[0] for c in plan.values() if '.test.ts::' in c.ref}
+        jobs = data.get('jobs', min(2, len(bun_files)))
+        require(type(jobs) is int and 1 <= jobs <= len(bun_files) and
+                len(data['workers']) == shard_count(jobs, len(bun_files)), 'missing Bun shard')
     require(total == data['assertions'] and len(passed) == data['bun_passed'] + data['python_passed']
             and cases.verify(plan, passed) == {k: v for k, v in data['cases'].items() if v['layer'] != 'L3'},
             'wrong functional totals')

@@ -9,7 +9,7 @@ import frames from "./desktop.json";
 
 export const swiftWork = mkdtempSync(join(tmpdir(), "omp-swift-"));
 export const desktopBinary = process.env.OMP_TEST_DESKTOP ?? join(swiftWork, "desktop");
-export const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
+const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
 
 function desktopEnvironment(root: string) {
   const env = childEnv({ p: profile(root), port: 0, sdkRoot: root, idleMs: 0, approvalMs: 0 });

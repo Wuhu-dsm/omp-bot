@@ -5,6 +5,7 @@ import { configurationKey, isolatedCommand, loginFile, loginScope } from "../pro
 import { loginGroups, signedIn, signedOut } from "../public-values.ts";
 import type { Request } from "../protocol.ts";
 import type { Client } from "./review.ts";
+import { OAuthSignIn } from "./oauth-sign-in.ts";
 
 type Choice = Extract<Request, { method: "providers.login" | "providers.logout" }>["params"];
 type Job = Pick<Choice, "method" | "account" | "revision"> & { action: "login" | "logout" };
@@ -18,12 +19,12 @@ async function run(options: Options, job?: Job, abort?: AbortSignal) {
   const scratch = mkdtempSync(join(p.temp, "login-"));
   try {
     const child = Bun.spawn([
-      ...isolatedCommand(target, true, job?.action === "login"),
+      ...isolatedCommand(options.oauth ? options : target, true, job?.action === "login"),
       "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
       join(import.meta.dir, "../runner/main.ts"), "--sign-in", ...modelArgs(target),
     ], {
       cwd: p.home, env: { ...childEnv(target), PI_CODING_AGENT_DIR: scratch },
-      stdin: Buffer.from(JSON.stringify(job ?? {})), stdout: "pipe", stderr: "ignore",
+    stdin: Buffer.from(JSON.stringify(job ?? { browser: options.personal === true })), stdout: "pipe", stderr: "ignore",
       timeout: 12000, killSignal: "SIGKILL", signal: abort,
     });
     const [status, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
@@ -35,12 +36,15 @@ async function run(options: Options, job?: Job, abort?: AbortSignal) {
 export class SignIn {
   private pending?: Pending;
   private reading?: { revision: string; groups: Promise<ReturnType<typeof loginGroups.parse>> };
+  private oauth?: OAuthSignIn;
 
-  constructor(private options: Options) {}
+  constructor(private options: Options) {
+    if (options.oauth) this.oauth = new OAuthSignIn(options);
+  }
 
-  private revision() { return configurationKey(this.options.p, this.options.project); }
+  private revision() { return configurationKey(this.options.p, this.options.project, this.options.oauth); }
 
-  async methods() {
+  async methods(browser: boolean): Promise<{ revision: string; groups: ReturnType<typeof loginGroups.parse> }> {
     const revision = this.revision();
     if (this.reading?.revision !== revision) {
       const groups = run(this.options).then(data => loginGroups.parse(data))
@@ -49,14 +53,30 @@ export class SignIn {
     }
     const groups = await this.reading.groups;
     if (revision !== this.revision()) throw Error("stale_version");
-    return { revision, groups };
+    const visible = browser && this.oauth ? this.oauth.methods(groups) :
+      groups.map(group => ({ ...group, methods: group.methods.map(({ browser: _, ...method }) => method) }));
+    return { revision, groups: visible };
+  }
+
+  get busy() { return !!this.pending || this.oauth?.busy === true; }
+
+  stop() {
+    this.pending?.controller.abort();
+    this.oauth?.stop();
+  }
+
+  deviceStatus(client: Client, attempt: string) {
+    if (!this.oauth || !client.capabilities.includes("deviceAuthorization")) throw Error("capability_required");
+    return this.oauth.status(client, attempt);
   }
 
   recheckOwner() {
     if (this.pending && this.pending.client.editing !== this.pending.conversation) this.pending.controller.abort();
+    this.oauth?.recheckOwner();
   }
 
-  cancel(client: Client, choice?: { conversation: string; account: string }) {
+  cancel(client: Client, choice?: { conversation: string; account: string; attempt?: string }) {
+    if (this.oauth) return this.oauth.cancel(client, choice);
     const active = this.pending;
     if (!active || active.client !== client || choice && (active.conversation !== choice.conversation ||
         active.account !== choice.account)) return { cancelled: false };
@@ -69,7 +89,22 @@ export class SignIn {
     const { method, account, revision, conversation } = params;
     const action = "scope" in params ? "logout" : "login";
     authorize();
-    if (!project || "scope" in params && params.scope !== "local") throw Error("forbidden");
+    if ("scope" in params && params.scope !== "local") throw Error("forbidden");
+    if (this.oauth) {
+      if (!client.capabilities.includes("deviceAuthorization")) throw Error("capability_required");
+      const recheck = () => {
+        authorize();
+        if (revision !== this.revision()) throw Error("stale_version");
+      };
+      const { groups } = await this.methods(true);
+      const entry = groups.flatMap(group => group.methods).find(item => item.id === method);
+      if (!entry?.browser || action === "login" && !entry.available ||
+          !entry.accounts.some(row => row.id === account && row.state === (action === "login" ? "signedOut" : "signedIn")))
+        throw Error("forbidden");
+      recheck();
+      return this.oauth.change(client, params, action, recheck);
+    }
+    if (!project) throw Error("forbidden");
     if (this.pending) throw Error("busy");
     if (revision !== this.revision()) throw Error("stale_version");
     const { generation, accounts } = loginScope(p);

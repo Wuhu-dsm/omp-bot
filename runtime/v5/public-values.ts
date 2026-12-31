@@ -9,6 +9,8 @@ export const effort = z.string().regex(/^[a-z][a-z_-]{0,31}$/);
 export const localServer = z.enum(["alpha", "beta"]);
 
 export const providerHandle = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+export const oauthBinding = z.strictObject({ method: providerHandle, provider: providerHandle });
+export type OAuthBinding = z.infer<typeof oauthBinding>;
 export const providerList = z.strictObject({
   providers: z.array(z.strictObject({
     id: providerHandle, origin: z.string().max(256).url().refine(value => {
@@ -31,6 +33,7 @@ const loginMethod = z.strictObject({
     text: z.string().regex(/^[a-zA-Z0-9]{1,2}$/),
   }),
   kind: z.enum(["oauth-code", "device-code", "api-key", "custom"]),
+  browser: z.literal(true).optional(),
   accounts: z.array(z.strictObject({
     id: providerHandle, state: z.enum(["signedIn", "signedOut", "expired"]),
   })).max(32),
@@ -43,6 +46,17 @@ export const loginChoice = {
   revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true),
 };
 export const signedIn = z.strictObject({ account: providerHandle, state: z.literal("signedIn") });
+export const authorizing = z.strictObject({ account: providerHandle, attempt: uuid, state: z.literal("authorizing") });
+export const deviceChallenge = z.strictObject({
+  state: z.literal("browser"),
+  url: z.string().min(1).max(2048).regex(/^[^\u0000-\u0020\u007f]+$/u).refine(value => {
+    const url = URL.parse(value);
+    return url?.protocol === "https:" && !url.username && !url.password && !url.port;
+  }),
+  instructions: loginText.optional(),
+});
+export const deviceStatus = z.union([deviceChallenge, signedIn,
+  z.strictObject({ state: z.enum(["waiting", "cancelled", "failed"]) })]);
 export const signedOut = z.strictObject({
   account: providerHandle, state: z.literal("signedOut"), remote: z.literal("notRequested"),
 });

@@ -33,17 +33,17 @@ func inspectProjectReading(_ body: Workspace, root: URL) async throws -> [Any] {
     body.layoutSubtreeIfNeeded()
     let doc = try projectChild(transcript, TranscriptDocument.self)
     transcript.reveal("focus", matching: "项目定位点")
+    let copied = try projectCopy(doc)
+    try check(copied.contains("项目定位点 x²") && copied.contains("unsupportedFeature A ==> B") &&
+              copied.contains(#"\sqrt{X}+\unsupported{Y}"#) && !copied.contains("未展开摘要") &&
+              !copied.contains("[2,5,3]"), "wrong rendered or fallback copy")
     let source = URL(string: "local://project/index.md")!, other = URL(string: "local://project/detail.md")!
     reader.localText = { url in url == source ? "# 项目手册\n材料一" : url == other ? "# 最新手册\n材料二" : nil }
     var widths = [Int]()
     for size in [(1160, 760), (640, 480)] {
         ShellChecks.resize(body, size.0, size.1)
-        if size.0 == 640 { body.look.restoreScene() }
+        if size.0 == 640 { body.look.toggleTheme() }
         transcript.reveal("focus", matching: "项目定位点")
-        let copied = try projectCopy(doc)
-        try check(copied.contains("项目定位点 x²") && copied.contains("unsupportedFeature A ==> B") &&
-                  copied.contains(#"\sqrt{X}+\unsupported{Y}"#) && !copied.contains("未展开摘要") &&
-                  !copied.contains("[2,5,3]"), "wrong rendered or fallback copy")
         let chart = doc.subviews.compactMap { $0 as? NSImageView }.first { $0.accessibilityLabel() == "图表" }
         let cells = doc.subviews.compactMap { $0 as? TranscriptThumbnail }.sorted { $0.frame.minX < $1.frame.minX }
         try check(chart?.image?.isValid == true && cells.count == 3 &&

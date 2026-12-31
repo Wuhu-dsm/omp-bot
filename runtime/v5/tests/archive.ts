@@ -6,14 +6,14 @@ import type { Page } from "./transcript.ts";
 import type { Lab, Peer } from "./fixture.ts";
 
 // Preseed the test profile before timing or starting the service. Never edit SDK files directly.
-export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" | "cold" = false) {
+export async function seed(lab: Lab, mode?: "padded" | "window" | "dashboard" | "cold") {
   const proc = Bun.spawn(
     [
       process.execPath,
       "--no-env-file",
       "--config=" + join(lab.sdkRoot, "bunfig.toml"),
       join(import.meta.dir, "../../omp-adapter/tests/archive.ts"),
-      ...(padded ? [padded === true ? "padded" : padded] : []),
+      ...(mode ? [mode] : []),
     ],
     {
       env: childEnv(lab.options),
@@ -28,7 +28,7 @@ export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" | 
   const rows = JSON.parse(data) as { count: number; file: string; sdk: string; bytes: number; truth?: [string, string, string][] }[];
   assert.deepEqual(
     rows.map((r) => r.count),
-    [100, 1000, 10000],
+    mode === "padded" ? [100] : [100, 1000, 10000],
   );
   const ledger = new Ledger(lab.p.db);
   try {
@@ -36,8 +36,9 @@ export async function seed(lab: Lab, padded: boolean | "window" | "dashboard" | 
       const add = ledger.db.prepare("INSERT INTO conversations(id,sdk,file) VALUES(?,?,?)");
       for (const row of rows) add.run("archive" + row.count, row.sdk, row.file);
       // A thousand distinct, terminal product rows for the startup list.
-      for (let i = 0; i < 1000; i++) {
-        const conversation = i >= 997 ? "archive" + rows[i - 997]!.count : "row" + i;
+      const total = 1000, firstArchive = total - rows.length;
+      for (let i = 0; i < total; i++) {
+        const conversation = i >= firstArchive ? "archive" + rows[i - firstArchive]!.count : "row" + i;
         const job = ledger.submit({ request: "seed" + i, text: "sample", conversation });
         ledger.cancel(job.id);
       }

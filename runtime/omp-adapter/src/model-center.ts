@@ -63,11 +63,11 @@ type API = BrowseAPI & ConfigurationAPI;
 
 // A quick selection that hasn't reached its first prompt yet has no SDK
 // entry. Rebuild only that pending default, using the same SDK edit path.
-export function applyCurrent(api: API, view: View, available: Model[], edit: BrowserQuery["edit"]) {
+export function applyCurrent(api: API, view: View, resolved: ReturnType<typeof resolveModels>, edit: BrowserQuery["edit"]) {
   if (!edit) return;
   if (edit.session !== undefined) return bindSession(view, edit.session);
   if (edit.role) return;
-  const selected = available.find(m => m.id === edit.model);
+  const selected = resolved.available.find(model => resolved.modelId(model) === edit.model);
   if (!selected) return;
   const selector = api.formatModelSelectorValue(api.formatModelString(selected), edit.effort);
   api.editSessionModelRole(view.active, { setModelPreset: (value: Preset) => bindSession(view, value) }, "default", selector);
@@ -77,13 +77,14 @@ export function applyCurrent(api: API, view: View, available: Model[], edit: Bro
 // use the live cycle entry and the active session's configured effort.
 export function roleCycle(api: API, settings: Settings, resolved: ReturnType<typeof resolveModels>,
   edit: BrowserQuery["edit"], source = api.createModelBrowserSource(settings)) {
-  const selected = resolved.available.find(model => model.id === edit?.model);
+  const { modelId } = resolved;
+  const selected = resolved.available.find(model => modelId(model) === edit?.model);
   const current = selected ?? resolved.model;
-  const effort = selected ? edit?.effort ?? resolved.choice.items.find(row => row.id === selected.id)?.defaultLevel : resolved.effort;
+  const effort = selected ? edit?.effort ?? resolved.choice.items.find(row => row.id === modelId(selected))?.defaultLevel : resolved.effort;
   const order = source.cycleOrder.filter(role => api.isValidModelPresetName(role) && role.length <= 64 &&
     !source.getRoleInfo(role).hidden && source.getRoleInfo(role).section === "chat");
   const cycle = current && api.resolveRoleModelCycle(settings, resolved.available, current, edit?.role, order);
-  return { current, effort, cycle };
+  return { current, effort, cycle, modelId };
 }
 
 function roleRows(api: API, browser: Browser, assigned: Assignments, quick?: ReturnType<typeof roleCycle>) {
@@ -96,7 +97,7 @@ function roleRows(api: API, browser: Browser, assigned: Assignments, quick?: Ret
     const slider = entry && api.thinkingSlider(entry.model, entry.explicitThinkingLevel ? entry.thinkingLevel : quick?.effort);
     return [{ id, section: info.section, custom: api.MODEL_ROLE_IDS.includes(id) ? undefined : true,
       automatic: role?.autoSelected ?? !browser.getModelRole(id),
-      quick: entry && { model: entry.model.id, effort: slider?.disabled ? undefined : slider?.value },
+      quick: quick && entry && { model: quick.modelId(entry.model), effort: slider?.disabled ? undefined : slider?.value },
       selector: role && api.formatModelString(role.model), effort: role?.thinkingLevel,
       cycle: position >= 0 ? position + 1 : undefined }];
   });
@@ -118,7 +119,8 @@ function presetDetail(api: API, view: View, models: Model[], id: string, availab
 // Same resolution path as switchModelTui. Explicit provider lookups in
 // resolveCliModel can return an entry outside the preferred model pool.
 function match(api: API, settings: Settings, registry: InstanceType<ModelSource["ModelRegistry"]>,
-  available: Model[], choices: ReturnType<typeof resolveModels>["choice"]["items"], selector: string) {
+  resolved: ReturnType<typeof resolveModels>, selector: string) {
+  const { available, choice, modelId } = resolved;
   const { base, speed } = api.splitCliModelSpeed(api.modelMentionSelector(selector), available);
   if (speed) return; // A model switch does not authorize a service-tier change.
   const { model, thinkingLevel, error, warning } = api.resolveCliModel({
@@ -126,7 +128,7 @@ function match(api: API, settings: Settings, registry: InstanceType<ModelSource[
     preferences: api.getModelMatchPreferences(settings),
   });
   if (!model || error || warning) return;
-  const row = choices.find(item => item.id === model.id && item.provider === model.provider);
+  const row = choice.items.find(item => item.id === modelId(model) && item.provider === model.provider);
   if (!row) return;
   // An absent selector keeps the active effort, including a welcome-page
   // choice that has not acquired a conversation yet.
@@ -139,7 +141,7 @@ function match(api: API, settings: Settings, registry: InstanceType<ModelSource[
 export function modelCenter(api: ConfigurationAPI & BrowseAPI, resolved: ReturnType<typeof resolveModels>,
   view: Awaited<ReturnType<typeof settingsView>>, request: BrowserQuery, registry: InstanceType<ModelSource["ModelRegistry"]>,
   presetAvailable = false) {
-  const { available, choice } = resolved;
+  const { available, choice, modelId } = resolved;
   // A provider filter may hide the source model but its effort still applies.
   const efforts = new Set(choice.items.flatMap(row => row.levels));
   const tiers = api.cfgTiers.get(view.settings);
@@ -170,7 +172,7 @@ export function modelCenter(api: ConfigurationAPI & BrowseAPI, resolved: ReturnT
   const edited = api.unsavedModelPresetWarning(view.active) ? api.sessionModelPresetInEffect(view.active)?.preset : undefined;
   return {
     roles, currentRole, recent, kinds: api.MODEL_KINDS, points,
-    match: request.selector ? match(api, view.active, registry, available, choice.items, request.selector) : undefined,
+    match: request.selector ? match(api, view.active, registry, resolved, request.selector) : undefined,
     modified: edited && names.includes(edited) ? edited : undefined,
     detail: request.preset !== undefined && (!request.preset || names.includes(request.preset)) ?
       presetDetail(api, view, available, request.preset, presetAvailable) : undefined,
@@ -179,7 +181,7 @@ export function modelCenter(api: ConfigurationAPI & BrowseAPI, resolved: ReturnT
     presets: names, active: names.includes(presets.active ?? "") ? presets.active : undefined,
     deletable: names.filter(id => Object.hasOwn(view.desktop.values.modelPresets ?? {}, id)),
     items: items.map(({ selector, model }) => {
-      const row = choice.items.find(m => m.id === model.id && m.provider === model.provider)!;
+      const row = choice.items.find(item => item.id === modelId(model) && item.provider === model.provider)!;
       const { cost } = model;
       const missing = row.levels.length ? [...efforts].filter(level => !row.levels.includes(level)) : [];
       const clamped = missing.length ?

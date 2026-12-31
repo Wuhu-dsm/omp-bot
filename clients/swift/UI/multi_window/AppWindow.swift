@@ -1,6 +1,17 @@
 import AppKit
 
 final class AppWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, [36, 76].contains(event.keyCode), event.desktopModifiers == [.control],
+           let body = contentView as? Workspace, (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            let searchEditor = body.reading.search?.field.currentEditor()
+            let searching = searchEditor != nil && firstResponder === searchEditor
+            let approving = event.keyCode == 36 && body.card.state?.token != nil && !body.card.covered
+            if (searching || approving) && body.handle(event) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, let body = contentView as? Workspace, body.handle(event) { return }
         super.sendEvent(event)

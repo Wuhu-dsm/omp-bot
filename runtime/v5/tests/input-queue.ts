@@ -6,8 +6,23 @@ import { alive, run, until } from "./fixture.ts";
 import { attach, heldReply, instance, launch, preloadSdk, redirectSdk, streamReply, withPrivateProfile } from "./host.ts";
 import { photo, upload } from "./photo.ts";
 import { nonce, rows, startProject, toolScenario } from "./tool-scenario.ts";
+import { windowCase } from "./shell.ts";
 
 type List = { items: { id: string; text: string; images: number; mode: string }[] };
+
+async function observeQueueSummary(root: string, conversation: string, id: string, state: "completed" | "failed",
+                                   release: () => void) {
+  writeFileSync(join(root, "input.json"), JSON.stringify([conversation, id, state]));
+  const live = windowCase("input-queue-summary-live", root);
+  try {
+    await Promise.race([
+      until(() => existsSync(join(root, "queue-summary-observing")), 15000, "live sidebar attached"),
+      live.then(() => { throw Error("sidebar exited before the response was released"); }),
+    ]);
+  } finally { release(); }
+  return live;
+}
+
 export async function restartImageQueue() {
   let delivered = 0;
   const host = Promise.withResolvers<void>(), child = Promise.withResolvers<void>();
@@ -21,12 +36,12 @@ export async function restartImageQueue() {
       const original = await open();
       const owner = await original.submit(main);
       await until(() => posts.length === 1);
-      const added = await original.rpc<List>("queue.add", { conversation, request: nonce(), mode: "followUp", text });
       const request = nonce(), part = upload(image, conversation, request);
       const chips = [{ label: "〔图片 #1〕", offset: 2, length: 0, imageKey: crypto.randomUUID(), imageIndex: 0 }];
       await original.rpc("attachments.put", part);
-      const pair = await original.rpc<List>("queue.add", { conversation, request, mode: "followUp", text, images: [part.sha256], chips });
-      const other = added.items[0]!.id, id = pair.items[1]!.id;
+      const added = await original.rpc<List>("queue.add", { conversation, request, mode: "followUp", text, images: [part.sha256], chips });
+      const pair = await original.rpc<List>("queue.add", { conversation, request: nonce(), mode: "followUp", text });
+      const id = added.items[0]!.id, other = pair.items[1]!.id;
       expect(id).not.toBe(other);
       original.close();
       const writer = await open();
@@ -34,12 +49,12 @@ export async function restartImageQueue() {
       expect(await writer.rpc("runs.lookup", { request })).toMatchObject({ id });
       const change = { conversation, id, keepImages: [0], chips, text: nonce(), request: nonce() };
       const edited = await writer.rpc<List>("queue.edit", change);
-      expect(edited.items[0]!.id).toBe(other);
-      expect(edited.items[1]!.id).toBe(id);
+      expect(edited.items[0]!.id).toBe(id);
+      expect(edited.items[1]!.id).toBe(other);
       expect(await writer.rpc("queue.edit", change)).toEqual(edited);
       await expect(writer.rpc("queue.edit", { ...change, text: "duplicate" })).rejects.toThrow("request_conflict");
       const saved = await writer.rpc<List>("queue.edit", { ...change, request: nonce(), text: revision });
-      expect(saved.items.map(q => q.text)).toEqual([text, revision]);
+      expect(saved.items.map(q => q.text)).toEqual([revision, text]);
       expect(await writer.rpc("queue.edit", change)).toEqual(saved);
       await writer.rpc("queue.remove", { conversation, id: other });
       expect((await writer.get(other)).state).toBe("cancelled");
@@ -52,6 +67,7 @@ export async function restartImageQueue() {
       await until(() => !alive(faultPid), 6000, "fault service shutdown");
       await startProject(options);
       const recovered = await open();
+      const observer = await attach(options);
       try {
         await until(() => posts.length === 2, 15000, "pending message resumed");
         expect((await recovered.get(owner.id)).state).toBe("completed");
@@ -59,8 +75,10 @@ export async function restartImageQueue() {
         expect((await recovered.rpc<List>("queue.list", { conversation })).items).toEqual([]);
         await expect(recovered.rpc("queue.edit", change)).rejects.toThrow("not_found");
         await expect(recovered.rpc("queue.remove", { conversation, id })).rejects.toThrow("not_found");
-        child.resolve();
+        expect(await observeQueueSummary(p.root, conversation, other, "completed", child.resolve)).toEqual({ state: "已完成" });
         await recovered.wait(id);
+        const notification = await observer.event("run.changed", f => f.params?.id === id && f.params.state === "completed");
+        expect(notification.params?.sessionSummary).toEqual({ id: other, state: "completed" });
         const blocks = posts[1]!.messages.at(-1)!.content;
         expect(blocks.some(b => b.text === revision.slice(0, 2) + '<IMG id="3" size="27x27"/> ' + revision.slice(2))).toBe(true);
         expect(JSON.stringify(blocks).includes(part.data)).toBe(true);
@@ -68,6 +86,10 @@ export async function restartImageQueue() {
         expect(journal.filter(e => e.message?.role === "user")).toHaveLength(2);
         expect(journal.filter(e => e.customType === "omp-bot.v5.completed").map(row => row.data?.id)).toEqual([owner.id, id]);
         expect(JSON.stringify(journal).includes(change.text)).toBe(false);
+        const index = await recovered.rpc<{ items: { id: string; state: string; summaryState?: string }[] }>("sessions.page");
+        expect(index.items).toHaveLength(1);
+        expect(index.items[0]).toMatchObject({ id: other, state: "cancelled", summaryState: "completed" });
+        expect(await windowCase("input-queue-summary", p.root)).toEqual({ state: "已完成" });
         const next = await open("b");
         try {
           const file = upload(image, "b", nonce());
@@ -80,7 +102,7 @@ export async function restartImageQueue() {
           expect(posts[2]!.messages.at(-1)!.content.some(b =>
             b.text === fresh.slice(0, 2) + '<IMG id="1" size="27x27"/> ' + fresh.slice(2))).toBe(true);
         } finally { next.close(); }
-      } finally { recovered.close(); }
+      } finally { observer.close(); recovered.close(); }
     }, {
       fault: "afterFinish", prepare(p) { writeFileSync(join(p.agent, "config.yml"), "images:\n  noAutoResize: true\n"); },
     });
@@ -131,7 +153,7 @@ export async function cancelPending() {
 
 import { callTools, command } from "./tool-scenario.ts";
 import { interjection } from "./rich-input.ts";
-import { projectHost } from "./project-host.ts";
+import { projectHost, rateLimit } from "./project-host.ts";
 import { readEntries } from "./input-tui.ts";
 import { history } from "./transcript.ts";
 
@@ -239,6 +261,8 @@ export function frozenFollowUp(offline: boolean) {
       const earlier = await enqueue(text, "followUp"), later = await enqueue(input, "steer");
       expect(earlier.seq).toBeLessThan(later.seq);
       await client.event("run.changed", f => f.params?.id === later.id && f.params.reason === "steer_queued");
+      const withdrawn = await enqueue(nonce(), "followUp");
+      await client.rpc("queue.remove", { conversation: "a", id: withdrawn.id });
       expect(lab.model.posts).toHaveLength(1);
       if (offline) {
         const runner = await lab.runnerPid(await lab.connect());
@@ -258,6 +282,8 @@ export function frozenFollowUp(offline: boolean) {
         await client.wait(owner.id, "cancelled");
       }
       await client.wait(later.id, "uncertain");
+      const list = await client.rpc<{ items: { id: string; state: string; summaryState?: string }[] }>("sessions.page");
+      expect(list.items[0]).toMatchObject({ id: withdrawn.id, state: "cancelled", summaryState: "uncertain" });
       const other = await edit("b");
       try {
         await other.wait((await other.submit("V5_OTHER844", "b")).id);
@@ -293,26 +319,37 @@ export function frozenFollowUp(offline: boolean) {
 }
 
 export async function identicalSteering() {
-  const release = Promise.withResolvers<void>();
-  const conversation = "a", main = nonce(), text = nonce();
-  await projectHost({ answer: (_, i) => i ? streamReply(nonce()) : heldReply(nonce(), " done", () => release.promise) },
-    async ({ p, peer, posts, restart }) => {
+  const release = Promise.withResolvers<void>(), refuse = Promise.withResolvers<void>();
+  const conversation = "a", main = nonce(), text = nonce(), continuation = nonce(), withdrawnText = nonce();
+  await projectHost({ async answer(_, index) {
+    if (index === 0) return heldReply(nonce(), " done", () => release.promise);
+    if (index < 3) return streamReply(nonce());
+    await refuse.promise;
+    return rateLimit();
+  } }, async ({ p, peer, posts, restart }) => {
       const db = new Database(p.db, { readonly: true });
       type Run = { id: string; state: string; attempt: string | null; worker: string | null; receipt: string | null };
       const runs = () => db.query<Run, []>("SELECT id,state,attempt,worker,receipt FROM runs ORDER BY seq").all();
       try {
         const parent = await peer.submit(main);
         await peer.event("message.delta", f => f.params?.id === parent.id);
+        const queuedAfter = await peer.rpc<List>("queue.add", { conversation, request: nonce(),
+          text: continuation, mode: "followUp" });
+        const following = queuedAfter.items[0]!.id;
         const ids = [parent.id];
         for (const request of [nonce(), nonce()]) {
           const queued = await peer.rpc<List>("queue.add", { conversation, request, text, mode: "steer" });
-          expect(queued.items).toHaveLength(0);
+          expect(queued.items.map(item => item.id)).toEqual([following]);
           const { id } = await peer.rpc<{ id: string }>("runs.lookup", { request });
           expect(ids).not.toContain(id);
           ids.push(id);
           await peer.event("run.changed", f => f.params?.id === id && f.params.reason === "steer_queued");
         }
-        const pending = runs(), attempt = pending[0]!.attempt;
+        const drafts = await peer.rpc<List>("queue.add", { conversation, request: nonce(),
+          text: withdrawnText, mode: "followUp" });
+        const withdrawn = drafts.items.find(item => item.text === withdrawnText)!;
+        await peer.rpc("queue.remove", { conversation, id: withdrawn.id });
+        const pending = runs().filter(row => ids.includes(row.id)), attempt = pending[0]!.attempt;
         expect(pending.map(r => r.id)).toEqual(ids);
         expect(attempt).toBeTruthy();
         expect(pending[0]!.state).toBe("running");
@@ -320,30 +357,44 @@ export async function identicalSteering() {
         expect(posts).toHaveLength(1);
         release.resolve();
         for (const id of ids) await peer.wait(id);
-        const done = runs(), receipt = done[0]!.receipt;
+        const done = runs().filter(row => ids.includes(row.id)), receipt = done[0]!.receipt;
         expect(receipt).toBeTruthy();
         expect(done.map(r => [r.id, r.receipt, r.id === parent.id ? r.attempt : r.worker]))
           .toEqual(ids.map(id => [id, receipt, attempt]));
-        const sent = posts.map(post => post.messages.filter(m => m.role === "user")
+        const sent = posts.slice(0, 3).map(post => post.messages.filter(m => m.role === "user")
           .map(m => m.content.map(block => block.text)));
         // The project SDK prefixes the first turn with the current date and workspace.
         const initial = sent[0]![0]!, wrapped = interjection(text);
         expect(initial.at(-1)).toBe(main);
         expect(initial).not.toContain(wrapped);
         expect(sent).toEqual([[initial], [initial, [wrapped]], [initial, [wrapped], [wrapped]]]);
+        await until(() => posts.length >= 4, 15000, "separate follow-up after joined steers");
+        expect(posts[3]!.messages.at(-1)?.content.some(block => block.text === continuation)).toBe(true);
+        expect((await peer.get(following)).state).toBe("running");
+        const [live, failed] = await Promise.all([
+          observeQueueSummary(p.root, conversation, withdrawn.id, "failed", refuse.resolve),
+          peer.wait(following, "failed"),
+        ]);
+        expect(live).toEqual({ state: "失败" });
+        expect(failed.reason).toBe("provider_rejected");
+        expect((await peer.get(withdrawn.id)).state).toBe("cancelled");
+        expect((await peer.event("run.changed", f => f.params?.id === following && f.params.state === "failed"))
+          .params?.sessionSummary).toEqual({ id: withdrawn.id, state: "failed" });
         const cold = await restart();
         expect(await cold.rpc("service.info")).toMatchObject({ running: false });
-        const users = readEntries(p).filter(r => r.message?.role === "user");
+        expect(await windowCase("input-queue-summary", p.root)).toEqual({ state: "失败" });
+        const users = readEntries(p).filter(r => r.message?.role === "user" && r.message.content[0]?.text !== continuation);
         expect(new Set(users.map(r => r.id)).size).toBe(3);
         expect(users.map(r => [!!r.message!.steering, ...r.message!.content.map(block => block.text)]))
           .toEqual([[false, main], [true, text], [true, text]]);
-        const historyUsers = (await history(cold, conversation)).filter(m => m.role === "user");
+        const historyUsers = (await history(cold, conversation)).filter(m => m.role === "user" && m.text !== continuation);
         expect(historyUsers.map(m => m.id)).toEqual(users.map(r => r.id));
         expect(historyUsers.map(m => m.text)).toEqual([main, text, text]);
         expect(await cold.rpc("service.info")).toMatchObject({ running: false });
-        expect(posts).toHaveLength(3);
+        expect(posts).toHaveLength(4);
       } finally {
         release.resolve();
+        refuse.resolve();
         db.close();
       }
     });

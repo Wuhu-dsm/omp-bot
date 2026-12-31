@@ -1,6 +1,7 @@
 """Bind each macOS milestone to the candidate and the exact application inspected by QA."""
 from __future__ import annotations
 
+from functools import partial
 import json
 import os
 import re
@@ -10,7 +11,7 @@ import subprocess
 import tempfile
 import uuid
 
-from . import acceptance_report, cases, digest, file_hash, macos
+from . import acceptance_report, cases, digest, file_hash, macos, signed_swift, swift_build
 from .deps_checks import require
 from .docs_checks import rows, visible_markdown
 
@@ -358,8 +359,14 @@ def fingerprint(app: Path) -> str:
     return digest(app, {str(path.relative_to(app)) for path in app.rglob('*') if path.is_file()})
 
 
-def application(run, env: dict, sdk: str, review_path: Path | None, cached=None) -> tuple[Path, dict]:
+def application(run, env: dict, sdk: str, review_path: Path | None, cached=None, *, fresh=False) -> tuple[Path, dict]:
     """Select one signed bundle for the functional journey, smoke and review."""
+    def invoke(cmd, command_env, cwd=None, timeout=90):
+        try:
+            return run.invoke(cmd, command_env, timeout=timeout, log_name='macos-build.log', cwd=cwd).strip()
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f'{Path(cmd[0]).name} timed out after {timeout}s. See macos-build.log') from error
+
     previous = {}
     with run.stage('macOS application'):
         if review_path:
@@ -395,9 +402,14 @@ def application(run, env: dict, sdk: str, review_path: Path | None, cached=None)
             shutil.copytree(source, app, symlinks=True)
             require(fingerprint(app) == cached['bundle_sha256'], 'copied package changed')
             run.data['package_source'] = cached['run_id']
+        elif run.data.get('mode') == 'dev':
+            key = swift_build.key(run, library_only=True)
+            with swift_build.environment(run, env, key, kind='application', fresh=fresh) as build_env:
+                app = macos.build(run.root, run.out, Path(sdk), build_env, invoke=invoke)
         else:
-            app = macos.build(run.root, run.out, Path(sdk), env)
-        run.data['package'] = macos.validate(app, env)
+            compiler = partial(signed_swift.compile_or_restore, run, fresh=fresh)
+            app = macos.build(run.root, run.out, Path(sdk), env, invoke=invoke, compile_native=compiler)
+        run.data['package'] = macos.validate(app, env, invoke=invoke)
         run.data['bundle_sha256'] = fingerprint(app)
     return app, previous
 

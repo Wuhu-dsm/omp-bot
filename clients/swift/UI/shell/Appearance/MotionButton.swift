@@ -73,13 +73,13 @@ class MotionButton: NSButton {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        feedback(0.09) { $0.press = 1 }
+        feedback(GlassMotion.pressDuration) { $0.press = 1 }
         super.mouseDown(with: event)
         feedback(GlassMotion.pressResponse) { $0.press = 0 }
     }
 
     final override func draw(_ dirtyRect: NSRect) {
-        let amount = theme.animatesControls ? press : 0
+        let amount = isEnabled && theme.animatesControls ? press : 0
         if let ctx = NSGraphicsContext.current?.cgContext, amount != 0 {
             let delta = GlassMotion.compression * amount
             ctx.translateBy(x: bounds.midX * delta, y: bounds.midY * delta)
@@ -95,17 +95,5 @@ class MotionButton: NSButton {
             NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
         }
         super.draw(dirtyRect)
-    }
-}
-
-extension Landscape {
-    func drawPreview(in rect: NSRect, zoom: CGFloat, bias: CGFloat, pressed: Bool) {
-        let size = preview.size
-        let scale = max(rect.width / size.width, rect.height / size.height) * zoom
-        let width = size.width * scale, height = size.height * scale
-        let frame = NSRect(x: rect.minX + (rect.width - width) * bias, y: rect.midY - height / 2,
-                           width: width, height: height)
-        preview.draw(in: frame, from: .zero, operation: .sourceOver, fraction: pressed ? 0.78 : 1,
-                     respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
     }
 }

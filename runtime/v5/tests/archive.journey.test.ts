@@ -50,7 +50,7 @@ test(
   "maintain the disposable tail index outside the read path",
   () =>
     run(async (lab) => {
-      const rows = await seed(lab, true);
+      const rows = await seed(lab, "padded");
       expect(rows[0]!.bytes).toBeGreaterThan(1024 * 1024);
       await lab.start();
       const peer = await lab.connect();
@@ -158,7 +158,7 @@ async function offlineOffsets(
   checkOwner: (current: number | null, previous: number) => void,
 ) {
   await run(async (lab) => {
-    const seeded = await seed(lab, true);
+    const seeded = await seed(lab, "padded");
     const target = seeded[0]!;
     const file = join(lab.p.sessions, target.file);
     expect(target.bytes).toBeGreaterThan(1024 * 1024);
@@ -200,7 +200,8 @@ test(
   "keep the queue live when index writes fail",
   () =>
     run(async (lab) => {
-      await seed(lab, true);
+      const [target] = await seed(lab, "padded");
+      expect(target!.bytes).toBeGreaterThan(1024 * 1024);
       const db = new Ledger(lab.p.db);
       try {
         db.db.exec(

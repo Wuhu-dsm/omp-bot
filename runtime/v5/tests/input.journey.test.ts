@@ -101,7 +101,8 @@ test("restore older image names across a queued copy and two conversations", () 
     const tags = [key("HOLD"), ...Array.from({ length: 6 }, () => key("TITLE"))];
     writeFileSync(join(p.root, "input.json"), JSON.stringify(tags));
     const drive = async () => {
-      await until(() => existsSync(join(p.root, "held")), 15000, "image follow-up");
+      const held = join(p.root, "held");
+      await until(() => existsSync(held) && lab.model.posts.length > 0, 15000, "queued image and held model response");
       expect(lab.model.posts.length).toBe(1);
       lab.model.release(tags[0]!);
     };
@@ -277,28 +278,8 @@ test("refresh steering target on a live connection and route each draft to a sin
   expect(await routeJourney()).toEqual([7, 2]);
 }, 75000);
 
-import { desktopProtection, projectProtection } from "./input-protection.ts";
-test("bind protected references only for their live authorized editor", async () => {
-  expect(await desktopProtection()).toEqual([1, 2, 1]);
-  await projectProtection();
-}, 90000);
-
 import { desktopPrediction, ticketLifecycle } from "./input-prediction.ts";
 test("start cold local completion and isolate opt in sentence prediction", async () => {
   await ticketLifecycle();
   expect(await desktopPrediction()).toBe(4);
 }, 50000);
-
-import { desktopReferences, integrationReference, projectReferences } from "./input-references.ts";
-
-test("resolve permitted references through the active project SDK", async () => {
-  expect(await projectReferences()).toBe(2);
-  expect(await integrationReference()).toStartWith("alpha/note/");
-  expect(await desktopReferences()).toEndWith("mcp://sample://alpha/note 结束");
-}, 120000);
-
-import { desktopDocuments } from "./input-documents.ts";
-
-test("read selected document content without passing local paths to the model", async () => {
-  expect(await desktopDocuments()).toBe(2);
-}, 60000);

@@ -46,10 +46,11 @@ struct ProviderRail: View {
         let p = look.palette
         VStack(spacing: 2) {
             Button(action: toggleTask) {
-                Image(systemName: "person.2").frame(width: 34, height: 31)
+                Image(systemName: "person.2").settingsSymbol().frame(width: 34, height: 31)
                     .background { if task { GlassSelection(palette: p) } }
             }
             .disabled(!allowsTasks).accessibilityLabel(task ? "回到主会话" : "切换任务模型")
+            .help(task ? "回到主会话" : "切换任务模型")
             .accessibilityValue(task ? "已选" : "未选")
             Rectangle().fill(Color(nsColor: p.line)).frame(height: GlassStroke.separator)
             ScrollView(.vertical, showsIndicators: false) {
@@ -59,21 +60,20 @@ struct ProviderRail: View {
                             ProviderMark(id: id, size: 18, look: look).frame(width: 34, height: 33)
                                 .background { if id == selected { GlassSelection(palette: p) } }
                         }.accessibilityLabel(ModelRoleName.provider(id))
+                            .help(ModelRoleName.provider(id))
                             .accessibilityValue(id == selected ? "已选" : "未选")
                     }
                 }.padding(.top, 3)
             }
             if !task {
                 Button(action: cycleEffort) {
-                    Image(systemName: "brain").frame(width: 34, height: 39)
-                        .foregroundStyle(Color(nsColor: p.accent))
-                }.accessibilityLabel("轮换思考档位")
+                    Image(systemName: "brain").settingsSymbol().frame(width: 34, height: 39)
+                }.accessibilityLabel("轮换思考档位").help("轮换思考档位")
             }
         }
         .padding(.vertical, 4)
         .foregroundStyle(Color(nsColor: p.secondary))
         .buttonStyle(ChooseStyle())
-        .font(.system(size: 14))
         .overlay(alignment: .trailing) { Color(nsColor: p.line).frame(width: GlassStroke.separator) }
     }
 }
@@ -106,8 +106,8 @@ struct QuickMetrics: View {
             }
             Text(headings ? "$/百万" : price).frame(width: 85, alignment: .trailing)
         }
-        .font(.glass(headings || palette.usesGlass ? .captionStrong : .caption))
-        .foregroundStyle(Color(nsColor: palette.usesGlass ? palette.ink : palette.secondary))
+        .font(.glass(headings ? .captionStrong : .caption))
+        .foregroundStyle(Color(nsColor: palette.secondary))
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.83)
     }
 }
@@ -122,11 +122,11 @@ struct QuickResult: View {
         let p = look.palette
         HStack(spacing: 7) {
             if entry.reset {
-                Image(systemName: "arrow.counterclockwise").frame(width: 18)
+                Image(systemName: "arrow.counterclockwise").settingsSymbol()
             } else if let provider = entry.option?.provider {
                 ProviderMark(id: provider, size: 17, look: look)
             } else {
-                Image(systemName: "cpu").frame(width: 18)
+                Image(systemName: "cpu").settingsSymbol()
             }
             if let role = entry.role {
                 Text("@" + role.id).foregroundStyle(Color(nsColor: p.accent)).layoutPriority(1)
@@ -154,7 +154,6 @@ struct QuickResult: View {
         }
         .font(.glass(.label)).lineLimit(1)
         .foregroundStyle(Color(nsColor: p.secondary))
-        .shadow(color: Color(nsColor: p.stock).opacity(p.usesGlass ? 0.85 : 0), radius: 1.5)
         .padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { if focused { GlassSelection(palette: p) } }
         .accessibilityElement(children: .combine)
@@ -204,11 +203,10 @@ final class QuickResults: NSScrollView {
     required init?(coder: NSCoder) { nil }
 
     func show(_ rows: [QuickResult], placeholder: String, groups: Bool,
-              look: DesktopAppearance, textShadow: NSShadow?, choose: @escaping (String) -> Void) {
+              look: DesktopAppearance, choose: @escaping (String) -> Void) {
         cells.forEach { $0.removeFromSuperview() }
         headers.forEach { $0.1.removeFromSuperview() }
         headers.removeAll()
-        emptyLabel.shadow = textShadow
         emptyLabel.stringValue = placeholder
         emptyLabel.alignment = .center
         emptyLabel.textColor = look.palette.secondary
@@ -221,7 +219,6 @@ final class QuickResults: NSScrollView {
                 let label = caption("\(title)  \(count)")
                 label.font = look.font(.captionStrong)
                 label.textColor = look.palette.secondary
-                label.shadow = textShadow
                 content.install(label)
                 headers.append((offset, label))
             }

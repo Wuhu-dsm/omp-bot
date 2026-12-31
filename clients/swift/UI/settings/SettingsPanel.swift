@@ -1,6 +1,14 @@
 import SwiftUI
 import OmpClient
 
+extension Image {
+    func settingsSymbol() -> some View {
+        symbolRenderingMode(.monochrome)
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 18)
+    }
+}
+
 extension SettingsRoute {
     @MainActor
     func available(_ session: DesktopSession) -> Bool {
@@ -143,7 +151,7 @@ final class SettingsPanel: GlassOverlay {
     func peek(_ active: Bool) {
         // Keep the same hit target until the user releases the preview control.
         alphaValue = active ? 0.08 : 1
-        revealScenery(behind: card)
+        revealWorkspaceBackground(behind: card)
     }
 
     override func layout() {
@@ -158,7 +166,7 @@ final class SettingsPanel: GlassOverlay {
             card.place((bounds.width - w) / 2, max(32, (bounds.height - h) / 2), w, h)
         }
         page.frame = card.bounds.insetBy(dx: 1, dy: 1)
-        revealScenery(behind: card)
+        revealWorkspaceBackground(behind: card)
     }
 
     func handle(_ event: NSEvent) -> Bool {

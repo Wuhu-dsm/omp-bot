@@ -251,7 +251,7 @@ final class UsageOverlay: GlassOverlay {
         }
         layer?.backgroundColor = anchored ? nil : theme.palette.scrim.cgColor
         surface.place(x, y, width, height)
-        revealScenery(behind: surface)
+        revealWorkspaceBackground(behind: surface)
         host.frame = surface.bounds
     }
 

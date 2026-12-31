@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { childEnv, type Options } from "../profile.ts";
 import type { Center } from "../model-center.ts";
-import { attach, heldReply, instance, streamReply } from "./host.ts";
+import { attach, heldReply, instance, localOnly, streamReply, withPrivateProfile } from "./host.ts";
+import type { loginGroups } from "../public-values.ts";
+import authorization from "../authorizations.json";
+import { page as settingsPage } from "./preference-scenario.ts";
 import { projectHost } from "./project-host.ts";
 import { callTools, command, lastResults, nonce, rows, text } from "./tool-scenario.ts";
 
 // Use the distributed host command from ServiceLaunch.child(.main). The test
 // drives the public socket from outside the app and never opens an NSWindow.
-async function launch(options: Options) {
+async function launch(options: Options, args = ["--loopback", "--project"]) {
   const app = realpathSync(process.env.OMP_TEST_APPLICATION!);
   const contents = join(app, "Contents"), sdkRoot = join(contents, "Resources/sdk");
   const env = { ...childEnv({ ...options, sdkRoot }), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
@@ -18,12 +21,30 @@ async function launch(options: Options) {
   expect(sdkRoot).not.toBe(process.env.V5_SDK_ROOT);
   expect(JSON.stringify(env)).not.toContain(process.env.V5_SDK_ROOT!);
   const child = Bun.spawn([
+    ...(args.includes("--personal-oauth") ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
     join(contents, "Helpers/bun"), "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
-    join(contents, "Resources/service/host/main.ts"), "--loopback", "--project",
+    join(contents, "Resources/service/host/main.ts"), ...args,
   ], { cwd: options.p.workspace, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   expect(status, stderr.slice(-500)).toBe(0);
 }
+
+test("M5.1 open the signed OAuth login directory in an empty local profile", () => withPrivateProfile(async base => {
+  const options = { ...base, port: 0 };
+  await launch(options, ["--personal-oauth"]);
+  const peer = await attach(options, "a", ["desktop", "providers", "deviceAuthorization", "models"]);
+  try {
+    const { groups } = await peer.rpc<{ groups: ReturnType<typeof loginGroups.parse> }>("providers.methods");
+    const browser = groups.flatMap(group => group.methods).filter(method => method.browser);
+    expect(browser).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: authorization.personal.oauth.method, kind: "device-code", accounts: [{ id: "local", state: "signedOut" }] }),
+      expect.objectContaining({ id: "openai-codex", kind: "oauth-code", accounts: [{ id: "local", state: "signedOut" }] }),
+    ]));
+    expect(await peer.rpc("models.list")).toEqual({ items: [], model: "" });
+    await expect(peer.submit("包内空配置")).rejects.toThrow("not_configured");
+    expect(existsSync(options.p.internal)).toBe(false);
+  } finally { peer.close(); }
+}));
 
 test("run the signed application outside the checkout and reopen after a stopped stream", async () => {
   // Check the actual signed outputs. A name absent even as a token cannot
@@ -61,7 +82,7 @@ test("run the signed application outside the checkout and reopen after a stopped
       expect(existsSync(p.internal)).toBe(false);
       // The bundled SDK is a read-only module namespace. Source-only
       // tests cannot detect accidental assignments into that namespace.
-      const reader = await attach(options, undefined, ["desktop", "models", "modelCenter"]);
+      const reader = await attach(options, undefined, ["desktop", "models", "modelCenter", "preferences"]);
       try {
         const page = await reader.rpc<Center>("models.browse", { conversation: "a", provider: "kimi-code" });
         const catalog = await reader.rpc<{ model: string }>("models.list", { conversation: "a" });
@@ -70,6 +91,19 @@ test("run the signed application outside the checkout and reopen after a stopped
           selector: "kimi-code/" + catalog.model, kind: "chat", provider: "kimi-code",
         });
         expect(page.roles.find(row => row.id === "default")?.section).toBe("chat");
+        const config = join(p.agent, "config.yml"), original = readFileSync(config, "utf8");
+        const route = async (value: string) => {
+          writeFileSync(config, original + "steeringTarget: " + value + "\n");
+          const settings = await settingsPage(reader, { query: "steeringTarget" });
+          expect(settings.items.find(row => row.id === "steeringTarget")).toMatchObject({
+            configured: value, effective: value, source: "global",
+          });
+          return settings.revision;
+        };
+        try {
+          const revision = await route("steer");
+          expect(await route("aside")).not.toBe(revision);
+        } finally { writeFileSync(config, original); }
         expect(await running(peer)).toBe(false);
         expect(existsSync(p.internal)).toBe(false);
         expect(posts).toHaveLength(0);

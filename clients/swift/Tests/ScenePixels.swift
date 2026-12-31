@@ -36,40 +36,18 @@ struct Pixels {
         }
     }
 
-    static func capture(_ view: ArtView, frame: ArtFrame? = nil) throws -> Pixels {
+    static func capture(_ view: ArtView) throws -> Pixels {
         guard let device = view.look.renderer?.device else { throw DesktopAssetError("Metal unavailable") }
         let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
             width: Int(view.bounds.width), height: Int(view.bounds.height), mipmapped: false)
         format.storageMode = .shared
         format.usage = .renderTarget
         guard let target = device.makeTexture(descriptor: format) else { throw DesktopAssetError("render target") }
-        let buffer = try view.render(frame ?? view.frameData(), to: target)
+        let buffer = try view.render(view.frameData(), to: target)
         buffer.commit()
         buffer.waitUntilCompleted()
         if let error = buffer.error { throw error }
         guard buffer.status == .completed else { throw DesktopAssetError("incomplete Metal command") }
         return Pixels(target)
-    }
-}
-
-extension Pixels {
-    // The strongest channel also detects saturated red light which a luma-only test misses.
-    func highlights(_ rect: CGRect, ink: NSColor, dark: Bool = true) -> (peak: Int, contrast: Double) {
-        func light(_ r: Float, _ g: Float, _ b: Float) -> Double {
-            func linear(_ c: Float) -> Double {
-                c < 0.04045 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-        }
-        var peaks = [UInt8](), brightness = [Double]()
-        _ = count(rect) { i in
-            peaks.append(max(bytes[i], bytes[i+1], bytes[i+2]))
-            brightness.append(light(Float(bytes[i+2])/255, Float(bytes[i+1])/255, Float(bytes[i])/255))
-            return true
-        }
-        let p = peaks.count * 95 / 100, rgb = ink.rgba
-        let foreground = light(rgb.x, rgb.y, rgb.z) + 0.05
-        let background = brightness.sorted()[dark ? p : brightness.count / 20] + 0.05
-        return (Int(peaks.sorted()[p]), dark ? foreground / background : background / foreground)
     }
 }

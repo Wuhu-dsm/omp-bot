@@ -11,7 +11,12 @@ public final class DesktopSession {
     public private(set) var connection: Connection?
     public private(set) var service: ServiceInfo?
     public private(set) var conversations = [Run]()
-    public var displayedRuns: [Run] { conversations.map(displayed) }
+    public var displayedRuns: [Run] {
+        conversations.map { latest in
+            let run = displayed(latest)
+            return latest.summaryState != nil && run.state.isTerminal ? latest : run
+        }
+    }
     private var followUps = [String: (admission: String, run: Run)]()
 
     private func displayed(_ latest: Run) -> Run {
@@ -345,7 +350,13 @@ public final class DesktopSession {
 
     private func receive(_ event: ClientEvent) {
         switch event {
-        case .changed(let run):
+        case .changed(var run):
+            if let summary = run.sessionSummary {
+                if summary.id == run.id { run.summaryState = summary.state }
+                else if let index = conversations.firstIndex(where: { $0.id == summary.id }) {
+                    conversations[index].summaryState = summary.state
+                }
+            }
             record(run)
             if run.conversation == selection && connection?.supportsQueue == true { onQueueChange?() }
             if run.state == .preparing || !run.state.inFlight { onActivityChange?() }

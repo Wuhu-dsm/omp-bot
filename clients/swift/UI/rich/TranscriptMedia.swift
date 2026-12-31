@@ -90,7 +90,8 @@ final class RichControls {
             NSGraphicsContext.saveGraphicsState()
             if theme.usesGlass {
                 body.addClip()
-                NSGradient(colors: p.glassWash)?.draw(from: rect.origin, to: NSPoint(x: rect.minX, y: rect.maxY), options: [])
+                p.control.withAlphaComponent(0.17).setFill()
+                body.fill()
             } else {
                 NSGraphicsContext.saveGraphicsState()
                 let shadow = NSShadow()
@@ -103,10 +104,10 @@ final class RichControls {
                 NSGraphicsContext.restoreGraphicsState()
                 body.addClip()
                 NSGradient(starting: p.shine.withAlphaComponent(theme.isDark ? 0.06 : 0.46),
-                           ending: p.accent.withAlphaComponent(0.025))?
+                           ending: p.ink.withAlphaComponent(0.025))?
                     .draw(from: rect.origin, to: NSPoint(x: rect.maxX, y: rect.maxY), options: [])
             }
-            p.accent.withAlphaComponent(theme.isDark ? 0.085 : 0.07).setFill()
+            p.ink.withAlphaComponent(theme.isDark ? 0.075 : 0.05).setFill()
             NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: card.header).fill()
             p.ink.withAlphaComponent(contrast ? 0.1 : 0.045).setFill()
             for band in card.stripes where band.intersects(dirty) { band.fill() }

@@ -32,29 +32,12 @@ extension SettingsContent {
     @ViewBuilder var appearance: some View {
         block("窗口") {
             local("外观模式", "更改后即时预览主窗口。", \.theme.mode) {
-                Picker("主题", selection: preference(\.theme.mode)) {
-                    Text("跟随系统").tag(DesktopTheme.Mode.system)
-                    Text("浅色").tag(DesktopTheme.Mode.light)
-                    Text("深色").tag(DesktopTheme.Mode.dark)
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: compact ? 175 : 205)
-            }
-            rule
-            row("风景背景", "关闭后使用纯色背景，重新开启时保留选择。") {
-                let theme = form.options.theme
-                HStack(spacing: 6) {
-                    Toggle("风景背景", isOn: preference(\.theme.scenery))
-                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    reset("风景背景", enabled: theme.scenery || theme.darkScene != nil || theme.lightScene != nil) {
-                        form.change { $0.reset(.scenery) }
-                    }
+                ThemeButtons(palette: p, dark: look.isDark, motion: look.animatesControls) { mode in
+                    form.change { $0.theme.mode = mode }
                 }
             }
-            if look.hasScenery {
-                sceneBrowser
-            }
             rule
-            flag("界面动效", "控制窗口过渡和风景动画。", \.theme.motion)
+            flag("界面动效", "控制窗口过渡。", \.theme.motion)
             rule
             flag("降低透明度", "增强窗口内容与背景的对比。", \.theme.reduceTransparency)
         }
@@ -86,45 +69,6 @@ extension SettingsContent {
             rule
             flag("内存用量", "", \.controls.showMemory)
         }
-    }
-
-    private var sceneBrowser: some View {
-        HStack(spacing: 9) {
-            ForEach(look.scenes, id: \.id) { scene in thumbnail(scene) }
-        }
-        .padding(.horizontal, gap)
-        .padding(.bottom, gap)
-    }
-
-    func thumbnail(_ scene: Landscape) -> some View {
-        let selected = look.sceneID == scene.id
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let width = contrast == .increased ? GlassStroke.contrast : GlassStroke.selection
-        return Button { form.scene(scene) } label: {
-            Image(nsImage: scene.preview).resizable().scaledToFill()
-                .frame(width: compact ? 102 : 117, height: compact ? 60 : 69)
-                .overlay(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom))
-                .overlay(alignment: .bottomLeading) {
-                    Text(scene.label).font(.glass(.captionStrong))
-                        .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85).padding(7)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, accent).padding(5)
-                    }
-                }
-                .clipShape(shape)
-                .overlay {
-                    if selected {
-                        shape.inset(by: -width).stroke(contrast == .increased ? Color(nsColor: p.ink) : accent, lineWidth: width)
-                    }
-                }
-        }
-        .buttonStyle(press)
-        .accessibilityLabel(scene.label)
-        .accessibilityIdentifier("settings.scene." + scene.id)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder var keys: some View {
@@ -186,7 +130,7 @@ extension SettingsContent {
                 Text(recording ? "等待按键…" : current.shortcutLabel)
                     .font(.glass(.labelStrong)).frame(minWidth: 71, minHeight: 28)
                     .padding(.horizontal, 6).background(GlassInset(palette: p))
-                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius)
+                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
                         .stroke(recording ? accent : .clear, lineWidth: GlassStroke.focus))
             }
             .buttonStyle(press)

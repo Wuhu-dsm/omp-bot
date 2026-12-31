@@ -1,11 +1,15 @@
-import { permittedProviders, readPrivateKey, loginAccess, readDomain, readCatalog, readerChannel } from "./access.ts";
+import { permittedProviders, readPrivateKey, loginAccess, readDomain, readProjections, readerChannel,
+  oauthWorkerStore } from "./access.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { inspectAliases, resolveGrants } from "./managed.ts";
 import { projectGrant, configurationKey } from "../project.ts";
 import { createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
-import { credential, loadOptions } from "../profile.ts";
+import { activeOAuth, credential, loadOptions, oauthBindingPath, oauthDatabase, oauthDirectory, oauthStamp, hasModelSource } from "../profile.ts";
+import { providerHandle } from "../public-values.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { parallelism, type Command, type Key, type Notice, type Prepare, type Snapshot, type Result } from "../execution.ts";
 import { ApprovalQueue } from "./approvals.ts";
@@ -29,14 +33,20 @@ if (mode === "--predict") {
   process.exit(0);
 }
 
-const options = loadOptions(process.argv.slice(
-  mode === "--catalog" || mode === "--preferences" || mode === "--dashboard" || mode === "--mentions" || mode === "--sign-in" ? 3 : 2));
+const args = process.argv.slice(
+  mode === "--catalog" || mode === "--preferences" || mode === "--preferences-reader" ||
+    mode === "--dashboard" || mode === "--mentions" || mode === "--sign-in" || mode === "--oauth-account" ? 3 : 2);
+function runnerOptions() {
+  const current = loadOptions(args);
+  const { p } = current;
+  if (process.env.OMP_BOT_HOME !== p.bot || process.env.HOME !== p.home || process.env.OMP_DAEMON_DIR !== p.daemon)
+    throw Error("invalid_runner_profile");
+  return current;
+}
+const options = runnerOptions();
 const { p, sdkRoot } = options;
 const providers = await permittedProviders(options, OmpAdapter.modelFormatter);
 const readCredential = () => readPrivateKey(p);
-
-if (process.env.OMP_BOT_HOME !== p.bot || process.env.HOME !== p.home || process.env.OMP_DAEMON_DIR !== p.daemon)
-  throw Error("invalid_runner_profile");
 
 if (mode === "--mentions") {
   const closed = readerChannel(p, "mentions-");
@@ -60,8 +70,31 @@ if (mode === "--sign-in") {
   process.exit(0);
 }
 
+if (mode === "--oauth-account") {
+  const { action, scratch, method: input } = JSON.parse(await Bun.stdin.text());
+  if (action !== "login" && action !== "logout") throw Error("forbidden");
+  const method = providerHandle.parse(input);
+  const store = oauthWorkerStore(options, scratch);
+  const controller = new AbortController();
+  process.once("disconnect", () => controller.abort());
+  try {
+    const selection = typeof options.personal === "string" ? options.personal : undefined;
+    const grant = { method, provider: providers[0]?.id, model: selection };
+    const binding = await OmpAdapter.changeOAuthAccount(sdkRoot, grant, store, action, controller.signal,
+      challenge => { if (process.connected) process.send?.({ state: "browser", ...challenge }); });
+    if (action === "login") writeFileSync(oauthBindingPath(join(scratch, "store")), JSON.stringify(binding),
+      { mode: 0o600, flag: "wx" });
+  } catch { process.exit(1); }
+  process.exit(0);
+}
+
 if (mode === "--catalog") {
-  await readCatalog(options, providers, OmpAdapter.catalog);
+  await readProjections(options, providers, OmpAdapter.catalog);
+  process.exit(0);
+}
+if (mode === "--preferences-reader") {
+  await readProjections<{ query?: string; scratch?: string }>(options, providers,
+    (root, domain, input) => OmpAdapter.preferences(root, domain, { query: input?.query }), runnerOptions);
   process.exit(0);
 }
 if (mode === "--preferences") {
@@ -81,7 +114,7 @@ if (mode === "--dashboard") {
   if (sources) {
     const result = await Promise.race([
       closed, OmpAdapter.dashboard(options.sdkRoot, p.sessions, sources,
-        options.personal && providers[0]?.usage ?
+        options.personal && !options.oauth && providers[0]?.usage ?
           { provider: providers[0].id, endpoint: providers[0].usage, key: readCredential } : undefined,
         options.project ? { agent: p.agent, workspace: p.workspace, accounts: projectGrant(p).accounts ?? [] } : undefined),
     ]);
@@ -95,6 +128,19 @@ if ((!options.personal && !options.port) || process.env.PI_CODING_AGENT_DIR !== 
 
 const listen = ownEndpoint(options, "runner");
 const secret = credential(p, "runner");
+let keyResolver: { stamp: string; resolve: () => Promise<string> } | undefined;
+const keyForDispatch = options.oauth ? async ({ provider }: { provider: string }) => {
+  const stamp = oauthStamp(p);
+  const binding = activeOAuth(p);
+  if (!stamp || binding?.provider !== provider) throw Error("not_configured");
+  if (keyResolver?.stamp !== stamp) {
+    const resolve = await OmpAdapter.oauthKey(sdkRoot, binding, oauthDatabase(oauthDirectory(p)));
+    keyResolver = { stamp, resolve };
+  }
+  const key = await keyResolver.resolve();
+  if (oauthStamp(p) !== stamp) throw Error("not_configured");
+  return key;
+} : readCredential;
 const adapter = new OmpAdapter({
   ...p,
   sdkRoot: options.sdkRoot,
@@ -106,14 +152,17 @@ const adapter = new OmpAdapter({
     return grant;
   } : undefined,
   diagnosticRunner: options.project ? import.meta.path : undefined,
-  revision: () => configurationKey(p, options.project),
+  revision: () => configurationKey(p, options.project, options.oauth),
   inventoryChanged(conversation) {
     const job = [...jobs.values()].find(j => j.input.conversation === conversation && j.view.phase === "executing");
     if (!job?.view.tools || job.abort) return;
     job.view.tools.inventory = adapter.tools(conversation);
     publish(job);
   },
-  model: options.personal !== undefined ? { personal: options.personal, providers, key: readCredential } :
+  model: options.personal !== undefined ? {
+    personal: options.personal, providers, key: keyForDispatch,
+    oauthProvider: options.personal === true ? () => activeOAuth(p)?.provider : undefined,
+  } :
     { port: options.port, project: options.project, providers },
   offsets: (sdk, hint) => {
     // The controller may be disconnected at completion. Keep at most one bounded
@@ -234,7 +283,10 @@ async function prepare(input: Prepare) {
     // A committed retry is scoped to the version that the reviewer actually saw.
     if (input.rewind && !input.retryVersion) throw Error("stale_version");
     if (input.action && (!options.project || !input.binding)) throw Error("cannot_open_session");
-    if (options.personal && !input.checkout) readCredential();
+    if (options.personal && !input.checkout) {
+      if (!options.oauth) readCredential();
+      else if (!hasModelSource(options)) throw Error("not_configured");
+    }
     if (input.binding) job.unlock = adapter.reserve(input.binding);
     job.view.binding = await adapter.prepare(
       input.conversation,

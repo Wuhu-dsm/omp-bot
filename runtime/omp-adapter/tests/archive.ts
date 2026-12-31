@@ -20,9 +20,10 @@ const bound = [];
 const dashboard = process.argv.includes("dashboard");
 const windowCase = process.argv.includes("window");
 const cold = process.argv.includes("cold");
-for (const n of [100, 1000, 10000]) {
+const padded = process.argv.includes("padded");
+for (const n of padded ? [100] : [100, 1000, 10000]) {
   const manager = SessionManager.create(process.cwd(), directory);
-  if (n === 100 && process.argv.includes("padded")) {
+  if (padded) {
     // Upstream bounds an individual custom string. Keep each fixture below that limit.
     for (let i = 0; i < 3; i++) manager.appendCustomEntry("fixture", { padding: "x".repeat(384 * 1024) });
   }

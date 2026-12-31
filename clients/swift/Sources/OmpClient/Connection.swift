@@ -25,6 +25,7 @@ public final class Connection {
     public var supportsNamedSecrets: Bool { capabilities.contains("namedSecrets") }
     public var supportsPreferences: Bool { capabilities.contains("preferences") }
     public var supportsProviders: Bool { capabilities.contains("providers") }
+    public var supportsDeviceAuthorization: Bool { supportsProviders && capabilities.contains("deviceAuthorization") }
     public var supportsModelCenter: Bool { supportsModels && capabilities.contains("modelCenter") }
     public var supportsModels: Bool { capabilities.contains("models") }
     public var supportsQueue: Bool { capabilities.contains("queue") }
@@ -51,7 +52,10 @@ public final class Connection {
         struct Welcome: Decodable { let version: Int; let epoch: Int; let capabilities: [String]? }
         let (link, token) = try await Task.detached { try LocalSocket.open(root: root) }.value
         let client = Connection(link, desktop: desktop)
-        let params = Hello(token: token, capabilities: desktop ? ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "models", "richReply", "tools", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter"] : nil)
+        let params = Hello(token: token, capabilities: desktop ? [
+            "desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "models", "richReply",
+            "tools", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization"
+        ] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true
         else { throw ClientError.incompatible }

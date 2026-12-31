@@ -17,6 +17,10 @@ SAFE_KEYS = (
     'VCToolsInstallDir', 'WindowsSdkDir', 'WindowsSDKVersion', 'INCLUDE', 'LIB', 'LIBPATH',
 )
 
+def shard_count(jobs: int, files: int | None = None) -> int:
+    return max(6, 2 * jobs) if files is None else files
+
+
 def acceptance_report(milestone: str) -> str:
     if milestone not in MILESTONES:
         raise ValueError(f'unknown acceptance milestone: {milestone}')
@@ -51,8 +55,8 @@ def git(root: Path, *args: str) -> str:
     ).rstrip('\n')
 
 
-def reject_private(path: Path):
-    name = path.name.casefold()
+def reject_private(path: Path | str):
+    name = os.path.basename(path).casefold()
     if name.startswith('.env') or name in ('auth.db', 'credentials.json', 'kimi.key'):
         raise ValueError('remove private configuration from the candidate')
 
@@ -65,11 +69,13 @@ def paths(root: Path) -> set[str]:
     return {name for name in files if (root / name).exists()}
 
 
-def file_hash(path: Path) -> str:
+def file_hash(path: Path | str, *, buffer: memoryview | None = None) -> str:
+    if buffer is None:
+        buffer = memoryview(bytearray(64 * 1024))
     content = hashlib.sha256()
-    with path.open('rb') as src:
-        for block in iter(lambda: src.read(1024 * 1024), b''):
-            content.update(block)
+    with open(path, 'rb', buffering=0) as src:
+        while count := src.readinto(buffer):
+            content.update(buffer[:count])
     return content.hexdigest()
 
 

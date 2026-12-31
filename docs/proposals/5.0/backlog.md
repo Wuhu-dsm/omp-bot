@@ -105,12 +105,12 @@ T 编号用于安排工程工作。它们不替代 M50 的现有断言，也不�
 
 ### 当前交接进度
 
-基线 `037376bb7aee`，macOS。任务状态说明代码覆盖到哪里，原号结论、失败和取证范围见[验收总表](../../acceptance.md#m5-与-m30-进度)。
+当前工作区基线 `62e6dfbee0d5`，macOS。各阶段沿用自己的冻结候选。原号结论、失败和取证范围见[验收总表](../../acceptance.md#m5-与-m30-进度)。
 
 - **T24 · M5.1、M5.2**　[账号引导](../../../clients/swift/UI/onboarding/ProviderFlow.swift)、[模型快选](../../../clients/swift/UI/settings/picker/QuickPicker.swift)、[模型中心](../../../clients/swift/UI/settings/models/ModelHubView.swift)和[预设](../../../clients/swift/UI/settings/models/PresetPanel.swift)已接入。会话角色、档位、临时覆盖、轮换与备用链沿用 SDK。交互登录限授权的合成回环，真实密钥录入、浏览器登录与远端撤销未开放。
-- **T25 · M5.3–M5.5**　[设置](../../../clients/swift/UI/settings/preferences/RuntimeSettingsView.swift)、[权限与信任](../../../clients/swift/UI/settings/preferences/PreferencesAccess.swift)、[用量与额度](../../../clients/swift/UI/settings/billing/BillingPanel.swift)已接入。仍需处理常规页正文按钮的辅助功能误报，核对窄窗菜单、向导步骤的选中属性。
-- **T24 与 T25 · F15**　[跨功能旅程](../../manual-acceptance/m84.md)覆盖引导、单轮快捷键覆盖、取消、重开、用量和失权。历史自动测试和最后一次定向窗口观察见 [M5 明细](../../acceptance/m5.md#自动验证记录)。本次没有重跑全量。
-- **T32 · M3.0**　[基线及分项进度](../../acceptance/m3.0.md#实现与验证进度)已按 M69、M72–M78 记录。保留项目配置与上下文、输入、工具、压缩恢复、技能和对照旅程的实现。后续先完成 M5 验收，再逐项核对 77 项产品要求与 25 项 SDK 职责，清理剩余冗余代码和特殊分支。M3.1–M3.5 及后续阶段未在本批交付。
+- **T25 · M5.3–M5.5**　[设置](../../../clients/swift/UI/settings/preferences/RuntimeSettingsView.swift)、[权限与信任](../../../clients/swift/UI/settings/preferences/PreferencesAccess.swift)、[用量与额度](../../../clients/swift/UI/settings/billing/BillingPanel.swift)已接入。冻结包复验通过常规页正文按钮的辅助功能语义和窄窗分类菜单。真实额度联调待授权，向导单步的原始真窗辅助功能属性待补证。[M5 真窗记录](../../acceptance/m5.md#macos-m5-界面校对)
+- **T24 与 T25 · F15**　[跨功能旅程](../../manual-acceptance/m84.md)覆盖引导、单轮快捷键覆盖、取消、重开、用量和失权。M5 macOS 工程验收已通过。冻结候选的 112 项自动验证、独立真窗、签名包复验和新 L3 挑战见 [M5 明细](../../acceptance/m5.md#冻结候选自动验证)。
+- **T32 · M3.0**　冻结候选 `20261231-185616-9bcc47c95b` 已完成 macOS 工程验收。25 项 SDK 职责沿收尾规则核查。后续产品阶段按路线图进入 T20、T21。[同候选签收记录](../../acceptance/m3.0.md#macos-m30-界面校对) · [收尾复核](../../manual-acceptance/m3.0/README.md#收尾复核)
 
 **接续边界**　保持原会话与已受理任务的标识和版本。切换配置或撤权后重新取授权与有效值，旧确认不能重放。恢复失败时保留原任务与 SDK 记录，结果不明先核对。回退前按[存储与恢复](ownership.md)检查兼容性，不覆盖用户配置、凭据或在途状态。
 

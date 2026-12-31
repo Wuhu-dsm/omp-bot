@@ -80,11 +80,6 @@ func checkPanelCoverage(_ body: Workspace, _ panels: [Panel], line: Int = #line)
         try check(controls.isSubset(of: tree) && controls.isSubset(of: order),
                   "composer or status missing when uncovered", line: line)
     }
-    let expected = body.look.usesGlass ? panels.filter { !$0.isHidden && !$0.bounds.isEmpty }.map {
-        body.scenery.convert($0.bounds, from: $0)
-    } : []
-    try check(body.scenery.overlays.map(\.frame) == expected,
-              "scenery panes did not match the visible glass surfaces")
     guard body.look.usesGlass, !panels.isEmpty else {
         try check(workspace.layer?.mask == nil, "stale cutout on solid or closed panel")
         return
@@ -141,7 +136,7 @@ func inspectSettingsPanels(_ client: ChatWindow) async throws -> [String] {
     }
     try check(send.isEnabled, "send unavailable before opening presets")
     editor.bar.rootView.pickPreset?()
-    body.look.select("toussaint")
+    body.look.setTheme(.light)
     let panel = try sheet(.presets)
     try check(panel.action == "switch" && !panel.card.frame.intersects(editor.frame), "wrong default preset popup")
     // SwiftUI does not export the composer buttons to an AX client while
@@ -217,9 +212,9 @@ func inspectSettingsPanels(_ client: ChatWindow) async throws -> [String] {
         let view = try sheet(.models)
         try check(input.string.isEmpty, "model command left in draft")
         ShellChecks.resize(body, 640, 480)
-        body.look.select("wulin")
+        body.look.setTheme(.dark)
         _ = try sheet(.models)
-        body.look.select(nil)
+        body.look.setTheme(.light)
         _ = try sheet(.models)
         view.close()
         try checkPanelCoverage(body, [])
@@ -606,6 +601,13 @@ extension ProjectDriver {
             try await pick(other)
             try check(!body.error.isHidden && body.error.text.stringValue == "请重新核对审批" && input.string == draft,
                       "switch discarded an unrelated warning or sent the draft")
+            models.confirm(.init(model: first, effort: "unsupported-fixture-effort"))
+            try await wait { body.error.text.stringValue.contains("无法更改会话模型") }
+            try check(!body.error.isHidden && models.sessionModel == other && input.string == draft,
+                      "rejected choice changed the selected model or draft")
+            try await pick(first)
+            try check(body.error.isHidden && input.string == draft, "recovered selection retained the model error")
+            try await pick(other)
         }
         return [id, account, sent, saved]
     }

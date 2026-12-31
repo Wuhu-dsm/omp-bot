@@ -279,7 +279,7 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
                 "missing or stale glass under " + (target.accessibilityLabel() ?? target.description))
         }
         for w in [1280, 960, 640] {
-            view.look.select(w == 1280 ? "wulin" : w == 960 ? "toussaint" : nil)
+            view.look.setTheme(w == 960 ? .light : .dark)
             ShellChecks.resize(view, w, 680)
             view.aside.show(topic)
             view.layoutSubtreeIfNeeded()
@@ -472,6 +472,9 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         search.query("secret")
         try await until { !search.busy }
         try check(search.results.isEmpty, "leaked a target or stale query")
+        let accept = key(36, "\r", .control)
+        try check(window.performKeyEquivalent(with: accept) && reader.search === search,
+                  "empty search let Ctrl+Return reach another AppKit command")
         search.query("cat")
         try await until { !search.busy }
         let matches = search.results.map(\.text)
@@ -510,7 +513,23 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         items.append(.init(id: "new", role: "assistant", text: "新消息", thinking: nil))
         show(items, live: true)
         try await until { reader.search?.results.count == 1 }
-        try check(view.handle(key(36, "\r", .control)) && reader.search == nil, "failed to accept result")
+        _ = window.performKeyEquivalent(with: key(36, "\r", [.control, .shift]))
+        try check(reader.search != nil, "extra modifier accepted a search result")
+        guard let fieldEditor = reader.search?.field.currentEditor() as? NSTextView else {
+            throw InspectionFailure("missing search editor focus")
+        }
+        fieldEditor.setMarkedText("pinyin", selectedRange: NSRange(location: 6, length: 0),
+                                  replacementRange: NSRange(location: NSNotFound, length: 0))
+        try check(fieldEditor.hasMarkedText(), "missing search composition")
+        _ = window.performKeyEquivalent(with: accept)
+        try check(reader.search != nil, "search accepted a result during input composition")
+        fieldEditor.unmarkText()
+        reader.search?.query("新消息")
+        try await until { reader.search?.results.count == 1 }
+        try check(window.performKeyEquivalent(with: accept) && reader.search == nil,
+                  "native Ctrl+Return did not accept the search result")
+        try fallback()
+        _ = window.performKeyEquivalent(with: accept)
         try fallback()
         let completed = try JSONDecoder().decode(Run.self, from: Data(
             #"{"id":"visible","conversation":"test","seq":1,"state":"completed"}"#.utf8))
@@ -543,12 +562,13 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
                   "missing book-weight heading from outline: \(String(describing: outline?.itemTitles))")
         func checkSurface(_ surface: NSView) throws {
             guard let panel = surface.subviews.compactMap({ $0 as? Panel }).first,
-                  let shade = panel.subviews.compactMap({ $0 as? Wash }).first,
-                  let fill = shade.gradient.backgroundColor.flatMap({ NSColor(cgColor: $0) }) else {
+                  let host = panel.subviews.compactMap({ $0 as? GlassHost }).first else {
                 throw InspectionFailure("missing drawer finish")
             }
+            try check(host.rootView.dark == view.look.isDark && host.rootView.glass == view.look.usesGlass,
+                      "drawer material did not follow appearance")
             let expected = view.look.palette.chrome.rgba
-            let actual = fill.rgba
+            let actual = host.rootView.solid.rgba
             try check(abs(expected.x - actual.x) + abs(expected.y - actual.y) + abs(expected.z - actual.z) < 0.05,
                       "drawer still uses old theme")
         }

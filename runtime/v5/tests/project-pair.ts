@@ -24,6 +24,7 @@ export type Script = {
   config?: string;
   grant?: Grant;
   flags?: string[];
+  sdkDefaultEdit?: boolean;
   roleModel?: string;
   responses?: boolean;
   inspectTools?: boolean;
@@ -80,7 +81,7 @@ const endpoint = "https://api.kimi.com/coding/v1/messages";
 const openai = "https://api.openai.com/v1/responses";
 const settings = [
   "composer:", "  predictions: false", "tools:", "  approvalMode: always-ask", "  commands: false",
-  "launch:", "  enabled: false", "edit:", "  mode: replace", "models:", "  offline: true", "  noJudge: true", "  noSpotlight: true",
+  "launch:", "  enabled: false", "models:", "  offline: true", "  noJudge: true", "  noSpotlight: true",
   "tui:", "  renderMermaid: false", "  renderSvg: false", "  autoGraph: off", "  renderEmbeds: false", "retry:", "  enabled: false", "",
 ].join("\n");
 
@@ -90,8 +91,9 @@ export function seed(options: Options, script: Script) {
     cwd: p.workspace, env: childEnv(options),
   });
   if (init.exitCode !== 0) throw Error("cannot initialize fixture repository");
-  const base = script.grant?.commands ? settings.replace("  commands: false", "  commands: true") +
-    "dev:\n  autoqa: false\nastEdit:\n  enabled: true\n" : settings;
+  const config = script.sdkDefaultEdit ? settings : "edit:\n  mode: replace\n" + settings;
+  const base = script.grant?.commands ? config.replace("  commands: false", "  commands: true") +
+    "dev:\n  autoqa: false\nastEdit:\n  enabled: true\n" : config;
   const render = script.grant?.render ? base.replace("renderMermaid: false", "renderMermaid: true")
     .replace("renderSvg: false", "renderSvg: true") : base;
   const files = { ...script.files, "agent/config.yml": render + (script.config ?? "") };

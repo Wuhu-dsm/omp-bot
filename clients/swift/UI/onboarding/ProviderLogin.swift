@@ -35,27 +35,32 @@ extension ProviderContent {
     }
 
     private func loginChoice(_ id: String, title: String, methods: [LoginDirectory.Method]) -> some View {
+        let page = flow.page
         let aliases = methods.flatMap(\.accounts)
         let signed = aliases.filter { $0.state == .signedIn }
-        let linked = signed.count > 1 ? "已登录 · \(signed.count) 个账号" : "已登录 · " + (signed.first?.id ?? "")
+        let local = methods.contains { $0.browser && $0.accounts.contains { $0.state == .signedIn } }
+        let linked = signed.count > 1 ? "已登录 · \(signed.count) 个账号" : "已登录 · " + (local ? "本机账号" : signed.first?.id ?? "")
         let preset = flow.accounts.contains { row in row.login == nil && methods.contains { $0.provider == row.owner.id } }
         let state = !signed.isEmpty ? linked : aliases.contains { $0.state == .expired }
-            ? "授权已过期" : preset && flow.page == .directory ? "已预置 · 未登录订阅" : "未配置"
+            ? "授权已过期" : preset && page == .directory ? "已预置 · 未登录订阅" : "未配置"
         return choice(title, state, owner: methods.first?.provider ?? id, mark: methods.first?.mark,
-                      selected: flow.focus == id, connected: !signed.isEmpty, choose: { flow.focus = id }) {
+                      selected: flow.focus == id, connected: !signed.isEmpty,
+                      choose: { flow.pickLoginRow(id, on: page) }) {
             HStack(spacing: 9) {
                 if flow.editable && methods.contains(where: { $0.loginRestriction == nil }) {
                     Text("可添加").foregroundStyle(Color(nsColor: palette.success))
                 }
-                if flow.page == .methods { Text(methods.first?.kindTitle ?? "").foregroundStyle(secondary) }
+                if page == .methods { Text(methods.first?.kindTitle ?? "").foregroundStyle(secondary) }
             }.font(.glass(.caption))
         }
     }
 
     @ViewBuilder var authorization: some View {
         if flow.page == .connected {
-            ProviderNotice(title: "已连接示例账号", detail: flow.alias + " · " + (flow.method?.provider ?? ""),
-                                         symbol: "checkmark.circle", secondary: secondary)
+            let real = flow.method?.browser == true
+            ProviderNotice(title: real ? "已连接账号" : "已连接示例账号",
+                           detail: real ? flow.method?.name ?? "" : flow.alias + " · " + (flow.method?.provider ?? ""),
+                           symbol: "checkmark.circle", secondary: secondary)
         } else if let method = flow.method {
             if let reason = flow.restriction {
                 HStack(alignment: .top, spacing: 11) {
@@ -78,6 +83,18 @@ extension ProviderContent {
                     }
                 }.padding(14).background(GlassInset(palette: palette))
                 note("没有打开网页、读取本机凭据或发起授权。")
+            } else if method.browser {
+                if let authorization = flow.deviceAuthorization {
+                    providerCopy("等待浏览器授权", "在供应商页面完成授权后，返回此窗口。", role: .title)
+                    if let instructions = authorization.instructions {
+                        Text(instructions).font(.glass(.code)).textSelection(.enabled)
+                            .padding(12).background(GlassInset(palette: palette))
+                    }
+                    if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
+                } else {
+                    ProviderNotice(title: flow.busy ? "正在请求授权" : "通过浏览器登录", detail: method.name,
+                                   symbol: "arrow.up.forward.app", secondary: secondary)
+                }
             } else {
                 Text("选择获准账号").font(.glass(.title))
                 Picker("选择获准账号", selection: $flow.alias) {

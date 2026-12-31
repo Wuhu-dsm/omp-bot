@@ -1,15 +1,11 @@
 import Foundation
 
 // A missing followsSystem keeps the previous explicit dark or light choice.
-// Scene identifiers belong to the desktop gallery. Removed scenes have no saved selection.
 public struct DesktopTheme: Codable, Equatable, Sendable {
     public static let preferenceKey = "desktop.appearance"
     public static let currentVersion = 1
     public var version = DesktopTheme.currentVersion
     public var dark = false
-    public enum Scene: String, Codable, Sendable { case toussaint, wulin, lujia }
-    public var lightScene, darkScene: Scene?
-    public var scenery = false
     public var motion = true
     public var reduceTransparency = false
     public var followsSystem: Bool?
@@ -19,9 +15,6 @@ public struct DesktopTheme: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 0
         dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? dark
-        scenery = try values.decodeIfPresent(Bool.self, forKey: .scenery) ?? scenery
-        lightScene = try? values.decode(Scene.self, forKey: .lightScene)
-        darkScene = try? values.decode(Scene.self, forKey: .darkScene)
         motion = try values.decodeIfPresent(Bool.self, forKey: .motion) ?? motion
         reduceTransparency = try values.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? reduceTransparency
         followsSystem = try values.decodeIfPresent(Bool.self, forKey: .followsSystem)
@@ -41,7 +34,6 @@ public struct DesktopTheme: Codable, Equatable, Sendable {
         if mode == .system { result.dark = systemDark }
         return result
     }
-
 }
 
 public struct DesktopControls: Codable, Equatable, Sendable {
@@ -79,17 +71,13 @@ public struct DesktopOptions: Equatable, Sendable {
     public init() {}
 
     public enum Field: CaseIterable, Sendable {
-        case mode, scenery, motion, transparency, font, size, sendKey, context, memory, shortcuts
+        case mode, motion, transparency, font, size, sendKey, context, memory, shortcuts
     }
 
     public mutating func reset(_ field: Field) {
         let baseline = Self()
         switch field {
         case .mode: theme.mode = baseline.theme.mode
-        case .scenery:
-            theme.scenery = baseline.theme.scenery
-            theme.lightScene = nil
-            theme.darkScene = nil
         case .motion: theme.motion = baseline.theme.motion
         case .transparency: theme.reduceTransparency = baseline.theme.reduceTransparency
         case .font: controls.font = baseline.controls.font

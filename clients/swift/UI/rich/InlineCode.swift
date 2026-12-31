@@ -81,8 +81,8 @@ enum InlineCode {
         let p = theme.palette
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let glass = theme.usesGlass
-        let fill = glass ? p.accent.withAlphaComponent(0.09) :
-            (p.control.blended(withFraction: 0.07, of: p.accent) ?? p.control).withAlphaComponent(1)
+        let fill = glass ? p.ink.withAlphaComponent(0.07) :
+            (p.control.blended(withFraction: 0.07, of: p.ink) ?? p.control).withAlphaComponent(1)
         for frame in frames where frame.intersects(dirty) {
             let shape = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
             fill.setFill()

@@ -50,9 +50,12 @@ test("M5.3 preview publish and reset one SDK preference batch", async () => {
           expect(ticket).toMatchObject({ revision, edits: choose });
           await inspect(true, ticket.token);
           await inspect(false);
-          const results = await all(client, { query: target, preview: ticket.token, revision });
-          expect(results.items.some(row => row.id === target && row.visible)).toBe(true);
-          expect((await all(client, { query: target })).items.some(row => row.id === target)).toBe(false);
+          const [live, preview] = await Promise.all([
+            all(client, { query: target }),
+            all(client, { query: target, preview: ticket.token, revision }),
+          ]);
+          expect(live.items.some(row => row.id === target)).toBe(false);
+          expect(preview.items.some(row => row.id === target && row.visible)).toBe(true);
           expect(existsSync(root)).toBe(false);
           expect(await finish(client, ticket.token, false)).toEqual({ applied: false, revision });
           await expect(page(client, { revision, preview: ticket.token })).rejects.toThrow("stale_version");

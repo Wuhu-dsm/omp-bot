@@ -6,10 +6,14 @@ import SwiftUI
 func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [String] {
     let defaults = DesktopDefaults(root: root)
     let look = try DesktopAppearance(directory: assets, defaults: defaults)
+    if action == "provider-panel-oauth-focus" {
+        return try await checkProviderFocus(action, root: root, defaults: defaults, look: look)
+    }
     let session = DesktopSession()
     defer { session.disconnect() }
     try await session.connect(root: root)
-    let guide = action.hasSuffix("-live-start") || action.hasSuffix("-session") || action.hasSuffix("-desktop")
+    let guide = action.hasSuffix("-live-start") || action.hasSuffix("-session") || action.hasSuffix("-desktop") ||
+        action == "provider-panel-oauth-guide"
     if !guide && !action.hasSuffix("-empty") { try await session.select("main") }
     var keys: ((NSEvent) -> Bool)?
     var closed = 0, edits = 0, refreshes = 0
@@ -100,7 +104,12 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         return [action]
     }
     let route: SettingsRoute = guide ? .setup : (action.hasSuffix("-manage") || action.hasSuffix("-live-restore") || action.hasSuffix("-live-finish")) ? .accounts : .login
-    let flow = ProviderFlow(context: context, route: route)
+    let browserFailsOnce = action == "provider-panel-oauth-cancel-manage"
+    var browserURLs = [URL]()
+    let flow = ProviderFlow(context: context, route: route) { url in
+        browserURLs.append(url)
+        return !browserFailsOnce || browserURLs.count > 1
+    }
     let host = NSHostingView(rootView: ProviderContent(flow: flow).environment(\.accessibilityEnabled, true))
     host.matchContainer()
     host.frame = frame
@@ -125,6 +134,73 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         flow.askToRestore()
         try check(flow.page == .directory && edits == 0, "stale pin offered a no-op restore")
         try check(former == "device", "expired sign-in mislabeled as preset")
+        return [action]
+    }
+    if action.hasPrefix("provider-panel-oauth-") {
+        func press(_ label: String, line: Int = #line) async throws {
+            var button: AnyObject?
+            try await wait(line) {
+                host.layoutSubtreeIfNeeded()
+                button = panelControl(in: host) {
+                    $0.accessibilityRole?() == .button && $0.isAccessibilityEnabled?() == true &&
+                        $0.accessibilityLabel?()?.hasPrefix(label) == true
+                }
+                return button != nil
+            }
+            try check(button?.accessibilityPerformPress?() == true, "could not activate \(label)", line: line)
+        }
+        let sdkPage = URL(string: "https://demo.invalid/verify")!
+        try check(flow.accounts.isEmpty && flow.options.isEmpty, "personal mode appeared connected during browse")
+        flow.connect()
+        try await press("Other")
+        try check(flow.page == .directory && flow.focus == "disabled", "the first click should only select a group")
+        try await press("本地授权")
+        try check(flow.page == .directory && flow.focus == "password", "selecting another group entered it too early")
+        try await press("本地授权")
+        try check(flow.page == .methods && edits == 0, "pressing the selected group did not show its methods")
+        try await press("独立密钥")
+        try check(flow.page == .methods && edits == 0, "first click on a different method committed")
+        try await press("独立密钥")
+        try check(flow.page == .authorize && flow.restriction != nil && edits == 0 && browserURLs.isEmpty,
+                  "restricted method started a browser handoff")
+        try tap(53)
+        try await press("设备授权")
+        try check(flow.page == .methods && edits == 0 && browserURLs.isEmpty, "device method activated without confirmation")
+        if guide { try tap(36) }
+        else { try await press("设备授权") }
+        try await wait { flow.deviceAuthorization != nil || !flow.busy }
+        try check(flow.deviceAuthorization?.instructions == "合成设备提示" && browserURLs == [sdkPage] && edits == 1,
+                  "confirming the device method did not open the SDK page once")
+        try check(flow.authorizing && flow.accounts.isEmpty && flow.options.isEmpty, "pending grant published access")
+        if browserFailsOnce {
+            try check(flow.error != nil, "failed automatic browser launch was hidden")
+            try await press("重新打开授权页")
+            try check(browserURLs == [sdkPage, sdkPage] && flow.error == nil, "manual browser retry did not recover")
+            try tap(53)
+            try await wait { closed == 1 && !flow.busy }
+            try check(flow.page != .connected && flow.deviceAuthorization == nil && refreshes == 0 && browserURLs.count == 2,
+                      "cancelled browser login reopened the sheet")
+            return [action]
+        }
+        try await wait { !flow.busy }
+        try check(flow.error == nil && flow.page == .connected && flow.deviceAuthorization == nil && browserURLs == [sdkPage],
+                  "browser authorization did not complete")
+        try tap(36)
+        if guide {
+            try check(closed == 1 && edits == 1 && flow.model != nil, "setup required extra steps for its one default model")
+            return [action]
+        }
+        try check(flow.page == .accounts && flow.selected?.logoutAccount == "local" && !flow.options.isEmpty,
+                  "personal account has no local sign-out")
+        flow.askToLogout()
+        try tap(53)
+        try check(flow.page == .accounts && flow.selected?.canLogout == true && edits == 1,
+                  "cancelled local sign-out changed the account")
+        flow.askToLogout()
+        try tap(36)
+        try await wait { !flow.busy }
+        try check(flow.error == nil && flow.accounts.isEmpty && flow.options.isEmpty,
+                  "local sign-out retained the account or model")
         return [action]
     }
     if action.hasPrefix("provider-panel-live-") {
@@ -302,6 +378,41 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
     try tap(36)
     try await wait { !flow.busy }
     try check(flow.fixed == nil && !flow.blocked && refreshes == 4, "automatic choice not restored")
+    return [action]
+}
+
+@MainActor
+private func checkProviderFocus(_ action: String, root: URL, defaults: DesktopDefaults,
+                                look: DesktopAppearance) async throws -> [String] {
+    let client = ChatWindow(look: look, root: root, defaults: defaults, workspace: root.appendingPathComponent("workspace"),
+                            branch: "验收", project: false, prepare: {})
+    defer { client.window.close() }
+    try await client.open()
+    try await client.session.select("main")
+    try await client.session.focus(true)
+    let body = client.body, window = client.window, input = body.editor.input
+    try await wait { input.isEditable && body.settingsPanel == nil }
+    let draft = "保留草稿"
+    let selection = NSRange(location: 1, length: 2)
+    try check(window.makeFirstResponder(input), "draft editor could not hold focus before login")
+    input.insertText(draft, replacementRange: input.selectedRange())
+    input.setSelectedRange(selection)
+    try check(client.present(.login), "native login panel did not open")
+    try client.enableSettingsAccess()
+    try await client.pressSetting("查看登录方式", activate: false)
+    try check(body.handle(key(36, "\r")), "provider list did not handle Return")
+    try await client.pressSetting("登录", activate: false)
+    try check(body.handle(key(36, "\r")), "provider method did not handle Return")
+    try await client.pressSetting("取消", activate: false)
+    window.sendEvent(key(48, "\t"))
+    window.sendEvent(key(48, "\t"))
+    window.sendEvent(key(12, "q"))
+    _ = window.makeFirstResponder(input)
+    try check(!input.acceptsFirstResponder && window.firstResponder !== input, "covered draft accepted keyboard focus")
+    try check(input.string == draft && input.selectedRange() == selection, "login keys reached the draft")
+    try await client.pressSetting("取消")
+    try check(window.firstResponder === input && input.string == draft && input.selectedRange() == selection,
+              "closing login lost the draft or the original focus")
     return [action]
 }
 

@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
+import { oauthBinding, type OAuthBinding } from "./public-values.ts";
 
 function privateDir(dir: string) {
   mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -69,11 +70,19 @@ export function credential(p: Profile, role: Role, create = true) {
 }
 
 export type Target =
-  { port: number; project?: true; personal?: never } | { personal: string; port?: never; project?: never };
+  { port: number; project?: true; personal?: never; oauth?: never } |
+  { personal: string; oauth?: true; port?: never; project?: never } |
+  { personal: true; oauth: true; port?: never; project?: never };
 export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
 function target(args: string[], portValue?: string): Target {
   if (!args.length) return { port: 0 };
+  if (args[0] === "--personal-oauth" && args.length <= 2 && portValue === undefined) {
+    const personal = args[1];
+    if (personal === undefined) return { personal: true, oauth: true };
+    if (!authorization.personal.targets.includes(personal)) throw Error("not_configured");
+    return { personal, oauth: true };
+  }
   if (args[0] === "--personal" && args.length <= 2 && portValue === undefined) {
     const personal = args[1] ?? authorization.personal.targets[0];
     if (!personal || !authorization.personal.targets.includes(personal)) throw Error("not_configured");
@@ -87,9 +96,10 @@ function target(args: string[], portValue?: string): Target {
   throw Error("invalid_options");
 }
 
-export function modelArgs({ port, personal, project }: Target) {
+export function modelArgs({ port, personal, project, oauth }: Target) {
   if (project) return ["--loopback", "--project"];
-  return personal ? ["--personal", personal] : port ? ["--loopback"] : [];
+  if (personal === true) return ["--personal-oauth"];
+  return personal ? [oauth ? "--personal-oauth" : "--personal", personal] : port ? ["--loopback"] : [];
 }
 
 export function privateKeyFile(st: Stats | undefined) {
@@ -101,7 +111,36 @@ export function personalKeyPath(p: Profile) {
   return join(p.root, authorization.personal.credential);
 }
 
-export function hasModelSource({ p, personal, port }: Options) {
+export const oauthDirectory = (p: Profile) => join(p.root, "oauth");
+export const oauthDatabase = (directory: string) => join(directory, "agent.db");
+export const oauthBindingPath = (directory: string) => join(directory, "binding.json");
+
+export function oauthStamp(p: Profile) {
+  const directory = oauthDirectory(p);
+  const st = lstatSync(directory, { throwIfNoEntry: false, bigint: true });
+  if (!st) return;
+  if (!st.isDirectory() || st.mode & 0o077n || Number(st.uid) !== process.getuid?.()) throw Error("insecure_profile");
+  const file = oauthDatabase(directory);
+  if (!privateFile(file)) return;
+  for (const suffix of ["-wal", "-shm", "-journal"]) privateFile(file + suffix);
+  const binding = oauthBindingPath(directory);
+  const version = privateFile(binding) ? lstatSync(binding, { bigint: true }) : undefined;
+  return [st.dev, st.ino, st.birthtimeNs, version?.ino, version?.ctimeNs].join(":");
+}
+
+export function activeOAuth(p: Profile): OAuthBinding | undefined {
+  if (!oauthStamp(p)) return;
+  const file = oauthBindingPath(oauthDirectory(p));
+  if (privateFile(file)) return oauthBinding.parse(JSON.parse(readFileSync(file, "utf8")));
+  // Stores issued before provider selection could only contain this identity.
+  return { method: authorization.personal.oauth.method, provider: authorization.personal.oauth.method };
+}
+
+export function hasModelSource({ p, personal, port, oauth }: Options) {
+  if (oauth) {
+    const binding = activeOAuth(p);
+    return !!binding && (personal === true || binding.provider === authorization.personal.oauth.method);
+  }
   return personal ? privateKeyFile(lstatSync(personalKeyPath(p), { throwIfNoEntry: false })) : !!port;
 }
 
@@ -117,6 +156,8 @@ export function loadOptions(args: string[] = []): Options {
     throw Error("invalid_options");
   const selection = target(args, env.V5_MODEL_PORT);
   if (selection.personal && p.workspace !== join(p.root, "workspace")) throw Error("invalid_workspace");
+  if (selection.oauth && (process.platform !== "darwin" ||
+      !["/private/tmp/", "/private/var/folders/"].some(root => p.root.startsWith(root)))) throw Error("insecure_profile");
   if (selection.project) {
     const directory = env.V5_WORKSPACE;
     if (!directory || resolve(directory) !== p.workspace || p.workspace === "/" ||

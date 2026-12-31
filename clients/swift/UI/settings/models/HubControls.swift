@@ -102,7 +102,7 @@ struct HubInput: View {
         .padding(.horizontal, 12)
         .frame(height: 32)
         .background(GlassInset(palette: p))
-        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius)
+        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
             .strokeBorder(Color(nsColor: p.glassFocus).opacity(focused ? 0.86 : 0), lineWidth: GlassStroke.focus))
     }
 }

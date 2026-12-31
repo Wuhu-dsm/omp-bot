@@ -126,7 +126,8 @@ private struct HubPanel: View {
             if desk.target != nil {
                 HubAction("返回上一步", icon: "chevron.left", iconOnly: true) { desk.finishPicking() }
             } else {
-                Image(systemName: "cpu").font(.system(size: 17)).foregroundStyle(Color(nsColor: p.accent))
+                Image(systemName: "cpu").settingsSymbol().foregroundStyle(Color(nsColor: p.secondary))
+                    .accessibilityHidden(true)
             }
             Text("模型中心").font(.glass(.panelTitle)).fixedSize()
             if !rail {
@@ -150,7 +151,7 @@ private struct HubPanel: View {
                     }
                     .padding(.horizontal, 10).frame(height: 29)
                     .background(GlassInset(palette: p))
-                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius)
+                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
                         .strokeBorder(Color(nsColor: p.accent).opacity(desk.rail ? 1 : 0), lineWidth: GlassStroke.focus))
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
@@ -217,7 +218,7 @@ private struct HubPanel: View {
         } label: {
             HStack(spacing: 6) {
                 if let id = scope.provider { ProviderMark(id: id, size: 17, look: desk.look) }
-                else { Image(systemName: scope == .roles ? "sparkles" : "list.bullet").frame(width: 17) }
+                else { Image(systemName: scope == .roles ? "sparkles" : "list.bullet").settingsSymbol() }
                 Text(desk.scopeTitle(scope)).font(.glass(selected ? .labelStrong : .label))
                     .lineLimit(1).minimumScaleFactor(GlassTextRole.caption.size / GlassTextRole.labelStrong.size).allowsTightening(true)
                 Spacer(minLength: 3)
@@ -226,7 +227,7 @@ private struct HubPanel: View {
                 }
                 if permitted { Text(String(desk.scopeCount(scope))).font(.glass(.caption)).monospacedDigit().foregroundStyle(Color(nsColor: p.muted)) }
             }
-            .foregroundStyle(Color(nsColor: selected ? p.accent : p.ink))
+            .foregroundStyle(Color(nsColor: selected ? p.ink : p.secondary))
             .padding(.horizontal, 10).frame(height: 36)
             .background(HubHighlight(active: selected, namespace: cursor, focused: desk.rail))
             .contentShape(Rectangle())

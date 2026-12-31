@@ -10,17 +10,20 @@ export type ProviderGrant = {
 };
 export type ModelTarget = { providers: ProviderGrant[] } & (
   { port: number; project?: boolean; personal?: never } |
-  { personal: string; key(): string; port?: never; project?: never }
+  { personal: string | true; key(model: Model): string | Promise<string>; oauthProvider?(): string | undefined;
+    port?: never; project?: never }
 );
 export type PromptImage = { type: "image"; data: string; mimeType: string };
 export type Model = {
   name: string; contextWindow: number; input?: string[]; supportsTools?: boolean;
   maxTokens?: number; int?: number; tps?: number;
   cost?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
-  provider: string; id: string; baseUrl: string;
+  provider: string; id: string; baseUrl: string; api?: string;
 };
+export type ChatTransports = { isResponsesFamilyApi(api?: string): boolean };
 type StreamOptions = {
   maxHttpAttempts?: number;
+  preferWebsockets?: boolean;
   apiKey?: string;
   signal?: AbortSignal;
   onProviderRetry?: (retry: { reason?: string; status?: number; delayMs?: number }) => void;
@@ -66,9 +69,9 @@ type PredictionAccess = {
 // runEphemeralTurn has its own transport, independent of agent.streamFn and
 // getApiKey. The runner serializes this one request with all main dispatches.
 export function bindPrediction(session: ProtectedSession, project: (context: unknown) => unknown,
-  authorize?: () => PredictionAccess) {
+  authorize?: () => PredictionAccess | Promise<PredictionAccess>) {
   return async (run: () => Promise<Prediction>) => {
-    const access = authorize?.();
+    const access = await authorize?.();
     if (access) await session.registerNamedSecret("provider-key", access.key, { ephemeral: true });
     const prepare = session.prepareConversationRequest;
     session.prepareConversationRequest = (model, context, options) => {
@@ -85,9 +88,28 @@ export function bindPrediction(session: ProtectedSession, project: (context: unk
   };
 }
 
-export function privateChat(model: Model, endpoint: string, keyForDispatch: () => string) {
+export function secureModelBase(model: Model) {
+  const url = URL.parse(model.baseUrl);
+  if (url?.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && !url.port) return url;
+}
+
+// The personal Runner grants one guarded inference POST per dispatch. SDK
+// agent protocols such as Devin require separate authenticated handshake calls.
+export function personalModelBase(sdk: ChatTransports, model: Model) {
+  if (model.api === "openai-completions" || model.api === "anthropic-messages" || sdk.isResponsesFamilyApi(model.api))
+    return secureModelBase(model);
+}
+
+export function privateChat(model: Model, endpoint: string | undefined, keyForDispatch: () => string | Promise<string>) {
+  const base = endpoint === undefined ? secureModelBase(model) : undefined;
+  if (endpoint === undefined && !base) throw Error("not_configured");
+  const path = base?.pathname.replace(/\/+$/, "");
+  const allowsRoute = (url: URL) => endpoint ? url.href === endpoint :
+    !!base && !url.username && !url.password && url.origin === base.origin &&
+      (url.pathname === path || url.pathname.startsWith(path + "/"));
+
   function assertDispatchModel(request: Model) {
-    if (request.provider !== model.provider || request.id !== model.id ||
+    if (request.provider !== model.provider || request.id !== model.id || request.api !== model.api ||
         request.baseUrl !== model.baseUrl) throw Error("unexpected_model");
   }
 
@@ -95,6 +117,7 @@ export function privateChat(model: Model, endpoint: string, keyForDispatch: () =
   function guarded(options: StreamOptions | undefined, gate: AbortController, take: () => boolean): StreamOptions {
     return {
       ...options,
+      preferWebsockets: false,
       signal: options?.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal,
       onProviderRetry(retry) {
         // SDK stores this raw error separately from the redacted transcript.
@@ -104,7 +127,7 @@ export function privateChat(model: Model, endpoint: string, keyForDispatch: () =
       async fetch(input, init) {
         const url = new URL(input instanceof Request ? input.url : input);
         const method = init?.method ?? (input instanceof Request ? input.method : "");
-        if (gate.signal.aborted || url.href !== endpoint || method !== "POST" || !take()) {
+        if (gate.signal.aborted || !allowsRoute(url) || method !== "POST" || !take()) {
           gate.abort();
           throw Error("unexpected_dispatch");
         }
@@ -116,8 +139,8 @@ export function privateChat(model: Model, endpoint: string, keyForDispatch: () =
   let key: string | undefined;
   let rearm: ((context?: unknown) => string | undefined) | undefined;
   return {
-    prediction(): PredictionAccess {
-      const token = keyForDispatch();
+    async prediction(): Promise<PredictionAccess> {
+      const token = await keyForDispatch();
       const gate = new AbortController();
       let available = true;
       return {
@@ -135,16 +158,18 @@ export function privateChat(model: Model, endpoint: string, keyForDispatch: () =
     bind(session: ProtectedSession, project: (context: unknown) => unknown) {
       const { agent } = session;
       const gate = new AbortController();
-      bindProvider(session, project, dispatch => (model, context, options) => dispatch(model, context,
-        guarded(options, gate, () => {
+      bindProvider(session, project, dispatch => (request, context, options) => {
+        assertDispatchModel(request);
+        return dispatch(request, context, guarded(options, gate, () => {
           const granted = !!(key ?? rearm?.(context));
           key = undefined;
           return granted;
-        })));
+        }));
+      });
       return async (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[], mode?: Mode,
         chips?: PromptChip[]) => {
         if (images && !model.input?.includes("image")) throw Error("expected_vision_model");
-        const token = keyForDispatch();
+        const token = await keyForDispatch();
         await session.registerNamedSecret("provider-key", token, { ephemeral: true });
         if (cancelled()) return "cancelled" as const;
         key = token;

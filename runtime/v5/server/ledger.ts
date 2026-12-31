@@ -1,4 +1,4 @@
-import { chosen, targets, admission, payload, pendingEdit, finishDelivery, publicTask, type Choice, type Task } from "./delivery.ts";
+import { chosen, targets, admission, payload, pendingEdit, finishDelivery, publicTask, sidebarState, type Choice, type Task } from "./delivery.ts";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding } from "@omp-bot/omp-adapter/history";
@@ -302,12 +302,14 @@ export class Ledger {
     if (cursor !== undefined && cursor !== token(before)) throw Error("stale_cursor");
     type Item = Pick<Task, "id" | "conversation" | "state" | "seq">;
     const items = this.db
-      .query<Item, [number, number, number]>(
-        `SELECT id,conversation,state,seq FROM runs r WHERE r.seq<? AND NOT EXISTS (
-        SELECT 1 FROM runs n WHERE n.conversation=r.conversation AND n.seq>r.seq AND n.seq<=?
-      ) ORDER BY r.seq DESC LIMIT ?`,
+      .query<Item & { summaryState: Item["state"] | null }, [number, number, number]>(
+        `SELECT r.id,r.conversation,r.state,r.seq,${sidebarState} AS summaryState
+        FROM runs r WHERE r.seq<? AND NOT EXISTS (
+          SELECT 1 FROM runs n WHERE n.conversation=r.conversation AND n.seq>r.seq AND n.seq<=?
+        ) ORDER BY r.seq DESC LIMIT ?`,
       )
-      .all(cursor === undefined ? revision + 1 : before, revision, limit + 1);
+      .all(cursor === undefined ? revision + 1 : before, revision, limit + 1)
+      .map(({ summaryState, ...item }) => summaryState ? { ...item, summaryState } : item);
     const next = items.length > limit ? token(items[limit - 1]!.seq) : null;
     if (next) items.pop();
     return { revision, items, next };

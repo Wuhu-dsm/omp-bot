@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { attach, instance, launch, stopPrivateService, withPrivateProfile } from "./host.ts";
-import type { Options, Profile } from "../profile.ts";
+import type { Options, Profile, Role } from "../profile.ts";
 import { childEnv } from "../profile.ts";
 import { Peer, until, type Cut } from "./fixture.ts";
 
@@ -84,16 +84,18 @@ export async function answer(peer: Peer, id: unknown, decision: "once" | "deny" 
   await peer.event("approval.closed", f => f.params?.token === id);
 }
 
-// Inspect only direct children of the Runner bound to this test profile.
-export function runnerChild(options: Options, command: string) {
-  const parent = instance(options, "runner").pid;
+// Inspect only direct children of the endpoint bound to this test profile.
+export function serviceChild(options: Options, role: Role, command: string) {
+  const parent = instance(options, role).pid;
   const child = Bun.spawnSync(["/usr/bin/pgrep", "-P", String(parent), "-f", "--", command],
     { env: childEnv(options), cwd: options.p.root });
-  if (child.exitCode !== 0 && child.exitCode !== 1) throw Error("runner process query failed");
+  if (child.exitCode !== 0 && child.exitCode !== 1) throw Error(role + " process query failed");
   const pid = Number(child.stdout.toString().trim());
   if (!Number.isSafeInteger(pid)) throw Error("unexpected duplicate service");
   return pid;
 }
+
+export const runnerChild = (options: Options, command: string) => serviceChild(options, "runner", command);
 
 export const authorized = ["desktop", "tools"];
 export const connected = (opts: Options, conversation = "a") => attach(opts, conversation, authorized);

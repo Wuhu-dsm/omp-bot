@@ -5,21 +5,26 @@ import { compileShell, windowCase } from "./shell.ts";
 
 beforeAll(compileShell, 360000);
 
-async function panel(mode: string) {
+async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "device-code") {
   const writes: unknown[] = [], reads: string[] = [];
   let linked = false, fixed: string | undefined, pending: (() => void) | undefined;
   const stale = mode === "stale-manage", readonly = mode === "observe";
   const unconfigured = mode === "empty" || stale;
+  const oauth = mode.startsWith("oauth-"), oauthCancel = mode === "oauth-cancel-manage";
+  const attempt = "ed11380a-32ce-4cb7-9614-e35e3efe0aa1";
+  let polls = 0;
+  const configured = () => mode === "oauth-focus" || (oauth ? linked : !unconfigured);
   const candidates = [
     { id: "first", title: "云海", provider: "local", context: 32000, levels: ["low"], defaultLevel: "low", vision: true },
     { id: "second", title: "青山", provider: "local", context: 128000, levels: [], vision: false },
-  ];
+  ].slice(0, mode === "oauth-guide" ? 1 : 2);
   const revision = "a".repeat(64);
   const mark = { icon: "provider:sample-lab", text: "SL" };
   const model = "first";
   const accounts = () => [{ id: "starter", state: "available" },
     ...(linked ? [{ id: "second-id", state: "available" }] : []), { id: "gone", state: "expired" }];
-  const list = () => ({ providers: mode === "empty" ? [] :
+  const list = () => oauth ? { providers: linked ? [{ id: "local", origin: "https://demo.invalid", method: "key", accounts: [] }] : [],
+    provider: linked ? "local" : undefined } : ({ providers: mode === "empty" ? [] :
     [{ id: "local", origin: "https://demo.invalid", method: "accounts", accounts: stale ? accounts().slice(-1) : accounts() }],
     provider: unconfigured ? undefined : "local", account: stale ? "gone" : fixed });
   const personal = mode === "personal", billing = mode === "project" || personal;
@@ -30,7 +35,7 @@ async function panel(mode: string) {
     const { conversation, account } = q.params;
     switch (q.method) {
       case "sessions.page": return reply({ items: [], revision: 0, next: null });
-      case "service.info": return reply({ configured: !unconfigured, ...(personal ? { chatOnly: true } : { project: true }), active: 0, running: false, stopping: false });
+      case "service.info": return reply({ configured: configured(), ...(personal || oauth ? { chatOnly: true } : { project: true }), active: 0, running: false, stopping: false });
       case "sessions.edit":
         if (conversation) reads.push("edit");
         return reply({ conversation, access: conversation && !readonly ? "edit" : "observe" });
@@ -39,7 +44,7 @@ async function panel(mode: string) {
       case "sessions.snapshot": return reply({ items: [], version: "empty", usage: mode === "project" ?
         { model, account: "starter", capacity: 32000, used: 16, categories: [0, 0, 0, 0, 0, 16], input: 8,
           output: 0, cacheRead: 6, cacheWrite: 2, total: 16, missing: 0, cost: 0 } : undefined });
-      case "models.list": return reply({ items: unconfigured ? [] : candidates, model: unconfigured ? "" : model });
+      case "models.list": return reply({ items: configured() ? candidates : [], model: configured() ? model : "" });
       case "models.browse": return reply({
         revision, writable: !readonly && mode !== "denied-desktop", chains: [], recent: 0, kinds: ["chat"], presets: [], deletable: [],
         roles: [{ id: "default", section: "chat", automatic: true }], points: [],
@@ -60,18 +65,32 @@ async function panel(mode: string) {
           ] },
           { title: "Local", label: "本地授权", methods: [
             { id: "password", mark, name: "独立密钥", provider: "different", kind: "api-key", available: true, accounts: [] },
-            { id: "device", mark, name: "设备授权", provider: "local", kind: "device-code", available: true,
-              accounts: stale ? [{ id: "gone", state: "expired" }] : unconfigured ? [] : [{ id: "second-id", state: linked ? "signedIn" : "signedOut" }] },
+            { id: "device", mark, name: "设备授权", provider: "local", kind: browserKind, available: true,
+              ...(oauth && { browser: true }),
+              accounts: stale ? [{ id: "gone", state: "expired" }] : unconfigured ? [] :
+                [{ id: oauth ? "local" : "second-id", state: linked ? "signedIn" : "signedOut" }] },
           ] },
         ] });
       case "providers.login":
         writes.push([q.method, q.params]);
+        if (oauth) return reply({ account, state: "authorizing", attempt });
         if (mode === "cancel") {
           pending = () => reply({ account, state: "signedIn" });
           return;
         }
         linked = true;
         return reply({ account, state: "signedIn" });
+      case "providers.deviceStatus":
+        expect(q.params).toEqual({ attempt });
+        if (mode === "oauth-focus") return reply({ state: "waiting" });
+        if (++polls === 1 || !oauthCancel && polls <= 4)
+          return reply({ state: "browser", url: "https://demo.invalid/verify", instructions: "合成设备提示" });
+        if (oauthCancel) {
+          pending = () => reply({ state: "signedIn", account: "local" });
+          return;
+        }
+        linked = true;
+        return reply({ state: "signedIn", account: "local" });
       case "providers.cancel":
         writes.push([q.method, q.params]);
         reply({ cancelled: true });
@@ -91,7 +110,8 @@ async function panel(mode: string) {
         writes.push(q.method);
         return reply({});
     }
-  }, (root, action) => windowCase(action, root), ["providers", "models", "modelCenter", "usageDashboard", "usageDetails"]);
+  }, (root, action) => windowCase(action, root), ["providers", "models", "modelCenter", "usageDashboard", "usageDetails",
+    ...(oauth ? ["deviceAuthorization"] : [])]);
   expect(response).toEqual([action]);
   return { writes, reads };
 }
@@ -125,6 +145,25 @@ test("M5.1 cancel pending device sign-in when the sheet closes", async () => {
   expect((await panel("cancel")).writes).toEqual([
     ["providers.login", login], ["providers.cancel", { conversation: "main", account: "second-id" }],
   ]);
+});
+
+test("M5.1 present interactive device authorization and local sign out", async () => {
+  const personal = { ...login, account: "local" };
+  expect((await panel("oauth-guide")).writes).toEqual([["providers.login", personal]]);
+  expect((await panel("oauth-guide", "oauth-code")).writes).toEqual([["providers.login", personal]]);
+  expect((await panel("oauth-live-manage")).writes).toEqual([
+    ["providers.login", personal], ["providers.logout", { ...personal, scope: "local" }],
+  ]);
+  expect((await panel("oauth-cancel-manage")).writes).toEqual([
+    ["providers.login", personal],
+    ["providers.cancel", { conversation: "main", account: "local", attempt: "ed11380a-32ce-4cb7-9614-e35e3efe0aa1" }],
+  ]);
+});
+
+test("M5.1 keep device authorization keystrokes out of the covered draft", async () => {
+  const { writes } = await panel("oauth-focus");
+  expect(writes).not.toContain("runs.submit");
+  expect(writes.filter(write => Array.isArray(write) && write[0] === "providers.login").length).toBeLessThanOrEqual(1);
 });
 
 function usage(personal: boolean, visit: number) {

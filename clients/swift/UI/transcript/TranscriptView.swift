@@ -161,7 +161,6 @@ final class TranscriptView: Plane {
     var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
     var onEarlier: (() -> Void)?
     var onReadingLayout: (() -> Void)?
-    var onBackdrop: ((NSPoint) -> Void)?
     var hasEarlier = false {
         didSet { if hasEarlier != oldValue { invalidate() } }
     }
@@ -197,10 +196,6 @@ final class TranscriptView: Plane {
         }
         document.onBubbleMoved = { [weak self] in self?.positionGlass() }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
-        document.onEmptyClick = { [weak self] point in
-            guard let self else { return }
-            onBackdrop?(convert(point, from: document))
-        }
         document.onReflow = { [weak self] in self?.invalidate() }
         document.onToggle = { [weak self] id in self?.change(id) }
         jump.radius = 14

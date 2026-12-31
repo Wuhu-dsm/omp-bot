@@ -25,6 +25,22 @@ func inputJourney(_ client: ChatWindow, action: String, root: URL) async throws 
     case "input-sigils": return try await journey.sigils()
     case "input-steering": return try await journey.steering()
     case "input-edit": return try await journey.edit()
+    case "input-queue-summary", "input-queue-summary-live":
+        guard values.count == 3, let expected = RunState(rawValue: values[2]) else {
+            throw InspectionFailure("expected conversation, withdrawn run and terminal state")
+        }
+        let conversation = values[0], admission = values[1]
+        let sidebar = client.body.sidebar
+        func row() -> Run? { sidebar.host.rootView.runs.first { $0.conversation == conversation } }
+        if action.hasSuffix("-live") {
+            try await session.select(nil)
+            try await wait { row()?.sidebarStatus == .running }
+            try journey.signal("queue-summary-observing")
+        }
+        try await wait { row()?.sidebarStatus == expected }
+        try check(row()?.id == admission && row()?.state == .cancelled && row()?.summaryState == expected,
+                  "withdrawn draft did not retain its original admission and display state")
+        return ["state": row()!.sidebarStatus.label]
     case "input-paste": return try await journey.paste()
     case "input-titles": return try await journey.titles()
     case "input-titles-cold": return try await journey.coldTitles()

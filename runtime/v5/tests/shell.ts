@@ -21,6 +21,7 @@ async function compile() {
   await swiftCompile([
     ...(await compileClient()),
     "-whole-module-optimization",
+    "-num-threads", "4",
     ...source,
     ...["Shell", "Appearance", "ScenePixels", "ModelHub", "RuntimeSettings", "ProviderPanel", "QuickSelection", "SettingsRoutes", "Editor", "Transcript", "WindowJourney", "Reading", "Rich", "Usage", "Completion", "Attachments", "Queue", "Aside", "Project", "Paired", "Tools", "ProjectJourney", "ProjectSurfaces", "SessionJourney", "InputJourney", "InputChecks", "InputAside", "SessionReading", "SessionOwnership", "InputPrivacy", "CapabilityJourney", "InputPrediction", "InputReferences", "InputDocuments"].map((name) => join(swift, "Tests", name + ".swift")),
     "-o",

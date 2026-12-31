@@ -117,12 +117,6 @@ final class Completions: Plane {
     }
     private var controlsHeight: CGFloat { references ? Self.referenceControlsHeight : 0 }
 
-    var panes: [SceneryView.Pane] {
-        guard !isHidden else { return [] }
-        return [body.scenery.pane(surface, opacity: alphaValue),
-                body.scenery.pane(tabs, radius: tabs.bounds.height / 2, opacity: alphaValue)].compactMap { $0 }
-    }
-
     var minimumHeight: CGFloat {
         if references { return Self.referenceReserve - Self.editorGap }
         let count = body.state.welcome && body.state.service?.project == true && token.hasPrefix("/") ? 10 : 2

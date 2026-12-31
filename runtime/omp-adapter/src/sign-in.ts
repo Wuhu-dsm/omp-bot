@@ -1,34 +1,56 @@
 import { isolatedSessionOptions } from "./session-setup.ts";
 import { join } from "node:path";
 import { addAccounts, type AccountStore } from "./accounts.ts";
-import type { ModelSource } from "./model.ts";
+import { personalModelBase, type ChatTransports, type Model, type ModelSource } from "./model.ts";
 import type { ConfigurationAPI, Settings } from "./configuration.ts";
 import type { Agent } from "./session-types.ts";
 
 type Registration = { id: string; name: string; available: boolean; loginGroup?: {
   title: string; label: string; order: number;
 } };
-type Literal = { value?: string; hook?: string };
-type Device = { kind: "device-code"; baseUrl?: Literal; device: { url: Literal }; token: { url: Literal } };
-type Auth = AccountStore & {
-  credentials: { has(provider: string): boolean };
-  oauth: { login(method: string, options: {
-    onAuth(): void; onPrompt(): Promise<never>; signal: AbortSignal;
+export type Literal = { value?: string; hook?: string };
+type Endpoint = { url: Literal };
+type AuthStep = { baseUrl?: Literal; token: Endpoint; userinfo?: { url: string }; afterExchange?: string };
+type Device = AuthStep & { kind: "device-code"; device: Endpoint };
+type Code = AuthStep & {
+  kind: "oauth-code"; authorizeUrl: Literal; authUrl?: Literal; state: "hex" | "uuid" | "none";
+  callback: { hostname: string; redirectUri?: Literal; manualOnly: boolean; nativeScheme: boolean };
+};
+export type Auth = AccountStore & {
+  credentials: {
+    has(provider: string): boolean;
+    reload(): Promise<void>;
+    removeById(provider: string, credentialId: number): Promise<boolean>;
+  };
+  oauth: {
+    accessById(provider: string, credentialId: number, options: { signal: AbortSignal }):
+      Promise<{ ok: true; apiKey: string } | { ok: false } | undefined>;
+    login(method: string, options: {
+    onAuth(info: { url: string; instructions?: string }): void; onPrompt(): Promise<never>; signal: AbortSignal;
+    onManualCodeInput?(signal?: AbortSignal): Promise<string>;
     fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>;
-  }): Promise<{ type: string; accountId?: string; accessOff?: boolean } | undefined> };
+    }): Promise<{ type: string; accountId?: string; accessOff?: boolean } | undefined>;
+  };
 };
 type Session = Agent & {
   refreshAfterLogin(method: string): Promise<void>;
   setScopedModelsRefresher(refresh: () => Promise<void>): void;
 };
-export type SignInAPI = {
+export type SignInAPI = ChatTransports & {
+  setTransports(options: { file: false; console: false }): void;
   getOAuthProviders(): Registration[];
   getOAuthCredentialProvider(method: string): string;
+  getBundledModelSlice(provider: string): readonly Model[];
+  formatModelString(model: { provider: string; id: string }): string;
   defaultProviderMark(provider: string): { icon: string; text: string };
   isLoginListed(provider: Registration, credentials?: Auth["credentials"]): boolean;
-  authPolicyFor(method: string): { login?: Device | { kind: "custom" | "api-key" | "oauth-code" } } | undefined;
+  authPolicyFor(method: string): {
+    login?: Device | Code | { kind: "custom" | "api-key" };
+    refresh?: { kind: "hook" | "none" } |
+      { kind: "request"; token: Endpoint; userinfo?: { url: string }; afterRefresh?: string };
+  } | undefined;
   resolveValue(value: Literal): Promise<string>;
-  template(text: string, vars: { base?: string }): string;
+  template(text: string, vars: { base?: string; auth?: string }): string;
   AuthStorage: { create(path: string, options: object): Promise<Auth> };
   ModelRegistry: ModelSource["ModelRegistry"];
   Settings: ConfigurationAPI["Settings"];
@@ -39,7 +61,7 @@ export type SignInAPI = {
   logoutCredential(session: Session, method: string, id: number, action: "sign-out-local"): Promise<{ removed: boolean }>;
 };
 type Alias = { id: string; provider: string; login: string; expiresAt?: number; linked: boolean; model?: string };
-export type LoginScope = { accounts: Alias[]; agent: string; workspace: string };
+export type LoginScope = { accounts: Alias[]; agent: string; workspace: string; browser?: boolean };
 export type LoginJob = {
   scratch: string; port: number; method: string; account: string; action: "login" | "logout";
   current(): boolean;
@@ -47,7 +69,23 @@ export type LoginJob = {
 
 // OAuthSelector's displayed groups and storage identities are distinct.
 // A shared group label never authorizes a method for another provider.
-function directory(sdk: SignInAPI, rows: Alias[], disabled: Set<string>, auth?: Auth) {
+export const loopbackHost = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
+
+export function browserRule(sdk: SignInAPI, method: string) {
+  const rule = sdk.authPolicyFor(method)?.login;
+  if (rule?.kind !== "device-code" && rule?.kind !== "oauth-code") return;
+  if (!sdk.getBundledModelSlice(sdk.getOAuthCredentialProvider(method)).some(model => personalModelBase(sdk, model))) return;
+  if (rule?.kind === "device-code") return rule;
+  if (rule?.kind === "oauth-code" && rule.state !== "none" && !rule.callback.manualOnly && !rule.callback.nativeScheme &&
+      loopbackHost(rule.callback.hostname)) {
+    const redirect = rule.callback.redirectUri?.value;
+    if (!rule.callback.redirectUri) return rule;
+    const url = redirect && URL.parse(redirect);
+    if (url && url.protocol === "http:" && loopbackHost(url.hostname) && !url.username && !url.password) return rule;
+  }
+}
+
+function directory(sdk: SignInAPI, rows: Alias[], disabled: Set<string>, auth?: Auth, browser = false) {
   const methods = sdk.getOAuthProviders().filter(p => sdk.isLoginListed(p, auth?.credentials)).map(p => {
     const provider = sdk.getOAuthCredentialProvider(p.id);
     const { icon, text } = sdk.defaultProviderMark(provider);
@@ -58,7 +96,8 @@ function directory(sdk: SignInAPI, rows: Alias[], disabled: Set<string>, auth?: 
       const expired = row.expiresAt !== undefined && row.expiresAt <= Date.now();
       return [{ id: row.id, state: expired ? "expired" : row.linked ? "signedIn" : "signedOut" }];
     }) : [];
-    return { id: p.id, name: p.name, provider, mark: { icon, text }, kind, available, accounts, group: p.loginGroup };
+    return { id: p.id, name: p.name, provider, mark: { icon, text }, kind, available, accounts, group: p.loginGroup,
+      ...(browser && browserRule(sdk, p.id) ? { browser: true as const } : {}) };
   });
   const groups = new Map<string, typeof methods>();
   for (const method of methods) {
@@ -75,19 +114,24 @@ function directory(sdk: SignInAPI, rows: Alias[], disabled: Set<string>, auth?: 
   });
 }
 
-// The only authorized interactive transport is an anonymous local simulator.
-// The SDK owns the request, parsing, polling and identity. No request bytes,
-// device headers, URLs or credentials are forwarded to that simulator.
-async function deviceLogin(sdk: SignInAPI, auth: Auth, job: LoginJob, send: typeof fetch) {
-  const rule = sdk.authPolicyFor(job.method)?.login;
+export async function deviceEndpoints(sdk: SignInAPI, method: string) {
+  const rule = sdk.authPolicyFor(method)?.login;
   if (rule?.kind !== "device-code") throw Error("forbidden");
   const value = (v: Literal) => {
     if (v.hook || !v.value) throw Error("forbidden");
     return sdk.resolveValue(v);
   };
   const base = rule.baseUrl && await value(rule.baseUrl);
-  const device = sdk.template(await value(rule.device.url), { base });
-  const token = sdk.template(await value(rule.token.url), { base });
+  return {
+    device: sdk.template(await value(rule.device.url), { base }),
+    token: sdk.template(await value(rule.token.url), { base }),
+  };
+}
+
+// Project login forwards operation names to an anonymous local simulator.
+// The SDK still owns HTTP construction, parsing, polling and identity.
+async function deviceLogin(sdk: SignInAPI, auth: Auth, job: LoginJob, send: typeof fetch) {
+  const { device, token } = await deviceEndpoints(sdk, job.method);
   let notified = false, sent = false;
   const identity = await auth.oauth.login(job.method, {
     signal: AbortSignal.timeout(10000),
@@ -159,10 +203,10 @@ async function change(sdk: SignInAPI, rows: Alias[], auth: Auth, job: LoginJob, 
   }
 }
 
-export async function signIn(sdk: SignInAPI, { accounts: rows, agent, workspace }: LoginScope, job?: LoginJob) {
+export async function signIn(sdk: SignInAPI, { accounts: rows, agent, workspace, browser }: LoginScope, job?: LoginJob) {
   const settings = await sdk.Settings.loadReadOnly({ cwd: workspace, agentDir: agent });
   const disabled = new Set(sdk.cfgDisabledProviders.get(settings));
-  if (!job && !rows.some(r => r.linked)) return directory(sdk, rows, disabled);
+  if (!job && !rows.some(r => r.linked)) return directory(sdk, rows, disabled, undefined, browser);
   const auth = await sdk.AuthStorage.create(":memory:", {
     copilotBillingProbe: false, usageProviderResolver: () => undefined,
     usageFetch: async () => { throw Error("unauthorized_usage"); },

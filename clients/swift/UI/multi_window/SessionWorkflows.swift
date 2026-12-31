@@ -74,7 +74,7 @@ final class SessionSheet: GlassOverlay {
         super.layout()
         let width = min(444, bounds.width - 32)
         panel.place((bounds.width - width) / 2, (bounds.height - 172) / 2, width, 172)
-        revealScenery(behind: panel)
+        revealWorkspaceBackground(behind: panel)
         heading.place(22, 20, width - 44, 22)
         note.place(22, 50, width - 44, 58)
         cancel.place(22, 120, 68, 31)

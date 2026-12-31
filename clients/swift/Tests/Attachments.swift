@@ -248,9 +248,9 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
     let text = input.string, cursor = input.selectedRange()
     try check(editor.attachments.composed(text) == prefix + "内容" + pasted + literal, "changed composed contents")
     var labels = [String]()
-    for (scene, width) in [("wulin", 640), ("toussaint", 1100), ("toussaint", 640)] {
-        if scene == "toussaint" && width == 640 { body.look.toggleTransparency() }
-        body.look.select(scene)
+    for (mode, width) in [(DesktopTheme.Mode.dark, 640), (.light, 1100), (.light, 640)] {
+        if mode == .light && width == 640 { body.look.toggleTransparency() }
+        body.look.setTheme(mode)
         ShellChecks.resize(body, width, 600)
         guard let layout = input.layoutManager, let container = input.textContainer else { throw InspectionFailure("no layout") }
         layout.ensureLayout(for: container)

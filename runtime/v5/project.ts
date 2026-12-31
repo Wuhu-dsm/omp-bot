@@ -2,7 +2,7 @@ import { z } from "zod";
 import authorization from "./authorizations.json";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Options, Profile } from "./profile.ts";
+import { oauthStamp, type Options, type Profile } from "./profile.ts";
 
 import { providerHandle as name } from "./public-values.ts";
 const account = z.strictObject({
@@ -90,7 +90,7 @@ export function diagnosticFiles(p: Profile) {
 
 // Changes retire a prepared session before another prompt, including deletion
 // and replacement at the same path. Store metadata hashes, never setting values.
-export function configurationKey(p: Profile, project?: boolean) {
+export function configurationKey(p: Profile, project?: boolean, oauth?: boolean) {
   const digest = new Bun.SHA256();
   let remaining = 4096;
   function include(path: string, depth?: number) {
@@ -104,6 +104,7 @@ export function configurationKey(p: Profile, project?: boolean) {
     }
   }
   include(join(p.agent, "desktop"), 0);
+  if (oauth) digest.update(oauthStamp(p) ?? "signed-out");
   for (const dir of [p.agent, ...project ? [join(p.workspace, ".omp")] : []]) {
     if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw Error("insecure_configuration");
     for (const file of ["config.yml", "config.yaml", "settings.json", "models.yml"]) include(join(dir, file));

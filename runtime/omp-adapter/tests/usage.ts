@@ -9,21 +9,26 @@ const root = realpathSync(process.env.V5_ROOT!), sdk = process.env.V5_SDK_ROOT!;
 const agent = join(root, "agent"), workspace = join(root, "workspace"), sessions = join(agent, "sessions/v5");
 if (process.env.PI_CODING_AGENT_DIR !== agent || process.env.HOME !== join(root, "home") ||
     realpathSync(process.cwd()) !== workspace) throw Error("isolated_fixture_required");
-const provider = process.argv[2]!;
-if (process.argv[3] === "resets") {
+const [mode, ...providers] = process.argv.slice(2);
+const provider = providers[0]!;
+if (mode === "resets") {
   const { AuthStorage } = await import(join(sdk, "packages/coding-agent/src/session/auth-storage.ts"));
   let calls = 0;
   globalThis.fetch = Object.assign(async () => {
     ++calls;
     throw Error("no_reset_authority");
   }, { preconnect() {} }) as typeof fetch;
-  const auth = await AuthStorage.create(":memory:", { copilotBillingProbe: false, usageProviderResolver: () => undefined });
-  try {
-    const credits = await auth.resets.list({ provider });
-    const result = await auth.resets.redeem({ target: { provider, credentialId: 1 } });
-    console.log(JSON.stringify({ count: credits.length, code: result.code, ok: result.ok, calls }));
-  } finally { auth.close(); }
-} else if (process.argv[3] === "unsupported") {
+  const rows = [];
+  for (const provider of providers) {
+    const auth = await AuthStorage.create(":memory:", { copilotBillingProbe: false, usageProviderResolver: () => undefined });
+    try {
+      const credits = await auth.resets.list({ provider });
+      const result = await auth.resets.redeem({ target: { provider, credentialId: 1 } });
+      rows.push({ provider, count: credits.length, code: result.code, ok: result.ok });
+    } finally { auth.close(); }
+  }
+  console.log(JSON.stringify({ rows, calls }));
+} else if (mode === "unsupported") {
   let reads = 0;
   const result = await OmpAdapter.dashboard(sdk, sessions, [], {
     provider, endpoint: "https://invalid.invalid/", key() { ++reads; throw Error("not_authorized"); },

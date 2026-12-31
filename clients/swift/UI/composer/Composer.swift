@@ -122,15 +122,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private let surface: Panel
     private let content = Plane()
     func useParentSurface() { surface.embedded = true }
-    private let rim: GlassRimView
-
-    func alignLight(in scenery: SceneryView, rail: CGFloat) {
-        let box = scenery.convert(bounds, from: self)
-        scenery.surfaces = .init(editor: box, radius: welcome ? GlassMetrics.trayRadius : GlassMetrics.editorRadius,
-                                 rail: rail)
-        rim.align(in: box, crop: scenery.crop)
-    }
-
     let theme: DesktopAppearance
     var modelReady = true {
         didSet {
@@ -155,7 +146,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private(set) var interruptible = false
     private var welcome = true
     private var chatOnly = false
-    var welcomeInset: CGFloat { theme.hasScenery ? 41 : 47 }
+    var welcomeInset: CGFloat { 47 }
     private(set) var preferredHeight: CGFloat = 133
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
@@ -175,10 +166,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
         self.theme = theme
         send = Action(theme, "发送", icon: "arrow.up", style: .send)
-        examples = Action(theme, "添加附件或插入示例提问", style: .feature)
-        examples.image = symbol("plus", 16)
+        examples = Action(theme, "添加附件或插入示例提问", style: .plain)
+        examples.image = symbol("plus", 13, weight: .medium)
         surface = Panel(theme, .tray)
-        rim = GlassRimView(theme)
         super.init(frame: .zero)
         let menu = NSMenu()
         for text in ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"] {
@@ -216,7 +206,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.onFocus = { [weak self] value in
             if !value { self?.pendingAlias?.cancel() }
             self?.surface.focused = value
-            self?.rim.focused = value
         }
         input.onSubmit = { [weak self] in self?.submit() }
         send.perform = { [weak self] in
@@ -228,7 +217,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
-        install(surface, machine, workspace, branch, content, rim)
+        install(surface, machine, workspace, branch, content)
         bar.matchContainer()
         strip.matchContainer()
         content.install(prompt, scroll, bar, strip)
@@ -265,10 +254,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         let p = theme.palette
         strip.rootView = attachmentStrip()
         surface.apply()
-        let scenic = theme.hasScenery
         input.controls = theme.savedOptions.controls
         prompt.font = theme.composerFont
-        prompt.textColor = p.muted.withAlphaComponent(scenic ? 1 : 0.9)
+        prompt.textColor = p.muted
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = max(theme.composerRole.lineHeight, theme.composerFont.pointSize + 7)
         style.maximumLineHeight = style.minimumLineHeight
@@ -314,7 +302,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         }
         send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
         surface.setWelcome(welcome)
-        rim.outer = welcome
         for item in [machine, workspace, branch] { item.isHidden = !welcome }
         updateButton()
         needsLayout = true
@@ -386,14 +373,13 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     override func layout() {
         super.layout()
         let w = bounds.width
-        let scenic = theme.hasScenery
-        let edge: CGFloat = welcome ? (scenic ? 3 : 5) : 0
+        let edge: CGFloat = welcome ? 5 : 0
         let header = welcome ? welcomeInset - edge : 0
-        let controls: CGFloat = scenic ? 65 : 59
+        let controls: CGFloat = 59
         let shelf = attachments.height
         let fixed = header + edge + controls + shelf
         surface.frame = bounds
-        let row: CGFloat = scenic ? 4 : 6
+        let row: CGFloat = 6
         machine.place(20, row, 58, 28)
         let room = max(0, w - 116)
         let project = min(room * 0.58, max(64, workspace.idealWidth))
@@ -401,10 +387,9 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         branch.place(98 + project, row, room - project, 28)
         content.place(edge, header, w - 2 * edge, bounds.height - header - edge)
         let width = content.bounds.width, h = content.bounds.height
-        rim.frame = bounds
         strip.isHidden = shelf == 0
         strip.place(14, 9, width - 28, shelf)
-        let barTop = h - (scenic ? 43 : 39)
+        let barTop = h - 39
         let textHeight = h - controls - shelf
         scroll.place(18, shelf + (barTop - shelf - textHeight) / 2, width - 36, textHeight)
         prompt.placeLine(x: 16, centerY: scroll.frame.midY, width: width - 34)
@@ -437,7 +422,7 @@ final class ActionLabel: Plane {
     var idealWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 30 }
 
     func set(_ title: String, symbol name: String) {
-        glyph.image = symbol(name, 12)
+        glyph.image = symbol(name, 13, weight: .medium)
         label.stringValue = title
         install(glyph, label)
     }
@@ -446,7 +431,7 @@ final class ActionLabel: Plane {
         label.font = theme.font(role)
         label.textColor = attention || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
             ? theme.palette.ink : theme.palette.secondary
-        glyph.contentTintColor = role == .caption && !attention ? label.textColor : theme.palette.accent
+        glyph.contentTintColor = attention ? theme.palette.accent : label.textColor
     }
 
     override func layout() {

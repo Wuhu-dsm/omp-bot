@@ -49,6 +49,10 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   const clients = new Set<Client>();
   const protectedInputs = new ProtectedInputs(options, db);
   const initiators = new Map<string, Client>();
+  const runChanged = (run: ReturnType<typeof publicTask>) => {
+    const sessionSummary = queue.sidebarSummary(run.conversation);
+    return notify("run.changed", sessionSummary ? { ...run, sessionSummary } : run);
+  };
 
   const coordinator: Coordinator = new Coordinator(
     options,
@@ -63,7 +67,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
             initiators.delete(run.id);
           }
         }
-        const frame = notify(method, params);
+        const frame = method === "run.changed" ? runChanged(params as ReturnType<typeof publicTask>) : notify(method, params);
         const delta = frame.method === "message.delta" && frame.params.kind ? frame.params : undefined;
         // Older clients only know appends. Maintain sequence continuity without
         // appending the summary or duplicating a revised answer in their body.
@@ -81,7 +85,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   const predictions = new Predictions(options), mentions = new Mentions(options, db);
   const authority = sessionAuthority(options, db, clients, initiators, coordinator, predictions, protectedInputs);
   const { edit, focus, requireEdit, clearProtected, validate, resources } = authority;
-  const lifetime = new Lifetime(options, db, coordinator, clients);
+  const lifetime = new Lifetime(options, db, coordinator, clients, signIn);
   const activeClient = (client: Client) => clients.has(client) && !lifetime.stopping;
   const preferences = new Preferences(options, activeClient);
   const secrets = new NamedSecrets(options, protectedInputs, (client, conversation) => {
@@ -137,13 +141,16 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       case "providers.methods":
       case "providers.login":
       case "providers.logout":
+      case "providers.deviceStatus":
       case "providers.cancel": {
         if (!client.desktop || !client.capabilities.includes("providers")) throw Error("capability_required");
-        if (q.method === "providers.methods") return signIn.methods();
+        if (q.method === "providers.methods") return signIn.methods(client.capabilities.includes("deviceAuthorization"));
         if (q.method === "providers.cancel") return signIn.cancel(client, q.params);
+        if (q.method === "providers.deviceStatus") return signIn.deviceStatus(client, q.params.attempt);
         return signIn.change(client, q.params, () => {
           if (lifetime.stopping) throw Error("stopping");
           requireEdit(client, q.params.conversation, true);
+          if (options.oauth && q.method === "providers.logout" && db.hasWork()) throw Error("busy");
         });
       }
       case "providers.list":
@@ -255,8 +262,8 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         const outcome = reviews.decide(client, q.params);
         if (!outcome.duplicate) {
           if (outcome.action === "retry") initiators.set(outcome.id, client);
-          const updated = publicTask(db.get(outcome.id)!);
-          for (const c of clients) c.send(notify("run.changed", updated));
+          const frame = runChanged(publicTask(db.get(outcome.id)!));
+          for (const c of clients) c.send(frame);
           setImmediate(() => coordinator.pump());
         }
         return outcome;
@@ -327,6 +334,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       }
       case "editor.sentence": {
         if (!client.desktop) throw Error("forbidden");
+        if (options.oauth) return {};
         lifetime.ensureAccepting();
         const { conversation, turn } = q.params;
         requireEdit(client, conversation);
@@ -432,7 +440,8 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
               client.desktop = requested?.includes("desktop") === true;
               if (client.desktop) {
                 client.focus = null;
-                client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c));
+                client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c) &&
+                  (c !== "deviceAuthorization" || options.oauth));
               }
               clients.add(client);
               lifetime.activity();
@@ -474,6 +483,8 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
             predictions.release(client);
             mentions.stop(last);
             models.stop(last);
+            if (client.capabilities.includes("preferences"))
+              preferences.stop(![...clients].some(peer => peer.desktop && peer.capabilities.includes("preferences")));
             delete client.review;
             authority.detached(client);
           },

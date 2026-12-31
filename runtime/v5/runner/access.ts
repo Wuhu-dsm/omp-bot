@@ -1,12 +1,13 @@
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { configurationKey, loginScope, projectGrant } from "../project.ts";
-import { constants, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { constants, openSync, fstatSync, readSync, closeSync, realpathSync } from "node:fs";
 import authorization from "../authorizations.json";
-import { personalKeyPath, privateKeyFile, type Options, type Profile } from "../profile.ts";
+import { activeOAuth, oauthDatabase, personalKeyPath, privateKeyFile, type Options, type Profile } from "../profile.ts";
 
 type Formatter = (model: { provider: string; id: string }) => string;
 export async function permittedProviders(options: Options, formatter: (root: string) => Promise<Formatter>) {
   if (!options.personal) return options.project ? authorization.providers : [];
+  if (options.personal === true) return [];
   const format = await formatter(options.sdkRoot);
   const allowed = authorization.providers.flatMap(provider =>
     provider.models.filter(id => format({ provider: provider.id, id }) === options.personal)
@@ -32,17 +33,28 @@ export function readPrivateKey(p: Profile) {
 
 type Providers = typeof authorization.providers;
 
+export function oauthWorkerStore(options: Options, scratch: string) {
+  const { p } = options;
+  if (!options.oauth || !process.connected || !process.send || process.env.PI_CODING_AGENT_DIR !== p.agent ||
+      typeof scratch !== "string" || dirname(scratch) !== p.temp || !/^oauth-[a-zA-Z0-9]+$/.test(basename(scratch)))
+    throw Error("invalid_login");
+  const store = join(scratch, "store");
+  if (realpathSync(store) !== store) throw Error("invalid_login");
+  return { database: oauthDatabase(store), agent: p.agent, workspace: p.workspace };
+}
+
 export function readDomain({ p, personal, port, project }: Options, providers: Providers, scratch?: string) {
   if (scratch && (dirname(scratch) !== p.temp || !/^prefs-[a-zA-Z0-9]+$/.test(basename(scratch))))
     throw Error("invalid_staging");
   return { workspace: p.workspace, agent: p.agent, personal, providers, project, port,
+    oauthProvider: personal === true ? activeOAuth(p)?.provider : undefined,
     grant: project ? projectGrant(p) : undefined };
 }
 
 // Reuse imports, never a registry, grant, credential or settings snapshot.
 // Staging and secret operations require the separate one-shot boundary.
-export async function readCatalog<Q extends { scratch?: string }>(options: Options, providers: Providers,
-    read: (root: string, domain: ReturnType<typeof readDomain>, query?: Q) => Promise<unknown>) {
+export async function readProjections<Q extends { scratch?: string }>(options: Options, providers: Providers,
+    read: (root: string, domain: ReturnType<typeof readDomain>, query?: Q) => Promise<unknown>, reload = () => options) {
   if (!process.connected || !process.send || process.env.PI_CODING_AGENT_DIR !== options.p.agent)
     throw Error("invalid_catalog");
   const closed = new Promise<void>(resolve => process.once("disconnect", resolve));
@@ -52,7 +64,8 @@ export async function readCatalog<Q extends { scratch?: string }>(options: Optio
     pending = pending.then(async () => {
       if (!process.connected) return;
       if (query?.scratch !== undefined) throw Error("invalid_staging");
-      const value = JSON.stringify(await read(options.sdkRoot, readDomain(options, providers), query));
+      const current = reload();
+      const value = JSON.stringify(await read(current.sdkRoot, readDomain(current, providers), query));
       if (process.connected) process.send?.({ id, value });
     }).catch(() => { if (process.connected) process.send?.({ id }); });
   });
@@ -67,7 +80,7 @@ export function readerChannel(p: Profile, prefix: "mentions-" | "usage-") {
 }
 
 export function loginAccess({ p, personal, project }: Options, providers: Providers,
-    input: { action?: string; revision?: string }) {
+    input: { action?: string; revision?: string; browser?: boolean }) {
   const scratch = process.env.PI_CODING_AGENT_DIR;
   if (!scratch || dirname(scratch) !== p.temp || !/^login-[a-zA-Z0-9]+$/.test(basename(scratch)) || personal)
     throw Error("invalid_login");
@@ -79,5 +92,7 @@ export function loginAccess({ p, personal, project }: Options, providers: Provid
   }) : [];
   const current = () => configurationKey(p, true) === input.revision;
   if (input.action && (!scope || !current())) throw Error("forbidden");
-  return { current, scratch, access: { accounts, agent: p.agent, workspace: project ? p.workspace : p.agent } };
+  return { current, scratch, access: {
+    accounts, agent: p.agent, workspace: project ? p.workspace : p.agent, browser: input.browser === true,
+  } };
 }

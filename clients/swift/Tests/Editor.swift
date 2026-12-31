@@ -104,7 +104,7 @@ extension ShellChecks {
 
     private static func checkEditorEmphasis(_ body: Workspace) throws {
         let editor = body.editor, send = editor.send
-        func buttonChroma() throws -> CGFloat {
+        func buttonFill() throws -> NSColor {
             let area = NSRect(x: 5, y: send.bounds.midY, width: 1, height: 1)
             guard let pixels = send.bitmapImageRepForCachingDisplay(in: area) else {
                 throw InspectionFailure("missing send surface")
@@ -112,28 +112,29 @@ extension ShellChecks {
             send.cacheDisplay(in: area, to: pixels)
             guard let c = pixels.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5
             else { throw InspectionFailure("invisible send surface") }
-            return max(c.redComponent, c.greenComponent, c.blueComponent) - min(c.redComponent, c.greenComponent, c.blueComponent)
+            return c
         }
-        let scene = body.look.sceneID
-        defer { body.look.select(scene) }
-        for id in ["wulin", "lujia", "toussaint"] {
-            body.look.select(id)
+        let original = body.look.options.theme.mode
+        defer { body.look.setTheme(original) }
+        for mode in [DesktopTheme.Mode.dark, .light] {
+            body.look.setTheme(mode)
             body.layoutSubtreeIfNeeded()
-            let empty = try buttonChroma()
+            let empty = try buttonFill()
             editor.replace("发送")
-            let active = try buttonChroma()
-            try check(send.isEnabled && empty < 0.20 && active > empty + 0.14, "send emphasis \(id) \(empty), \(active)")
+            let active = try buttonFill()
+            try check(send.isEnabled && contrast(active, empty) >= 3, "send emphasis \(mode) \(empty), \(active)")
             editor.replace("")
-            let reset = try buttonChroma()
-            try check(!send.isEnabled && abs(reset - empty) < 0.015, "clearing draft left active send color")
+            let reset = try buttonFill()
+            try check(!send.isEnabled && reset == empty, "clearing draft left active send color")
             guard let tray = editor.subviews.compactMap({ $0 as? Panel }).first(where: { !$0.embedded && !$0.isHidden }),
                   let layer = tray.layer, let window = body.window else { throw InspectionFailure("missing tray") }
             try check(window.makeFirstResponder(nil), "resign input")
             let resting = layer.shadowOpacity
-            try check(window.makeFirstResponder(editor.input) && tray.focused && layer.shadowOpacity > resting + 0.10,
+            try check(window.makeFirstResponder(editor.input) && tray.focused && layer.shadowOpacity > resting &&
+                      layer.shadowColor == body.look.palette.accent.cgColor && layer.borderWidth > 0,
                       "editor shadow did not distinguish keyboard focus")
             let middle = CGPoint(x: tray.bounds.midX, y: tray.bounds.midY)
-            try check(layer.shadowPath?.contains(middle) == false, "focus shadow fills the editor")
+            try check(layer.shadowPath?.contains(middle) == !body.look.usesGlass, "editor shadow ignores material")
         }
         var readOnly = try state()
         readOnly.selected = "只读"

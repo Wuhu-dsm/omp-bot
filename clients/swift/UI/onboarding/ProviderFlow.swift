@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import OmpClient
 
@@ -7,9 +8,10 @@ struct ProviderIdentity: Identifiable {
     let login: LoginDirectory.Method?
     var id: String { owner.id + ":" + (account?.id ?? "") }
     var available: Bool { account.map { $0.state == .available } ?? (owner.method != .accounts) }
-    var canLogout: Bool {
-        login?.accounts.contains { $0.id == account?.id && $0.state == .signedIn } == true
+    var logoutAccount: String? {
+        login?.accounts.first { $0.state == .signedIn && (login?.browser == true || $0.id == account?.id) }?.id
     }
+    var canLogout: Bool { logoutAccount != nil }
     var caption: String {
         if let login { return login.name }
         switch owner.method {
@@ -42,6 +44,7 @@ final class ProviderFlow: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var directory: ProviderDirectory?
     @Published private(set) var catalog: ModelCatalog?
+    @Published private(set) var deviceAuthorization: DeviceAuthorization?
     @Published var query = "" { didSet { focusGroup() } }
     @Published var focus = ""
     @Published var alias = ""
@@ -51,14 +54,16 @@ final class ProviderFlow: ObservableObject {
     @Published private var modelID = ""
     private let link: Connection?
     private let setup: ProviderSetup?
+    private let openBrowser: (URL) -> Bool
     private var conversation: String?
     private var desktopRevision: String?
     private var closed = false
     private var restore = false
 
-    init(context: SettingsContext, route: SettingsRoute) {
+    init(context: SettingsContext, route: SettingsRoute, openBrowser: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.context = context
         self.route = route
+        self.openBrowser = openBrowser
         link = context.connection
         conversation = context.conversation
         setup = context.connection.map { ProviderSetup($0) }
@@ -90,7 +95,10 @@ final class ProviderFlow: ObservableObject {
     var accounts: [ProviderIdentity] {
         let methods = allGroups.flatMap(\.methods)
         return (directory?.providers ?? []).flatMap { owner -> [ProviderIdentity] in
-            if owner.method != .accounts { return [.init(owner: owner, account: nil, login: nil)] }
+            if owner.method != .accounts {
+                let login = methods.first { $0.browser && $0.provider == owner.id && $0.accounts.contains { $0.state == .signedIn } }
+                return [.init(owner: owner, account: nil, login: login)]
+            }
             return owner.accounts.map { account in
                 let login = methods.first { method in
                     method.provider == owner.id && method.accounts.contains {
@@ -221,6 +229,17 @@ final class ProviderFlow: ObservableObject {
         page = .logout
     }
 
+    func openAuthorizationPage() {
+        guard current, page == .authorize, authorizing, let deviceAuthorization else { return }
+        error = openBrowser(deviceAuthorization.url) ? nil : "无法打开默认浏览器，可重新打开授权页。"
+    }
+
+    func pickLoginRow(_ id: String, on displayedPage: Page) {
+        guard page == displayedPage, loaded, current, !busy else { return }
+        if focus == id { proceed() }
+        else { focus = id }
+    }
+
     func proceed() {
         guard canContinue else { return }
         switch page {
@@ -237,22 +256,28 @@ final class ProviderFlow: ObservableObject {
             guard let setup, (try? setup.choose(method: focus)) != nil else { return }
             alias = allowed.first?.id ?? ""
             page = .authorize
+            if method?.browser == true && canContinue { startCommit() }
         case .connected: leaveLogin()
         case .accounts: close()
-        default:
-            busy = true
-            error = nil
-            Task { await commit() }
+        default: startCommit()
         }
     }
 
+    private func startCommit() {
+        busy = true
+        error = nil
+        Task { await commit() }
+    }
+
     private func leaveLogin() {
-        if route == .login { close() }
+        let personalSetupDone = route == .setup && page == .connected && method?.browser == true &&
+            options.count == 1 && model?.id == catalog?.model
+        if route == .login || personalSetupDone { close() }
         else { page = route == .setup ? .intro : .accounts }
     }
 
     private func commit() async {
-        defer { busy = false }
+        defer { busy = false; deviceAuthorization = nil }
         let requested = page
         var appliedSession = false
         do {
@@ -299,23 +324,30 @@ final class ProviderFlow: ObservableObject {
             case .authorize, .logout:
                 let account: String
                 if requested == .logout {
-                    guard let selected, let method = selected.login, let name = selected.account?.id,
+                    guard let selected, let method = selected.login, let name = selected.logoutAccount,
                           let group = allGroups.first(where: { $0.methods.contains(method) })
                     else { throw ClientError.readOnly }
                     try setup.choose(group: group.id)
                     try setup.choose(method: method.id)
                     account = name
                 } else { account = alias }
-                try await setup.confirm(requested == .authorize ? .login : .logout, account: account, conversation: id)
+                try await setup.confirm(requested == .authorize ? .login : .logout, account: account, conversation: id,
+                                        onBrowser: { [weak self] authorization in
+                    guard let self, current, page == .authorize else { return }
+                    let firstChallenge = deviceAuthorization == nil
+                    deviceAuthorization = authorization
+                    if firstChallenge { openAuthorizationPage() }
+                })
                 guard current else { return }
+                error = nil
                 context.refresh()
                 try await refresh()
                 if requested == .authorize {
-                    if let row = accounts.first(where: { $0.account?.id == account && $0.login?.id == method?.id }) {
+                    if let row = accounts.first(where: { $0.logoutAccount == account && $0.login?.id == method?.id }) {
                         accountKey = row.id
                         if route == .setup {
                             modelID = options.first { $0.provider == row.owner.id }?.id ?? ""
-                            wizardAccount = account
+                            wizardAccount = row.account?.id ?? ""
                         }
                     }
                     page = .connected
@@ -333,7 +365,7 @@ final class ProviderFlow: ObservableObject {
     }
 
     func back() {
-        if busy { if authorizing || !loaded { close() }; return }
+        if busy { if page == .authorize || !loaded { close() }; return }
         switch page {
         case .intro, .accounts, .desktop: close()
         case .directory, .connected: leaveLogin()
@@ -359,6 +391,7 @@ final class ProviderFlow: ObservableObject {
     func cancel() {
         guard !closed else { return }
         closed = true
+        deviceAuthorization = nil
         if let setup { Task { try? await setup.cancel() } }
     }
 }

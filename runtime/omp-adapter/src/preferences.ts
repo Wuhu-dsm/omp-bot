@@ -112,8 +112,8 @@ function operations(api: PanelAPI, keys: Map<string, Control>, domain: Domain, e
   };
 }
 
-// A one-shot, network-disabled process hosts the SDK's global UI predicates.
-// Nothing is installed into a live AgentSession or the Server process.
+// The network-disabled projection process rebuilds the SDK's global UI mirror
+// from current settings for each request.
 export async function preferences(api: PanelAPI, domain: Domain, input: Omit<PreferencesQuery, "scratch">,
   persist?: (apply: (copy: Settings) => void) => Promise<void>) {
   if (input.bindings) return shortcuts(api, input.bindings);

@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
 | `commands.list` | `commands` 仅含规范名、别名、参数能力、SDK 预设子命令及其参数标记、来源类别和禁用原因，不含参数、原文或路径 | 需 `desktop` 和 `models`，从设置只读快照发现，不打开运行会话。纯聊返回空项目目录，既有本地动作由桌面保留。 |
-| `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。不能代替完整会话清单。 |
+| `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。最新待发项在派发前撤回时，可带 `summaryState` 供侧栏显示该会话此前最近一项未撤回任务的状态。 |
 | `sessions.edit` | `conversation` 及 `access` 为 `edit`、`observe` 或 `locked` | 桌面端选中会话。每个连接只持有一项编辑权。传空释放，传 `takeover: true` 显式接管。锁定时不能接管。 |
-| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
+| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列。任务状态和侧栏状态可更新。新增提交刷新后可见。 |
 | `sessions.snapshot` | `items`、`version` | 无绑定时返回空页和空版本。原文件不可读时返回错误。项目侧问的最新完成记录可带 `side`，含来源回答 ID、是否已继承父链、可转交模式与 SDK 核定的建议文本。 |
 | `sessions.history` | 活动或预览路径上的一页记录、下一页游标与版本 | 只读。失效后从首页重取。 |
 | `sessions.search` | 字面命中、下一页游标与版本 | 只读。同一查询和范围才可续页。 |
@@ -29,10 +29,11 @@
 | `settings.stage` | 发回 `revision` 和一至 64 条 `edits`。每条指定 `key` 及标量 `value` 或 `reset: true`。收紧工具权限另带 `tool`。同一目标不得重复。原序返回整批变更、一次性确认号和到期时刻 | 同上。写入只能针对候选中可编辑的可见项。重置只能移除原先已存且可见的覆盖。新批次替换旧预览。策略、专用、文件和只读项禁用通用改写。工具只可限制已授权范围。 |
 | `settings.finish` | `token`、`confirm`。返回是否应用和当前版本。取消无写入 | 同上。核对原连接、编辑权、配置域、授权和版本。整批确认后才原子发布单个 SDK 偏好文件。账号、命名密钥和原生偏好独立确认。过期、重启或重放不沿用旧许可。 |
 | `providers.list` | 可选 `conversation` | 协商 `desktop` 和 `providers` 后返回获准供应商、HTTPS 源、认证方式、账号别名、有效期、可用状态和会话选择。`unavailable` 表示已授权身份仍有效，但无法满足当前 SDK 账号策略。不返回内部凭据编号、密钥、电子邮件、路径和令牌。 |
-| `providers.methods` | 空参数。返回 `revision` 和 SDK 分组的登录目录，含方法标识、名称、实际供应商、SDK 内置标识 `mark`（`icon` 为 `provider:` 命名空间内的图标键，`text` 为一至两位缩写）、种类、可用性和账号状态 | 需 `desktop` 与 `providers`。空配置也能浏览。仅 `signedOut` 的获准合成账号可登录，`signedIn` 可本地移除，`expired` 不可使用。可浏览不等于授权。 |
-| `providers.login` | `conversation`、`method`、`account`、`revision` 和 `confirm: true`。返回已激活的身份和 `signedIn` | 同上，另需当前编辑权、项目外部操作员指定的登录方法和无认证回环。仅在 SDK 登录、身份核对和模型刷新后发布。禁止传凭据。 |
+| `providers.methods` | 空参数。返回 `revision` 和 SDK 分组的登录目录，含方法标识、名称、实际供应商、SDK 内置标识 `mark`（`icon` 为 `provider:` 命名空间内的图标键，`text` 为一至两位缩写）、种类、可用性和账号状态 | 需 `desktop` 与 `providers`。空配置也能浏览。仅 `signedOut` 的获准账号可登录，`signedIn` 可本地移除，`expired` 不可使用。个人 OAuth 验收域另外协商 `deviceAuthorization`，并在获准方式标记 `browser: true`。 |
+| `providers.login` | `conversation`、`method`、`account`、`revision` 和 `confirm: true`。项目回环返回 `signedIn`；个人 OAuth 验收域返回 `authorizing` 与 `attempt` | 另需当前编辑权、明确授权的方法和作用域。仅在 SDK 登录、重载确认和模型可用后发布账号状态。 |
+| `providers.deviceStatus` | `attempt`。返回等待、浏览器授权提示、已登录、失败或已取消 | 仅发起者且协商 `deviceAuthorization`。HTTPS 授权地址和单次设备提示仅保留到请求终态，供原生界面交给默认浏览器。令牌、供应商账号标识和路径不进入协议。 |
 | `providers.logout` | 同登录，另需 `scope`。仅本地移除使用 `local`，另请求远端撤销使用 `remote` | 核对原账号、供应商和版本。本地退出返回 `signedOut` 与 `remote: notRequested`。当前无远端授权，`remote` 被拒，不能替换为本地退出。 |
-| `providers.cancel` | `conversation` 和 `account`。返回 `cancelled` | 只取消当前连接匹配的登录。断线、切换编辑或授权变化都不能激活未完成的身份。 |
+| `providers.cancel` | `conversation` 和 `account`。个人 OAuth 验收域可附本次 `attempt`。返回 `cancelled` | 只取消当前连接匹配的登录。断线、切换编辑或授权变化都不能激活未完成的身份。 |
 | `providers.choose` | `conversation`、`provider`、可选 `account` 与 `model` | 另需会话编辑权。固定同供应商获准身份，省略账号回到 SDK 自动分配。失权后禁止以其他账号代发。单独改模型须协商 `models`。 |
 | `secrets.list` | 仅限隔离项目显式协商 `desktop`、`namedSecrets` 的当前编辑会话，传 `conversation`。返回操作员允许的别名和可用操作、版本 | 与供应商凭据及保护粘贴授权分离。仅读取已批准的合成来源，不返回任何密钥或私有路径。 |
 | `secrets.stage` | `conversation`、`revision`、`title`、`action`。操作限 `add`、`remove` 和 `delegate`。返回原意图、一次性确认号和到期时刻 | 同上。管理许可不得代替委托许可。委托另需 `editor` 与本域的保护输入授权。 |
@@ -134,7 +135,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 | 建立连接 | 通过本机 IPC 发送 `hello`，协商 `version: 1`。使用独立的本机连接令牌。 | 返回协议版本与本次 Server 的 `epoch`。认证失败、非法帧、超过 64 个并发调用或写缓冲积压都可能断开连接。业务错误通过 `error.message` 给出原因。 |
 | 恢复视图 | `sessions.list` 取每个会话的最新任务，另用 `runs.list` 查找旧任务和待核对项。 | 旧接口最多 32 个会话。桌面端用 `sessions.page` 遍历，游标失效重新取首屏。任务列表按 `seq` 倒序，默认 32、最多 100。下一页用上一页最小 `seq` 作为 `before`，可选 `conversation` 过滤。新任务从第一页刷新。 |
 | 受理一次意图 | `runs.submit` 传 `conversation`、`request` 与 `text`。切过分支的会话还要传 `version`。 | 同一 `request` 在当前配置域内唯一。重发相同意图返回原任务与 `duplicate: true`，改变会话或输入报 `request_conflict`。图文可选传按顺序排列的 SHA-256 数组 `images`。重传图片先重新暂存，名称和路径均不上传。 |
-| 订阅与核对 | 监听 `run.changed` 和 `message.delta`。使用 `runs.get` 查询 `id`，配合重新读取 SDK 快照。 | 已连接的受信客户端都能收到推送。没有持久化事件流。消息增量序号只在单次尝试内递增，重试会从头计数。遇断线、缺号、重试或终态时丢弃未确认片段，按任务状态和快照重建。 |
+| 订阅与核对 | 监听 `run.changed` 和 `message.delta`。使用 `runs.get` 查询 `id`，配合重新读取 SDK 快照。 | 已连接的受信客户端都能收到推送。较新的待发撤回记录仍用于排序时，`sessionSummary` 可提供该侧栏行的任务号与实际显示状态。待核对与当前执行优先，同一主轮采纳的插话按其原主尝试归属排序。后续独立派发的续发使用自己的状态。没有持久化事件流。消息增量序号只在单次尝试内递增，重试会从头计数。遇断线、缺号、重试或终态时丢弃未确认片段，按任务状态和快照重建。 |
 | 取消 | `runs.cancel` 传任务 `id`。查询到终态后再结束等待。 | 排队可直接取消，准备、执行或审批时先转 `cancelling`。若完成证据已经产生，最终仍可能是 `completed`。取消不回滚外部操作，不能解除 `uncertain`。 |
 
 本机连接令牌只用于区分连接权限。不要把任何模型授权、原始工具参数或文件路径当作连接令牌。验证版的同一配置域只有一个信任等级。将来接入多个工作区或账号时，推送、查询、决定和幂等键都需要按主体与工作区分隔。
@@ -180,7 +181,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 | 方法 | 请求中用于定位的字段 | 行为 |
 | --- | --- | --- |
-| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
+| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列。任务状态和侧栏状态可更新。新增提交刷新后可见。 |
 | `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。触及条数或字节上限且尚有前文，或清空分隔前有记录时，返回 `hasEarlier: true`。大消息及有图、工具的消息只作预览，`truncated` 提示按版本取回详情。完成记录可提供 `usage`，包含模型、会话用量与上下文估算，缺报时不推断余额。返回的 `version` 是不透明的文件版本。 |
 | `sessions.history` | `conversation`，可选 `leaf`、`limit`、`cursor` | 首次返回当前路径的最后一页，页内从旧到新。后续用 `next` 作 `cursor`，把每页加到已有列表前面，直到 `next` 为 null。完整历史包括压缩前记录、摘要和清空分隔。锁定版本的 `shake-delta-v1` 只显示为 `contextReduction` 位置，不公开其内部编辑载荷。 |
 | `sessions.search` | `query`，可选 `conversation`、`leaf`、`limit`、`cursor` | 未指定会话时遍历本工作区所有有 SDK 绑定的会话，按产品会话 ID、各路径从新到旧返回，同一条记录仅返回一次。仅指定单会话时可预览指定分支。每一轮请求都带原查询。 |

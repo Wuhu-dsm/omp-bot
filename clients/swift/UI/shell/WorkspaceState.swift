@@ -54,10 +54,10 @@ struct WelcomeLayout {
     let trayTop, logoHeight, logoTop, limit: CGFloat
 
     init(height: CGFloat, head: CGFloat, floor: CGFloat, notice: CGFloat, narrow: Bool,
-         scenic: Bool, shelf: CGFloat, minimumPickerBottom: CGFloat) {
+         shelf: CGFloat, minimumPickerBottom: CGFloat) {
         let gap: CGFloat = height <= 570 ? 8 : 14
         let logo: CGFloat = height <= 570 ? 120 : narrow ? 134 : 160
-        let lift = scenic ? min(0.13 * height, max(0, 0.32 * height - 152)) : min(136, 0.15 * height) + 6
+        let lift = min(136, 0.15 * height) + 6
         let single: CGFloat = 133
         let block = single + gap + logo + notice
         let preferred = (floor + head - (narrow ? 22 : 0) - block - lift) / 2 + logo + gap

@@ -101,7 +101,6 @@ struct ShellChecks {
         case "badges": return try await badgeChecks(body, root: root)
         case "paste", "protect", "media": return try await attachmentChecks(body, action)
         case "usage", "stall": return try await usageChecks(body, action)
-        case "lighting": return try await lighting(body)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
         case "personal": return try localLaunch(root, body)
@@ -199,8 +198,7 @@ struct ShellChecks {
             view.editor.send.performClick(nil)
         }
         view.look.toggleTheme()
-        view.look.restoreScene()
-        try check(view.look.hasScenery && view.look.isDark, "appearance blocked")
+        try check(view.look.isDark, "appearance blocked")
         try check(view.card.state == .setup(false) && !view.editor.send.isEnabled, "lost dismissed state")
         try check(submissions == 0 && view.editor.input.string == "还没发的问题", "modified draft")
         view.update(try state())
@@ -261,7 +259,7 @@ struct ShellChecks {
     }
 
     static func checkPath(_ view: Workspace) throws {
-        guard let strip = view.scenery.pickerAnchor?.superview,
+        guard let strip = view.backdrop.subviews.compactMap({ $0 as? ConversationHeading }).first,
               let path = strip.subviews.compactMap({ $0 as? NSTextField }).first,
               !path.isHiddenOrHasHiddenAncestor, path.stringValue.contains("   /   ") else {
             throw InspectionFailure("missing workspace and conversation title")
@@ -274,7 +272,7 @@ struct ShellChecks {
         try check(hosts.count == 2 && hosts.allSatisfy { $0.rootView.glass == view.look.usesGlass } &&
                   hosts.contains { $0.frame.contains(path.frame) && $0.frame.width <= path.intrinsicContentSize.width + 24 &&
                       $0.hitTest(path.frame.origin) == nil } &&
-                  view.sidebar.host.rootView.glass == view.look.usesGlass, "header or sidebar ignored theme")
+                  view.sidebar.host.rootView.palette.usesGlass == view.look.usesGlass, "header or sidebar ignored theme")
         if let selected = view.state.selected {
             try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip == path.stringValue &&
                       path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
@@ -339,7 +337,7 @@ struct ShellChecks {
                       let colors = tint.colors as? [CGColor], colors.count > 1 else {
                     throw InspectionFailure("status has no separate translucent finish")
                 }
-                let opaque = !view.look.hasScenery && !view.look.isDark
+                let opaque = !view.look.usesGlass && !view.look.isDark
                 try check(colors.allSatisfy { opaque ? $0.alpha == 1 : $0.alpha < 0.6 } && colors.first != colors.last &&
                           layers.contains { $0.frame.width == floor.bounds.width && (0.5...1).contains($0.frame.height) } &&
                           layers.contains { $0.frame.width == 1 && $0.frame.height > 8 &&
@@ -366,7 +364,7 @@ struct ShellChecks {
             view.heading.rootView.home()
             if w >= 840 { view.heading.rootView.newWindow() }
             widths.append(Int(view.status.bounds.width))
-            if w == 1280 { view.look.toggleTheme() } else { view.look.restoreScene() }
+            view.look.toggleTheme()
         }
         try check(homes == 3 && windows == 2, "heading actions")
         var chat = try state()
@@ -375,24 +373,12 @@ struct ShellChecks {
         chat.canSend = false
         view.update(chat)
         view.list([], titles: ["A": "夜雨 A"])
-        // A scenery change alters the font without a resize or a new service sample.
-        view.look.select("wulin")
         resize(view, 1160, 760)
         try check(view.transcript.frame.width == view.editor.frame.width &&
                   view.transcript.frame.minX == view.editor.frame.minX, "transcript and editor columns are not aligned")
-        let transcript = view.transcript
-        for count in [1, 9, 0] {
-            let lines: [TranscriptLine] = count == 0 ? [] : [
-                .init(id: "stream", role: "assistant", text: String(repeating: "同一列内追加新行\n", count: count), thinking: nil)
-            ]
-            transcript.render(lines, conversation: "A", streamingID: "stream")
-            transcript.layoutSubtreeIfNeeded()
-            let expected = count == 0 ? NSRect.zero : view.scenery.convert(transcript.readingRect, from: transcript)
-            try check(view.scenery.readingRect == expected, "stale reading mask after \(count) lines")
-        }
         let bar = view.status
-        for scene: String? in ["wulin", "lujia", nil, "wulin"] {
-            view.look.select(scene)
+        for mode: DesktopTheme.Mode in [.light, .dark] {
+            view.look.setTheme(mode)
             view.layoutSubtreeIfNeeded()
             for item in [bar.model, bar.memory] {
                 guard let text = item.subviews.compactMap({ $0 as? NSTextField }).first else {
@@ -400,13 +386,13 @@ struct ShellChecks {
                 }
                 try check(text.font?.fontName == "TsangerJinKai02-W04", "status face")
                 try check(item.frame.width == item.idealWidth && text.bounds.width >= text.intrinsicContentSize.width,
-                          "status truncated after scenery change: \(item.frame.width) vs \(item.idealWidth)")
+                          "status truncated after theme change: \(item.frame.width) vs \(item.idealWidth)")
             }
             try check(bar.model.frame.maxX < bar.memory.frame.minX && bar.memory.frame.maxX <= bar.bounds.width,
                       "status labels collided")
         }
-        for scene: String? in [nil, "lujia", "wulin"] {
-            view.look.select(scene)
+        for mode: DesktopTheme.Mode in [.light, .dark] {
+            view.look.setTheme(mode)
             for width in [1440, 1160, 840, 839, 640] {
                 resize(view, width, 800)
                 for _ in 0..<2 {
@@ -429,15 +415,12 @@ struct ShellChecks {
         }
         resize(view, 640, 480)
         try checkPath(view)
-        try await view.scenery.ready()
-        view.scenery.toggleImmersive()
-        try check(view.handle(key(49, " ")) && !view.look.motion && view.editor.isHiddenOrHasHiddenAncestor,
-                  "could not pause immersive scenery")
-        chat.approval = .approve(token: "immersive", description: "需要确认")
+        view.look.toggleMotion()
+        chat.approval = .approve(token: "paused", description: "需要确认")
         view.update(chat)
         view.layoutSubtreeIfNeeded()
         try check(!view.card.isHiddenOrHasHiddenAncestor && !view.card.covered && !view.look.motion,
-                  "approval hidden by paused immersive scenery")
+                  "approval hidden with motion disabled")
         try check(view.card.state == chat.approval && view.card.buttons.first?.isEnabled == false,
                   "resumed without approval guard")
         return widths
@@ -451,12 +434,12 @@ struct ShellChecks {
         let input = view.editor
         let panels = { input.subviews.compactMap { $0 as? Panel }.filter { !$0.isHidden } }
         try check(panels().count == 1 && panels().first?.frame == input.bounds, "missing single workspace shell")
-        for scenery in [false, true] {
-            if scenery { view.look.restoreScene() }
+        for mode: DesktopTheme.Mode in [.light, .dark] {
+            view.look.setTheme(mode)
             view.layoutSubtreeIfNeeded()
             let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
-            try check(sources.count == (view.look.usesGlass ? 1 : 0) &&
-                      sources.allSatisfy { $0.rootView.glass } && input.bar.rootView.glass == view.look.usesGlass,
+            try check(sources.count == 1 &&
+                      sources.allSatisfy { $0.rootView.glass == view.look.usesGlass } && input.bar.rootView.glass == view.look.usesGlass,
                       "welcome glass stacked, opaque or absent")
             guard let layout = input.input.layoutManager, let scroll = input.input.enclosingScrollView,
                   let editor = scroll.superview else { throw InspectionFailure("editor absent") }
@@ -466,12 +449,10 @@ struct ShellChecks {
             try check(placeholder.map { abs($0.frame.midY - scroll.frame.midY) <= 0.5 &&
                           abs($0.frame.height - $0.intrinsicContentSize.height) <= 1 } == true,
                       "prompt and input line are not vertically centered")
-            let rims = input.subviews.compactMap { $0 as? GlassRimView }
             try check(!(editor is Panel) && (editor.layer?.shadowOpacity ?? 0) == 0 &&
-                      !editor.subviews.contains { $0 is Wash || $0 is GlassHost } &&
-                      rims.count == 1 && rims[0].frame == input.bounds && rims[0].outer,
+                      !editor.subviews.contains { $0 is GlassHost || $0 is Panel },
                       "a second outline surrounds the draft within the welcome surface")
-            let edge: CGFloat = scenery ? 3 : 5
+            let edge: CGFloat = 5
             try check(editor.frame.minX == edge && editor.frame.maxX == input.bounds.maxX - edge &&
                       editor.frame.maxY == input.bounds.maxY - edge && editor.frame.minY > input.branch.frame.maxY,
                       "welcome tray flush against editor: \(editor.frame) in \(input.bounds)")
@@ -488,7 +469,7 @@ struct ShellChecks {
             view.layoutSubtreeIfNeeded()
             let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
             try check(input.input.font?.fontName == "TsangerJinKai02-W04" &&
-                      input.input.font?.pointSize == (scenery ? 15 : 14) && line.height == (scenery ? 23 : 22),
+                      input.input.font?.pointSize == 15 && line.height == 23,
                       "draft font or line height \(String(describing: input.input.font)) \(line.height)")
             try check(scroll.contentSize.height >= 100 && scroll.contentSize.height <= min(256, floor(view.bounds.height * 0.26)),
                       "long draft covered the conversation")
@@ -531,22 +512,25 @@ struct ShellChecks {
         try check(input.send.isEnabled && input.send.pointer == NSCursor.pointingHand, "enabled cursor")
         guard let original = panels().first,
               let glass = original.subviews.compactMap({ $0 as? GlassHost }).first,
-              let wash = original.subviews.compactMap({ $0 as? Wash }).first,
               let window = input.window, window.makeFirstResponder(input.input) else {
             throw InspectionFailure("missing initial editor")
         }
         func stableSurface(_ radius: CGFloat) throws {
             view.layoutSubtreeIfNeeded()
             try check(panels().first === original && !original.isHidden && original.frame == input.bounds &&
-                      glass.superview === original && wash.superview === original && !wash.isHidden &&
-                      glass.isHidden != view.look.usesGlass && wash.gradient.cornerRadius == radius &&
-                      (!view.look.usesGlass || (glass.rootView.radius == radius &&
-                          wash.gradient.backgroundColor == nil && wash.gradient.colors?.count == 2)),
+                      original.subviews == [glass] && !glass.isHidden && glass.frame == original.bounds &&
+                      glass.rootView.glass == view.look.usesGlass && glass.rootView.dark == view.look.isDark &&
+                      original.layer?.cornerRadius == radius && glass.rootView.radius == radius,
                       "restoring a session replaced the visible editor backing")
             try check(input.input.string == "可以发送" && window.firstResponder === input.input,
                       "surface switch reset the draft or insertion focus")
         }
         try stableSurface(26)
+        view.look.toggleTheme()
+        try stableSurface(26)
+        view.look.toggleTransparency()
+        try stableSurface(26)
+        view.look.toggleTransparency()
         var chat = try state()
         chat.selected = "聊天"
         chat.rights = .edit
@@ -559,15 +543,9 @@ struct ShellChecks {
         try stableSurface(23)
         try check(panels().count == 1 && input.workspace.isHidden, "second layer in conversation")
         let sources = panels().flatMap(\.subviews).compactMap { $0 as? GlassHost }.filter { !$0.isHidden }
-        try check(sources.count == (view.look.usesGlass ? 1 : 0), "chat lost single glass surface")
-        if view.look.usesGlass {
-            let wash = panels().first?.subviews.compactMap { $0 as? Wash }.first
-            try check(sources.first?.rootView.glass == true && input.bar.rootView.glass &&
-                      wash?.gradient.backgroundColor == nil, "editor obscures clear glass")
-            let tones = (wash?.gradient.colors as? [CGColor])?.map(\.alpha) ?? []
-            try check(tones.count == 2 && tones[0] > tones[1] && tones[1] > 0.15 && tones[0] <= 0.20,
-                      "editor has a different wash from the other panels")
-        }
+        try check(sources.count == 1, "chat lost single glass surface")
+        try check(sources.first?.rootView.glass == view.look.usesGlass && input.bar.rootView.glass == view.look.usesGlass,
+                  "editor material disagrees with controls")
         chat.rights = .observe
         view.update(chat)
         menu.performActionForItem(at: 1)
@@ -1127,15 +1105,14 @@ struct ShellChecks {
 
     static func stage(_ view: Workspace) async throws -> [String] {
         var live = try state()
-        view.look.select("wulin")
-        try await view.scenery.ready()
+        view.look.setTheme(.dark)
         view.update(live)
         let editor = view.editor
-        for (w, h, x, y, logo) in [(1280, 807, 393, 379, 270), (640, 480, 20, 212, 202)] {
+        for (w, h, x, y, logo) in [(1280, 807, 393, 367, 270), (640, 480, 12, 212, 202)] {
             resize(view, w, h)
-            try check(editor.frame == NSRect(x: x, y: y, width: w == 1280 ? 746 : 600, height: 133)
+            try check(editor.frame == NSRect(x: x, y: y, width: w == 1280 ? 746 : 616, height: 133)
                       && Int(view.cat.frame.width) == logo,
-                      "scenery spacing at \(w): \(view.cat.frame), \(editor.frame)")
+                      "welcome spacing at \(w): \(view.cat.frame), \(editor.frame)")
             try check(view.cat.frame.midX == editor.frame.midX && editor.frame.maxY < view.status.frame.minY,
                       "logo and editor no longer aligned")
         }
@@ -1182,11 +1159,6 @@ struct ShellChecks {
             editor.frame == welcome && view.transcript.isHidden && !view.cat.isHidden && view.cat.alphaValue == 1
         }
         var results = [editor.input.string, view.cat.isHidden ? "会话" : "欢迎"]
-        guard let chrome = editor.superview else { throw InspectionFailure("missing stage") }
-        view.scenery.toggleImmersive()
-        try await frame(view, "chrome did not fade away") { chrome.alphaValue > 0 && chrome.alphaValue < 1 }
-        try check(view.card.covered && view.handle(key(53, "\u{1b}")), "Esc did not exit immersive mode")
-        try await frame(view, "chrome did not return") { chrome.alphaValue == 1 && !view.card.covered }
         chat.focused = false
         view.update(chat)
         view.layoutSubtreeIfNeeded()
@@ -1249,68 +1221,42 @@ extension ShellChecks {
                       "rail flush with window or status bar: \(box)")
         }
         var seen = [String]()
-        for id in ["toussaint", "wulin", "lujia", nil] {
-            view.look.select(id)
-            for _ in 0..<2 {
+        for mode: DesktopTheme.Mode in [.light, .dark] {
+            view.look.setTheme(mode)
+            for reduced in [false, true] {
                 view.layoutSubtreeIfNeeded()
-                let glass = id != nil && !view.look.reduceTransparency &&
-                    !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
+                let glass = !reduced && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
                     !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                try check(view.look.reduceTransparency == reduced && view.look.usesGlass == glass &&
+                          view.look.palette.usesGlass == glass, "wrong accessibility policy \(mode) / \(reduced)")
+                try checkBase(view)
                 try checkNavigation(view, glass: glass)
-                for panel in panels {
-                    guard let real = panel.subviews.compactMap({ $0 as? GlassHost }).first,
-                          let layer = panel.subviews.last(where: { $0 !== real })?.layer else { throw InspectionFailure("lost backdrop or tint") }
-                    try check(real.isHidden != glass, "transparency override")
-                    if glass {
-                        try check(real.rootView.role.opacity == 1, "drawer was dimmed like a small control")
-                        try check(real.rootView.glass && real.rootView.radius == 20 && real.frame == panel.bounds,
-                                  "wrong source or incomplete backdrop")
-                        try await view.scenery.ready()
-                        let picture = try Pixels.capture(view.scenery)
-                        let area = view.scenery.convert(panel.bounds, from: panel).insetBy(dx: 28, dy: 54)
-                        let drawer = picture.highlights(area, ink: view.look.palette.secondary, dark: view.look.isDark)
-                        try check(drawer.contrast >= 4.5, "drawer contrast \(id ?? "plain") \(drawer)")
-                    }
-                    let w = Int(panel.bounds.width), h = Int(panel.bounds.height)
-                    let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-                    panel.displayIfNeeded()
-                    try check(!layer.isHidden && layer.frame == panel.bounds, "tint does not cover rail")
-                    layer.render(in: bitmap)
-                    let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
-                    func alpha(_ x: Int, _ y: Int) -> Int { Int(bytes[4 * (y * w + x) + 3]) }
-                    let ends = [alpha(w/2, 32), alpha(w/2, h - 32)]
-                    try check(layer.cornerRadius == 20 && layer.cornerCurve == .continuous &&
-                              (panel.layer?.shadowOpacity ?? 0) > 0 && panel.layer?.shadowPath != nil,
-                              "no continuous corners or lifted shadow")
-                    if !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-                        try check(layer.borderWidth == GlassStroke.none &&
-                                  (!glass || layer.sublayers?.allSatisfy { $0.isHidden || $0.borderWidth == 0 } == true),
-                                  "extra border over system glass")
-                    }
-                    try check([alpha(0, 0), alpha(0, h-1), alpha(w-1, 0), alpha(w-1, h-1)].allSatisfy { $0 == 0 },
-                              "square corner leaks tint")
-                    try check(alpha(w/2, h/2) > 32 && alpha(2, 2) == 0, "empty tint or insufficient rounding")
-                    if glass {
-                        try check(ends.min()! > 32 && ends.max()! < 230 && abs(ends[0] - ends[1]) > 6,
-                                  "flat or opaque glass \(ends)")
-                        try check(ends.max()! <= 52 && ends[0] != ends[1], "stacked tint on the drawer \(ends)")
-                        let center = CGPoint(x: panel.bounds.midX, y: panel.bounds.midY)
-                        try check(panel.layer?.shadowPath?.contains(center) == false, "drawer shadow fills the glass")
-                    } else {
-                        try check(ends == [255, 255], "solid panel leaked artwork")
-                    }
+                let panel = panels[0]
+                guard let real = panel.subviews.first as? GlassHost, let layer = panel.layer else {
+                    throw InspectionFailure("missing drawer surface")
+                }
+                try check(panel.subviews == [real] && !real.isHiddenOrHasHiddenAncestor && real.frame == panel.bounds,
+                          "missing, stacked or clipped drawer material")
+                let surface = real.rootView
+                try check(surface.glass == glass && surface.dark == view.look.isDark && surface.role.opacity == 1,
+                          "stale drawer material")
+                try check(surface.solid == view.look.palette.chrome && surface.solid.alphaComponent == 1 &&
+                          contrast(view.look.palette.secondary, surface.solid) >= 4.5, "drawer base or contrast")
+                try check(surface.radius == 20 && layer.cornerRadius == 20 && layer.cornerCurve == .continuous &&
+                          layer.shadowOpacity > 0 && layer.shadowPath != nil, "no continuous corners or lifted shadow")
+                let border = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? GlassStroke.contrast : GlassStroke.none
+                try check(layer.borderWidth == border, "missing contrast edge or extra outline over glass")
+                if glass {
+                    let center = CGPoint(x: panel.bounds.midX, y: panel.bounds.midY)
+                    try check(layer.shadowPath?.contains(center) == false, "drawer shadow fills the glass")
                 }
                 view.look.toggleTransparency()
             }
             try await checkChrome(view)
-            seen.append(view.look.sceneID ?? "plain")
+            seen.append(view.look.isDark ? "dark" : "light")
         }
         view.list([], titles: [:])
         try check(view.window?.title == "catboy · 新建会话", "wrong app title")
-        view.look.select("wulin")
-        view.layoutSubtreeIfNeeded()
-        try await checkChrome(view)
         resize(view, 640, 480)
         try checkNavigation(view, glass: view.look.usesGlass)
         view.toggleSidebar()
@@ -1320,14 +1266,21 @@ extension ShellChecks {
         return seen
     }
 
+    static func checkBase(_ view: Workspace) throws {
+        let stock = view.look.palette.stock
+        try check(stock.alphaComponent == 1 && view.layer?.backgroundColor == stock.cgColor,
+                  "workspace does not use the opaque theme base")
+        try check(view.subviews.first === view.backdrop && view.layer?.contents == nil,
+                  "unexpected background behind workspace")
+    }
+
     static func checkNavigation(_ view: Workspace, glass: Bool) throws {
         let host = view.navigationGlass
         let frame = host.convert(host.bounds, to: view)
         let floor = view.status.frame.minY, edge = view.sidebar.frame.maxX
         let path = host.rootView.shape.path(in: frame)
-        let tint = host.rootView.washColors.map(\.alphaComponent)
-        try check(glass ? (tint.count == 2 && tint[0] <= 0.20 && tint[0] > tint[1] && tint[1] > 0.15)
-                        : tint == [1, 1], "navigation wash hides scenery or leaks in solid mode")
+        try check(host.rootView.dark == view.look.isDark && host.rootView.palette.chrome == view.look.palette.chrome &&
+                  host.rootView.palette.chrome.alphaComponent == 1, "navigation has stale colors or leaks in solid mode")
         func covered(_ x: CGFloat, _ y: CGFloat) -> Bool { path.contains(.init(x: x, y: y)) }
         try check(!host.isHiddenOrHasHiddenAncestor && host.window === view.window &&
                   host.rootView.glass == glass && host.hitTest(CGPoint(x: 7, y: 50)) == nil,
@@ -1362,16 +1315,13 @@ extension ShellChecks {
         let empty = try image()
         guard !host.isHiddenOrHasHiddenAncestor, sidebar.subviews == [host], host.frame == sidebar.bounds,
               let list = findList(host), !list.isHiddenOrHasHiddenAncestor,
-              let strip = view.scenery.pickerAnchor?.superview
+              let strip = view.backdrop.subviews.compactMap({ $0 as? ConversationHeading }).first
         else { throw InspectionFailure("missing sidebar, conversation list or title bar") }
         let buttons = strip.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
         try check(buttons.allSatisfy { $0.image != nil && !$0.bounds.isEmpty }, "missing control icon or frame")
-        let ordered = buttons.sorted { $0.frame.minX < $1.frame.minX }
-        let top = ordered.map { $0.accessibilityLabel() ?? "" }
-        try check(top == ["选择风景", "切换明暗主题"], "unexpected toolbar \(top)")
-        try check(ordered.allSatisfy { strip.bounds.contains($0.frame) } &&
-                  ordered[0].frame.maxX < ordered[1].frame.minX && ordered[0].frame.midY == ordered[1].frame.midY,
-                  "toolbar controls clipped or overlapping")
+        try check(buttons.map { $0.accessibilityLabel() } == ["切换明暗主题"], "missing theme or extra toolbar entry")
+        try check(strip.bounds.contains(buttons[0].frame) && buttons[0].toolTip == "切换明暗主题",
+                  "theme control clipped or missing help")
         let area = list.convert(list.bounds, to: host)
         let gap = host.bounds.height - 44 - area.maxY
         try check((6...10).contains(gap), "list to settings gap \(gap)")
@@ -1395,13 +1345,12 @@ extension ShellChecks {
         try checkHeading(view, expanded: true)
         view.list([], titles: [:])
         try check(view.window?.title.hasPrefix("catboy · ") == true, "window brand")
-        guard view.look.sceneID == "toussaint" else { return }
         for button in buttons { try checkHover(button) }
         guard view.window?.makeFirstResponder(host) == true,
               let focus = view.window?.firstResponder as? NSView, focus.isDescendant(of: sidebar) else {
             throw InspectionFailure("sidebar cannot take focus")
         }
-        try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")), "sidebar keys leaked to scenery")
+        try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")), "workspace intercepted sidebar keys")
         view.window?.makeFirstResponder(nil)
 
         // Inspect the settled selection without relying on animation duration or a visible window.
@@ -1451,9 +1400,12 @@ extension ShellChecks {
         // Let the selection task for the existing second row finish before scrolling by hand.
         try await Task.sleep(for: .milliseconds(30))
         doc.scrollToVisible(NSRect(x: 0, y: doc.bounds.maxY - 2, width: 10, height: 2))
-        host.layoutSubtreeIfNeeded()
-        try check(requests.contains("q79") && list.documentVisibleRect.minY > area.height,
-                  "last conversation title never requested on scroll")
+        // Offscreen windows materialize newly visible SwiftUI rows when drawn.
+        _ = try image()
+        try check(list.documentVisibleRect.minY > area.height, "conversation list did not scroll: \(list.documentVisibleRect)")
+        try await frame(view, "last conversation title never requested on scroll") {
+            list.documentVisibleRect.minY > area.height && requests.contains("q79")
+        }
 
         // Selection arrives before the first accepted run of a new conversation.
         let fresh = try JSONDecoder().decode(Run.self, from: Data(
@@ -1519,7 +1471,7 @@ extension ShellChecks {
 
     static func appearanceDrawer(_ view: Workspace) async throws -> [String] {
         resize(view, 640, 480)
-        view.look.select("wulin")
+        view.look.setTheme(.dark)
         view.update(try state())
         view.editor.replace("保留我的草稿")
         view.toggleSidebar()
@@ -1531,86 +1483,61 @@ extension ShellChecks {
             parent.subviews + parent.subviews.flatMap(descendants)
         }
         guard let scroll = descendants(inspector.host).compactMap({ $0 as? NSScrollView }).first,
-              let document = scroll.documentView, document.frame.height > scroll.contentSize.height,
-              !scroll.isHiddenOrHasHiddenAncestor, document.frame.width <= scroll.contentSize.width + 1 else {
-            throw InspectionFailure("short appearance drawer must scroll to reach the interaction hint and controls")
+              let document = scroll.documentView, !scroll.isHiddenOrHasHiddenAncestor,
+              document.frame.width <= scroll.contentSize.width + 1,
+              let strip = view.backdrop.subviews.compactMap({ $0 as? ConversationHeading }).first,
+              let theme = strip.subviews.compactMap({ $0 as? NSButton }).first else {
+            throw InspectionFailure("missing drawer, title action or clipped controls")
         }
-        var scenes = [view.look.sceneID ?? "plain"]
+        var modes = [String]()
         func switches() -> [NSSwitch] {
             descendants(document).compactMap { $0 as? NSSwitch }.sorted {
                 $0.convert($0.bounds, to: document).minY < $1.convert($1.bounds, to: document).minY
             }
         }
-        let content = inspector.host.rootView
-        let drawer = content.appearance
-        guard let preview = descendants(document).compactMap({ $0 as? ScenicButton }).first,
-              let picker = descendants(document).compactMap({ $0 as? NSSegmentedControl }).first,
-              picker.selectedSegment == 1,
-              content.showingAppearance, drawer.scene?.label == "庞镇夜雨",
-              preview.scene?.label == "庞镇夜雨", preview.bounds.width > 140 else {
-            throw InspectionFailure("missing postcard, theme or native switches")
-        }
-        preview.performClick(nil)
-        view.layoutSubtreeIfNeeded()
-        guard let bar = view.scenery.subviews.compactMap({ $0 as? ImmersiveControls }).first else {
-            throw InspectionFailure("missing scenery controls")
-        }
-        try checkHover(bar.choice)
-        try check(view.scenery.immersive && view.handle(key(53, "\u{1b}")) && !view.scenery.immersive, "preview or Esc")
-        try await view.scenery.ready()
-        drawer.clue()
-        try check(view.look.clock.egg == 0 && !view.scenery.immersive && !preview.isHiddenOrHasHiddenAncestor,
-                  "drawer scene action hid the workspace")
-        for i in [0, 1] {
-            picker.selectedSegment = i
-            try check(picker.sendAction(picker.action, to: picker.target), "missing theme command")
+        func inspectTheme(_ dark: Bool) throws {
             view.layoutSubtreeIfNeeded()
-            try check(view.look.isDark == (i == 1) && preview.scene?.id == (i == 1 ? "wulin" : "toussaint"), "theme or preview mismatch")
+            let content = inspector.host.rootView
+            try check(!inspector.isHidden && content.showingAppearance && content.appearance.buttons.dark == dark,
+                      "open drawer selection did not follow theme")
+            try check(view.look.isDark == dark && content.appearance.palette.stock == view.look.palette.stock,
+                      "stale drawer palette")
+            try check(theme.accessibilityValue() as? String == (dark ? "深色" : "浅色"), "stale title theme value")
+            try checkBase(view)
+            try check(view.editor.input.string == "保留我的草稿", "theme change discarded draft")
+            modes.append(view.look.isDark ? "dark" : "light")
         }
+        try inspectTheme(true)
+        inspector.host.rootView.appearance.buttons.select(.light)
+        try inspectTheme(false)
+        theme.performClick(nil)
+        try inspectTheme(true)
         let toggles = switches()
         let edges = toggles.map { $0.convert($0.bounds, to: document).maxX }
-        try check(toggles.count == 3 && edges.allSatisfy { abs($0 - edges[0]) <= 1 },
+        try check(toggles.count == 2 && edges.allSatisfy { abs($0 - edges[0]) <= 1 },
                   "missing or misaligned switches")
         toggles[0].scrollToVisible(toggles[0].bounds)
         try check(view.window?.makeFirstResponder(inspector.host) == true && !view.handle(key(49, " "))
-                  && !view.handle(key(124, "\u{f703}")), "SwiftUI drawer keys changed scenery")
+                  && !view.handle(key(124, "\u{f703}")), "workspace intercepted drawer keys")
         try check(view.window?.makeFirstResponder(toggles[0]) == true && view.window?.firstResponder === toggles[0],
                   "cannot focus a drawer switch")
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
-                  && view.look.sceneID == "wulin", "drawer navigation changed scenery")
+                  && view.look.isDark, "drawer navigation changed theme")
         guard view.window?.makeFirstResponder(view.heading) == true,
               let focus = view.window?.firstResponder as? NSView,
               focus === view.heading || focus.isDescendant(of: view.heading) else {
             throw InspectionFailure("no heading focus \(String(describing: view.window?.firstResponder))")
         }
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
-                  && view.look.sceneID == "wulin", "heading navigation changed scenery")
+                  && view.look.isDark, "heading navigation changed theme")
         view.window?.makeFirstResponder(nil)
-        try check(view.handle(key(49, " ")) && !view.look.motion && view.handle(key(49, " ")) && view.look.motion,
-                  "lost scenery shortcuts outside controls")
-        for (keyCode, digit, id) in [(20, "3", "lujia"), (19, "2", "wulin"), (20, "3", "lujia")] {
-            try check(view.handle(key(UInt16(keyCode), digit)), "lost direct shortcut \(digit)")
-            view.layoutSubtreeIfNeeded()
-            let name = id == "lujia" ? "陆家村 · 夕照再会" : "庞镇夜雨"
-            try check(view.look.sceneID == id && preview.scene?.id == id &&
-                      inspector.host.rootView.appearance.scene?.label == name &&
-                      preview.accessibilityValue() as? String == name, "stale drawer scene \(id)")
-            try check(document.frame.width <= scroll.contentSize.width + 1 && picker.selectedSegment == 1,
-                      "long title widened the drawer or changed mode")
-            scenes.append(view.look.sceneID ?? "plain")
+        for event in [key(49, " "), key(14, "e"), key(18, "1"), key(19, "2"), key(20, "3"),
+                      key(123, "\u{f702}"), key(124, "\u{f703}")] {
+            try check(!view.handle(event), "obsolete workspace shortcut \(event.keyCode)")
         }
-        try await view.scenery.ready()
-        try check(view.look.clock.egg >= ArtClock.inactive && !view.handle(key(21, "4")), "stale effect or extra key")
-        inspector.host.rootView.appearance.clue()
-        try check(view.look.clock.egg == 0 && view.look.currentScene?.spell == "湖面流金", "missing lake interaction")
-        view.look.clock.reset()
-        for time in [1.0, 1.15, 1.3] { view.cat.tap(at: time) }
-        try check(view.look.clock.egg == 0 && view.editor.input.string == "保留我的草稿", "cat did not reveal the lake")
-        view.look.clock.reset()
-        try check(view.handle(key(14, "e")) && view.look.clock.egg == 0, "missing lake shortcut")
-        for i in [0, 0, 1, 2] {
+        for i in [0, 1] {
             let controls = switches()
-            try check(controls.count == 3, "missing native switches")
+            try check(controls.count == 2, "missing native switches")
             let toggle = controls[i]
             toggle.scrollToVisible(toggle.bounds)
             view.layoutSubtreeIfNeeded()
@@ -1622,22 +1549,16 @@ extension ShellChecks {
             toggle.performClick(nil)
             view.layoutSubtreeIfNeeded()
             try check(wasOn != toggle.state, "switch did not change state \(i)")
-            if i == 0 {
-                scenes.append(view.look.sceneID ?? "plain")
-                try check(view.look.sceneID == preview.scene?.id, "disabled scenery left a stale preview")
-            }
         }
-        try check(!view.look.motion && view.look.reduceTransparency, "motion / transparency did not take effect")
-        preview.scrollToVisible(preview.bounds)
-        view.layoutSubtreeIfNeeded()
-        try checkHover(preview)
+        try check(!view.look.motion && view.look.reduceTransparency && !inspector.host.rootView.appearance.palette.usesGlass,
+                  "motion / transparency did not take effect")
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
         try check(!inspector.host.rootView.showingAppearance && !inspector.isHidden &&
-                  !descendants(inspector.host).contains(where: { $0 is NSSwitch || $0 is ScenicButton }), "drawer overlap")
+                  !descendants(inspector.host).contains(where: { $0 is NSSwitch }), "drawer overlap")
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
-        try check(view.editor.input.string == "保留我的草稿" && view.look.sceneID == "lujia",
+        try check(view.editor.input.string == "保留我的草稿" && view.look.isDark,
                   "lost state on drawer changes")
         let input = view.editor.input
         try check(view.window?.makeFirstResponder(input) == true, "focus before overlay")
@@ -1649,7 +1570,7 @@ extension ShellChecks {
         view.layoutSubtreeIfNeeded()
         try check(view.window?.firstResponder === input, "focus after overlay")
         view.window?.makeFirstResponder(nil)
-        return scenes
+        return modes
     }
 
     static func localLaunch(_ home: URL, _ view: Workspace) throws -> [String] {
@@ -1713,138 +1634,5 @@ extension ShellChecks {
             } catch ClientError.unsafeProfile {}
         }
         return [old.root.lastPathComponent, personal.root.lastPathComponent, personal.workspace.lastPathComponent]
-    }
-}
-
-extension ShellChecks {
-    static func daylight(_ view: Workspace) async throws {
-        view.look.select("toussaint")
-        view.update(try state())
-        resize(view, 1440, 900)
-        let scene = view.scenery
-        try await scene.ready()
-        let rail = scene.convert(view.sidebar.bounds, from: view.sidebar)
-        let draft = scene.convert(view.editor.bounds, from: view.editor).insetBy(dx: 28, dy: 16)
-        let names = rail.insetBy(dx: 32, dy: 142)
-        let regions = [
-            ("会话", names), ("输入", draft),
-            ("底栏", scene.convert(view.status.bounds, from: view.status).insetBy(dx: 14, dy: 10)),
-            ("新建", CGRect(x: rail.minX + 25, y: rail.minY + 20, width: 100, height: 18))
-        ]
-        let pane = try Pixels.capture(scene)
-        scene.toggleImmersive()
-        let raw = try Pixels.capture(scene)
-        scene.toggleImmersive()
-        for (name, region) in regions {
-            try check(!region.isEmpty && scene.bounds.contains(region), "missing daylight sample \(name)")
-            let sample = pane.highlights(region, ink: view.look.palette.secondary, dark: false)
-            FileHandle.standardError.write(Data("陶森特 \(name) \(sample)\n".utf8))
-            try check(sample.contrast >= 4.5, "daylight \(name) text contrast \(sample.contrast)")
-            try check(sample.peak < 230, "daylight \(name) glare \(sample.peak)")
-        }
-        let color = pane.count(names) { i in abs(Int(pane.bytes[i]) - Int(pane.bytes[i+2])) > 16 }
-        try check(color > 2000, "flat daylight wash")
-        let outside = CGRect(x: draft.midX, y: draft.maxY + 52, width: 220, height: 190)
-        try check(pane.difference(raw, outside, threshold: 2) == 0, "daylight escaped the glass")
-        view.toggleSidebar()
-        view.layoutSubtreeIfNeeded()
-        try check(view.sidebar.isHidden && Pixels.capture(scene).difference(raw, names, threshold: 2) == 0,
-                  "daylight remained after collapse")
-        view.toggleSidebar()
-        view.layoutSubtreeIfNeeded()
-    }
-
-    static func sunsetTray(_ view: Workspace, welcome: Bool) async throws {
-        var model = try state()
-        if !welcome { model.selected = "A"; model.rights = .edit }
-        view.update(model)
-        resize(view, welcome ? 1160 : 1440, welcome ? 760 : 900)
-        let scene = view.scenery, editor = view.editor
-        guard let rim = editor.subviews.compactMap({ $0 as? GlassRimView }).first,
-              let surfaces = scene.surfaces else { throw InspectionFailure("missing sunlight surfaces") }
-        try await scene.ready()
-        try await rim.ready()
-        let box = editor.convert(editor.bounds, to: scene)
-        try check(surfaces.editor == box && rim.outer == welcome && rim.frame == editor.bounds &&
-                  surfaces.rail == view.sidebar.frame.maxX, "unregistered sunset geometry")
-        let warm = try Pixels.capture(rim)
-        let leading = CGRect(x: 0, y: 0, width: 180, height: rim.bounds.height)
-        let facing = warm.count(leading) { i in Int(warm.bytes[i+2]) - Int(warm.bytes[i]) > 7 }
-        let text = CGRect(x: 26, y: 23, width: rim.bounds.width-52, height: rim.bounds.height-46)
-        try check(facing > 90 && warm.count(text) { warm.bytes[$0+3] > 0 } == 0, "sunlight missing or over text")
-        let background = try Pixels.capture(scene)
-        let input = editor.input.convert(editor.input.bounds, to: scene).intersection(scene.bounds)
-        try check(!input.isEmpty, "empty editor sample")
-        try check(background.highlights(input, ink: view.look.palette.ink).contrast >= 4.5, "sunlit draft lost contrast")
-    }
-
-    // Sample Metal immediately before native glass and glyph compositing.
-    static func lighting(_ view: Workspace) async throws -> [String] {
-        let scene = view.scenery
-        try await daylight(view)
-        view.look.select("lujia")
-        try await sunsetTray(view, welcome: true)
-        try await sunsetTray(view, welcome: false)
-        view.look.select("wulin")
-        view.look.toggleMotion()
-        var chat = try state()
-        chat.selected = "A"
-        chat.rights = .edit
-        view.update(chat)
-        resize(view, 1440, 900)
-        let code = String(repeating: "    print(1) // 仅供取样\n", count: 10)
-        let text = String(repeating: "灯下读书\n", count: 9) + "```swift\n" + code + "```"
-        view.transcript.render([.init(id: "lighting", role: "assistant", text: text, thinking: nil)], conversation: "A", streamingID: nil)
-        view.layoutSubtreeIfNeeded()
-        try await scene.ready()
-        func copyButton(_ root: NSView) -> NSButton? {
-            if let button = root as? NSButton, button.toolTip == "复制代码" { return button }
-            for child in root.subviews {
-                if let button = copyButton(child) { return button }
-            }
-            return nil
-        }
-        guard let button = copyButton(view.transcript) else { throw InspectionFailure("missing code header") }
-        let copy = button.convert(button.bounds, to: scene)
-        let rail = view.sidebar.convert(view.sidebar.bounds, to: scene)
-        let send = view.editor.send.convert(view.editor.send.bounds, to: scene)
-        let editor = view.editor.convert(view.editor.bounds, to: scene)
-        let regions = [
-            ("新建会话", CGRect(x: rail.midX - 36, y: rail.minY + GlassMetrics.gutter + 6, width: 72, height: 25)),
-            ("复制代码", copy.insetBy(dx: 2, dy: 1)),
-            ("代码行尾", CGRect(x: copy.maxX - 64, y: copy.maxY, width: 64, height: 130)),
-            ("发送", CGRect(x: send.maxX - 114, y: send.midY - 17, width: 114, height: 32))
-        ]
-        let reading = try Pixels.capture(scene)
-        scene.toggleImmersive()
-        let open = try Pixels.capture(scene)
-        scene.toggleImmersive()
-        var samples = [(String, Int, Int, Double)]()
-        for (name, region) in regions {
-            try check(scene.bounds.contains(region) && !region.isEmpty, "invalid \(name) sample \(region)")
-            let raw = open.highlights(region, ink: view.look.palette.ink)
-            let lit = reading.highlights(region, ink: view.look.palette.ink)
-            samples.append((name, raw.peak, lit.peak, lit.contrast))
-        }
-        FileHandle.standardError.write(Data("雨夜 P95 原景/控件下/文字对比 \(samples)\n".utf8))
-        for (name, raw, lit, contrast) in samples {
-            try check(lit < raw && lit <= 110, "\(name) highlight \(lit) of \(raw)")
-            try check(contrast >= 4.5, "\(name) text contrast \(contrast)")
-        }
-        let windows = CGRect(x: editor.maxX + 82, y: copy.minY, width: 86, height: 250)
-        let puddle = CGRect(x: editor.maxX + 3, y: send.minY, width: 108, height: 30)
-        for region in [windows, puddle] {
-            try check(open.highlights(region, ink: view.look.palette.ink).peak > 120 &&
-                      reading.difference(open, region, threshold: 3) == 0, "exterior lights lost \(region)")
-        }
-        view.toggleSidebar()
-        view.layoutSubtreeIfNeeded()
-        let collapsed = try Pixels.capture(scene)
-        let oldSend = CGRect(x: send.midX - 5, y: send.midY - 5, width: 10, height: 10)
-        try check(view.sidebar.isHidden && !view.editor.frame.intersects(oldSend), "unchanged rail or editor geometry")
-        for vacated in [regions[0].1, oldSend] {
-            try check(collapsed.difference(open, vacated, threshold: 3) == 0, "light stayed under old panel \(vacated)")
-        }
-        return regions.map(\.0)
     }
 }

@@ -92,7 +92,7 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(previous.surface.frame.size == NSSize(width: 960, height: 648),
               "usage missing full overview space: \(previous.surface.frame)")
     previous.frame = existing
-    body.look.select("wulin")
+    body.look.setTheme(.dark)
     body.layoutSubtreeIfNeeded()
     previous.layoutSubtreeIfNeeded()
     try check(body.look.usesGlass, "missing glass usage fixture")
@@ -158,7 +158,7 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(body.handle(key(53, "")) && !meter.isPresented && status.overlay == nil &&
               body.window?.firstResponder === body.editor.input, "Esc did not close and restore the editor")
     try checkPanelCoverage(body, [])
-    body.look.select(nil)
+    body.look.setTheme(.light)
     status.showUsage()
     let counts = try JSONDecoder().decode(PredictionUsage.self, from: Data(
         #"{"input":3,"output":4,"cacheRead":0,"cacheWrite":0,"total":7,"cost":0.5}"#.utf8))
@@ -183,8 +183,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
                   "context empty state is not centered \(ink) in \(content.size)")
     }
     guard let chrome = body.editor.superview as? WorkspaceChrome else { throw InspectionFailure("missing workspace") }
-    for id in ["toussaint", "wulin", "lujia"] {
-        body.look.select(id)
+    for mode in [DesktopTheme.Mode.dark, .light] {
+        body.look.setTheme(mode)
         for width in [640, 1160] {
             ShellChecks.resize(body, width, 760)
             empty.frame = body.bounds
@@ -194,10 +194,10 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     }
     body.look.toggleTransparency()
     empty.layoutSubtreeIfNeeded()
-    try check(chrome.layer?.mask == nil && body.scenery.overlays.isEmpty, "context cutout on solid surface")
+    try check(chrome.layer?.mask == nil, "context cutout on solid surface")
     body.look.toggleTransparency()
     empty.layoutSubtreeIfNeeded()
-    try check(chrome.layer?.mask != nil && body.scenery.overlays.count == 1, "missing restored context glass")
+    try check(chrome.layer?.mask != nil, "missing restored context glass")
     status.closeUsage()
     try check(chrome.layer?.mask == nil && body.window?.firstResponder === body.editor.input, "stale context mask or focus")
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]

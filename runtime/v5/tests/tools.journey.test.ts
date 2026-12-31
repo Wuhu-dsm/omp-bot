@@ -617,6 +617,7 @@ test("keep syntax search diagnostics and conflicting edits inside one project", 
     }, {
       tools: ["read", "grep", "ast_grep", "edit", "lsp"],
       prepare(p) {
+        writeFileSync(join(p.agent, "config.yml"), "edit:\n  mode: replace\n", { mode: 0o600 });
         const other = join(p.root, "neighbor");
         mkdirSync(other);
         for (const name of [source, file]) writeFileSync(join(other, name), marker);

@@ -96,12 +96,12 @@ test("M5.3 preserve native previews cancellation and input routing across restar
   await withPrivateProfile(async ({ p }) => {
     const result = await desktop<Record<string, unknown>>(p.root, "preferences-local");
     const original = {
-      mode: "light", motion: true, transparency: false, scenery: true, lightUsesDark: false, darkUsesDark: false,
+      mode: "light", motion: true, transparency: false, lightUsesDark: false, darkUsesDark: false,
       size: 15, font: "system", context: true, memory: true,
       returns: ["send", "pass", "newline", "pass", "pass"], ime: "pass", repeatKey: "pass",
     };
     const changed = {
-      mode: "system", motion: false, transparency: true, scenery: true, lightUsesDark: false, darkUsesDark: true,
+      mode: "system", motion: false, transparency: true, lightUsesDark: false, darkUsesDark: true,
       size: 19, font: "ioskeleyMono", context: false, memory: false,
       returns: ["newline", "send", "newline", "pass", "pass"], ime: "pass", repeatKey: "pass",
     };
@@ -114,7 +114,7 @@ test("M5.3 preserve native previews cancellation and input routing across restar
     expect(restored.saved).toEqual(changed);
     expect(restored.other).toBe("keep");
     expect(restored.partial).toEqual({ ...changed, font: "system", memory: true });
-    expect(restored.reset).toEqual({ ...original, scenery: false });
+    expect(restored.reset).toEqual(original);
     const plist = join(p.root, "desktop.plist"), sentry = join(p.bot, "untouched");
     writeFileSync(sentry, readFileSync(plist), { mode: 0o600 });
     const before = readFileSync(sentry);

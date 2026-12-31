@@ -22,7 +22,7 @@ struct BillingContent: View {
                 Label("用量与额度", systemImage: "chart.bar").font(.glass(.panelTitle))
                 Spacer()
                 Button(action: context.close) { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .buttonStyle(press).accessibilityLabel("关闭")
+                    .buttonStyle(press).accessibilityLabel("关闭").help("关闭")
             }.padding(.horizontal, 19).padding(.vertical, 11)
             Divider()
             GeometryReader { box in
@@ -56,14 +56,10 @@ struct BillingContent: View {
                         .padding(.vertical, 18).frame(maxWidth: .infinity)
                 }
             }
-            Divider()
-            HStack {
-                if !context.editable { note("当前窗口只读", symbol: "lock") }
-                Spacer()
-                Button(action: context.close) {
-                    Text("关闭").font(.glass(.labelStrong)).padding(.horizontal, 14).frame(height: 30).background(GlassInset(palette: palette))
-                }.buttonStyle(press)
-            }.padding(.horizontal, 18).padding(.vertical, 10)
+            if !context.editable {
+                Divider()
+                note("当前窗口只读", symbol: "lock").padding(.horizontal, 18).padding(.vertical, 10)
+            }
         }
         .font(.glass(.label)).foregroundStyle(Color(nsColor: palette.ink))
         .onAppear { flow.open() }.onDisappear { flow.dismiss() }
@@ -84,10 +80,8 @@ struct BillingContent: View {
                 }.font(.glass(.caption)).foregroundStyle(secondary).lineLimit(1)
             }
             Button(action: flow.refresh) {
-                Label("刷新", systemImage: "arrow.clockwise").font(.glass(.labelStrong))
-                    .padding(.horizontal, 10).frame(height: 30)
-                    .background(GlassInset(palette: palette))
-            }.buttonStyle(press).fixedSize().disabled(meter.loading || !context.editable)
+                Image(systemName: "arrow.clockwise").frame(width: 30, height: 30)
+            }.buttonStyle(press).accessibilityLabel("刷新").help("刷新").disabled(meter.loading || !context.editable)
         }
     }
 

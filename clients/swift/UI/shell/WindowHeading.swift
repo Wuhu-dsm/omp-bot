@@ -51,9 +51,7 @@ struct WindowHeading: View {
                     Image(nsImage: mark).resizable().renderingMode(.template)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 78, height: 24)
-                        .foregroundStyle(LinearGradient(colors: [Color(nsColor: palette.ink), Color(nsColor: palette.accent)],
-                                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .shadow(color: Color(nsColor: palette.chrome).opacity(0.85), radius: 1.5, y: 1)
+                        .foregroundStyle(Color(nsColor: palette.ink))
                         .frame(width: Self.markWidth, height: 30)
                         .contentShape(Rectangle())
                 }
@@ -105,7 +103,7 @@ final class ConversationHeading: TitleStrip {
     private let look: DesktopAppearance
     private let workspace: String
     private let path, tools: GlassHost
-    private let theme, art: Action
+    private let theme: Action
     private let breadcrumb = caption()
     private var measuredWidth: CGFloat = 0
     private var page = "新建会话"
@@ -116,22 +114,17 @@ final class ConversationHeading: TitleStrip {
         updateTitle()
     }
 
-    init(_ look: DesktopAppearance, workspace: String, scenery: SceneryView) {
+    init(_ look: DesktopAppearance, workspace: String) {
         self.look = look
         self.workspace = workspace
         theme = Action(look, "切换明暗主题", icon: "moon")
-        art = Action(look, "选择风景", style: .feature)
-        art.image = Emblem.mountains.image
         path = GlassHost(look, radius: 15)
         tools = GlassHost(look, radius: 15)
         super.init(frame: .zero)
         wantsLayer = true
-        install(path, breadcrumb, tools, art, theme)
-        scenery.pickerAnchor = art
+        install(path, breadcrumb, tools, theme)
+        theme.radius = 15
         theme.perform = { [weak look] in look?.toggleTheme() }
-        art.perform = { [weak art, weak scenery] in
-            if let art { scenery?.showPicker(from: art) }
-        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -139,9 +132,9 @@ final class ConversationHeading: TitleStrip {
     func apply() {
         path.apply(look)
         tools.apply(look)
-        art.setAccessibilityValue(look.currentScene?.label ?? "无背景")
-        theme.image = symbol(look.isDark ? "sun.max" : "moon", 13)
-        for button in [theme, art] { button.needsDisplay = true }
+        theme.setAccessibilityValue(look.isDark ? "深色" : "浅色")
+        theme.image = symbol(look.isDark ? "sun.max" : "moon", 13, weight: .medium)
+        theme.needsDisplay = true
         updateTitle()
     }
 
@@ -167,12 +160,8 @@ final class ConversationHeading: TitleStrip {
 
     func position(width: CGFloat, height: CGFloat, leading: CGFloat, covered: Bool) {
         place(0, 0, width, height)
-        var x = width - 15
-        for button in [theme, art] {
-            x -= 33
-            button.place(x, 3, 30, 30)
-        }
-        tools.place(x - 4, 3, width - x - 11, 30)
+        tools.place(width - 48, 3, 30, 30)
+        theme.frame = tools.frame
         breadcrumb.isHidden = covered
         path.isHidden = covered
         fitPath(leading: leading, top: height > 44 ? 36 : 3)

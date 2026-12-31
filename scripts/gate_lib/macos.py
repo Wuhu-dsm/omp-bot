@@ -14,6 +14,8 @@ from .deps_checks import load, require
 ADDON = f'pi_natives.darwin-{"x64" if platform.machine() == "x86_64" else platform.machine()}.node'
 APP_NAME = 'catboy'
 BUNDLE_ID = 'org.omp-bot.desktop.acceptance'
+PACKAGE_JOURNEY = 'package.journey.test.ts'
+SWIFT_TARGET = f'{platform.machine()}-apple-macosx13.0'
 ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts')
 NATIVE = 'sdk/packages/natives/native'
 SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-agent/THIRD-PARTY-NOTICES.txt',
@@ -23,17 +25,13 @@ PROVIDER_ART = (
     'kimi-code', 'meta', 'mistral', 'moonshot', 'nvidia', 'ollama', 'openai',
     'openrouter', 'qwen-portal', 'stepfun', 'together', 'vllm', 'xai', 'zai',
 )
-ASSETS = (
+DESKTOP = (
     'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg',
     *(f'providers/{name}.svg' for name in PROVIDER_ART),
     'Geist.ttf', 'IoskeleyMono.ttf', 'TsangerJinKai02-W04.ttf', 'TsangerJinKai02-W05.ttf',
     'TsangerJinKai02-LICENSE.txt', 'TsangerJinKai02.sha256', 'theme-colors.json',
-    'glass.wgsl', 'catboy.wgsl', 'scrim.wgsl',
-    'scenery/base.wgsl', 'scenery/finish.wgsl',
+    'catboy.wgsl',
 )
-SCENES = ('toussaint', 'wulin', 'lujia')
-DESKTOP = (*ASSETS, *(f'scenery/{name}.wgsl' for name in SCENES),
-           *(f'{folder}{name}.webp' for name in SCENES for folder in ('', 'previews/')))
 
 
 def run(args, env, cwd=None, timeout=90):
@@ -43,20 +41,19 @@ def run(args, env, cwd=None, timeout=90):
     return result.stdout.strip()
 
 
-def validate_scenes(directory: Path):
+def validate_desktop(directory: Path):
     require(len(set(DESKTOP)) == len(DESKTOP), 'duplicate desktop resource name')
-    palettes = load(directory / 'theme-colors.json')['landscapes']
-    require([entry['id'] for entry in palettes] == list(SCENES) and
-            [entry['mode'] for entry in palettes] == ['light', 'dark', 'dark'], 'unexpected landscape catalog')
+    catalog = load(directory / 'theme-colors.json')
+    require(isinstance(catalog, dict) and set(catalog) == {'baseWithoutBackground'}, 'unexpected desktop catalog')
+    palettes = catalog['baseWithoutBackground']
+    require(isinstance(palettes, dict) and set(palettes) == {'light', 'dark'} and
+            all(isinstance(p, dict) and p for p in palettes.values()), 'unexpected desktop palettes')
     art = {p.relative_to(directory).as_posix() for p in directory.rglob('*')
-           if p.suffix.lower() in ('.webp', '.wgsl')}
-    require(art == {name for name in DESKTOP if name.endswith(('.webp', '.wgsl'))}, 'unexpected scene resources')
-    for suffix in ('.webp', '.wgsl'):
-        files = [directory / name for name in art if name.endswith(suffix)]
-        require(len({file_hash(path) for path in files}) == len(files), 'duplicate scene content')
+           if p.suffix.lower() in ('.webp', '.wgsl', '.metal', '.metallib')}
+    require(art == {'catboy.wgsl'}, 'unexpected desktop artwork')
 
 
-def desktop(root: Path, resources: Path, env: dict[str, str]):
+def desktop(root: Path, resources: Path, env: dict[str, str], *, invoke=run):
     source = root / 'assets/desktop'
     for name in DESKTOP:
         path = source / name
@@ -65,17 +62,17 @@ def desktop(root: Path, resources: Path, env: dict[str, str]):
         target = resources / 'desktop' / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
-    validate_scenes(source)
+    validate_desktop(source)
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as work:
         icons = Path(work) / 'AppIcon.iconset'
         icons.mkdir()
         for size in (16, 32, 64, 128, 256):
             png = icons / f'icon_{size}x{size}.png'
-            run(['/usr/bin/sips', '-z', str(size), str(size), resources / 'desktop/catboy-app.png',
-                 '--out', png], env)
+            invoke(['/usr/bin/sips', '-z', str(size), str(size), resources / 'desktop/catboy-app.png',
+                    '--out', png], env)
             if size in (32, 64, 256):
                 shutil.copyfile(png, icons / f'icon_{size // 2}x{size // 2}@2x.png')
-        run(['/usr/bin/iconutil', '-c', 'icns', icons, '-o', resources / 'AppIcon.icns'], env)
+        invoke(['/usr/bin/iconutil', '-c', 'icns', icons, '-o', resources / 'AppIcon.icns'], env)
 
 
 def inventory(app: Path):
@@ -97,7 +94,7 @@ def inventory(app: Path):
                     f'invalid bundle item: {path.relative_to(app)}')
             allowed.remove(path)
     require(not allowed, f'missing bundle items: {sorted(str(path.relative_to(app)) for path in allowed)[:3]}')
-    validate_scenes(resources / "desktop")
+    validate_desktop(resources / "desktop")
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     require(app.name == f'{APP_NAME}.app' and info.get('CFBundleIdentifier') == BUNDLE_ID
             and info.get('CFBundleIconFile') == 'AppIcon.icns'
@@ -143,12 +140,14 @@ await Bun.build({
         "; export {MODEL_ROLE_IDS,defaultProviderMark,resolveRoleAssignments,buildBrowserItems,buildSearchAffinity,rankModelItems,sortModelItems,recentBlockLength} from " + JSON.stringify(source + "modes/view-model/overlays/model-browser.ts") +
         "; export {frontierModels} from " + JSON.stringify(source + "modes/view-model/overlays/model-frontier.ts") +
         "; export {modelKind,MODEL_KINDS} from " + JSON.stringify(source + "../../catalog/src/types.ts") +
+        "; export {getBundledModelSlice} from " + JSON.stringify(source + "../../catalog/src/models.ts") +
         "; export {providerDisplayName} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
         "; export {formatModelSelectorValue} from " + JSON.stringify(source + "config/model-selector.ts") +
         "; export {AUTO_THINKING, newSessionThinkingLevel} from " + JSON.stringify(source + "thinking/levels.ts") +
         "; export {thinkingSlider} from " + JSON.stringify(source + "modes/view-model/overlays/model-picker.ts") +
         "; export {resolveModelServiceTier} from " + JSON.stringify(source + "../../ai/src/types.ts") +
         "; export {sendsImageInputOnWire} from " + JSON.stringify(source + "../../ai/src/providers/vision-guard.ts") +
+        "; export {isResponsesFamilyApi} from " + JSON.stringify(source + "../../ai/src/providers/transform-messages.ts") +
         "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
         "; export {buildSessionContextView} from " + JSON.stringify(source + "session/context-view.ts") +
         "; export {allocateUsage} from " + JSON.stringify(source + "ui/overlays/panels/context-viewer.tsx") +
@@ -174,6 +173,7 @@ await Bun.build({
         "; export {parseAllSessionEntries, parseSessionFile, resolveUsageTotal} from " + JSON.stringify(source + "../../stats/src/parser.ts") +
         "; export {defaultUsageProvider} from " + JSON.stringify(source + "../../ai/src/usage/registry.ts") +
         "; export {getOAuthProviders,getOAuthCredentialProvider,isLoginListed} from " + JSON.stringify(source + "../../ai/src/registry/oauth/index.ts") +
+        "; export {setTransports} from " + JSON.stringify(source + "../../utils/src/logger.ts") +
         "; export {authPolicyFor} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
         "; export {resolveValue,template} from " + JSON.stringify(source + "../../ai/src/registry/engine/common.ts") +
         "; export {listLogoutAccounts,logoutCredential} from " + JSON.stringify(source + "slash-commands/helpers/logout.ts") +
@@ -212,30 +212,30 @@ await Bun.build({
 """
 
 
-def bundle_service(root: Path, contents: Path, sdk: Path, env: dict[str, str]):
+def bundle_service(root: Path, contents: Path, sdk: Path, env: dict[str, str], *, invoke):
     resources = contents / 'Resources'
     native = resources / NATIVE
     native.mkdir(parents=True)
     (resources / 'sdk/packages/coding-agent').mkdir()
     binary = shutil.which('bun', path=env['PATH'])
-    require(binary and run([binary, '--no-env-file', '--version'], env) == BUN, f'expected Bun {BUN}')
+    require(binary and invoke([binary, '--no-env-file', '--version'], env) == BUN, f'expected Bun {BUN}')
     bun = contents / 'Helpers/bun'
     bun.parent.mkdir()
     shutil.copyfile(Path(binary).resolve(), bun)
     bun.chmod(0o755)
-    run([bun, '--no-env-file', 'build', '--target=bun', '--entry-naming=[dir]/[name].ts',
-         '--minify', '--keep-names', '--legal-comments=eof', '--outdir', resources / 'service',
-         *ENTRIES], env, root / 'runtime/v5')
+    invoke([bun, '--no-env-file', 'build', '--target=bun', '--entry-naming=[dir]/[name].ts',
+            '--minify', '--keep-names', '--legal-comments=eof', '--outdir', resources / 'service',
+            *ENTRIES], env, root / 'runtime/v5')
     package = sdk / 'packages/coding-agent'
-    run([bun, '--no-env-file', '-e', SDK_BUILD, native], env, package)
+    invoke([bun, '--no-env-file', '-e', SDK_BUILD, native], env, package)
     (resources / 'sdk/bunfig.toml').write_text('telemetry = false\n', encoding='utf-8')
     for path in SDK_FILES:
         shutil.copyfile(sdk / path, resources / 'sdk' / path)
     shutil.copyfile(root / 'runtime/v5/node_modules/zod/LICENSE', resources / 'service/Zod-LICENSE')
     addon = native / ADDON
     shutil.copyfile(sdk / 'packages/natives/native' / ADDON, addon)
-    run(['/usr/bin/strip', '-Sx', addon], env)
-    run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', addon], env)
+    invoke(['/usr/bin/strip', '-Sx', addon], env)
+    invoke(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', addon], env)
 
 
 def swift_sources(root: Path, files: set[str]):
@@ -256,40 +256,41 @@ def fixture_digests(executables: dict[str, Path], scratch: Path) -> dict[str, st
     return {name: file_hash(path) for name, path in executables.items()}
 
 
-def compile_swift(root: Path, binary: Path, env: dict[str, str]):
+def compile_swift(root: Path, binary: Path, env: dict[str, str], *, invoke):
     sources, views = swift_sources(root, paths(root))
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as tmp:
         work = Path(tmp)
         rules = work / 'SDKPasteRules.swift'
-        run(['bun', '--no-env-file', '--no-install', root / 'scripts/gate_lib/paste_rules.ts',
-             env['V5_SDK_ROOT'], rules], env, work)
+        invoke(['bun', '--no-env-file', '--no-install', root / 'scripts/gate_lib/paste_rules.ts',
+                env['V5_SDK_ROOT'], rules], env, work)
         views.append(rules)
         common = ['swiftc', '-swift-version', '6', '-parse-as-library', '-whole-module-optimization', '-O',
-                  '-target', f'{platform.machine()}-apple-macosx13.0', '-file-prefix-map', f'{root}=.',
+                  '-target', SWIFT_TARGET, '-file-prefix-map', f'{root}=.',
                   '-module-cache-path', env.get('SWIFT_MODULECACHE_PATH', work / 'modules')]
         client = work / 'OmpClient.o'
-        run([*common, '-module-name', 'OmpClient', '-emit-object', '-emit-module',
-             '-emit-module-path', work / 'OmpClient.swiftmodule', *sources, '-o', client], env, work, 300)
-        run([*common, '-module-name', 'Catboy', '-I', work, *views, client, '-o', binary], env, work, 300)
+        invoke([*common, '-module-name', 'OmpClient', '-emit-object', '-emit-module',
+                '-emit-module-path', work / 'OmpClient.swiftmodule', *sources, '-o', client], env, work, 300)
+        invoke([*common, '-module-name', 'Catboy', '-num-threads', '4', '-I', work, *views, client, '-o', binary],
+               env, work, 300)
 
 
-def validate(app: Path, env: dict[str, str]) -> dict:
+def validate(app: Path, env: dict[str, str], *, invoke) -> dict:
     inventory(app)
     contents = app / 'Contents'
-    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], env)
+    invoke(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], env)
     binary = contents / 'MacOS' / APP_NAME
     bun = contents / 'Helpers/bun'
     addon = contents / 'Resources' / NATIVE / ADDON
-    run(['/usr/bin/codesign', '--verify', '--strict', addon], env)
-    require(run([bun, '--no-env-file', '--version'], env) == BUN, 'wrong bundled Bun')
+    invoke(['/usr/bin/codesign', '--verify', '--strict', addon], env)
+    require(invoke([bun, '--no-env-file', '--version'], env) == BUN, 'wrong bundled Bun')
     for item in (binary, bun, addon):
-        libraries = run(['/usr/bin/otool', '-L', item], env).splitlines()[1:]
+        libraries = invoke(['/usr/bin/otool', '-L', item], env).splitlines()[1:]
         require(libraries and all(lib.strip().startswith(('/usr/lib/', '/System/Library/', '@rpath/'))
                                   for lib in libraries), f'non-system dependency in {item.name}')
     return {'app': str(app), 'executable': file_hash(binary), 'bun': file_hash(bun), 'addon': file_hash(addon)}
 
 
-def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
+def build(root: Path, out: Path, sdk: Path, env: dict[str, str], *, invoke, compile_native=None) -> Path:
     require(platform.system() == 'Darwin', 'the macOS bundle requires macOS')
     root, out, sdk = root.resolve(), out.resolve(), sdk.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -308,10 +309,11 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str]) -> Path:
             'CFBundleVersion': '3', 'CFBundleDevelopmentRegion': 'zh-Hans',
             'NSHighResolutionCapable': True, 'LSMinimumSystemVersion': '13.0',
         }))
-        desktop(root, contents / 'Resources', env)
-        bundle_service(root, contents, sdk, env)
-        compile_swift(root, contents / 'MacOS' / APP_NAME, dict(env, V5_SDK_ROOT=str(sdk)))
-        run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
+        desktop(root, contents / 'Resources', env, invoke=invoke)
+        bundle_service(root, contents, sdk, env, invoke=invoke)
+        compiler = compile_native or compile_swift
+        compiler(root, contents / 'MacOS' / APP_NAME, dict(env, V5_SDK_ROOT=str(sdk)), invoke=invoke)
+        invoke(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', app], env)
         # application() validates once, at the final path before any use.
         app.rename(destination)
     return destination

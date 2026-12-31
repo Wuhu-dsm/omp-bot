@@ -205,7 +205,7 @@ final class ModelMenu {
             } catch {
                 guard let self, generation == revision, owner === link, !Task.isCancelled else { return }
                 if !saving { catalog = nil; directory = nil }
-                body.error.present(!saving ? "暂时无法读取模型，已保留草稿。" : "无法更改会话模型，已保留原选择。")
+                body.error.present(!saving ? "暂时无法读取模型，已保留草稿。" : "无法更改会话模型，已保留原选择。", forModel: true)
             }
             guard let self, revision == generation else { return }
             update = nil

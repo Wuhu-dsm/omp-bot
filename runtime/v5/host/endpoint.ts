@@ -87,7 +87,7 @@ export function releasedRunner(p: Profile) {
 }
 
 export function ownEndpoint(options: Options, role: Role) {
-  const { p, port, personal, project } = options;
+  const { p, port, personal, project, oauth } = options;
   const lock = acquire(p, role);
   if (!lock) throw Error("instance_alive");
   const path = socketPath(p, role);
@@ -97,7 +97,8 @@ export function ownEndpoint(options: Options, role: Role) {
     const restarting = Number(process.env.V5_RESTART_DELAY) > 0;
     if (restarting && previous?.supervisor !== process.ppid) throw Error("superseded");
     const runner = instance(p, "runner");
-    if (runner && (runner.port !== port || runner.personal !== personal || runner.project !== project)) {
+    if (runner && (runner.port !== port || runner.personal !== personal || runner.project !== project ||
+        runner.oauth !== oauth)) {
       const guard = acquire(p, "runner");
       if (!guard) throw Error("incompatible_runner");
       guard.close();
@@ -105,7 +106,7 @@ export function ownEndpoint(options: Options, role: Role) {
     for (const suffix of ["", "-wal", "-shm", "-journal", ".pre-v1"]) privateFile(p.db + suffix, 0o022);
     checkWorkspace(p, true);
     const mode = join(p.bot, "domain");
-    const scope = project ? "project" : "local";
+    const scope = project ? "project" : oauth ? "personal-oauth" : "local";
     if (privateFile(mode)) {
       if (readFileSync(mode, "utf8") !== scope) throw Error("incompatible_domain");
     } else {
@@ -130,7 +131,7 @@ export function ownEndpoint(options: Options, role: Role) {
   return (server: Server) => server.listen(temporary, () => {
     chmodSync(temporary, 0o600);
     identity = socketIdentity(temporary);
-    const row = { version, stage, pid: process.pid, supervisor: process.ppid, port, personal, project, socket: identity };
+    const row = { version, stage, pid: process.pid, supervisor: process.ppid, port, personal, project, oauth, socket: identity };
     writeFileSync(record, JSON.stringify(row), { flag: "wx", mode: 0o600 });
     renameSync(temporary, path);
   });

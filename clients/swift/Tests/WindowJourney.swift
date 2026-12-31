@@ -542,7 +542,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     let input = view.editor.input
     input.insertText("窗口 A 的草稿", replacementRange: input.selectedRange())
     view.look.toggleTheme()
-    view.look.restoreScene()
+    let savedMode = view.look.options.theme.mode
     try check(input.string == "窗口 A 的草稿", "appearance changed draft")
     let second = try await window()
     defer { second.window.close() }
@@ -572,7 +572,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     try check(restored.session.selection == a && restored.transcript.lines.map(\.id) == ids,
               "selection or records changed on reopen")
     try check(!working(restored), "history showed a busy indicator")
-    try check(restored.body.editor.input.string.isEmpty && restored.body.look.hasScenery, "state not isolated")
+    try check(restored.body.editor.input.string.isEmpty && restored.body.look.options.theme.mode == savedMode, "state not isolated")
     let result: [String: Any] = ["partial": partial, "code": code, "answer": response as Any, "drafts": drafts,
                                  "ids": ids, "a": a, "b": b, "again": restored.session.selection as Any]
     return result

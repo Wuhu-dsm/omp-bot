@@ -35,7 +35,7 @@ enum DesktopCommand: String, CaseIterable {
 }
 
 struct CommandMenu {
-    static let iconSize: CGFloat = 15
+    static let iconSize: CGFloat = 13
     static let rowHeight: CGFloat = 32
     let predictable, sentences: Bool
     var canAsk = true

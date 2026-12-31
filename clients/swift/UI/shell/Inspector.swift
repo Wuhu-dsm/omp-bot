@@ -8,9 +8,10 @@ final class Inspector: Plane {
     private let branch: String
     private var details = InspectorDetails(WorkspaceState())
     private(set) lazy var host = NSHostingView(rootView: content())
-    var onClose, onStop, onRetry, onForget, onPreview, onClue: (() -> Void)?
+    var onClose, onStop, onRetry, onForget: (() -> Void)?
+    var maximumHeight: CGFloat { showingAppearance ? 198 : .infinity }
     var showingAppearance = false {
-        didSet { if oldValue != showingAppearance { host.rootView = content() } }
+        didSet { if oldValue != showingAppearance { host.rootView = content(); superview?.needsLayout = true } }
     }
 
     init(_ look: DesktopAppearance, path: URL, branch: String) {
@@ -28,8 +29,7 @@ final class Inspector: Plane {
     private func content() -> InspectorContent {
         InspectorContent(path: path, branch: branch, details: details, showingAppearance: showingAppearance,
                          animateSwitch: !isHidden && window?.isKeyWindow == true && look.animatesControls,
-                         appearance: AppearanceDrawer(look, preview: { [weak self] in self?.onPreview?() },
-                                                      clue: { [weak self] in self?.onClue?() }),
+                         appearance: AppearanceControls(look),
                          close: { [weak self] in self?.onClose?() },
                          stop: { [weak self] in self?.onStop?() },
                          retry: { [weak self] in self?.onRetry?() },
@@ -87,14 +87,13 @@ struct InspectorContent: View {
     let branch: String
     let details: InspectorDetails
     let showingAppearance, animateSwitch: Bool
-    let appearance: AppearanceDrawer
+    let appearance: AppearanceControls
     let close, stop, retry, forget: () -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
     private var palette: Palette { appearance.palette }
     private var glyph: Color {
-        if contrast == .increased { return Color(nsColor: palette.ink) }
-        return Color(nsColor: appearance.dark && appearance.scene != nil ? palette.secondary : palette.accent)
+        Color(nsColor: contrast == .increased ? palette.ink : palette.accent)
     }
 
     var body: some View {
@@ -114,8 +113,10 @@ struct InspectorContent: View {
             }
             .padding(.leading, 9).padding(.trailing, 2).frame(height: 32)
             .background {
-                GlassSurface(glass: palette.usesGlass, dark: appearance.dark, radius: 16,
-                             solid: palette.control, border: palette.border)
+                if !showingAppearance {
+                    GlassSurface(glass: palette.usesGlass, dark: appearance.dark, radius: 16,
+                                 solid: palette.control, border: palette.border)
+                }
             }
             .padding(.horizontal, 8).frame(height: 48)
 

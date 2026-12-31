@@ -20,6 +20,7 @@ type Scenario = Omit<Script, "steps" | "prepare"> & {
   prepare?: (p: Profile) => void | Promise<void>;
   answer?: (post: Body, index: number, p: Profile) => Response | Promise<Response>;
   conversation?: string;
+  idleMs?: number;
 };
 export const capabilities = ["desktop", "models", "queue", "tools", "richReply", "editor"];
 
@@ -61,7 +62,7 @@ export async function projectHost(scenario: Scenario, exercise: (fixture: Fixtur
       posts.push(post);
       return scenario.answer?.(post, posts.length - 1, p) ?? streamReply(nonce());
     } });
-    const options: Project = { ...base, port: service.port!, project: true, approvalMs: 15000, idleMs: 90000 };
+    const options: Project = { ...base, port: service.port!, project: true, approvalMs: 15000, idleMs: scenario.idleMs ?? 90000 };
     const connect = () => attach(options, scenario.conversation ?? "a", capabilities);
     const start = scenario.launch ?? startProject;
     let peer: Peer | undefined;

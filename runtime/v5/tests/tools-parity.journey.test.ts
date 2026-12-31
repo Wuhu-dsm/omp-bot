@@ -42,12 +42,13 @@ const standard = ["read", "grep", "glob", "edit", "write", "bash"];
 test("compare active tools and exact wire declarations with the interactive TUI", async () => {
   const pairs: Pair[] = [];
   const forbidden = "unavailable.txt";
-  for (const [tools, model] of [
-    [standard, "k3.2-flash"], [standard, "k3.1-pro"], [["read", "grep"], "k3.2-flash"], [[], "k3.2-flash"],
-  ] as [string[], string][]) {
+  for (const [tools, model, sdkDefaultEdit] of [
+    [standard, "k3.2-flash", true], [standard, "k3.1-pro", false],
+    [["read", "grep"], "k3.2-flash", false], [[], "k3.2-flash", false],
+  ] as [string[], string, boolean][]) {
     const disabled = tools.length < 3 ? command("write", { path: forbidden, content: nonce() }) : undefined;
     const pair = await twins({
-      inspectTools: true, grant: { tools, models: [model] }, flags: ["--model", model],
+      inspectTools: true, sdkDefaultEdit, grant: { tools, models: [model] }, flags: ["--model", model],
       steps: [{ prompt: "List " + nonce(), reply: "DONE_" + nonce(), calls: disabled ? [[disabled]] : [] }],
     });
     declarations(pair, tools, model);

@@ -74,14 +74,14 @@ struct ComposerBar: View {
             Spacer(minLength: 0)
             let shield = HStack(spacing: 5) {
                 Image(systemName: chatOnly ? "bubble.left" : "checkmark.shield")
+                    .symbolRenderingMode(.monochrome).font(.system(size: 13, weight: .medium))
                 ViewThatFits(in: .horizontal) {
                     Text(permission).fixedSize()
                     Color.clear.frame(width: 0, height: 0)
                 }
             }
-            .foregroundStyle(Color(nsColor: glass ? palette.ink : palette.secondary))
+            .foregroundStyle(Color(nsColor: palette.secondary))
             .font(.glass(.caption))
-            .shadow(color: Color(nsColor: palette.stock).opacity(glass ? 0.32 : 0), radius: 0.5, y: 1)
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(project ? "本地回环项目，写入前需确认" : chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
@@ -100,11 +100,13 @@ struct ComposerBar: View {
                     Button("本轮插话 ⌥ ↩", action: steer)
                 } label: {
                     Image(systemName: "text.badge.plus")
-                        .font(.system(size: 15)).frame(width: 26, height: 28)
+                        .symbolRenderingMode(.monochrome).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(nsColor: palette.secondary)).frame(width: 26, height: 28)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .accessibilityLabel("待发消息与插话")
                 .help(automatic ? "回车侧问 · 连按两次回车或 ⌥ 回车插话" : "待发消息 · 回车续发，⌥ 回车插话")
             }
             if let usage { UsageRing(meter: usage, palette: palette) }
@@ -155,7 +157,7 @@ struct AttachmentStrip: View {
                             }
                             Button { shelf.remove?(item) } label: {
                                 Image(systemName: "xmark").frame(width: 23, height: 27)
-                            }.help("移除第 \(item.id) 项")
+                            }.help("移除第 \(item.id) 项").accessibilityLabel("移除第 \(item.id) 项")
                         }
                         .font(.glass(.captionStrong))
                         .buttonStyle(GlassPress(motion: motion, radius: 10))

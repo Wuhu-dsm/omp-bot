@@ -8,7 +8,7 @@ extension Desktop {
         let keys = flags.map { c.returnAction($0, marked: false, repeating: false).rawValue }
         return [
             "mode": t.mode.rawValue, "motion": t.motion, "transparency": t.reduceTransparency,
-            "scenery": t.scenery, "lightUsesDark": t.resolved(systemDark: false).dark,
+            "lightUsesDark": t.resolved(systemDark: false).dark,
             "darkUsesDark": t.resolved(systemDark: true).dark,
             "size": c.size, "font": c.font.rawValue, "context": c.showContext, "memory": c.showMemory,
             "returns": keys, "ime": c.returnAction([], marked: true, repeating: false).rawValue,
@@ -71,9 +71,10 @@ extension Desktop {
         old.preview.controls.font = .geist
         var stale = false
         do { try old.apply() } catch ClientError.staleSelection { stale = true }
-        let encoded = try JSONEncoder().encode(DesktopDefaults(root: root).editPreferences().current.theme)
-        let stored = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
-        try emit(["obsolete": stored?["lightScene"] != nil || stored?["darkScene"] != nil, "original": original, "forcedDark": dark, "changed": results(changed),
+        guard let encoded = DesktopDefaults(root: root).data(forKey: DesktopTheme.preferenceKey),
+              let stored = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { throw Failure.unexpected }
+        let obsolete = ["scenery", "lightScene", "darkScene"].contains { stored[$0] != nil }
+        try emit(["obsolete": obsolete, "original": original, "forcedDark": dark, "changed": results(changed),
                   "preview": noPublish, "cancel": cancelled, "bounds": rejected, "stale": stale])
     }
 

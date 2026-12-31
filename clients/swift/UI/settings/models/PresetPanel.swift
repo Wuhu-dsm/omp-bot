@@ -49,7 +49,8 @@ struct PresetPanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.3.layers.3d").font(.system(size: 16)).foregroundStyle(Color(nsColor: p.accent))
+            Image(systemName: "square.3.layers.3d").settingsSymbol()
+                .foregroundStyle(Color(nsColor: p.secondary)).accessibilityHidden(true)
             Text(title).font(.glass(.panelTitle)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 1)
             if !desk.editable { HubToken(title: "只读") }
@@ -94,7 +95,7 @@ struct PresetPanel: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: id.isEmpty ? "arrow.uturn.backward" : "square.3.layers.3d")
-                    .font(.system(size: short ? 13 : 16)).foregroundStyle(Color(nsColor: p.accent))
+                    .settingsSymbol().foregroundStyle(Color(nsColor: focused ? p.ink : p.secondary))
                     .frame(width: short ? 24 : 31, height: short ? 24 : 31)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(desk.presetLabel(id)).lineLimit(1).truncationMode(.middle).font(.glass(.labelStrong))

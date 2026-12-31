@@ -86,7 +86,14 @@ test("preserve cancellation and quarantine uncertain runs", () =>
     l.submit(b);
     expect(l.claim("w")).toBeNull();
     const other = l.submit({ ...c, request: "r4" });
-    expect(l.claim("w")!.id).toBe(other.id);
+    const attempt = l.claim("w")!;
+    expect(attempt.id).toBe(other.id);
+    expect(l.authorize(attempt, { sdk: "s2", file: "s2.jsonl" })).toBe(true);
+    expect(l.cancel(other.id)?.state).toBe("cancelling");
+    expect(l.finish(attempt, { state: "cancelled" })).toBe(true);
+    const summary = l.list().find(row => row.id === other.id);
+    expect(summary?.state).toBe("cancelled");
+    expect(summary).not.toHaveProperty("summaryState");
   }));
 
 test("no acknowledgement on failed commit", () =>
@@ -282,19 +289,24 @@ test("expire failed payloads at startup and while open", async () => {
   }
 });
 
-test("page a stable conversation order across writes and reopen", () =>
+test("page a stable conversation order across writes and reopen", () => {
   trial((l, restart) => {
+    const completed = l.submit(a);
+    const key = l.claim("writer")!;
+    expect(l.authorize(key, binding)).toBe(true);
+    expect(l.finish(key, { state: "completed", receipt: "entry" })).toBe(true);
+    const withdrawn = l.submit({ ...b, mode: "followUp" });
     const names = Array.from({ length: 1003 }, (_, i) => "c" + i);
-    const ids = new Map<string, string>();
+    const ids = new Map<string, string>([[a.conversation, withdrawn.id]]);
     l.db.transaction(() => {
       for (const name of [...names, "c10", "c80"])
         ids.set(name, l.submit({ conversation: name, request: crypto.randomUUID(), text: "same" }).id);
     })();
-    const expected = ["c80", "c10", ...names.reverse().filter((n) => n !== "c10" && n !== "c80")];
+    const expected = ["c80", "c10", ...names.reverse().filter((n) => n !== "c10" && n !== "c80"), a.conversation];
     const changes = () => l.db.query("SELECT total_changes() AS n").get();
     const before = changes();
     const first = l.page({ limit: 63 });
-    expect(first.revision).toBe(1005);
+    expect(first.revision).toBe(1007);
     expect(first.items).toHaveLength(63);
     expect(l.list()).toEqual(first.items.slice(0, 32));
     expect(changes()).toEqual(before);
@@ -302,13 +314,14 @@ test("page a stable conversation order across writes and reopen", () =>
     l.submit({ conversation: "c1002", request: "seen", text: "new" });
     l.submit({ conversation: "fresh", request: "fresh", text: "new" });
     l.cancel(ids.get("c12")!);
+    l.cancel(withdrawn.id);
     l = restart();
     const prior = changes();
     const rows = [...first.items];
     let cursor = first.next;
     while (cursor && rows.length <= expected.length) {
       const page = l.page({ cursor, limit: 73 });
-      expect(page.revision).toBe(1005);
+      expect(page.revision).toBe(1007);
       expect(page.items.length).toBeGreaterThan(0);
       rows.push(...page.items);
       cursor = page.next;
@@ -316,10 +329,50 @@ test("page a stable conversation order across writes and reopen", () =>
     expect(cursor).toBeNull();
     expect(rows.map((row) => row.conversation)).toEqual(expected);
     expect(rows.map((row) => row.id)).toEqual(expected.map((name) => ids.get(name)!));
+    expect(rows.find((row) => row.conversation === "c12")).not.toHaveProperty("summaryState");
     expect(rows.find((row) => row.conversation === "c12")?.state).toBe("cancelled");
+    expect(rows.at(-1)).toMatchObject({
+      id: withdrawn.id, seq: withdrawn.seq, state: "cancelled", summaryState: "completed",
+    });
+    expect(l.get(withdrawn.id)?.state).toBe("cancelled");
+    expect(l.get(completed.id)?.state).toBe("completed");
     expect(l.page({ limit: 3 }).items.map((row) => row.conversation)).toEqual(["fresh", "c1002", "c11"]);
     expect(changes()).toEqual(prior);
-  }));
+  });
+
+  for (const adopted of [true, false]) {
+    trial((l, restart) => {
+      const first = l.submit(a), owner = l.claim("writer")!;
+      expect(owner.id).toBe(first.id);
+      expect(l.authorize(owner, binding)).toBe(true);
+      const followUp = l.submit({ ...b, mode: "followUp" });
+      const steer = l.submit({ ...b, request: "steer", mode: "steer" });
+      const delivery = new Delivery(l);
+      expect(delivery.claim(steer, "writer")).toMatchObject({ parent: { id: owner.id, attempt: owner.attempt } });
+      const withdrawn = l.submit({ ...b, request: "withdrawn", mode: "followUp" });
+      delivery.remove(withdrawn);
+      expect(l.finish(owner, { state: "completed", receipt: "parent-receipt", joined: adopted ? [steer.id] : undefined })).toBe(true);
+      const expected = adopted ? "failed" : "uncertain";
+      if (adopted) {
+        const attempt = l.claim("writer")!;
+        expect(attempt.id).toBe(followUp.id);
+        expect(l.authorize(attempt, binding)).toBe(true);
+        expect(delivery.sidebarSummary(a.conversation)).toEqual({ id: withdrawn.id, state: "running" });
+        expect(l.finish(attempt, { state: "failed", reason: "request_failed" })).toBe(true);
+      } else {
+        expect(l.claim("writer")).toBeNull();
+        expect(l.get(followUp.id)?.state).toBe("queued");
+      }
+      expect(delivery.sidebarSummary(a.conversation)).toEqual({ id: withdrawn.id, state: expected });
+      l = restart();
+      expect(l.page({}).items).toEqual([{
+        id: withdrawn.id, conversation: a.conversation, seq: withdrawn.seq, state: "cancelled", summaryState: expected,
+      }]);
+      expect(l.get(steer.id)).toMatchObject({ state: adopted ? "completed" : "uncertain", worker: owner.attempt });
+      expect(l.get(withdrawn.id)?.state).toBe("cancelled");
+    });
+  }
+});
 
 test("reject damaged or foreign conversation cursors", () =>
   trial((l) => {

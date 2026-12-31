@@ -54,7 +54,17 @@ type Edit = { request: string; digest: string };
 // A protected reference needs a fresh tool-free turn. The active SDK
 // session cannot borrow another submission's authorization.
 const protectedTurn = (chips?: PromptChip[]) => chips?.some(chip => chip.reference?.grant);
-const queued = "state='queued' AND reason IN ('steer','followUp') AND worker IS NULL";
+const pendingModes = "('steer','followUp')";
+const queued = `state='queued' AND reason IN ${pendingModes} AND worker IS NULL`;
+const withdrawnPending = (row: string) =>
+  `${row}.state='cancelled' AND ${row}.worker IS NULL AND coalesce(${row}.reason,'') IN ${pendingModes}`;
+export const sidebarState = `CASE WHEN ${withdrawnPending("r")} THEN (
+  SELECT prior.state FROM runs prior
+  LEFT JOIN runs owner ON owner.attempt=prior.worker AND owner.conversation=prior.conversation
+  WHERE prior.conversation=r.conversation AND prior.seq<r.seq AND NOT (${withdrawnPending("prior")})
+  ORDER BY (prior.state='uncertain') DESC, (prior.state IN ${active}) DESC,
+    coalesce(owner.seq,prior.seq) DESC, prior.seq DESC LIMIT 1
+) END`;
 export const publicTask = ({ id, conversation, seq, reason, state, model, effort }: Task) =>
   ({ id, conversation, seq, reason, state, ...chosen({ model, effort }) });
 
@@ -136,6 +146,13 @@ export function payload(task: Task): Pick<Prepare, "working" | "taskModel" | "in
 
 export class Delivery {
   constructor(private ledger: Ledger) {}
+
+  sidebarSummary(conversation: string) {
+    const row = this.ledger.db.query<{ id: string; state: State | null }, [string]>(
+      `SELECT r.id,${sidebarState} AS state FROM runs r WHERE r.conversation=? ORDER BY r.seq DESC LIMIT 1`,
+    ).get(conversation);
+    return row?.state ? { id: row.id, state: row.state } : undefined;
+  }
 
   list(conversation: string) {
     const db = this.ledger.db;
@@ -233,7 +250,7 @@ export class Delivery {
     // Preserve untouched follow-ups. A more recent turn, branch change or retry fences this failure.
     if (!this.ledger.lookup(request) && this.ledger.db.query(
       `SELECT 1 FROM runs WHERE conversation=? AND seq>? AND
-       NOT (state='queued' AND coalesce(reason,'') IN ('steer','followUp') AND worker IS NULL) LIMIT 1`,
+       NOT (state='queued' AND coalesce(reason,'') IN ${pendingModes} AND worker IS NULL) LIMIT 1`,
     ).get(conversation, row.seq)) throw Error("unsafe_retry");
     const { input, images, chips, taskModel } = unpack(row.input);
     const choice = chosen(row);

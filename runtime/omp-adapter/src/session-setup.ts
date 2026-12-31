@@ -78,7 +78,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
   const grant = guarded || selection.aside ? { ...policy, memory: false, reviewHook: false, advisor: undefined } : policy;
   const domain: Domain = {
     workspace: cwd, agent: agentDir, project: config.project, grant,
-    port: target.port, personal: target.personal, providers: target.providers,
+    port: target.port, personal: target.personal, providers: target.providers, oauthProvider: target.personal ? target.oauthProvider?.() : undefined,
   };
   const viewSettings = await settingsView(api, domain);
   if (config.project) {
@@ -129,7 +129,9 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       projectTransport(model, permission.endpoint, target.port, authorized,
         recovery?.targets.map(item => item.model),
         !selection.aside && viewSettings.get("retry.enabled") === true) : undefined;
-    const access = target.personal && permission ? privateChat(model, permission.endpoint, target.key) : undefined;
+    const access = target.personal && (permission || domain.oauthProvider === model.provider) ?
+      privateChat(model, permission?.endpoint, () => target.key(model)) : undefined;
+    if (target.personal && !access) throw Error("not_configured");
     const reviewHook = !!projectMode && grant?.reviewHook === true;
     const accessTools = projectMode ? projectToolOptions(cwd, viewSettings, grant?.tools) : undefined;
     const mcpManager = accessTools?.restrictToolNames === false && accessTools.toolNames.includes("bash") ?

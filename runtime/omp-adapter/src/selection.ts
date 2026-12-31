@@ -15,15 +15,15 @@ function lastPick(store: Store, role: string) {
 // conversation exists is applied only once its first prompt has a write lease.
 export function modelControls(api: ConfigurationAPI, session: Agent, store: Store,
   resolved: ReturnType<typeof resolveModels>, view: Awaited<ReturnType<typeof settingsView>>, edit: DeliveryTask["edit"]) {
-  const { model: target, effort, available, initial, choice } = resolved;
+  const { model: target, effort, available, initial, choice, modelId } = resolved;
   const recorded = store.getModelPreset();
   const role = edit?.role ?? (!edit && store.getLastModelChangeRole({ skipEphemeral: true }) || "default");
   const picked = edit ?? lastPick(store, role);
   const selector = role === "default" ? recorded?.roles?.default : view.active.getModelRole(role);
   const current = !picked && selector ? api.resolveModelRoleValue(selector, available, { settings: view.active }) : undefined;
-  const base = picked?.model ? available.find(m => m.id === picked.model) : current ? current.model : initial;
+  const base = picked?.model ? available.find(m => modelId(m) === picked.model) : current ? current.model : initial;
   if (!base || !target) throw Error("not_configured");
-  const item = choice.items.find(m => m.id === base.id)!;
+  const item = choice.items.find(m => m.id === modelId(base))!;
   const level = picked?.effort ?? current?.thinkingLevel ?? item.defaultLevel;
   if (level && !item.levels.includes(level)) throw Error("unsupported_effort");
   if (recorded && !edit) session.settings.setSessionModelPreset(recorded);

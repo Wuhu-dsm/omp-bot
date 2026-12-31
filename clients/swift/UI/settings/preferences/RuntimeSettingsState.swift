@@ -8,7 +8,7 @@ enum PreferenceSection: String, CaseIterable, Identifiable {
     var heading: (title: String, icon: String, hint: String) {
         switch self {
         case .general: ("常规", "gearshape", "首次配置与当前工作区")
-        case .appearance: ("外观", "paintpalette", "窗口风景、字体和状态栏")
+        case .appearance: ("外观", "paintpalette", "明暗、字体和状态栏")
         case .keys: ("键盘", "keyboard", "发送按键和自定义快捷键")
         case .agent: ("智能体", "sparkles", "当前智能体与运行设置")
         case .accounts: ("供应商与账号", "person.2", "连接服务、切换或固定身份")
@@ -39,7 +39,7 @@ enum PreferenceSection: String, CaseIterable, Identifiable {
 
     var keywords: String {
         switch self {
-        case .appearance: "字号 透明度 动效 字体 壁纸 背景 深色 浅色 主题 跟随系统 风景 内存 上下文 状态栏"
+        case .appearance: "字号 透明度 动效 字体 深色 浅色 主题 明暗 内存 上下文 状态栏"
         case .keys: "快捷键 发送键 回车 冲突 录制 还原 轮换"
         case .accounts: "登录 服务商 身份"
         case .agent: "助手"
@@ -276,10 +276,6 @@ final class RuntimeSettings: ObservableObject {
         update(&draft.preview)
         objectWillChange.send()
         look.previewOptions(draft.preview, owner: owner)
-    }
-
-    func scene(_ scene: Landscape) {
-        change { look.choose(scene, in: &$0.theme) }
     }
 
     func leave(_ route: SettingsRoute? = nil) {

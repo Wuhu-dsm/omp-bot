@@ -1,7 +1,6 @@
 import AppKit
 
 final class WorkspaceChrome: Plane {
-    var suspended = false
     var coveredByPanel = false
 
     // AppKit flattens this view into its parent. Exclude the children while
@@ -15,7 +14,7 @@ final class WorkspaceChrome: Plane {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        suspended || coveredByPanel ? nil : super.hitTest(point)
+        coveredByPanel ? nil : super.hitTest(point)
     }
 }
 
@@ -57,9 +56,9 @@ func caption(_ text: String = "") -> NSTextField {
 }
 
 @MainActor
-func symbol(_ name: String, _ size: CGFloat = 14) -> NSImage? {
+func symbol(_ name: String, _ size: CGFloat = 14, weight: NSFont.Weight = .regular) -> NSImage? {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
+        .withSymbolConfiguration(.init(pointSize: size, weight: weight))
 }
 
 class Action: MotionButton {
@@ -122,7 +121,7 @@ class Action: MotionButton {
         case .danger: tint = p.error; background = p.error.withAlphaComponent(0.08)
         case .send where !isEnabled:
             tint = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? p.ink : p.secondary
-            background = theme.isDark && p.hasScenery ? p.control : p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
+            background = p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
         case .primary, .send:
             tint = p.sendForeground
             background = p.primary.withAlphaComponent(isEnabled ? 1 : 0.69)
@@ -139,8 +138,9 @@ class Action: MotionButton {
             NSGraphicsContext.restoreGraphicsState()
         }
         if down || hot > 0 {
-            let effect = prominent ? NSColor.white.withAlphaComponent(0.12) : p.hover
-            (down ? p.picked : effect.withAlphaComponent(effect.alphaComponent * hot)).setFill()
+            let effect = prominent ? p.sendForeground.withAlphaComponent(0.12) : p.hover
+            let pressed = prominent ? p.sendForeground.withAlphaComponent(0.18) : p.picked
+            (down ? pressed : effect.withAlphaComponent(effect.alphaComponent * hot)).setFill()
             shape.fill()
         }
         if (style == .subtle || style == .line || style == .accent) &&

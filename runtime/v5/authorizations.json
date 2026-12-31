@@ -2,7 +2,8 @@
   "personal": {
     "directory": "kimi",
     "credential": "kimi.key",
-    "targets": ["kimi-code/k3.2-flash", "kimi-code/k3.1-pro"]
+    "targets": ["kimi-code/k3.2-flash", "kimi-code/k3.1-pro"],
+    "oauth": { "method": "kimi-code", "domain": "kimi.com" }
   },
   "providers": [
     {

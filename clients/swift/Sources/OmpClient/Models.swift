@@ -18,11 +18,18 @@ public enum RunState: String, Codable, Sendable {
     public var isTerminal: Bool { !inFlight && self != .uncertain }
 }
 
+struct RunSummary: Decodable, Equatable, Sendable {
+    let id: String
+    let state: RunState
+}
+
 public struct Run: Decodable, Equatable, Sendable {
     public let id: String
     public let conversation: String
     public let seq: Int
     public let state: RunState
+    public internal(set) var summaryState: RunState?
+    let sessionSummary: RunSummary?
     public let reason: String?
     public let duplicate: Bool?
     public let model, effort: String?

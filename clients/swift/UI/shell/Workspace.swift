@@ -3,7 +3,6 @@ import OmpClient
 
 final class Workspace: Plane {
     let look: DesktopAppearance
-    let scenery: SceneryView
     let navigationGlass: NavigationGlassHost
     let sidebar: Sidebar
     let transcript: TranscriptView
@@ -31,7 +30,6 @@ final class Workspace: Plane {
     let backdrop = WorkspaceChrome()
     private let veil = NSButton()
     private let strip: ConversationHeading
-    private let sky = Wash()
     private let railStrip = TitleStrip()
     let inspector: Inspector
     private(set) var state = WorkspaceState()
@@ -60,13 +58,6 @@ final class Workspace: Plane {
     private var welcome: CGFloat = 1 { didSet { needsLayout = true } }
     private var arrival: CGFloat = 1 { didSet { transcript.alphaValue = arrival } }
     private var draftHeight: CGFloat = 0 { didSet { needsLayout = true } }
-    private var visibility: CGFloat = 1 {
-        didSet {
-            backdrop.alphaValue = visibility
-            backdrop.isHidden = visibility == 0
-            protectControls()
-        }
-    }
 
     private let motion = WorkspaceMotion()
 
@@ -79,7 +70,6 @@ final class Workspace: Plane {
 
     init(_ look: DesktopAppearance, workspace path: URL, branch: String) {
         self.look = look
-        scenery = SceneryView(look)
         navigationGlass = NavigationGlassHost(look)
         sidebar = Sidebar(look, workspace: path.lastPathComponent)
         transcript = TranscriptView(look)
@@ -90,15 +80,15 @@ final class Workspace: Plane {
         error = Banner(look)
         status = StatusBar(look, usage: editor.usage)
         cat = CatboyView(look)
-        strip = ConversationHeading(look, workspace: path.lastPathComponent, scenery: scenery)
+        strip = ConversationHeading(look, workspace: path.lastPathComponent)
         super.init(frame: .zero)
         wantsLayer = true
         backdrop.wantsLayer = true
         backdrop.passesClicks = true
-        install(scenery, backdrop)
-        sky.wantsLayer = true
+        addSubview(backdrop)
         status.contextAnchor = editor.bar
-        backdrop.install(sky, transcript, connectionLine, cat, editor, outbox, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
+        editor.input.allowsFocus = { [weak self] in self?.settingsPanel == nil }
+        backdrop.install(transcript, connectionLine, cat, editor, outbox, card, error, inspector, strip, veil, navigationGlass, sidebar, railStrip, status, completions)
         for pane in [aside as ContentDrawer, reading.drawer] {
             backdrop.addSubview(pane, positioned: .below, relativeTo: veil)
             pane.onPresent = { [weak self, weak pane] in
@@ -125,19 +115,6 @@ final class Workspace: Plane {
         veil.target = self
         veil.action = #selector(dismissOverlay)
         draftHeight = editor.preferredHeight
-        scenery.onImmersiveChange = { [weak self] enabled in
-            guard let self else { return }
-            backdrop.suspended = enabled
-            if !enabled { backdrop.isHidden = false }
-            protectControls()
-            animate(0.23, (\.visibility, enabled ? 0 : 1))
-        }
-        transcript.onReadingLayout = { [weak self] in self?.updateReadingMask() }
-        transcript.onBackdrop = { [weak self] point in
-            guard let self else { return }
-            scenery.click(at: scenery.convert(point, from: transcript))
-        }
-        cat.onTripleClick = { [weak scenery] in scenery?.triggerEgg() }
         editor.onHeight = { [weak self] in
             guard let self else { return }
             let height = editor.preferredHeight
@@ -158,8 +135,6 @@ final class Workspace: Plane {
             guard let self, !backdrop.coveredByPanel, showSettings?(.settings) != true else { return }
             toggleInspector(appearance: true)
         }
-        inspector.onPreview = { [weak scenery] in scenery?.toggleImmersive() }
-        inspector.onClue = { [weak scenery] in scenery?.triggerEgg() }
         inspector.onClose = { [weak self] in
             guard let self else { return }
             toggleInspector(appearance: inspector.showingAppearance)
@@ -200,12 +175,10 @@ final class Workspace: Plane {
         welcome = state.welcome ? 1 : 0
         arrival = 1
         draftHeight = editor.preferredHeight
-        visibility = backdrop.suspended ? 0 : 1
-        layer?.removeAnimation(forKey: "palette")
     }
 
     private func protectControls() {
-        let covered = backdrop.suspended || visibility < 1 || shielded || content?.coversInput == true
+        let covered = shielded || content?.coversInput == true
         card.covered = covered
         guard covered != editor.covered else { return }
         let input = editor.input
@@ -225,20 +198,12 @@ final class Workspace: Plane {
     }
 
     func apply() {
-        if look.hasScenery { layer?.removeAnimation(forKey: "palette") }
         if !animating { settle() }
-        else if !look.hasScenery && layer?.backgroundColor != look.palette.stock.cgColor && card.state?.token == nil {
-            let fade = CATransition()
-            fade.duration = 0.2
-            fade.type = .fade
-            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            layer?.add(fade, forKey: "palette")
-        }
         appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
         window?.childWindows?.compactMap { $0 as? GalleryPanel }.forEach { $0.apply(look) }
-        layer?.backgroundColor = look.palette.stock.cgColor
+        (window?.attachedSheet as? AttachmentPreview)?.apply(look)
         let p = look.palette
-        sky.applyWorkspace(look, palette: p)
+        layer?.backgroundColor = p.stock.cgColor
         heading.rootView = WindowHeading(self, expanded: showSidebar)
         strip.apply()
         navigationGlass.apply(look)
@@ -275,7 +240,6 @@ final class Workspace: Plane {
             pendingArrival = !value.welcome && !value.waitingForReceipt
             if !pendingArrival { animate(0, (\.arrival, 1)) }
             card.update(nil)
-            layer?.removeAnimation(forKey: "palette")
         }
         state = value
         sidebar.setFocused(value.focused)
@@ -285,8 +249,6 @@ final class Workspace: Plane {
         if lostFocus { card.cancelTakeover(); settle() }
         card.waiting = value.active?.state == .waiting
         if request?.token != nil {
-            scenery.revealWorkspace()
-            layer?.removeAnimation(forKey: "palette")
             pendingArrival = false
             animate(0, (\.welcome, 0), (\.arrival, 1))
         } else {
@@ -372,8 +334,7 @@ final class Workspace: Plane {
         guard state.editable else { return }
         if input.isEditable {
             window?.makeFirstResponder(input)
-        } else if shielded && !overlay && !backdrop.suspended &&
-                    visibility == 1 && content?.coversInput != true {
+        } else if shielded && !overlay && content?.coversInput != true {
             // The selected draft is ready before the narrow sidebar finishes sliding away.
             resumeInput = input.selectedRange()
         }
@@ -415,9 +376,6 @@ final class Workspace: Plane {
                                               bottom: floor, progress: exposure, zoomLevel: enlargement) ?? 0)
         let area = w - left - right
         backdrop.frame = bounds
-        scenery.frame = bounds
-        sky.place(0, 0, w, look.hasScenery ? 110 : h)
-        scenery.workspaceRight = right > 0 ? w - right : nil
         protectControls()
         veil.isHidden = !shielded
         if shielded {
@@ -430,7 +388,7 @@ final class Workspace: Plane {
         sidebar.place(visibleSide - rail, 40, rail, floor - 40)
         status.place(0, floor, w, GlassMetrics.footer)
         inspector.isHidden = inset == 0
-        inspector.place(w - inset, gutter, panel - gutter, floor - 2 * gutter)
+        inspector.place(w - inset, gutter, panel - gutter, min(floor - 2 * gutter, inspector.maximumHeight))
         if !changingSpace && !fullScreen && titleTravel == 0, let window, !window.styleMask.contains(.fullScreen) {
             lightsEdge = HeadingHost.lightsEdge(in: window)
         }
@@ -442,8 +400,8 @@ final class Workspace: Plane {
         railStrip.place(0, 0, heading.frame.maxX + 2, 36)
         let padding: CGFloat = narrow ? 12 : 18
         let available = max(0, area - 2 * padding)
-        let homeWidth = look.hasScenery ? min(746, max(600, available * 0.76)) : 746
-        let chatWidth: CGFloat = look.hasScenery ? 800 : 736
+        let homeWidth: CGFloat = 746
+        let chatWidth: CGFloat = 736
         let col = min(available, chatWidth + (homeWidth - chatWidth) * welcome).rounded()
         let finalLeft = narrow || !showSidebar ? 0 : rail
         let finalRight = showInspector ? panelSize(preferredPanelWidth, left: finalLeft) : 0
@@ -462,7 +420,7 @@ final class Workspace: Plane {
         let room = floor - head - notice - 20
         let reserve = completions.isHidden ? 0 : completions.minimumHeight + Completions.editorGap
         let home = WelcomeLayout(height: h, head: head, floor: floor, notice: notice, narrow: narrow,
-                                 scenic: look.hasScenery, shelf: editor.attachments.height,
+                                 shelf: editor.attachments.height,
                                  minimumPickerBottom: top + Completions.referenceReserve)
         editor.limit = state.welcome ? home.limit : max(133, room - max(65, reserve))
         let draft = min(editor.limit, draftHeight)
@@ -472,7 +430,6 @@ final class Workspace: Plane {
         editor.place(origin, inputY, col, draft)
         quickPicker?.needsLayout = true
         settingsPanel?.needsLayout = true
-        editor.alignLight(in: scenery, rail: visibleSide)
         completions.alphaValue = suggestions
         let free = max(0, editor.frame.minY - ceiling - reserve)
         let logoSpace = state.welcome ? min(84, free) : 0
@@ -489,12 +446,8 @@ final class Workspace: Plane {
         card.position(x: origin, y: promptY, width: col)
         for layer in [outbox as NSView, connectionLine] { layer.alphaValue = completions.isHidden ? 1 : 0 }
         let queueHeight = outbox.position(at: editor.frame, ceiling: head + notice + 46)
-        let radius = Panel.Kind.notice.radius
-        scenery.panels = [scenery.pane(inspector), scenery.pane(content), scenery.pane(card, radius: radius),
-                          scenery.pane(outbox, radius: radius)].compactMap { $0 } + completions.panes
         let progressHeight: CGFloat = connectionLine.isHidden ? 0 : 26
         connectionLine.place(origin, inputY - queueHeight - (atTop ? 0 : notice) - progressHeight - 4, col, progressHeight)
         transcript.place(origin, head + (atTop ? notice : 0), col, inputY - queueHeight - notice - head - progressHeight - 9)
-        updateReadingMask()
     }
 }

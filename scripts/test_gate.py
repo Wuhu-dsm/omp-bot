@@ -1,6 +1,7 @@
 """Self-check the dev5 gate against small, intentionally invalid candidates."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import plistlib
@@ -63,24 +64,14 @@ class GateChecksTest(unittest.TestCase):
         base = gate.ROOT / 'assets/desktop'
         assets = {Path(p).relative_to('assets/desktop') for p in gate.paths(gate.ROOT)
                   if p.startswith('assets/desktop/')}
-        self.assertEqual(macos.SCENES, ('toussaint', 'wulin', 'lujia'))
-        palettes = json.loads((base / 'theme-colors.json').read_text(encoding='utf-8'))['landscapes']
-        self.assertEqual([(entry['id'], entry['mode']) for entry in palettes],
-                         [('toussaint', 'light'), ('wulin', 'dark'), ('lujia', 'dark')])
-        signed = (gate.ROOT / 'docs/ui-signed/M5-models/state.js').read_text(encoding='utf-8')
-        themes = re.search(r'^const themes=(.+);$', signed, re.MULTILINE)
-        self.assertIsNotNone(themes)
-        self.assertEqual(json.loads(themes[1]), [[p['id'], p['label'], p['mode']] for p in palettes])
-        brand = (gate.ROOT / 'docs/ui-signed/M5-models/brand.js').read_text(encoding='utf-8')
-        paints = re.search(r'^const paints=(.+);$', brand, re.MULTILINE)
-        self.assertIsNotNone(paints)
-        colors = ('ink', 'stock', 'chrome', 'accent', 'secondaryAccent', 'primaryButton', 'sendFg', 'welcomePrism')
-        self.assertEqual(json.loads(paints[1]), {p['id']: {k: p[k] for k in colors} for p in palettes})
-        self.assertEqual({p.as_posix() for p in assets if p.suffix == '.webp'},
-                         {f'{folder}{scene}.webp' for scene in macos.SCENES for folder in ('', 'previews/')})
-        self.assertEqual({p.as_posix() for p in assets if p.suffix == '.wgsl'},
-                         {'catboy.wgsl', 'glass.wgsl', 'scrim.wgsl', 'scenery/base.wgsl', 'scenery/finish.wgsl',
-                          'scenery/toussaint.wgsl', 'scenery/wulin.wgsl', 'scenery/lujia.wgsl'})
+        catalog = json.loads((base / 'theme-colors.json').read_text(encoding='utf-8'))
+        self.assertEqual(set(catalog), {'baseWithoutBackground'})
+        palettes = catalog['baseWithoutBackground']
+        self.assertEqual(set(palettes), {'light', 'dark'})
+        self.assertNotEqual(palettes['light']['stock'], palettes['dark']['stock'])
+        for palette in palettes.values():
+            self.assertEqual(palette['stock']['alpha'], 1)
+        self.assertEqual({p.as_posix() for p in assets if p.suffix in ('.wgsl', '.webp')}, {'catboy.wgsl'})
         self.assertEqual(assets, set(map(Path, macos.DESKTOP)))
         for name in assets:
             original = base / name
@@ -99,14 +90,19 @@ class GateChecksTest(unittest.TestCase):
         self.assertEqual(private.read_text(), 'private')
         catalog = source / 'theme-colors.json'
         original = catalog.read_bytes()
-        for key, value in [('id', 'wulin'), ('id', 'retired'), ('mode', 'day'), ('mode', 'light')]:
-            data = json.loads(original)
-            data['landscapes'][-1][key] = value
-            catalog.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, 'unexpected landscape catalog'):
+        for invalid in ({'baseWithoutBackground': palettes, 'landscapes': []},
+                        {'baseWithoutBackground': {'light': palettes['light']}},
+                        {'baseWithoutBackground': {**palettes, 'other': palettes['dark']}}):
+            catalog.write_text(json.dumps(invalid))
+            with self.assertRaisesRegex(ValueError, 'unexpected desktop'):
                 macos.desktop(self.root, destination, isolated_environment(self.root))
         catalog.write_bytes(original)
-        for name in ('Geist.ttf', 'catboy-app.png', 'lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
+        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl', 'glass.wgsl', 'scrim.wgsl'):
+            extra = self.write('assets/desktop/' + name, 'retired')
+            with self.assertRaisesRegex(ValueError, 'unexpected desktop artwork'):
+                macos.desktop(self.root, destination, isolated_environment(self.root))
+            extra.unlink()
+        for name in ('Geist.ttf', 'catboy-app.png', 'catboy.wgsl', 'theme-colors.json'):
             path = source / name
             data = path.read_bytes()
             path.unlink()
@@ -126,9 +122,9 @@ class GateChecksTest(unittest.TestCase):
         before = candidate(self.root)
         self.write('clients/swift/UI/out/old.swift', 'struct Stale {}')
         self.assertEqual(candidate(self.root), before)
-        with patch.object(macos, 'run') as run, self.assertRaisesRegex(ValueError, 'out/old.swift'):
-            macos.compile_swift(self.root, self.root / 'client', isolated_environment(self.root))
-        run.assert_not_called()
+        with patch.object(macos, 'run') as invoke, self.assertRaisesRegex(ValueError, 'out/old.swift'):
+            macos.compile_swift(self.root, self.root / 'client', isolated_environment(self.root), invoke=invoke)
+        invoke.assert_not_called()
         scratch = self.root / 'scratch'
         fixture = self.write('scratch/omp-swift-current/window', 'same candidate')
         fixture.chmod(0o500)
@@ -163,7 +159,7 @@ class GateChecksTest(unittest.TestCase):
             self.write(prefix + path, 'data').chmod(0o755)
         for asset in macos.DESKTOP:
             target = self.write(prefix + 'Resources/desktop/' + asset, 'asset')
-            if asset.endswith(('.wgsl', '.webp', '.json')):
+            if asset.endswith(('.wgsl', '.json')):
                 shutil.copyfile(gate.ROOT / 'assets/desktop' / asset, target)
         addon = self.write(prefix + 'Resources/sdk/packages/natives/native/' + macos.ADDON, 'addon')
         manifests = [
@@ -181,16 +177,18 @@ class GateChecksTest(unittest.TestCase):
         plist.write_bytes(plistlib.dumps(info))
         macos.inventory(app)
         desktop = app / 'Contents/Resources/desktop'
-        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
+        for name in ('catboy.wgsl', 'catboy-light.svg', 'catboy-dark.svg', 'theme-colors.json'):
             path = desktop / name
             original = path.read_bytes()
             path.unlink()
             with self.assertRaisesRegex(ValueError, 'missing bundle items'):
                 macos.inventory(app)
-            shutil.copyfile(desktop / name.replace('lujia', 'wulin'), path)
-            with self.assertRaisesRegex(ValueError, 'duplicate scene content'):
-                macos.inventory(app)
             path.write_bytes(original)
+        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
+            extra = self.write(prefix + 'Resources/desktop/' + name, 'retired')
+            with self.assertRaisesRegex(ValueError, 'invalid bundle item'):
+                macos.inventory(app)
+            extra.unlink()
         shim = self.write(prefix + 'Resources/sdk/packages/coding-agent/src/index.ts', 'stale')
         with self.assertRaises(ValueError):
             macos.inventory(app)
@@ -632,26 +630,65 @@ class GateChecksTest(unittest.TestCase):
         env = isolated_environment(self.root)
         with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'gate')}):
             run = gate.Run(self.root, 'pr')
+        with self.assertRaisesRegex(ValueError, 'second'):
+            with run.stage('second check'):
+                with self.assertRaisesRegex(ValueError, 'first'):
+                    with run.stage('first check'):
+                        raise ValueError('first failure')
+                raise ValueError('second failure')
+        self.assertEqual(run.data['failure'], 'first check')
+        self.assertEqual(run.data.get('error'), 'first failure')
+        self.assertEqual({s['error'] for s in run.data['stages']}, {'first failure', 'second failure'})
         for word in ('one', 'two'):
             self.assertEqual(run.invoke(['/bin/echo', word], env), word + '\n')
         subcommand = (
             "import subprocess, pathlib; "
-            "p = subprocess.Popen(['/bin/sleep', '4']); "
-            "pathlib.Path('pid').write_text(str(p.pid)); "
-            "print('first failure', flush=True); p.wait()"
+            "p = subprocess.Popen(['/bin/sleep', '12']); "
+            "print('first failure', flush=True); "
+            "ready = pathlib.Path('pid.ready'); ready.write_text(str(p.pid)); "
+            "ready.replace('pid'); p.wait()"
         )
+        work = self.root / 'compiler'
+        work.mkdir()
+        command = [sys.executable, '-I', '-B', '-c', subcommand]
+        log = run.out / 'macos-build.log'
         with self.assertRaises(subprocess.TimeoutExpired):
-            run.invoke([sys.executable, '-I', '-B', '-c', subcommand], env, timeout=1)
-        self.assertEqual((run.out / 'run.log').read_text(), 'one\ntwo\nfirst failure\n')
-        pid = int((self.root / 'pid').read_text())
-        for _ in range(100):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.01)
-        else:
-            self.fail('timed-out child survived the gate command')
+            run.invoke(command, env, timeout=1, log_name=log.name, cwd=work)
+        self.assertEqual((run.out / 'run.log').read_text(), 'one\ntwo\n')
+        self.assertEqual(log.read_text(), 'first failure\n')
+        marker = work / 'pid'
+
+        def assert_child_gone():
+            pid = int(marker.read_text())
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return
+                time.sleep(0.01)
+            self.fail('child survived the gate command')
+
+        assert_child_gone()
+        marker.unlink()
+        failure = subcommand.replace('p.wait()', 'raise SystemExit(7)')
+        with self.assertRaisesRegex(ValueError, 'exited 7'):
+            run.invoke([*command[:-1], failure], env, timeout=1, log_name=log.name, cwd=work)
+        assert_child_gone()
+        marker.unlink()
+        with self.assertRaises(KeyboardInterrupt), run.parallel(1) as pool:
+            worker = pool.submit(run.invoke, command, env, timeout=20, log_name=log.name, cwd=work)
+            deadline = time.monotonic() + 4
+            while not marker.is_file() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(marker.is_file())
+            interrupted = time.monotonic()
+            raise KeyboardInterrupt
+        self.assertLess(time.monotonic() - interrupted, 4)
+        self.assertTrue(worker.done())
+        assert_child_gone()
+        self.assertEqual(log.read_text(), 'first failure\n' * 3)
+        with self.assertRaisesRegex(ValueError, 'interrupted'):
+            run.invoke(command, env, log_name=log.name, cwd=work)
 
     def test_isolated_environment(self):
         with patch.dict(os.environ, {'HOME': '/outside', 'USERPROFILE': '/outside',
@@ -1152,10 +1189,42 @@ class GateChecksTest(unittest.TestCase):
             self.write(f'runtime/v5/tests/unit{i}.test.ts',
                        f'import {{expect, test}} from "bun:test"; test("unit {i}", () => expect({i}).toBe({i}));')
             expected.append(f'unit{i}.test.ts::unit {i}')
+        self.write('runtime/v5/unplanned.spec.ts',
+                   'import {expect, test} from "bun:test"; test("extra", () => expect(1).toBe(1));')
         found, count = gate.bun_cases(run, isolated_environment(self.root))
-        self.assertCountEqual(found, expected)
-        self.assertEqual(count, 6)
-        self.assertEqual(len(list(run.out.glob('bun-*.xml'))), 3)
+        self.assertCountEqual(found, expected + ['unplanned.spec.ts::extra'])
+        self.assertEqual(count, 7)
+        self.assertEqual(len(list(run.out.glob('bun-*.xml'))), 6)
+        files = ['unit0.test.ts']
+        profile = isolated_environment(self.root)
+        self.assertFalse(gate.workers.uses_swift(run, profile, files))
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            headless = gate.Run(gate.ROOT, 'focus')
+        self.assertFalse(gate.workers.uses_swift(headless, profile, ['swift.journey.test.ts']))
+        invoke = run.invoke
+
+        def overlap(command, env, **options):
+            command = list(command)
+            command[4] += (f'\n(await import("node:fs")).appendFileSync({json.dumps(str(run.out / "run.log"))}, '
+                           '"PASS test_gate.py::parallel\\n");')
+            return invoke(command, env, **options)
+
+        with patch.object(run, 'invoke', side_effect=overlap):
+            self.assertFalse(gate.workers.uses_swift(run, profile, files))
+        self.write('runtime/v5/tests/unit0.test.ts', 'import "./helper";')
+        self.write('runtime/v5/tests/helper.ts', 'import "./shell";')
+        self.assertTrue(gate.workers.uses_swift(run, profile, files))
+        self.write('runtime/v5/tests/shell.ts', 'export const action = 1')
+        self.assertTrue(gate.workers.uses_swift(run, profile, files))
+        self.write('runtime/v5/tests/helper.ts', '''
+            const name = process.env.TEST_SHELL ?? "shell";
+            const { action } = await import("./" + name + ".ts");
+            console.log(action);
+        ''')
+        self.assertTrue(gate.workers.uses_swift(run, profile, files))
+        planned = {ref: cases.Case('observe', 'L1', ref) for ref in expected}
+        with self.assertRaisesRegex(ValueError, 'unplanned.spec.ts'):
+            cases.verify(planned, found)
 
         plan = {'A': cases.Case('observe', 'L1', 'x.test.ts::actual')}
         row = '<testcase file="x.test.ts" name="actual" assertions="2">{}</testcase>'
@@ -1180,12 +1249,14 @@ class GateChecksTest(unittest.TestCase):
                 cases.verify(plan, actual)
 
     def test_impact_selection(self):
-        from gate_lib import impact
+        from types import SimpleNamespace
+        from gate_lib import file_hash, impact
         plan = {f'M{n}.1-01': cases.Case('observe', layer, name + '.test.ts::actual')
                 for n, name, layer in [(51, 'ledger', 'L1'), (56, 'appearance.ui', 'L2'),
                                        (57, 'shell.ui', 'L2'), (60, 'shell.journey', 'L2.5'),
                                        (62, 'host.journey', 'L2.5')]}
         plan['M57.2-01'] = cases.Case('same file', 'L2', 'shell.ui.test.ts::other')
+        plan['M80.1-01'] = cases.Case('model hub', 'L2', 'model-hub.ui.test.ts::other')
         plan['M51.3-01'] = cases.Case('guard', 'L1', 'test_gate.py::guard')
         ui = 'clients/swift/UI/composer/Composer.swift'
         def selected(*paths, ids=(), removed=()):
@@ -1197,24 +1268,160 @@ class GateChecksTest(unittest.TestCase):
         self.assertIn('M51.1-01', selected('runtime/v5/tests/ledger.test.ts'))
         for path in ('runtime/v5/protocol.ts', 'runtime/v5/server/ledger.ts', 'runtime/v5/runner/access.ts',
                      'runtime/omp-adapter/src/index.ts', 'runtime/v5/tests/host.ts', 'bun.lock',
-                     'clients/swift/UI/approval/Card.swift', 'clients/swift/UI/shell/ServiceLaunch.swift',
+                     'clients/swift/UI/approval/Card.swift',
                      'runtime/v5/tests/unknown.test.ts', 'scripts/gate.py', 'new/unknown'):
             self.assertEqual(selected(ui, path), plan, path)
         self.assertEqual(selected(ui, removed=[ui]), plan)
+        missing = {k: row for k, row in plan.items() if k != 'M60.1-01'}
+        self.assertEqual(impact.select(missing, {ui}, (), set())[0], missing)
         self.assertEqual(gate.result_scope('dev', {}, {}, verified=True), 'dev-passed')
         args = gate.arguments(['--dev', '--since', 'local', '--cases', 'M62.1-01'])
         data = {'case_scope': {'ids': [], 'reduced': []}}
-        self.assertEqual(impact.coverage(args, data, plan, {ui}, set(), True), plan)
+        approved = gate.arguments(['--dev', '--allow-full', '--since', 'local', '--cases', 'M62.1-01'])
+        self.assertEqual(impact.coverage(approved, data, plan, {ui}, set(), True), plan)
         self.assertIn('M62.1-01', impact.coverage(args, data, plan, {ui}, set(), False))
         self.assertEqual(impact.coverage(gate.arguments(['--pr']), data, plan, {ui}, set(), False), plan)
         self.assertTrue(data['selection']['full'])
 
+        settings = 'clients/swift/UI/settings/'
+        content = settings + 'preferences/SettingsContent.swift'
+        picker = settings + 'picker/QuickPicker.swift'
+        flow = 'clients/swift/UI/onboarding/ProviderFlow.swift'
+        def view(body):
+            return 'import SwiftUI\nstruct Sample: View {\nvar body: some View {\n' + body + '\n}\n}\n'
+
+        edits = {
+            content: (view('Text("ok")\n    .padding(.vertical, 4).padding(.horizontal, 8)'), '4', '6'),
+            settings + 'preferences/RuntimeSettingsView.swift': (view('HStack(spacing: 5) {\nText("ok")\n}'), '5', '6'),
+            settings + 'models/HubOverlay.swift': (view('VStack(alignment: .leading, spacing: 11) {\nText("ok")\n}'), '11', '9'),
+            picker: ('import AppKit\nclass Sample: NSView {\nlet lens = NSImageView()\n'
+                     'override func layout() {\n    lens.place(16, 13, 16, 16)\n}\n}\n', '13', '14'),
+            'clients/swift/UI/onboarding/ProviderSheet.swift':
+                (view('Text("ok")'), 'Text("ok")', 'Text("ok")\n    .accessibilityRemoveTraits(.isSelected)'),
+            flow: ('var caption: String {\n    switch owner.method {\n    case .isolated: return "隔离服务"\n    }\n}',
+                   '隔离服务', '隔离连接'),
+        }
+        for path, (source, _, _) in edits.items():
+            self.write(path, source)
+        self.write('clients/swift/UI/Controls.swift', '''
+import AppKit
+extension NSView {
+    func place(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+        let rect = NSRect(x: x, y: y, width: width, height: height)
+        frame = rect
+    }
+}
+''')
+        self.write(ui, 'Text(title)')
+        self.repo()
+        out = tempfile.TemporaryDirectory()
+        self.addCleanup(out.cleanup)
+        run = SimpleNamespace(root=self.root, out=Path(out.name).resolve() / 'dev')
+
+        def development(*options):
+            args = gate.arguments(['--dev', '--allow-full', *options])
+            run.data = dict(case_scope=cases.scope(self.root, args.base, plan, args.cases, development=True))
+            if args.since:
+                run.data['candidate'] = candidate(self.root, run.data.setdefault('snapshot', {}))
+            delta = impact.changes(run, args, gate.paths(self.root))
+            return impact.coverage(args, run.data, plan, *delta)
+
+        def freeze(*, save_views=True):
+            snapshot = {}
+            previous = dict(mode='fast', result='static-only', run_id='local', snapshot=snapshot,
+                            candidate=candidate(self.root, snapshot), case_scope=run.data['case_scope'])
+            if save_views:
+                impact.remember_views(self.root, previous)
+            result = run.out.parent / 'local/result.json'
+            result.parent.mkdir(exist_ok=True)
+            result.write_text(json.dumps(previous))
+            result.with_name('frozen.sha256').write_text(file_hash(result))
+
+        for path, (source, old, new) in edits.items():
+            with self.subTest(path=path):
+                self.write(path, source.replace(old, new))
+                self.assertEqual(development(), plan if path == flow else local)
+            self.write(path, source)
+        computation = b'''import SwiftUI
+struct PreviewLimit {
+    let padding: (Int) -> Int
+}
+func settings(_ policy: PreviewLimit) -> some View {
+    let count = policy
+        .padding(4)
+    return Text("Settings").disabled(count == 4)
+}
+'''
+        updated = computation.replace(b'.padding(4)', b'.padding(6)')
+        self.assertFalse(impact.presentation(computation, updated, {content: updated}, set()))
+        freeze()
+        self.write(content, edits[content][0].replace('4', '6'))
+        self.assertEqual(development('--since', 'local', '--cases', 'M62.1-01'),
+                         {**local, 'M62.1-01': plan['M62.1-01']})
+        freeze(save_views=False)
+        self.write(content, edits[content][0].replace('4', '7'))
+        self.assertEqual(development('--since', 'local'), plan)
+        freeze()
+        self.write(content, edits[content][0].replace('4', '8'))
+        self.assertEqual(development('--since', 'local'), local)
+        self.write(flow, edits[flow][0].replace('isolated', 'key'))
+        self.assertEqual(development('--cases', 'M62.1-01'), plan)
+        self.write(flow, edits[flow][0])
+        for path, change in ((content, '.padding(.vertical, permission ? 4 : 6).padding(.horizontal, 8)'),
+                             (content, '.padding(.vertical, 4).disabled(false)'),
+                             (content, 'let token = ".padding(4)"'),
+                             (picker, 'lens.place(railWidth + 16, delay(14), 16, 16)'),
+                             (flow, edits[flow][0].replace('隔离服务', r'\(account.id)'))):
+            with self.subTest(change=change):
+                self.write(path, change)
+                self.assertEqual(development(), plan)
+                self.write(path, edits[path][0])
+
+        old_approval = 'func enforce() { runtime.begin(timeout: 30) }'
+        self.write(ui, old_approval)
+        self.assertEqual(development(), plan)
+        self.write(ui, 'Text(title)')
+        shadow = self.write('clients/swift/UI/Shadow.swift', '''
+import SwiftUI
+extension View {
+    func padding(_ edge: Edge.Set, _ amount: Int) -> some View {
+        startSession()
+        return self
+    }
+}
+''')
+        subprocess.run(['git', 'add', shadow], cwd=self.root, check=True)
+        freeze()
+        self.write(content, edits[content][0].replace('4', '6'))
+        self.assertEqual(development('--since', 'local'), plan)
+        shadow.unlink()
+        subprocess.run(['git', 'add', '-u', shadow], cwd=self.root, check=True)
+        self.write(content, edits[content][0])
+
+        self.write(ui, 'connection.send()')
+        freeze()
+        self.write(ui, 'Text(label)')
+        self.assertEqual(development('--since', 'local'), plan)
+        self.write(ui, 'Text(title)')
+        self.write(content, '.disabled(!editable)')
+        freeze()
+        self.write(content, edits[content][0].replace('4', '6'))
+        self.assertEqual(development('--since', 'local'), plan)
+        (self.root / content).unlink()
+        self.assertEqual(development(), plan)
+        self.write(content, edits[content][0])
+        new = 'clients/swift/UI/shell/Panel.swift'
+        self.write(new, '.padding(6)')
+        self.assertEqual(development(), plan)
+        subprocess.run(['git', 'add', new], cwd=self.root, check=True)
+        self.assertEqual(development(), plan)
+
     def test_input_fingerprint(self):
         from gate_lib import reuse
-        dep = self.write('deps/lib.ts', 'one')
+        dep = self.write('deps/lib.ts', 'x' * 524288 + 'one')
         stamp = dep.stat().st_mtime_ns
         before = reuse.tree(dep.parent)
-        dep.write_text('two')
+        dep.write_text('x' * 524288 + 'two')
         os.utime(dep, ns=(stamp, stamp))
         self.assertNotEqual(before, reuse.tree(dep.parent))
         alias = dep.parent / 'link'
@@ -1239,12 +1446,276 @@ class GateChecksTest(unittest.TestCase):
         self.assertNotEqual(key, reuse.key(identity, ['A'], False))
         self.assertNotEqual(key, reuse.key(identity, ['B'], True))
 
+        from gate_lib import swift_build, workers
+        source = self.write('clients/swift/UI/Window.swift', 'window')
+        flags = self.write('runtime/v5/tests/shell.ts', 'flags')
+        rules = self.write('scripts/gate_lib/paste_rules.ts', 'rules')
+        alias.unlink()
+        self.repo()
+        baseline = candidate(self.root)
+
+        def build(hit, *, mode='dev', fresh=False, environment=inputs):
+            with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+                run = gate.Run(self.root, mode)
+            run.data.update(environment=environment, candidate=baseline)
+            env = isolated_environment(run.out)
+            compiled = {name: Path(env['TMPDIR']) / name for name in ('window', 'desktop')}
+            for name, path in compiled.items():
+                path.write_text(name)
+                path.chmod(0o700)
+            with patch.object(run, 'invoke', return_value=json.dumps(compiled, default=str)) as compiler:
+                paths, hashes = workers.fixtures(run, env, fresh=fresh)
+            self.assertEqual(compiler.call_count, 0 if hit else 1)
+            for name, path in paths.items():
+                self.assertIn(Path(env['TMPDIR']), path.parents)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o500)
+                self.assertEqual(path.read_text(), name)
+                self.assertEqual(env['OMP_TEST_' + name.upper() + '_SHA256'], hashes[name])
+            return run
+
+        first = build(False)
+        first.data.update(result='dev-passed', cache=dict(key=key, hit=False))
+        result = first.out / 'result.json'
+        result.write_text(json.dumps(first.data))
+        receipt = reuse.pointer(first.out.parent, key)
+        receipt.write_text(json.dumps(dict(source=first.out.name, hashes={'result.json': reuse.file_hash(result)})))
+        workers.publish_fixtures(first)
+        self.write('runtime/v5/server/job.ts', 'changed')
+        baseline = candidate(self.root)
+        build(True)
+        for mode in ('pr', 'milestone'):
+            build(False, mode=mode)
+        cold = build(False, mode='focus')
+        cold.data.update(result='diagnostic-only', stages=[dict(name='same candidate', result='passed')])
+        cold_result = cold.out / 'result.json'
+        cold_result.write_text(json.dumps(cold.data))
+        workers.publish_fixtures(cold)
+        for mode in ('focus', 'pr', 'milestone'):
+            restored = build(True, mode=mode)
+            self.assertEqual(restored.data['swift_fixtures']['source'], cold.out.name)
+            self.assertNotIn('swift_incremental', restored.data)
+        build(False, mode='focus', fresh=True)
+        build(False, mode='milestone', fresh=True)
+        local_sources = ('clients/swift/UI/Local.swift', 'clients/swift/Tests/Shell.swift',
+                         'runtime/v5/tests/swift/Preferences.swift')
+        self.write('.gitignore', ''.join(f'/{p}\n' for p in local_sources))
+        for name in local_sources:
+            native = self.write(name, 'ignored native source')
+            self.assertNotIn(name, subprocess.check_output(
+                ['git', 'ls-files', '--others', '--exclude-standard'], cwd=self.root, text=True).splitlines())
+            build(False, mode='pr')
+            native.unlink()
+        build(True, mode='pr')
+        old = cold_result.read_bytes()
+        cold_result.write_bytes(old + b' ')
+        build(False, mode='pr')
+        cold_result.write_bytes(old)
+        cold_artifact = cold.out.parent / '.swift-fixtures-cold'
+        cold_artifact.chmod(0o600)
+        with cold_artifact.open('r+b') as file:
+            file.seek(-1, 2)
+            file.write(b'!')
+        cold_artifact.chmod(0o400)
+        build(False, mode='pr')
+        build(False, fresh=True)
+        for name in (*inputs, 'export', 'sdk_build'):
+            build(False, environment={**inputs, name: 'changed'})
+        for path in (source, flags, rules, result):
+            original = path.read_bytes()
+            path.write_bytes(original + b' ')
+            build(False)
+            path.write_bytes(original)
+        moved = receipt.rename(first.out / 'other')
+        build(False)
+        receipt.symlink_to(moved)
+        build(False)
+        receipt.unlink()
+        moved.rename(receipt)
+        build(True)
+        artifact = first.out.parent / '.swift-fixtures'
+        artifact.chmod(0o600)
+        build(False)
+        with artifact.open('r+b') as file:
+            file.seek(-1, 2)
+            file.write(b'!')
+        artifact.chmod(0o400)
+        build(False)
+
+        cache = first.out.parent / '.swift-development'
+        state = cache / 'state.json'
+        target = json.loads(state.read_bytes())['directory']
+        object_file = cache / target / 'example.o'
+        object_file.write_text('abc')
+        seal = json.loads(state.read_bytes())
+        seal['artifacts'] = swift_build.inventory(object_file.parent)
+        state.write_text(json.dumps(seal))
+        times = object_file.stat()
+        object_file.write_text('xyz')
+        os.utime(object_file, ns=(times.st_atime_ns, times.st_mtime_ns))
+        env = isolated_environment(self.root)
+        with swift_build.environment(first, env, seal['key']):
+            self.assertFalse(first.data['swift_incremental']['fixtures']['restored'])
+            self.assertFalse(object_file.exists())
+        with self.assertRaisesRegex(ValueError, 'build failed'):
+            with swift_build.environment(first, env, seal['key']):
+                self.assertTrue(first.data['swift_incremental']['fixtures']['restored'])
+                raise ValueError('build failed')
+        self.assertFalse(state.exists())
+        self.assert_native_application_reuse(source, rules, inputs)
+
+    def assert_native_application_reuse(self, source, rules, inputs):
+        from gate_lib import macos, milestone, signed_swift
+        self.write('clients/swift/Sources/OmpClient/Client.swift', 'client')
+        compiler_entry = self.write('scripts/gate_lib/macos.py', 'compile')
+        self.write('runtime/v5/authorizations.json', '{"personal":{"directory":"agent"}}')
+        self.write('runtime/v5/package.json', '{"version":"1.0.0"}')
+        service = self.root / 'runtime/v5/server/job.ts'
+        ignore = self.root / '.gitignore'
+        self.write('.gitignore', ignore.read_text() + '/toolchain/\n')
+        header = self.write('toolchain/SDK/headers.json', 'one')
+        compatibility = self.write('toolchain/Swift/compatibility.a', 'one')
+        builtin = self.write('toolchain/Clang/builtin.h', 'one')
+        installation = 'toolchain/Xcode.app/Contents'
+        linker_root = installation + '/Developer/Toolchains/XcodeDefault.xctoolchain/usr'
+        linker = self.write(linker_root + '/bin/ld', 'one')
+        runtime = self.write(linker_root + '/lib/link.dylib', 'one')
+        framework = self.write(installation + '/SharedFrameworks/build.dylib', 'one')
+        (compatibility.parent / 'clang').symlink_to(builtin.parent)
+        rpaths = ['@loader_path/../lib', '@executable_path/../../../../../SharedFrameworks', '/usr/lib/swift']
+
+        def tool_fingerprint(_env):
+            commands = '\n'.join(f'    cmd LC_RPATH\n    cmdsize 32\n    path {path} (offset 12)' for path in rpaths)
+            libraries, absent = signed_swift.driver_libraries(lambda *_args: commands, {linker})
+            return {linker}, {header.parent, compatibility.parent, builtin.parent, *libraries}, set(), absent
+
+        tools = patch.object(signed_swift, 'selected_toolchain', side_effect=tool_fingerprint)
+        tools.start()
+        self.addCleanup(tools.stop)
+
+        def compile_native(root, binary, env, *, invoke):
+            binary.write_bytes(b'native Swift')
+            binary.chmod(0o755)
+
+        def bundle_service(root, contents, sdk, env, *, invoke):
+            (contents / 'service.ts').write_bytes(service.read_bytes())
+
+        def sign(cmd, *_args, **_kwargs):
+            self.assertEqual(cmd[0:3], ['/usr/bin/codesign', '--force', '--sign'])
+            binary = cmd[-1] / 'Contents/MacOS/catboy'
+            self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
+            binary.write_bytes(binary.read_bytes() + b' fresh signature')
+            return ''
+
+        def build(hit, *, mode='focus', fresh=False, environment=inputs):
+            with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+                run = gate.Run(self.root, mode)
+            run.data.update(candidate=candidate(self.root), environment=environment)
+            with patch.object(macos, 'desktop'), patch.object(macos, 'bundle_service', side_effect=bundle_service), \
+                    patch.object(macos, 'compile_swift', side_effect=compile_native) as compile_call, \
+                    patch.object(macos, 'validate', return_value={'verified': True}) as verify, \
+                    patch.object(run, 'invoke', side_effect=sign) as signing:
+                app, _ = milestone.application(run, {}, str(self.root), None, fresh=fresh)
+            self.assertEqual(compile_call.call_count, 0 if hit else 1)
+            self.assertIs(run.data['swift_application']['hit'], hit)
+            signing.assert_called_once()
+            verify.assert_called_once()
+            self.assertEqual((app / 'Contents/service.ts').read_bytes(), service.read_bytes())
+            self.assertEqual((app / 'Contents/MacOS/catboy').read_bytes(), b'native Swift fresh signature')
+            return run
+
+        def witnessed(run):
+            run.data['stages'] += [dict(name=name, result='passed') for name in ('case evidence', 'same candidate')]
+            run.data.update(assertions=1, cases={'M78.3-05': {
+                'layer': 'L2.5', 'passed': 'package.journey.test.ts::run signed application'}})
+
+        unsuccessful = build(False)
+        witnessed(unsuccessful)
+        unsuccessful.finish()
+        artifact = unsuccessful.out.parent / '.swift-application'
+        self.assertFalse(artifact.exists())
+        no_journey = build(False)
+        witnessed(no_journey)
+        no_journey.data['cases'].clear()
+        no_journey.data['result'] = 'diagnostic-only'
+        no_journey.finish()
+        self.assertFalse(artifact.exists())
+        original = build(False)
+        witnessed(original)
+        original.data['result'] = 'diagnostic-only'
+        original.finish()
+        self.assertEqual(artifact.stat().st_mode & 0o777, 0o400)
+
+        service.write_text('second candidate service')
+        for mode in ('focus', 'pr', 'milestone'):
+            restored = build(True, mode=mode)
+            self.assertNotEqual(restored.data['candidate'], original.data['candidate'])
+            self.assertEqual(restored.data['swift_application']['source'], original.out.name)
+        build(False, mode='focus', fresh=True)
+        build(False, mode='pr', fresh=True)
+        for name in ('tools', 'sdk_build', 'env', 'export'):
+            build(False, environment={**inputs, name: 'changed'})
+        for path in (source, compiler_entry, rules):
+            before = path.read_bytes()
+            path.write_bytes(before + b' ')
+            with self.assertRaisesRegex(ValueError, 'Swift application inputs changed during run'):
+                signed_swift.unchanged(restored, {})
+            build(False)
+            path.write_bytes(before)
+        for path in (header, compatibility, builtin, linker, runtime, framework):
+            old_times = path.stat()
+            path.write_text('two')
+            os.utime(path, ns=(old_times.st_atime_ns, old_times.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, 'Swift application inputs changed during run'):
+                signed_swift.unchanged(restored, {})
+            build(False)
+            path.write_text('one')
+        build(True)
+        rpaths.append(str(self.root / 'toolchain'))
+        unverified = build(False)
+        self.assertNotIn('key', unverified.data['swift_application'])
+        rpaths.pop()
+        with patch.object(signed_swift, 'selected_toolchain', side_effect=ValueError('unknown compiler')):
+            unverified = build(False)
+        self.assertNotIn('key', unverified.data['swift_application'])
+        mode = source.stat().st_mode & 0o777
+        source.chmod(mode ^ 0o100)
+        build(False)
+        source.chmod(mode)
+
+        result = original.out / 'result.json'
+        before = result.read_bytes()
+        result.write_bytes(before + b' ')
+        build(False)
+        result.write_bytes(before)
+        artifact.chmod(0o600)
+        build(False)
+        original_artifact = artifact.read_bytes()
+        artifact.write_bytes(b'invalid cache envelope\n')
+        artifact.chmod(0o400)
+        build(False)
+        artifact.chmod(0o600)
+        artifact.write_bytes(original_artifact)
+        with artifact.open('r+b') as file:
+            file.seek(-1, 2)
+            file.write(b'!')
+        artifact.chmod(0o400)
+        recovered = build(False, mode='pr')
+        witnessed(recovered)
+        recovered.data.update(result='pr-passed', cache={'hit': False})
+        sealed_results = []
+        with patch.object(gate.reuse, 'publish', side_effect=lambda directory, data: sealed_results.append(
+                (directory / 'result.json').read_bytes())), \
+                patch.object(signed_swift, 'publish', side_effect=OSError('artifact unavailable')):
+            recovered.finish()
+        self.assertEqual(sealed_results, [(recovered.out / 'result.json').read_bytes()])
+
     def test_worker_isolation(self):
-        from gate_lib import workers
+        from itertools import chain, repeat
+        from gate_lib import BUN, workers
         with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
             run = gate.Run(self.root, 'pr')
         files = []
-        for index in range(3):
+        for index in range(8):
             name = f'unit{index}.test.ts'
             files.append(name)
             self.write('runtime/v5/tests/' + name, """
@@ -1253,7 +1724,8 @@ import {Database} from 'bun:sqlite';
 import {writeFileSync} from 'node:fs';
 test('isolated', async () => {
   const env = process.env;
-  const db = new Database(env.OMP_BOT_HOME + '/same.db');
+  const dbName = env.OMP_M30_DIR ? 'same.db' : import.meta.file + '.db';
+  const db = new Database(env.OMP_BOT_HOME + '/' + dbName);
   db.run('create table unique_table(id integer)');
   const server = Bun.serve({hostname:'127.0.0.1', port:0, fetch: () => new Response('ok')});
   try {
@@ -1264,20 +1736,85 @@ test('isolated', async () => {
 });
 """)
         env = dict(isolated_environment(self.root), OMP_M30_RUN='sample')
-        evidence, count = workers.bun_cases(run, env, files)
-        self.assertEqual(count, 3)
+        measure_workers = sys.platform == 'darwin'
+        with patch.object(workers.os, 'cpu_count', return_value=8):
+            evidence, count = workers.bun_cases(run, env, files, measure_workers=measure_workers)
+        self.assertEqual(count, len(files))
+        self.assertEqual(run.data['jobs'], 8)
+        self.assertEqual(len(list(run.out.glob('bun-*.xml'))), len(files))
+        if measure_workers:
+            self.assertEqual(len(list(run.out.glob('bun-*.time'))), len(files))
+            for row in run.data['workers']:
+                self.assertGreater(row['resources']['rss_kib'], 0)
+                self.assertGreaterEqual(row['resources']['cpu_seconds'], 0)
         self.assertCountEqual(evidence, [name + '::isolated' for name in files])
         records = [json.loads((self.root / 'runtime/v5/tests' / (name + '.json')).read_text()) for name in files]
         for column in list(zip(*records))[:-1]:
-            self.assertEqual(len(set(column)), 3)
+            self.assertEqual(len(set(column)), len(files))
         self.assertTrue(all(row[-1] > 0 for row in records))
+
+        prior = dict(run.data, bun=BUN, workers=[
+            dict(row, suites={name: float(files.index(Path(name).name) + 1) for name in row['suites']})
+            for row in run.data['workers']
+        ])
+        (run.out / 'result.json').write_text(json.dumps(prior))
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            weighted = gate.Run(self.root, 'pr')
+        weighted.data['bun'] = BUN
+        self.write('runtime/v5/extra/extra.test.ts',
+                   "import {test,expect} from 'bun:test';test('extra',()=>expect(true).toBe(true))")
+        actual, assertions = workers.bun_cases(weighted, isolated_environment(weighted.out), jobs=3)
+        self.assertEqual(assertions, len(files) + 1)
+        self.assertEqual(weighted.data['jobs'], min(3, os.cpu_count() or 1))
+        self.assertCountEqual(actual, [*evidence, 'extra.test.ts::extra'])
+        self.assertEqual(weighted.data['schedule']['history'], [run.out.name])
+        self.assertEqual(weighted.data['schedule']['timed_files'], len(files))
+        self.assertEqual(len(list(weighted.out.glob('bun-*.xml'))), 6)
+        plan = {name: cases.Case('run', 'L1', name) for name in evidence}
+        with self.assertRaisesRegex(ValueError, 'extra'):
+            cases.verify(plan, actual)
+
+        subset = files[-4:]
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            selected = gate.Run(self.root, 'dev')
+        selected.data['bun'] = BUN
+        with patch.object(workers.os, 'cpu_count', return_value=8):
+            actual, assertions = workers.bun_cases(selected, isolated_environment(selected.out), subset)
+        self.assertEqual(assertions, 4)
+        self.assertEqual(selected.data['jobs'], 4)
+        self.assertCountEqual(actual, [name + '::isolated' for name in subset])
+        self.assertEqual(selected.data['schedule']['timed_files'], 4)
+        self.assertEqual(selected.data['schedule']['order'], [4, 3, 2, 1])
+        self.assertEqual(len(list(selected.out.glob('bun-*.xml'))), 4)
+
         with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
             failed = gate.Run(self.root, 'pr')
-        self.write('runtime/v5/tests/' + files[0], "import {test,expect} from 'bun:test';test('bad',()=>expect(1).toBe(0))")
-        with self.assertRaisesRegex(ValueError, 'Bun'):
-            workers.bun_cases(failed, dict(isolated_environment(failed.out), OMP_M30_RUN='sample'), files)
-        self.assertEqual(sum(row['result'] == 'passed' for row in failed.data['workers']), 2)
-        self.assertIn('bad', (failed.out / 'bun-1.log').read_text())
+        self.write('runtime/v5/tests/' + files[0], """
+import {expect, test} from 'bun:test';
+test('bad', () => expect(1).toBe(0));
+test('still observed', () => expect(1).toBe(1));
+test.skip('skip', () => expect(1).toBe(1));
+""")
+        with patch.object(workers.os, 'cpu_count', return_value=2), self.assertRaisesRegex(ValueError, 'Bun'):
+            workers.bun_cases(failed, isolated_environment(failed.out), files, jobs=3, measure_workers=measure_workers)
+        self.assertEqual(failed.data['jobs'], 3)
+        groups = failed.data['workers']
+        self.assertEqual(len(groups), len(files))
+        self.assertEqual(sum(row['result'] == 'passed' for row in groups), len(groups) - 1)
+        failed_row = next(row for row in failed.data['workers'] if row['result'] == 'failed')
+        self.assertIn('bad', (failed.out / f"bun-{failed_row['index']}.log").read_text())
+        self.assertEqual(failed_row['failed_cases'], [files[0] + '::bad'])
+        self.assertEqual(failed_row['reported'], dict(passed=1, failed=1, skipped=1))
+        if measure_workers:
+            self.assertGreater(failed_row['resources']['rss_kib'], 0)
+
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root / 'runs')}):
+            expired = gate.Run(self.root, 'pr')
+        with patch.object(workers, 'time') as clock, patch.object(workers.os, 'cpu_count', return_value=2):
+            clock.monotonic.side_effect = chain([0], repeat(2 * gate.GROUP_TIMEOUT))
+            with self.assertRaisesRegex(ValueError, 'Bun deadline expired'):
+                workers.bun_cases(expired, isolated_environment(expired.out), files, timeout=gate.GROUP_TIMEOUT)
+        self.assertFalse(list(expired.out.glob('bun-*.log')))
 
     def test_reuse_receipt(self):
         from gate_lib import reuse
@@ -1286,6 +1823,7 @@ test('isolated', async () => {
         xml = self.write('first/bun-1.xml', '<testsuite><testcase file="unit.test.ts" name="ok" assertions="1"/></testsuite>')
         log = self.write('first/run.log', 'PASS test_gate.py::guard\n')
         self.write('first/bun-1.log', 'completed')
+        types = self.write('first/types.log', 'compiled')
         data = dict(mode='pr', result='pr-passed', run_id='first', candidate={'source_sha256': 'a'},
                     case_scope={}, environment={}, m3_0={'pairs': [], 'compared': {}, 'registered_settings': {'count': 1}},
                     seconds=1, assertions=1, python_passed=1, bun_passed=1,
@@ -1307,13 +1845,25 @@ test('isolated', async () => {
             return reuse.read(self.root, key, plan, True)
         publish()
         self.assertEqual(get()['run_id'], 'first')
-        for path in (xml, log, app, xml.parent / 'result.json'):
+        with patch.dict(os.environ, {'OMP_GATE_OUTPUT': str(self.root)}):
+            run = gate.Run(self.root, 'pr')
+        run.out = xml.parent
+        run.data = dict(data)
+        run.fixture_bytes = [b'window', b'desktop']
+        run.start -= 1
+        fixture_cache = self.root / '.swift-fixtures-cold'
+        fixture_cache.mkdir()
+        run.finish()
+        self.assertIn('离屏 Swift 缓存未更新', (run.out / 'progress.md').read_text())
+        self.assertEqual(get()['run_id'], 'first')
+        for path in (xml, log, types, app, xml.parent / 'result.json'):
             original = path.read_bytes()
             path.write_bytes(original + b' ')
             with self.assertRaises(ValueError):
                 get()
             path.write_bytes(original)
-        for change in (dict(result='failed'), dict(mode='dev'), dict(skip_bench=True), dict(cases={}),
+        for change in (dict(result='failed'), dict(mode='dev'), dict(mode='focus', result='diagnostic-only'),
+                       dict(skip_bench=True), dict(cases={}),
                        dict(environment={'different': True}), dict(bun_passed=2), dict(selection={'full': False}),
                        dict(stages=data['stages'][1:]), dict(window_sha256='')):
             with self.assertRaises((ValueError, KeyError)):
@@ -1323,6 +1873,59 @@ test('isolated', async () => {
         xml.unlink()
         with self.assertRaises((ValueError, OSError)):
             get()
+
+        xml.write_text('<testsuite><testcase file="unit.test.ts" name="ok" assertions="1"/></testsuite>')
+        key = reuse.key(data, sorted(plan), False)
+        without_swift = {k: v for k, v in data.items() if k not in ('window_sha256', 'desktop_sha256')}
+        without_swift.update(mode='dev', result='dev-passed', swift_required=False,
+                             selection=dict(full=False, ids=sorted(plan)), cache=dict(key=key, hit=False))
+        without_swift['stages'] = [dict(name=name, result='passed') for name in (
+            'static', 'pinned SDK, Bun and Swift', 'gate unit tests', 'SDK settings registry', 'TypeScript',
+            'Swift fixture dependencies', 'Bun functional tests', 'case evidence', 'same candidate')]
+        self.write('first/result.json', json.dumps(without_swift))
+        graph = self.write('first/swift-dependencies.log', 'false\n')
+        reuse.publish(xml.parent, without_swift)
+        self.assertEqual(reuse.read(self.root, key, plan, False)['bun_passed'], 1)
+        graph.write_text('true\n')
+        reuse.publish(xml.parent, without_swift)
+        with self.assertRaisesRegex(ValueError, 'wrong Swift dependency evidence'):
+            reuse.read(self.root, key, plan, False)
+        for change in (dict(swift_required=True), dict(selection=dict(full=True, ids=sorted(plan)))):
+            with self.assertRaises(ValueError):
+                reuse.publish(xml.parent, dict(without_swift, **change))
+
+    def test_progress_summary(self):
+        from gate_lib import progress
+        case = cases.Case('observe', 'L1', 'unit.test.ts::actual')
+        actual = cases.verify({'M1': case}, [case.ref])
+        attempt = '20261231-012345-012345abcd'
+        other = '20261231-012346-012345abcd'
+        historical = dict(run_id=attempt, cache=dict(key='same', hit=False),
+                          workers=[dict(failed_cases=[case.ref, 'other.test.ts::fail'])])
+        self.write(attempt + '/result.json', json.dumps(historical))
+        self.write(other + '/result.json', json.dumps(dict(historical, run_id=other, cache=dict(key='different'))))
+        present = dict(mode='dev', result='dev-passed', seconds=2, selection=dict(ids=['M1'], omitted=4),
+                       cache=dict(key='same', hit=False, reexecutions=1), cases=actual)
+        summary = progress.metrics(self.root, present, [attempt, other])
+        self.assertEqual((summary['executed'], summary['reused'], summary['unselected']), (1, 0, 4))
+        self.assertEqual(summary['intermittent'], {case.ref: [attempt]})
+        cached = dict(present, cache=dict(key='same', hit=True, source=attempt))
+        summary = progress.metrics(self.root, cached, [attempt, other])
+        self.assertEqual((summary['executed'], summary['reused'], summary['intermittent']), (0, 1, {}))
+        summary = progress.metrics(self.root, present, [other])
+        self.assertFalse(summary['intermittent'])
+        progress.write(self.root, dict(present, run_id='current', progress=summary,
+                                       pending=['macOS L3.5a', 'macOS L3.5b']))
+        self.assertIn('macOS L3.5a', (self.root / 'progress.md').read_text(encoding='utf-8'))
+        failed = dict(present, run_id='failed', result='failed', cases={}, workers=[
+            dict(passed=2), dict(reported=dict(passed=1, failed=1, skipped=1)),
+        ])
+        summary = progress.metrics(self.root, failed)
+        self.assertEqual((summary['executed'], summary['unconfirmed']), (0, 1))
+        self.assertEqual(summary['bun_reported'], dict(passed=3, failed=1, skipped=1))
+        progress.write(self.root, dict(failed, progress=summary))
+        self.assertIn('原始 Bun JUnit 报告通过 3 项、失败 1 项、跳过 1 项。',
+                      (self.root / 'progress.md').read_text(encoding='utf-8'))
 
     def test_scope(self):
         spec = 'docs/manual-acceptance/m51.md'
@@ -1427,6 +2030,69 @@ test('isolated', async () => {
             gate.validate_dependencies(self.root, '')
         with self.assertRaisesRegex(ValueError, 'missing functional'):
             gate.result_scope('pr', {}, {})
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from gate_lib import impact
+        plan = {k: cases.Case(k, 'L1', ref) for k, ref in [
+            ('A', 'first.test.ts::one'), ('B', 'first.test.ts::two'),
+            ('C', 'other.test.ts::three'), ('D', 'test_gate.py::four')]}
+        for flags in (['--focus'], ['--focus', '--fresh'],
+                      ['--focus', '--dev', '--cases', 'A'], ['--pr', '--no-full'],
+                      ['--milestone', '--no-full'], ['--pr', '--allow-full'],
+                      ['--dev', '--allow-full', '--no-full'],
+                      ['--pr', '--jobs', '0'], ['--fast', '--jobs', '8'], ['--fast', '--measure-workers'],
+                      ['--milestone', '--review', 'review.json', '--fresh']):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                gate.arguments(flags)
+        self.assertEqual(gate.arguments(['--pr', '--jobs', '8']).jobs, 8)
+        args = gate.arguments(['--focus', '--cases', 'A', '--fresh'])
+        self.assertTrue(args.fresh)
+        data = {'case_scope': {'ids': list(plan), 'reduced': []}}
+        focused = impact.coverage(args, data, plan, {'scripts/gate.py'}, set(), True)
+        self.assertEqual(set(focused), {'A', 'B'})
+        self.assertEqual(data['selection']['omitted'], 2)
+        self.assertFalse(data['selection']['full'])
+        for wrong in (['first.test.ts::one'], ['first.test.ts::one'] * 2):
+            with self.assertRaises(ValueError):
+                cases.verify(focused, wrong)
+        with self.assertRaisesRegex(ValueError, 'functional'):
+            impact.coverage(gate.arguments(['--focus', '--cases', 'missing']), data, plan, set(), set(), False)
+        for flags in ([], ['--no-full'], ['--fresh']):
+            with self.assertRaisesRegex(ValueError, 'full'):
+                impact.coverage(gate.arguments(['--dev', *flags]), data, plan, {'unknown'}, set(), True)
+            self.assertTrue(data['selection']['full'])
+            self.assertEqual(set(data['selection']['ids']), set(plan))
+        for flags in (['--dev', '--allow-full'], ['--pr'], ['--milestone', '--m5']):
+            self.assertEqual(impact.coverage(gate.arguments(flags), data, plan, {'unknown'}, set(), True), plan)
+        review = gate.arguments(['--milestone', '--m5', '--review', str(self.root / 'review.json')])
+        with patch.dict(os.environ, OMP_GATE_OUTPUT=str(self.root / 'gate')):
+            run = gate.Run(self.root, review.mode)
+        run.data.update(m3_0={}, candidate={}, case_scope={}, selection={'full': True})
+        try:
+            with patch.object(gate, 'validate_dependencies', return_value={}), \
+                 patch.object(gate.reuse, 'environment', return_value={'bun': gate.BUN, 'swift': 'Swift fixture'}):
+                with self.assertRaisesRegex(ValueError, 'matching functional receipt'):
+                    gate.run_pr(run, {}, str(self.root), plan, review)
+            self.assertEqual(run.data['failure'], 'functional receipt')
+        finally:
+            if hasattr(run, 'lock'):
+                run.lock.close()
+        gate.reuse.pointer(run.out.parent, run.data['cache']['key']).touch()
+        original = dict(upstream={}, bun_passed=1, swift_required=True, swift_fixtures={'key': 'original'})
+        try:
+            with patch.object(gate, 'validate_dependencies', return_value={}), \
+                 patch.object(gate.reuse, 'environment', return_value={'bun': gate.BUN, 'swift': 'Swift fixture'}), \
+                 patch.object(gate.reuse, 'read', return_value=original), \
+                 patch.object(gate.swift_build, 'key', return_value='changed'), \
+                 patch.object(gate.milestone, 'application') as application:
+                with self.assertRaisesRegex(ValueError, 'different Swift fixture inputs'):
+                    gate.run_pr(run, {}, str(self.root), plan, review)
+            application.assert_not_called()
+        finally:
+            run.lock.close()
+        self.assertEqual(gate.result_scope('focus', {}, {}, verified=True), 'diagnostic-only')
+        with self.assertRaisesRegex(ValueError, 'missing functional'):
+            gate.result_scope('focus', {}, {})
         self.assertEqual(gate.result_scope('fast', {}, {}), 'static-only')
         self.assertEqual(gate.result_scope('pr', {}, {}, verified=True), 'pr-passed')
         self.assertEqual(gate.result_scope('milestone', {}, {}, verified=True), 'incomplete')
@@ -1438,5 +2104,24 @@ class Evidence(unittest.TextTestResult):
         print(f'PASS test_gate.py::{test._testMethodName}', flush=True)
 
 
+def parallel():
+    suites = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    names = [t.id().removeprefix('__main__.') for suite in suites for t in suite]
+    slots = min(3, os.cpu_count() or 1, len(names))
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=slots) as pool:
+        root = Path(directory).resolve()
+
+        def check(index):
+            profile = root / str(index)
+            profile.mkdir(mode=0o700)
+            command = [sys.executable, '-I', '-B', '-X', 'utf8', __file__, *names[index::slots]]
+            return subprocess.run(command, env=isolated_environment(profile)).returncode
+
+        codes = list(pool.map(check, range(slots)))
+    return int(any(codes))
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--parallel']:
+        raise SystemExit(parallel())
     unittest.main(testRunner=unittest.TextTestRunner(resultclass=Evidence, verbosity=0))

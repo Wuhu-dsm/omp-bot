@@ -19,6 +19,8 @@ func inspectToolGuard(_ view: Workspace) throws -> [String] {
     let first = Card.approve(token: "A", description: "写入 twins.txt")
     let next = Card.approve(token: "B", description: "写入 twins.txt")
     let card = view.card, input = view.editor.input
+    guard let window = view.window else { throw InspectionFailure("missing approval window") }
+    let accept = key(36, "\r", .control)
     var actions = [Choice](), visible = [String?]()
     card.onChoice = { actions.append($0) }
     card.visible = { visible.append($0) }
@@ -32,6 +34,7 @@ func inspectToolGuard(_ view: Workspace) throws -> [String] {
     view.toggleSidebar()
     view.layoutSubtreeIfNeeded()
     stale.performClick(nil)
+    _ = window.performKeyEquivalent(with: accept)
     _ = view.handle(key(36, "", .control))
     try check(actions.isEmpty && card.covered && visible.last == .some(nil), "covered approval escaped")
     _ = view.handle(key(53, ""))
@@ -41,22 +44,34 @@ func inspectToolGuard(_ view: Workspace) throws -> [String] {
     state.rights = .observe
     view.update(state)
     stale.performClick(nil)
+    _ = window.performKeyEquivalent(with: accept)
     try check(actions.isEmpty && card.state?.token == nil, "read-only window answered")
     let start = ContinuousClock.now
     state = try guardedCard(view, next)
     stale.performClick(nil)
+    try check(window.makeFirstResponder(input), "missing editor focus for the approval shortcut")
     for ms in [499, 500] {
         state.canApprove = Approval.guardElapsed(visibleSince: start, now: start.advanced(by: .milliseconds(ms)))
         view.update(state)
         try check(card.buttons[0].isEnabled == (ms >= 500), "wrong guard boundary")
         try check(view.handle(key(36, "\r")), "return reached editor")
-        _ = view.handle(key(36, "\r", .control, repeated: true))
+        _ = window.performKeyEquivalent(with: key(36, "\r", .control, repeated: true))
+        _ = window.performKeyEquivalent(with: key(36, "\r", [.control, .shift]))
         try check(actions.isEmpty && input.string == "保留的草稿", "unexpected answer or draft loss")
-        _ = view.handle(key(36, "\r", .control))
+        if ms == 500 {
+            input.setMarkedText("pinyin", selectedRange: NSRange(location: 6, length: 0),
+                                replacementRange: NSRange(location: NSNotFound, length: 0))
+            try check(input.hasMarkedText(), "missing input composition")
+            _ = window.performKeyEquivalent(with: accept)
+            try check(actions.isEmpty, "input composition answered a request")
+            input.endComposition()
+        }
+        try check(window.performKeyEquivalent(with: accept), "approval shortcut escaped to AppKit")
         if ms < 500 { try check(actions.isEmpty, "early answer") }
     }
-    _ = view.handle(key(36, "\r", .control))
-    try check(actions == [.respond(.once, "B")], "stale token or repeated approval")
+    _ = window.performKeyEquivalent(with: accept)
+    try check(actions == [.respond(.once, "B")] && input.string == "保留的草稿",
+              "stale token, repeated approval or lost draft")
     _ = try guardedCard(view, .approve(token: "C", description: "写入 twins.txt"))
     _ = view.handle(key(53, ""))
     try check(actions == [.respond(.once, "B"), .respond(.deny, "C")], "Escape answered the wrong request")

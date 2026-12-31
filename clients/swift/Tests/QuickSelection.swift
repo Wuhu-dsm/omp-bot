@@ -185,7 +185,7 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     try check(menu.once == nil && menu.selected?.effort == "high" && input.selectedRange() == cursor,
               "session role failed to preserve effort or draft selection")
     let saved = [current, menu.sessionModel ?? "", input.string]
-    body.look.select("wulin")
+    body.look.setTheme(.dark)
     ShellChecks.resize(body, 720, 480)
     body.editor.bar.rootView.choose?()
     let narrow = try popup()
@@ -193,15 +193,13 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
               narrow.detail.isHidden, "narrow follow-up overlaps the title or editor")
     try checkPanelCoverage(body, [narrow.card])
     try checkPickerInk(narrow)
-    body.look.select("lujia")
+    body.look.setTheme(.light)
     ShellChecks.resize(body, 1160, 760)
     try checkPickerInk(narrow)
     body.look.toggleTransparency()
     try checkPickerInk(narrow)
     body.look.toggleTransparency()
-    body.look.select(nil)
-    try checkPickerInk(narrow)
-    body.look.select("toussaint")
+    body.look.setTheme(.dark)
     try checkPickerInk(narrow)
     try await wait { narrow.page?.points.isEmpty == false }
     narrow.layoutSubtreeIfNeeded()
@@ -256,21 +254,16 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
 }
 
 
-// When glass crosses a reflection, the scene can match the foreground.
 // Isolate the first two glyphs, excluding the provider mark and the metrics.
 @MainActor
 private func checkPickerInk(_ picker: QuickPicker) throws {
     let p = picker.look.palette
     guard let field = picker.search.currentEditor(), field === picker.window?.firstResponder else {
-        throw InspectionFailure("changing scene displaced the search cursor")
-    }
-    guard p.usesGlass else {
-        try check(picker.search.shadow == nil, "plain search kept scenic shadow")
-        return
+        throw InspectionFailure("changing theme displaced the search cursor")
     }
     guard let row = picker.results.cells.first(where: { !$0.rootView.focused && !$0.rootView.entry.reset }),
           let image = ImageRenderer(content: row.rootView.frame(width: 500, height: 33)
-            .background(Color(nsColor: p.ink))).cgImage else {
+            .background(Color(nsColor: p.stock))).cgImage else {
         throw InspectionFailure("missing native model label")
     }
     let pixels = NSBitmapImageRep(cgImage: image)
@@ -278,13 +271,12 @@ private func checkPickerInk(_ picker: QuickPicker) throws {
     for x in 36...55 {
         for y in 9...23 {
             guard let pixel = pixels.colorAt(x: x, y: y) else { continue }
-            let d = pixel.rgba - p.ink.rgba
+            let d = pixel.rgba - p.stock.rgba
             if (d * d).sum() > 0.05 { edge += 1 }
         }
     }
-    try check(edge > 20, "picker title disappears on matching glass (\(edge) marks)")
-    let color = (picker.search.shadow?.shadowColor as? NSColor)?.withAlphaComponent(1)
-    try check(color == p.stock && picker.search.textColor == p.ink, "search lost scene contrast")
+    try check(edge > 20, "picker title disappears against the background (\(edge) marks)")
+    try check(picker.search.shadow == nil && picker.search.textColor == p.ink, "search lost contrast")
     try check((field as? NSTextView)?.insertionPointColor == p.accent, "search did not apply current accent to cursor")
 }
 

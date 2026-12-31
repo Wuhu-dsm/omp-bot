@@ -89,7 +89,7 @@ final class BubbleActions: Plane {
         area.size.height += Self.clearance
         super.init(frame: area)
         passesClicks = true
-        button.style = theme.hasScenery ? .subtle : .plain
+        button.style = .plain
         button.radius = Self.clearance / 2
         button.place(bounds.width - Self.clearance - 2, bubble.height, Self.clearance, Self.clearance)
         addSubview(button)

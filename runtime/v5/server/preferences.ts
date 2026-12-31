@@ -8,18 +8,21 @@ import type { Options } from "../profile.ts";
 import { configurationKey, projectGrant } from "../project.ts";
 import type { Client } from "./review.ts";
 import { projected } from "./models.ts";
+import { LocalWorker } from "./completion.ts";
 
 type Params<M extends string> = Extract<Request, { method: M }>["params"];
 type Stage = Params<"settings.stage">;
 type Pending = { ticket: SettingsTicket; preview?: SettingsProjection; committing?: boolean };
 
-export class Preferences {
+export class Preferences extends LocalWorker {
   private pending = new WeakMap<Client, Pending>();
   private observers = new WeakSet<Client>();
   private cache?: { revision: string; data: Promise<SettingsProjection> };
   private projections = 0;
 
-  constructor(private options: Options, private alive: (client: Client) => boolean) {}
+  constructor(options: Options, private alive: (client: Client) => boolean) {
+    super(options, "--preferences-reader", 12000);
+  }
 
   invalidate(client: Client) { this.pending.delete(client); }
 
@@ -52,8 +55,12 @@ export class Preferences {
   private async project(query?: string, edits?: Stage["edits"]) {
     if (this.projections >= 2) throw Error("read_busy");
     this.projections++;
-    try { return settingsProjection.parse(await projected(this.options, { query, edits })); }
-    finally { this.projections--; }
+    try {
+      if (edits || this.projections > 1) return settingsProjection.parse(await projected(this.options, { query, edits }));
+      const bytes = await this.request<unknown>({ query: { query } });
+      if (typeof bytes !== "string" || bytes.length > 256 * 1024) throw Error("unavailable");
+      return settingsProjection.parse(JSON.parse(bytes));
+    } finally { this.projections--; }
   }
 
   private async load(revision: string, query?: string) {

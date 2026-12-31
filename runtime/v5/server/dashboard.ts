@@ -14,7 +14,7 @@ type Cache = { stamp: string; until: number; providers: Result["providers"];
 // No credential bytes in the Server. Rotation, revocation and permission
 // changes invalidate the short-lived provider cache, including during a read.
 function credentialStamp(options: Options) {
-  if (!options.personal) return;
+  if (!options.personal || options.oauth) return;
   const st = lstatSync(personalKeyPath(options.p), { throwIfNoEntry: false });
   if (st && privateKeyFile(st)) return [st.dev, st.ino, st.mtimeMs, st.ctimeMs, st.size].join(":");
 }

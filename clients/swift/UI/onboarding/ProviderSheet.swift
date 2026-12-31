@@ -75,7 +75,8 @@ struct ProviderContent: View {
         if wizard { steps }
         else {
             HStack(spacing: 12) {
-                Image(systemName: login ? "key" : "person.crop.circle").font(.system(size: 16))
+                Image(systemName: login ? "key" : "person.crop.circle").settingsSymbol()
+                    .foregroundStyle(secondary).accessibilityHidden(true)
                 switch flow.page {
                 case .directory:
                     Text("登录").font(.glass(.panelTitle))
@@ -87,7 +88,7 @@ struct ProviderContent: View {
                     if !flow.query.isEmpty {
                         Button { flow.query = ""; searching = true } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(secondary)
-                        }.buttonStyle(.plain).accessibilityLabel("清空搜索")
+                        }.buttonStyle(.plain).accessibilityLabel("清空搜索").help("清空搜索")
                     }
                     Text("\(flow.groups.count)").foregroundStyle(secondary).monospacedDigit()
                 case .methods:
@@ -104,7 +105,7 @@ struct ProviderContent: View {
                     Spacer()
                     Button { flow.close() } label: {
                         Image(systemName: "xmark").frame(width: 28, height: 28)
-                    }.buttonStyle(GlassPress(motion: look.motion)).accessibilityLabel("关闭")
+                    }.buttonStyle(GlassPress(motion: look.motion)).accessibilityLabel("关闭").help("关闭")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 11).frame(minHeight: 51)
         }
@@ -127,13 +128,17 @@ struct ProviderContent: View {
                 }
                 Spacer()
                 switch flow.page {
-                case .directory: action(flow.route == .login ? "关闭" : "返回", flow.back); next("下一步")
+                case .directory:
+                    action(flow.route == .login ? "关闭" : "返回", flow.back)
+                    next("查看登录方式")
                 case .methods:
                     action("返回", flow.back)
-                    next(flow.group?.methods.first { $0.id == flow.focus }?.loginRestriction == nil ? "下一步" : "查看详情")
+                    let selection = flow.group?.methods.first { $0.id == flow.focus }
+                    next(selection?.loginRestriction != nil ? "查看详情" : selection?.browser == true ? "登录" : "继续")
                 case .authorize:
                     action(flow.restriction == nil ? "取消" : "关闭", flow.close)
-                    next(flow.restriction == nil ? "连接示例账号" : "登录")
+                    if flow.deviceAuthorization != nil { action("重新打开授权页", flow.openAuthorizationPage) }
+                    else if flow.method?.browser != true && flow.restriction == nil { next("连接示例账号") }
                 case .intro, .models: next("下一步")
                 case .review: next("完成设置")
                 case .desktop: action("仅本次会话", flow.close); next("设为桌面默认")
@@ -211,7 +216,7 @@ extension ProviderFlow {
             if !event.isARepeat { back() }
         case 36, 76:
             guard !event.isARepeat else { return true }
-            if page == .accounts { return false }
+            if page == .accounts || deviceAuthorization != nil { return false }
             proceed()
         case 125, 126:
             let delta = event.keyCode == 125 ? 1 : -1

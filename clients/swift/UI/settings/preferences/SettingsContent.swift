@@ -40,7 +40,6 @@ extension RuntimeSettings {
 
 @MainActor
 struct SettingsContent: View {
-    @Environment(\.colorSchemeContrast) var contrast
     @ObservedObject var form: RuntimeSettings
     let compact: Bool
     let showingResults: Bool
@@ -88,7 +87,7 @@ struct SettingsContent: View {
 
     func information(_ title: String, _ icon: String = "info.circle") -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: icon).foregroundStyle(accent)
+            Image(systemName: icon).foregroundStyle(secondary)
             detail(title)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -134,9 +133,10 @@ struct SettingsContent: View {
               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: gap) {
-                Image(systemName: icon).font(.system(size: 16)).foregroundStyle(accent).frame(width: 21)
+                Image(systemName: icon).settingsSymbol().foregroundStyle(secondary).accessibilityHidden(true)
                 name(title, hint)
                 Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(secondary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, gap).padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)

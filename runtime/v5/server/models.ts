@@ -79,7 +79,7 @@ export class Models extends LocalWorker {
   }
 
   private revision(conversation?: string) {
-    const key = configurationKey(this.options.p, this.options.project);
+    const key = configurationKey(this.options.p, this.options.project, this.options.oauth);
     if (!conversation) return key;
     const edit = pendingEdit(this.ledger.db, conversation), binding = this.ledger.binding(conversation);
     if (!edit && !binding) return key;

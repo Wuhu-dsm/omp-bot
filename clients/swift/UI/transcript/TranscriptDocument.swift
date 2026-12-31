@@ -72,7 +72,6 @@ final class TranscriptDocument: NSTextView {
     var onBubbleMoved: (() -> Void)?
     var onToggle: ((String) -> Void)?
     var onEarlier: (() -> Void)?
-    var onEmptyClick: ((NSPoint) -> Void)?
 
     init(_ theme: DesktopAppearance, pasteboard: NSPasteboard) {
         self.theme = theme
@@ -101,8 +100,8 @@ final class TranscriptDocument: NSTextView {
 
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
-    static func columnWidth(in area: CGFloat, scenic: Bool) -> CGFloat {
-        min(scenic ? 788 : 820, max(1, area - (area < 660 ? 24 : 48)))
+    static func columnWidth(in area: CGFloat) -> CGFloat {
+        min(820, max(1, area - (area < 660 ? 24 : 48)))
     }
 
     func beginEntrance(_ request: String?) {
@@ -117,20 +116,15 @@ final class TranscriptDocument: NSTextView {
               keeping prefix: Int, streamingID: String?, awaiting: Bool) {
         guard let container = textContainer, let layout = layoutManager, let storage = textStorage else { return }
         let narrow = size.width < 660
-        let scenic = theme.hasScenery
         let animate = theme.animatesControls
-        let width = Self.columnWidth(in: size.width, scenic: scenic)
+        let width = Self.columnWidth(in: size.width)
         let pad: CGFloat = narrow ? 14 : 17
-        let vertical: CGFloat = scenic ? 10 : (narrow ? 11 : 12)
+        let vertical: CGFloat = narrow ? 11 : 12
         let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? vertical : 0)
         let p = theme.palette
         linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                               .cursor: NSCursor.pointingHand]
         let font = theme.chatFont(.body)
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 0.75
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.shadowColor = p.stock.withAlphaComponent(0.38)
         let doc = NSMutableAttributedString()
         let inset = floor((size.width - width) / 2)
         selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(theme.isDark ? 0.43 : 0.28)]
@@ -160,14 +154,14 @@ final class TranscriptDocument: NSTextView {
         func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false, chips: [PromptChip] = []) {
             let style = NSMutableParagraphStyle()
             let control = kind == .disclosure || kind == .earlier || kind == .tool
-            let lineHeight: CGFloat = control ? 34 : max(scenic && kind == .body ? 25 : 22, font.pointSize + 8)
+            let lineHeight: CGFloat = control ? 34 : max(22, font.pointSize + 8)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
             let body = control ? "\u{200b}" : item
             let span = PromptChips.presentation(PromptComposition(text: body, chips: chips))
             if user {
-                let limit = width * (narrow ? 0.92 : scenic ? 0.87 : 0.8)
+                let limit = width * (narrow ? 0.92 : 0.8)
                 let measured = (span.string as NSString).boundingRect(
                     with: NSSize(width: max(1, limit - pad * 2), height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
@@ -187,9 +181,6 @@ final class TranscriptDocument: NSTextView {
             if user {
                 let baseline = ((lineHeight + font.ascender + font.descender) / 2).rounded()
                 span.addAttribute(InlineBadges.bubbleBaseline, value: baseline, range: NSRange(location: 0, length: span.length))
-            }
-            if scenic && !control && (!user || theme.usesGlass) {
-                span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length))
             }
             let start = startAt + doc.length
             let content = span.string as NSString
@@ -230,7 +221,6 @@ final class TranscriptDocument: NSTextView {
                                                   imageIndices: line.imageIndices, chips: line.chips) : line
                 let rich = ReadingMarkup(input, theme: theme, width: width, sources: sources, streaming: line.id == streamingID)
                 let span = rich.text
-                if scenic { span.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: span.length)) }
                 if !rich.parts.isEmpty { richBlocks[blocks.count] = rich }
                 let range = NSRange(location: startAt + doc.length, length: span.length - 1)
                 blocks.append(Block(id: line.id, kind: user ? .media : .body, range: range, bubbleWidth: 0))
@@ -339,7 +329,7 @@ final class TranscriptDocument: NSTextView {
         let hasBubble = (blocks.last?.bubbleWidth ?? 0) > 0
         if hasBubble { bottom += BubbleActions.clearance }
         if !progress.isHidden {
-            let line: CGFloat = theme.hasScenery ? 25 : 22
+            let line: CGFloat = 22
             let top = blocks.isEmpty ? textContainerInset.height : bottom + (hasBubble ? 0 : 14)
             let h = progress.frame.height
             progress.place(textContainerInset.width, top + (line - h) / 2, progress.frame.width, h)
@@ -425,7 +415,7 @@ final class TranscriptDocument: NSTextView {
     private func drawRows(_ dirtyRect: NSRect) {
         let p = theme.palette
         if !theme.usesGlass {
-            let bubble = !theme.hasScenery && !theme.isDark ? p.popover : p.control.withAlphaComponent(1)
+            let bubble = (theme.isDark ? p.control : p.popover).withAlphaComponent(1)
             for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
                 let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5),
                                          xRadius: GlassMetrics.bubbleRadius, yRadius: GlassMetrics.bubbleRadius)
@@ -440,6 +430,7 @@ final class TranscriptDocument: NSTextView {
                 NSGraphicsContext.restoreGraphicsState()
                 if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
                     p.ink.setStroke()
+                    shape.lineWidth = GlassStroke.contrast
                     shape.stroke()
                 }
             }
@@ -463,7 +454,6 @@ final class TranscriptDocument: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         if !isReadingPoint(point) {
             setSelectedRange(NSRange(location: 0, length: 0))
-            onEmptyClick?(point)
             return
         }
         super.mouseDown(with: event)

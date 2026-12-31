@@ -7,7 +7,7 @@ import {
 import {
   name, count, positive, uuid, effort, model, localServer, catalog, commands, settingList, providerList, providerHandle,
   scope, mention, chips, type PromptChip,
-  toolCallId, progress, tools, localCatalog, loginGroups, loginChoice, signedIn, signedOut,
+  toolCallId, progress, tools, localCatalog, loginGroups, loginChoice, signedIn, signedOut, authorizing, deviceStatus,
 } from "./public-values.ts";
 import { dashboard } from "./usage-values.ts";
 export { dashboard };
@@ -98,7 +98,8 @@ const methods = z.discriminatedUnion("method", [
   request("providers.methods", {}),
   request("providers.login", loginChoice),
   request("providers.logout", { ...loginChoice, scope: z.enum(["local", "remote"]) }),
-  request("providers.cancel", { conversation: name, account: providerHandle }),
+  request("providers.cancel", { conversation: name, account: providerHandle, attempt: uuid.optional() }),
+  request("providers.deviceStatus", { attempt: uuid }),
   request("providers.list", { conversation: name.optional() }),
   request("providers.choose", { conversation: name, provider: providerHandle, account: providerHandle.optional(),
     model: model.optional() }),
@@ -354,9 +355,9 @@ export const failure = z.strictObject({
   ...envelope,
   error: z.strictObject({ code: z.literal(-32000), message: z.enum(errors) }),
 });
-const sessions = z.array(task.omit({ reason: true }));
+const sessions = z.array(task.omit({ reason: true }).extend({ summaryState: state.optional() }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "tools", "models", "richReply", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter"] as const;
+export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "tools", "models", "richReply", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization"] as const;
 const queue = z.strictObject({
   items: z.array(z.strictObject({ ...choice, id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
   active: task.optional(),
@@ -379,9 +380,10 @@ const results = {
   "settings.stage": settingsTicket,
   "settings.finish": settingsChange,
   "providers.methods": z.strictObject({ revision: sha256, groups: loginGroups }),
-  "providers.login": signedIn,
+  "providers.login": z.union([signedIn, authorizing]),
   "providers.logout": signedOut,
   "providers.cancel": z.strictObject({ cancelled: z.boolean() }),
+  "providers.deviceStatus": deviceStatus,
   "providers.list": providerList,
   "providers.choose": providerList,
   "models.browse": center,
@@ -478,7 +480,7 @@ function push<T extends string, U extends z.ZodRawShape>(method: T, params: U) {
 export const event = z.discriminatedUnion("method", [
   push("service.stopping", { ...results["service.info"].shape, stopping: z.literal(true) }),
   push("sessions.access", access.shape),
-  push("run.changed", task.shape),
+  push("run.changed", { ...task.shape, sessionSummary: z.strictObject({ id: name, state }).optional() }),
   push("message.delta", { id: name, seq: positive, text: z.string(),
     kind: z.enum(["summary", "replace"]).optional(), replaceBytes: z.number().int().nonnegative().optional() }),
   push("tool.changed", progress.shape),

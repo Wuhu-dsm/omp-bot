@@ -1,6 +1,22 @@
 import SwiftUI
 import OmpClient
 
+extension NSScrollView {
+    /// Approval, transfer and attachment excerpts already sit inside a material panel.
+    func stylePreview(in theme: DesktopAppearance) {
+        let p = theme.palette
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        drawsBackground = false
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = GlassMetrics.controlRadius
+        layer?.masksToBounds = true
+        layer?.backgroundColor = (theme.usesGlass ? p.hover : p.control.withAlphaComponent(1)).cgColor
+        layer?.borderColor = p.ink.cgColor
+        layer?.borderWidth = contrast ? GlassStroke.contrast : GlassStroke.none
+    }
+}
+
 /// A frozen excerpt from one prompt. Never dereference a path, session, or secret.
 final class AttachmentPreview: NSPanel {
     enum Change { case save, expand }
@@ -8,6 +24,11 @@ final class AttachmentPreview: NSPanel {
 
     let field = NSTextView()
     let done, expand, dismiss: Action
+    private let surface: Panel
+    private let badge: NSHostingView<GlassBadge>
+    private let note: NSTextField
+    private let scroll = NSScrollView()
+    private var hasError = false
     override var canBecomeKey: Bool { true }
 
     init(_ theme: DesktopAppearance, text: String, label: String, reference: PromptReference? = nil,
@@ -23,30 +44,24 @@ final class AttachmentPreview: NSPanel {
         expand = Action(theme, "展开到输入框", icon: "arrow.up.left.and.arrow.down.right", text: "展开到输入框", style: .accent)
         let cancel = editable ? "取消" : "关闭"
         dismiss = Action(theme, cancel, text: cancel, style: .subtle)
+        surface = Panel(theme, .notice)
+        badge = NSHostingView(rootView: GlassBadge(title: heading, symbol: symbol, palette: theme.palette, glass: theme.usesGlass))
+        note = caption(reference == nil ? "\(PasteStyle.lines(body)) 行" : "仅引用")
         super.init(contentRect: .init(x: 0, y: 0, width: width, height: height),
                    styleMask: .borderless, backing: .buffered, defer: true)
         title = heading
-        appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        let p = theme.palette, surface = Panel(theme, .notice)
         contentView = surface
-        let badge = NSHostingView(rootView: GlassBadge(title: heading, symbol: symbol, palette: p, glass: theme.usesGlass))
         // Give the symbol and the CJK title the same rounding allowance as inline chips.
         let headerWidth = ceil(badge.intrinsicContentSize.width) + 4
         badge.matchContainer()
         badge.place(16, 14, headerWidth, 27)
-        let note = caption(reference == nil ? "\(PasteStyle.lines(body)) 行" : "仅引用")
-        note.textColor = p.secondary
         note.font = theme.font(.caption)
         note.alignment = .right
         note.place(badge.frame.maxX + 8, 20, width - badge.frame.maxX - 28, 18)
-        let background = NSHostingView(rootView: GlassInset(palette: p))
-        background.matchContainer()
-        background.place(16, 52, width - 32, height - 112)
-        let scroll = NSScrollView(frame: background.frame.insetBy(dx: 3, dy: 4))
-        scroll.drawsBackground = false
+        scroll.place(16, 52, width - 32, height - 112)
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
@@ -55,21 +70,17 @@ final class AttachmentPreview: NSPanel {
         field.isRichText = false
         field.allowsUndo = editable
         field.drawsBackground = false
-        field.textColor = p.ink
-        field.insertionPointColor = p.accent
         field.font = theme.font(.body)
-        field.textContainerInset = NSSize(width: 5, height: 6)
+        field.textContainerInset = NSSize(width: 8, height: 10)
         field.isVerticallyResizable = true
         field.autoresizingMask = [.width]
         field.textContainer?.widthTracksTextView = true
         field.setAccessibilityLabel(heading)
         field.string = body
         scroll.documentView = field
-        surface.install(badge, note, background, scroll, dismiss)
+        surface.install(badge, note, scroll, dismiss)
         dismiss.place(width - (editable ? 152 : 80), height - 46, 64, 30)
-        let dismissGlass = GlassHost(theme, radius: dismiss.radius)
-        dismissGlass.frame = dismiss.frame
-        surface.addSubview(dismissGlass, positioned: .below, relativeTo: dismiss)
+        self.apply(theme)
         dismiss.keyEquivalent = "\u{1b}"
         dismiss.keyEquivalentModifierMask = []
         dismiss.perform = { [weak self] in self?.cancelOperation(nil) }
@@ -85,18 +96,32 @@ final class AttachmentPreview: NSPanel {
                 let value = field.string
                 guard action == .expand || !value.isEmpty else {
                     note.stringValue = "空文本请展开或删除标签"
-                    note.textColor = p.error
+                    hasError = true
+                    note.textColor = theme.palette.error
                     return
                 }
                 guard value == body || !ProtectedPaste.matches(value) else {
                     note.stringValue = "请在输入框中粘贴敏感内容"
-                    note.textColor = p.error
+                    hasError = true
+                    note.textColor = theme.palette.error
                     return
                 }
                 cancelOperation(nil)
                 apply(action, value)
             }
         }
+    }
+
+    func apply(_ theme: DesktopAppearance) {
+        let p = theme.palette
+        appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        surface.apply()
+        scroll.stylePreview(in: theme)
+        badge.rootView = GlassBadge(title: title, symbol: badge.rootView.symbol, palette: p, glass: theme.usesGlass)
+        note.textColor = hasError ? p.error : p.secondary
+        field.textColor = p.ink
+        field.insertionPointColor = p.accent
+        for button in [dismiss, done, expand] { button.needsDisplay = true }
     }
 
     override func cancelOperation(_ sender: Any?) { sheetParent?.endSheet(self) }

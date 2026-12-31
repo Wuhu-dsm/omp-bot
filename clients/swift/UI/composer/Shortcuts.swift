@@ -131,7 +131,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         header.arrange(surface, in: bounds, results: rows)
-        revealScenery(behind: surface)
+        revealWorkspaceBackground(behind: surface)
     }
 
     var hasLoadedHistory: Bool { loading == nil }
@@ -291,7 +291,6 @@ extension Workspace {
         }
         if let shortcuts { return shortcuts.handle(event) }
         if reading.search != nil { return reading.handle(event) }
-        if backdrop.suspended { return scenery.handleKey(event) }
         if outbox.draft?.input.hasMarkedText() == true { return false }
         if shielded {
             if event.keyCode == 53 { dismissOverlay(); return true }
@@ -321,10 +320,6 @@ extension Workspace {
             if state.interruptible { editor.onCancel?(); return true }
             if window?.firstResponder === editor.input { window?.makeFirstResponder(nil); return true }
         }
-        guard !shielded && card.state?.token == nil && state.review == nil else { return false }
-        if let focus = window?.firstResponder as? NSView, !focus.isHiddenOrHasHiddenAncestor,
-           focus is NSControl || focus.isDescendant(of: heading) || focus.isDescendant(of: sidebar) ||
-            focus.isDescendant(of: inspector) || focus.isDescendant(of: editor) { return false }
-        return scenery.handleKey(event)
+        return false
     }
 }

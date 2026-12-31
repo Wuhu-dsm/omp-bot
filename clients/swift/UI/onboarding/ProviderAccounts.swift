@@ -12,12 +12,12 @@ extension ProviderContent {
                 if index != 1 { Capsule().fill(secondary.opacity(0.27)).frame(width: 16, height: GlassStroke.separator) }
                 HStack(spacing: 6) {
                     ZStack {
-                        Circle().fill(index <= step ? accent : Color(nsColor: palette.hover))
+                        Circle().fill(Color(nsColor: index == step ? palette.primary : palette.hover))
                         if index < step { Image(systemName: "checkmark") }
                         else { Text("\(index)") }
                     }
                     .font(.glass(.captionStrong)).frame(width: 21, height: 21)
-                    .foregroundStyle(index <= step ? Color(nsColor: palette.sendForeground) : secondary)
+                    .foregroundStyle(index == step ? Color(nsColor: palette.sendForeground) : secondary)
                     Text(title).font(.glass(step == index ? .labelStrong : .label))
                         .foregroundStyle(index <= step ? Color(nsColor: palette.ink) : secondary)
                 }
@@ -28,7 +28,7 @@ extension ProviderContent {
             Spacer()
             Button { flow.close() } label: {
                 Image(systemName: "xmark").frame(width: 28, height: 28)
-            }.buttonStyle(GlassPress(motion: look.motion)).accessibilityLabel("关闭向导")
+            }.buttonStyle(GlassPress(motion: look.motion)).accessibilityLabel("关闭向导").help("关闭向导")
         }.padding(.horizontal, 20).padding(.vertical, 13)
     }
 
@@ -157,7 +157,6 @@ extension ProviderContent {
             }.background(GlassInset(palette: palette))
             if identity.login != nil { note("当前没有获准的远端撤销入口。") }
         }
-        Text("用量管理").font(.glass(.title))
         navigation("用量与额度", "查看轮次余额、请求归属和账号优先级。", "chart.bar", { flow.context.show(.usage) })
     }
 
@@ -222,9 +221,9 @@ extension ProviderContent {
                             _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             HStack(spacing: 12) {
-                Image(systemName: symbol).font(.system(size: 20))
+                Image(systemName: symbol).settingsSymbol().foregroundStyle(secondary).accessibilityHidden(true)
                 providerCopy(title, detail)
-                Image(systemName: "chevron.right").foregroundStyle(secondary)
+                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(secondary)
             }.padding(13).background(GlassInset(palette: palette))
         }.buttonStyle(GlassPress(motion: look.motion))
     }

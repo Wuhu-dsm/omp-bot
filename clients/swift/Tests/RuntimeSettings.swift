@@ -106,33 +106,19 @@ private final class SettingsProbe {
         first.navigate(.appearance)
         first.change { $0.theme.mode = .system }
         try check(look.isDark == look.systemDark && first.options.theme.mode == .system, "system theme")
-        guard let dark = look.scenes.last(where: \.isDark), let light = look.scenes.last(where: { !$0.isDark }) else {
-            throw InspectionFailure("missing scenes")
-        }
-        first.scene(light)
-        try check(look.sceneID == light.id && !look.isDark, "light preview")
-        guard let rain = look.scenes.first(where: { $0.isDark && $0.id != dark.id }) else {
-            throw InspectionFailure("second dark scene unavailable")
-        }
-        first.scene(rain)
-        try check(look.sceneID == rain.id && look.isDark, "first dark preview")
-        first.scene(dark)
-        try check(look.sceneID == dark.id && look.isDark, "changed a dark scene but kept the previous preview")
-        first.change { $0.theme.scenery = false }
-        try check(look.sceneID == nil, "plain background retained scene")
-        first.change { $0.theme.scenery = true }
-        try check(look.sceneID == dark.id, "restoring scenery changed the chosen dark scene")
+        first.change { $0.theme.mode = .dark }
+        try check(look.isDark, "dark preview")
         first.change { options in
             options.theme.mode = .light
             options.controls.font = .geist
             options.controls.size = 19
             options.theme.reduceTransparency = true
         }
-        try check(look.sceneID == light.id && !look.usesGlass && look.options.controls.size == 19 &&
+        try check(!look.isDark && !look.usesGlass && look.options.controls.size == 19 &&
                   look.options.controls.font == .geist && look.savedOptions == DesktopOptions(), "preview leaked")
-        first.change { $0.reset(.scenery) }
-        try check(look.sceneID == nil && !look.isDark && first.options.theme.mode == .light &&
-                  first.options.theme.lightScene == nil && first.options.theme.darkScene == nil, "reset scenery")
+        first.change { $0.reset(.transparency) }
+        try check(!look.options.theme.reduceTransparency && !look.isDark &&
+                  look.options.controls.size == 19, "reset affected other options")
         first.leave()
         try check(first.decision == .discard(nil) && closed == 0, "close dropped dirty appearance")
         first.dismissDecision()
@@ -141,9 +127,8 @@ private final class SettingsProbe {
         try check(closed == 1 && look.options == DesktopOptions() && !first.changedLocal, "cancel did not restore")
         try check(!FileManager.default.fileExists(atPath: root.appendingPathComponent("desktop.plist").path), "cancel wrote file")
         let next = try await open()
-        next.scene(light)
-        next.scene(dark)
         next.change {
+            $0.theme.mode = .dark
             $0.theme.motion = false
             $0.theme.reduceTransparency = true
             $0.controls.size = 16
@@ -157,18 +142,16 @@ private final class SettingsProbe {
         let target = next.options
         next.apply()
         let saved = try DesktopDefaults(root: root).editPreferences().current
-        try check(saved == target && closed == 2 && look.savedOptions == saved && look.sceneID == dark.id &&
+        try check(saved == target && closed == 2 && look.savedOptions == saved && look.isDark &&
                   saved.controls.returnAction([], marked: false, repeating: false) == .newline, "options commit")
         let fresh = try DesktopAppearance(directory: look.directory, defaults: DesktopDefaults(root: root))
-        try check(fresh.sceneID == dark.id && fresh.isDark, "cold reopen lost the chosen dark scene")
+        try check(fresh.options.theme.mode == .dark && fresh.isDark, "cold reopen lost dark mode")
         let reopened = try await open()
-        try check(saved == reopened.options && look.sceneID == dark.id && look.isDark, "reopen appearance")
-        reopened.scene(rain)
+        try check(saved == reopened.options && look.isDark, "reopen appearance")
         reopened.change { $0.theme.mode = .light }
-        try check(look.sceneID == light.id, "dark selection overwrote the light scene")
+        try check(!look.isDark && look.savedOptions == saved, "light preview changed saved mode")
         reopened.change { $0.theme.mode = .dark }
-        try check(look.sceneID == rain.id, "mode change lost the most recent dark scene")
-        reopened.scene(dark)
+        try check(look.isDark, "dark preview did not update")
         reopened.change { $0.controls.size = 13 }
         let rival = try DesktopDefaults(root: root).editPreferences()
         rival.preview.controls.size = 17
@@ -184,7 +167,7 @@ private final class SettingsProbe {
         try check(look.options.controls.size == 18, "one cancel erased a different preview")
         look.endPreview(owner: owner)
         try check(look.options.controls.size == 17 && appearances > 7, "restored stale preview")
-        return ["closed": closed, "size": look.options.controls.size, "scenes": look.scenes.count]
+        return ["closed": closed, "size": look.options.controls.size]
     }
 
     func shortcuts() async throws -> Any {
@@ -533,11 +516,37 @@ extension SettingsProbe {
                           "incorrect AX selection for \(section) on \(page?.id ?? "search")", line: line)
             }
         }
+        func trustJump(line: Int = #line) throws -> AnyObject {
+            let title = PreferenceSection.access.heading.title
+            guard let host, let button = panelControl(in: host, matching: {
+                $0.accessibilityRole?() == .button &&
+                    ($0.accessibilityIdentifier?() as? String) != "settings.category.access" &&
+                    $0.accessibilityLabel?()?.hasPrefix(title) == true
+            }) else { throw InspectionFailure("missing permissions jump button", line: line) }
+            try check(button.isAccessibilityEnabled?() == true, "disabled permissions jump button", line: line)
+            try check(button.isAccessibilitySelected?() != true, "selected permissions jump button", line: line)
+            return button
+        }
+        func checkCompactSelection(_ label: String, line: Int = #line) async throws {
+            let (_, controls) = try await render(616, 700)
+            let actual: String? = controls["settings.categories"]?.accessibilityLabel?()
+            try check(actual == label, "incorrect compact category label \(actual ?? "missing")", line: line)
+        }
         let first = try await render(1120, 700)
         try checkSelection(first.1, .general)
         try check(first.1["settings.title"] != nil && first.1["settings.status"] != nil &&
                   first.1["settings.close"] != nil && first.1["settings.search"] != nil, "AX settings \(first.1.keys)")
-        try check(first.1["settings.category.access"]?.accessibilityPerformPress?() == true, "open permissions")
+        _ = try trustJump()
+        try await checkCompactSelection("当前分类，常规")
+        let jump = try trustJump()
+        try check(jump.accessibilityPerformPress?() == true, "permissions jump button did not activate")
+        try await wait { form.section == .access }
+        try await checkCompactSelection("当前分类，权限与信任")
+        form.query = "omp"
+        try await checkCompactSelection("搜索结果")
+        form.navigate(.general)
+        let reopenedGeneral = try await render(1120, 700)
+        try check(reopenedGeneral.1["settings.category.access"]?.accessibilityPerformPress?() == true, "open permissions")
         try await wait { form.section == .access }
         let permissions = try await render(1120, 700)
         try checkSelection(permissions.1, .access)
@@ -551,13 +560,14 @@ extension SettingsProbe {
         try check(appearance.accessibilityLabel?() == "外观" && appearance.accessibilityPerformPress?() == true,
                   "AX navigation rejected \(appearance.accessibilityLabel?() ?? "missing")")
         try await wait { form.section == .appearance }
-        let plain = try await render(608, 448)
-        form.scene(look.scenes[0])
-        let scene = try await render(608, 448, locating: "settings.scene." + look.scenes[0].id)
-        try check(plain.0 != scene.0 && scene.1["settings.scene." + look.scenes[0].id] != nil, "missing scenery \(scene.1.keys)")
-        let narrow = try await render(616, 438, locating: "settings.reset.风景背景")
+        let light = try await render(608, 448, locating: "深色")
+        try check(!look.isDark && light.1["深色"]?.accessibilityPerformPress?() == true, "inactive dark mode")
+        try await wait { self.look.isDark }
+        let dark = try await render(608, 448, locating: "浅色")
+        try check(light.0 != dark.0 && dark.1["浅色"] != nil, "unchanged appearance or missing light mode")
+        let narrow = try await render(616, 438, locating: "settings.reset.外观模式")
         let present = ["settings.categories", "settings.title", "settings.search", "settings.apply",
-                       "settings.cancel", "settings.reset.风景背景"]
+                       "settings.cancel", "settings.reset.外观模式"]
         for id in present {
             guard let element = narrow.1[id], let frame = element.accessibilityFrame?(), let window else {
                 throw InspectionFailure("narrow missing \(id) in \(narrow.1.keys)")
@@ -565,15 +575,8 @@ extension SettingsProbe {
             try check(!frame.isEmpty && window.frame.insetBy(dx: -1, dy: -1).contains(frame),
                       "narrow clipped \(id) \(frame) in \(window.frame)")
         }
-        try check(narrow.1["settings.reset.风景背景"]?.accessibilityPerformPress?() == true, "inactive reset")
-        try await wait { !self.look.hasScenery }
-        form.scene(look.scenes[0])
-        form.change { $0.theme.mode = .dark }
-        let dark = try await render(608, 448)
-        try check(look.isDark && dark.0 != scene.0, "unchanged dark appearance")
-        form.change { $0.theme.scenery = false }
-        let darkPlain = try await render(608, 448)
-        try check(!look.hasScenery && darkPlain.0 != dark.0, "missing dark plain")
+        try check(narrow.1["settings.reset.外观模式"]?.accessibilityPerformPress?() == true, "inactive reset")
+        try await wait { !self.look.isDark && form.options.theme.mode == .light }
         form.change { $0.controls.size = 15 }
         let sized = try await render(1120, 860, locating: "settings.reset.字号")
         try checkSelection(sized.1, .appearance)

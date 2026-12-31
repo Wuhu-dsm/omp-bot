@@ -105,13 +105,6 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         card.apply()
         detail.apply()
         let p = look.palette
-        let ink = NSShadow()
-        ink.shadowColor = p.stock.withAlphaComponent(0.85)
-        ink.shadowBlurRadius = 1.5
-        ink.shadowOffset = .zero
-        for label in [search, lens, columns, note] as [NSView] {
-            label.shadow = p.usesGlass ? ink : nil
-        }
         search.font = look.font(.label)
         search.textColor = p.ink
         (search.currentEditor() as? NSTextView)?.insertionPointColor = p.accent
@@ -148,7 +141,7 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         else if roles, page == nil { empty = models.loadingDirectory ? "正在读取角色…" : "暂时无法读取角色" }
         else { empty = roles ? "没有匹配的轮换角色" : "没有匹配的模型" }
         results.show(entries.map(row), placeholder: empty, groups: !roles && query.isEmpty,
-                     look: look, textShadow: search.shadow) { [weak self] id in self?.click(id) }
+                     look: look) { [weak self] id in self?.click(id) }
         rail.rootView = filters
         columns.rootView = metrics
         rail.isHidden = roles
@@ -221,7 +214,7 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
             detail.place(left + width + 10, top, graphWidth, height)
             frontier?.frame = detail.bounds
         }
-        revealScenery(behind: card, detail)
+        revealWorkspaceBackground(behind: card, detail)
         let railWidth: CGFloat = roles ? 0 : 46
         let head: CGFloat = 42
         let metricsWidth: CGFloat = narrow ? 85 : 173

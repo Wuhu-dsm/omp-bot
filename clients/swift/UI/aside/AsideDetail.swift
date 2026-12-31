@@ -22,7 +22,6 @@ final class AsideDetail: Plane {
     private lazy var retryGlass = GlassHost(look, radius: 14)
     private lazy var actionsGlass = GlassHost(look, radius: 15)
     private lazy var noteGlass = GlassHost(look, radius: 15)
-    private lazy var previewGlass = GlassHost(look, radius: GlassMetrics.controlRadius)
     private lazy var heading = caption()
     private lazy var status = caption()
     private var preview: NSScrollView { review.preview }
@@ -67,7 +66,7 @@ final class AsideDetail: Plane {
     func prepare() {
         guard !prepared else { apply(); return }
         prepared = true
-        install(retryGlass, actionsGlass, noteGlass, previewGlass, overview, heading, retry, copyReply, transfer, branch,
+        install(retryGlass, actionsGlass, noteGlass, overview, heading, retry, copyReply, transfer, branch,
                 transcript, note, save, editor, status,
                 preview, confirm, dismiss)
         note.setAccessibilityLabel("本地便笺")
@@ -95,7 +94,7 @@ final class AsideDetail: Plane {
 
     func apply() {
         guard prepared else { return }
-        for host in [retryGlass, actionsGlass, noteGlass, previewGlass] { host.apply(look) }
+        for host in [retryGlass, actionsGlass, noteGlass] { host.apply(look) }
         editor.apply()
         transcript.apply()
         status.textColor = look.palette.secondary
@@ -104,6 +103,7 @@ final class AsideDetail: Plane {
         heading.textColor = look.palette.ink
         styleInsetField(note, in: look, placeholder: "本地便笺 · 不会发给模型")
         for control in subviews where control is Action { control.needsDisplay = true }
+        preview.stylePreview(in: look)
         review.original.textColor = look.palette.ink
     }
 
@@ -132,7 +132,7 @@ final class AsideDetail: Plane {
         branch.isEnabled = writable && (promoted || ok && allowed)
         retry.isEnabled = allowed && session.canSend && (!submitted.isEmpty || !submittedItems.isEmpty)
         retry.isHidden = ![.cancelled, .failed].contains(session.active?.state)
-        for item: NSView in [dismiss, confirm, preview, previewGlass] { item.isHidden = !checking }
+        for item: NSView in [dismiss, confirm, preview] { item.isHidden = !checking }
         for item: NSView in [transcript, editor, noteGlass, note, save, actionsGlass, transfer, copyReply, branch] {
             item.isHidden = checking
         }
@@ -167,7 +167,6 @@ final class AsideDetail: Plane {
         status.place(16, confirmation == nil ? top - 63 : 47, w - 32, 21)
         transcript.place(4, 82, w - 8, top - 147)
         preview.place(12, 77, w - 24, h - 138)
-        previewGlass.frame = preview.frame
         dismiss.place(w - 190, h - 46, 70, 30)
         confirm.place(w - 111, h - 46, 95, 30)
     }

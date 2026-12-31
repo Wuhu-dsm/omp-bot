@@ -3,6 +3,7 @@ import OmpClient
 
 final class InputText: NSTextView {
     var receivePaste: ((NSPasteboard, Bool) -> Bool)?
+    var allowsFocus: () -> Bool = { true }
     var chipRanges: () -> [NSRange] = { [] }
     let badges = InlineBadges()
 
@@ -119,7 +120,10 @@ final class InputText: NSTextView {
         super.setSelectedRanges([NSValue(range: span)], affinity: affinity, stillSelecting: flag)
     }
 
+    override var acceptsFirstResponder: Bool { allowsFocus() && super.acceptsFirstResponder }
+
     override func becomeFirstResponder() -> Bool {
+        guard allowsFocus() else { return false }
         let ok = super.becomeFirstResponder()
         if ok { onFocus?(true) }
         return ok

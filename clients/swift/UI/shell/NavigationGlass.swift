@@ -1,7 +1,6 @@
 import SwiftUI
 
 /// One continuous outline through the title, navigation and footer.
-/// Only the exposed edge is stroked. The other three edges sit outside the window.
 struct NavigationOutline: Shape {
     let rail: CGFloat
 
@@ -42,32 +41,26 @@ struct NavigationGlass: View {
 
     var shape: NavigationOutline { NavigationOutline(rail: rail) }
 
-    var washColors: [NSColor] {
-        let tint = palette.chrome, foot = palette.statusBar
-        guard glass else { return [tint, dark ? foot : tint] }
-        return palette.glassWash
-    }
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let wash = LinearGradient(colors: washColors.map { Color(nsColor: $0) },
-                                  startPoint: .top, endPoint: .bottom)
+        let clear = glass && !reduceTransparency && contrast != .increased
+        let base = Color(nsColor: palette.chrome)
         ZStack {
-            if glass { shape.systemGlass(.panel) }
-            shape.fill(wash)
-            if !glass && !palette.hasScenery {
-                shape.fill(LinearGradient(colors: dark ? [.white.opacity(0.075), .clear,
-                                                          Color(nsColor: palette.alternate).opacity(0.04)] :
-                                              [.white.opacity(0.12), .clear], startPoint: dark ? .topLeading : .top,
-                                          endPoint: dark ? .bottomLeading : .bottom))
-            }
-            if !glass {
-                shape.stroke(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(dark ? 0.42 : 0.32), .clear,
-                                                     Color(nsColor: palette.line).opacity(dark ? 0.42 : 0.16)],
-                                            startPoint: .top, endPoint: .bottom), lineWidth: GlassStroke.hairline)
+            if clear {
+                shape.systemGlass(.panel)
+                shape.fill(base.opacity(GlassRole.panel.fillOpacity))
+                shape.fill(LinearGradient(colors: [Color(nsColor: palette.shine).opacity(0.24), .clear],
+                                          startPoint: .topLeading, endPoint: .bottomLeading))
+            } else {
+                shape.fill(base)
+                if contrast == .increased {
+                    shape.stroke(Color(nsColor: palette.ink), lineWidth: GlassStroke.contrast)
+                }
             }
         }
-        .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0 : dark ? 0.24 : 0.055),
-                radius: glass || dark ? 12 : 8, x: 3)
+        .shadow(color: Color(nsColor: palette.shadow).opacity(dark ? 0.19 : 0.075), radius: 5, x: 1, y: -1)
         .environment(\.colorScheme, dark ? .dark : .light)
         .accessibilityHidden(true)
         .allowsHitTesting(false)

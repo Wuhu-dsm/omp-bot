@@ -4,6 +4,7 @@ import { releasedRunner } from "../host/endpoint.ts";
 import { hasModelSource, privateFile, type Options } from "../profile.ts";
 import type { Coordinator } from "./coordinator.ts";
 import type { Ledger } from "./ledger.ts";
+import type { SignIn } from "./sign-in.ts";
 
 export class Lifetime {
   private timer?: ReturnType<typeof setTimeout>;
@@ -15,6 +16,7 @@ export class Lifetime {
     private db: Ledger,
     private coordinator: Coordinator,
     private clients: ReadonlySet<unknown>,
+    private signIn: SignIn,
   ) {
     this.marker = join(options.p.bot, "stopping");
     this.stopping = privateFile(this.marker);
@@ -32,6 +34,7 @@ export class Lifetime {
     if (!this.stopping) {
       writeFileSync(this.marker, "", { mode: 0o600, flag: "wx" });
       this.stopping = true;
+      this.signIn.stop();
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.drain(), 40);
     }
@@ -47,7 +50,7 @@ export class Lifetime {
 
   private drain() {
     if (!this.stopping && this.clients.size) return;
-    if (this.coordinator.busy || this.coordinator.hasWork) {
+    if (this.coordinator.busy || this.coordinator.hasWork || this.signIn.busy) {
       this.timer = setTimeout(() => this.drain(), this.stopping ? 150 : this.options.idleMs);
       return;
     }

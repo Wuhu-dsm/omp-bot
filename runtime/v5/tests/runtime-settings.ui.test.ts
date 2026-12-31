@@ -66,7 +66,7 @@ test("M5.3 preview native options without publishing stale window drafts", async
   await compileShell();
   await projectHost({ conversation: "" }, async ({ p, posts }) => {
     await withoutRunner(p, async () => {
-      expect(await panel(p.root, "options")).toEqual({ closed: 3, size: 17, scenes: 3 });
+      expect(await panel(p.root, "options")).toEqual({ closed: 3, size: 17 });
       expect(existsSync(join(p.root, "desktop.plist"))).toBe(true);
       expect(existsSync(join(p.agent, "desktop/config.yml"))).toBe(false);
       expect(posts).toEqual([]);

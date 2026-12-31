@@ -1,245 +1,184 @@
 {
-  "sourceCommit": "5dd6fceca6454b2a5d4ed8d4e2910d079f1dcf2f",
-  "baseSource": "apps/desktop/rune/window/src/skin.rs#palette",
-  "sceneSource": "apps/desktop/rune/window/src/scenery/gallery.rs#GALLERY",
-  "sceneColorDerivation": "apps/desktop/rune/window/src/skin.rs#Frost::palette",
   "baseWithoutBackground": {
     "dark": {
       "ink": {
-        "srgb": "#e8ecf4",
+        "srgb": "#eeeeef",
         "alpha": 1.0
       },
       "secondary": {
-        "srgb": "#bec3cd",
+        "srgb": "#c3c5c8",
         "alpha": 1.0
       },
       "muted": {
-        "srgb": "#a0a5b0",
+        "srgb": "#a5a8ac",
         "alpha": 1.0
       },
       "faint": {
-        "srgb": "#878d99",
+        "srgb": "#909398",
         "alpha": 1.0
       },
       "stock": {
-        "srgb": "#1b1d20",
+        "srgb": "#161718",
         "alpha": 1.0
       },
       "foil": {
-        "srgb": "#bac4d2",
+        "srgb": "#c3c5c8",
         "alpha": 1.0
       },
       "chrome": {
-        "srgb": "#20222a",
+        "srgb": "#202123",
         "alpha": 1.0
       },
       "hover": {
-        "srgb": "#e7edf8",
+        "srgb": "#f4f5f6",
         "alpha": 0.07
       },
       "control": {
-        "srgb": "#272932",
+        "srgb": "#292a2c",
         "alpha": 1.0
       },
       "popover": {
-        "srgb": "#171921",
+        "srgb": "#252628",
         "alpha": 1.0
       },
       "line": {
-        "srgb": "#e0e6f5",
+        "srgb": "#f4f5f6",
         "alpha": 0.07
       },
       "border": {
-        "srgb": "#e0e6f5",
+        "srgb": "#f4f5f6",
         "alpha": 0.1
       },
       "glass_focus": {
-        "srgb": "#a0a5b0",
+        "srgb": "#a8c9e7",
         "alpha": 1.0
       },
       "primary": {
-        "srgb": "#e8ecf4",
+        "srgb": "#ecedee",
         "alpha": 1.0
       },
       "send_fg": {
-        "srgb": "#171921",
+        "srgb": "#171819",
         "alpha": 1.0
       },
       "pink": {
-        "srgb": "#c8a5f7",
+        "srgb": "#e0bac1",
         "alpha": 1.0
       },
       "violet": {
-        "srgb": "#56c6ea",
+        "srgb": "#c1bcdf",
         "alpha": 1.0
       },
       "cyan": {
-        "srgb": "#56c6ea",
+        "srgb": "#abc9c2",
         "alpha": 1.0
       },
       "cta_ink": {
-        "srgb": "#1b1d20",
+        "srgb": "#161718",
         "alpha": 1.0
       },
       "picked": {
-        "srgb": "#e7edf8",
+        "srgb": "#e6e9ed",
         "alpha": 0.14
       },
       "rule": {
-        "srgb": "#383b43",
+        "srgb": "#38393c",
         "alpha": 1.0
       },
       "active": {
-        "srgb": "#56c6ea",
+        "srgb": "#b9cadd",
         "alpha": 1.0
       }
     },
     "light": {
       "ink": {
-        "srgb": "#292d32",
+        "srgb": "#1d1e20",
         "alpha": 1.0
       },
       "secondary": {
-        "srgb": "#535b63",
+        "srgb": "#494c50",
         "alpha": 1.0
       },
       "muted": {
-        "srgb": "#686f76",
+        "srgb": "#5f6368",
         "alpha": 1.0
       },
       "faint": {
-        "srgb": "#818890",
+        "srgb": "#66696d",
         "alpha": 1.0
       },
       "stock": {
-        "srgb": "#f4f3f0",
+        "srgb": "#f6f6f6",
         "alpha": 1.0
       },
       "foil": {
-        "srgb": "#686f76",
+        "srgb": "#5f6368",
         "alpha": 1.0
       },
       "chrome": {
-        "srgb": "#faf9f7",
+        "srgb": "#fbfbfb",
         "alpha": 1.0
       },
       "hover": {
-        "srgb": "#292d32",
+        "srgb": "#202226",
         "alpha": 0.045
       },
       "control": {
-        "srgb": "#e9e8e4",
+        "srgb": "#e9eaeb",
         "alpha": 1.0
       },
       "popover": {
-        "srgb": "#fffefb",
+        "srgb": "#ffffff",
         "alpha": 1.0
       },
       "line": {
-        "srgb": "#39434a",
+        "srgb": "#202226",
         "alpha": 0.08
       },
       "border": {
-        "srgb": "#39434a",
+        "srgb": "#202226",
         "alpha": 0.12
       },
       "glass_focus": {
-        "srgb": "#6b756f",
+        "srgb": "#42688a",
         "alpha": 1.0
       },
       "primary": {
-        "srgb": "#343a40",
+        "srgb": "#222325",
         "alpha": 1.0
       },
       "send_fg": {
-        "srgb": "#f7f8f6",
+        "srgb": "#ffffff",
         "alpha": 1.0
       },
       "pink": {
-        "srgb": "#87476d",
+        "srgb": "#875e67",
         "alpha": 1.0
       },
       "violet": {
-        "srgb": "#337772",
+        "srgb": "#565878",
         "alpha": 1.0
       },
       "cyan": {
-        "srgb": "#337772",
+        "srgb": "#45625d",
         "alpha": 1.0
       },
       "cta_ink": {
-        "srgb": "#f4f3f0",
+        "srgb": "#f6f6f6",
         "alpha": 1.0
       },
       "picked": {
-        "srgb": "#337772",
-        "alpha": 0.10
+        "srgb": "#24282c",
+        "alpha": 0.1
       },
       "rule": {
-        "srgb": "#dcd9d3",
+        "srgb": "#d9dadc",
         "alpha": 1.0
       },
       "active": {
-        "srgb": "#337772",
+        "srgb": "#40566b",
         "alpha": 1.0
       }
     }
-  },
-  "landscapes": [
-    {
-      "id": "toussaint",
-      "label": "陶森特",
-      "game": "巫师 3 · 血与酒",
-      "mode": "light",
-      "stock": "#fffaf0",
-      "chrome": "#f8eedb",
-      "ink": "#382725",
-      "accent": "#892849",
-      "secondaryAccent": "#2d6255",
-      "primaryButton": "#902545",
-      "sendFg": "#fff9ee",
-      "welcomePrism": [
-        "#ffcf7e",
-        "#a92d51",
-        "#519478"
-      ]
-    },
-    {
-      "id": "wulin",
-      "label": "庞镇夜雨",
-      "game": "影之刃零",
-      "mode": "dark",
-      "stock": "#111922",
-      "chrome": "#18232f",
-      "ink": "#f3ede4",
-      "accent": "#ffc28b",
-      "secondaryAccent": "#a7d5ec",
-      "primaryButton": "#ffa07b",
-      "sendFg": "#2c1914",
-      "welcomePrism": [
-        "#ffd397",
-        "#ff5934",
-        "#88d4ff"
-      ]
-    },
-    {
-      "id": "lujia",
-      "label": "陆家村 · 夕照再会",
-      "game": "影之刃零",
-      "mode": "dark",
-      "stock": "#20191D",
-      "chrome": "#352729",
-      "ink": "#FFF1DA",
-      "accent": "#FFD08A",
-      "secondaryAccent": "#B7D6E6",
-      "primaryButton": "#F4BE78",
-      "sendFg": "#342015",
-      "warmLeading": true,
-      "welcomePrism": [
-        "#FFE1A7",
-        "#DF8A59",
-        "#B6A5BC"
-      ]
-    }
-  ]
+  }
 }

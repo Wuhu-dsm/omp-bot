@@ -21,7 +21,6 @@ private final class HubWindow {
         self.root = root
         defaults = DesktopDefaults(root: root)
         look = try DesktopAppearance(directory: assets, defaults: defaults)
-        look.select(nil)
         if look.motion { look.toggleMotion() }
         window = ShellChecks.FocusedWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700),
             styleMask: [.titled, .fullSizeContentView, .resizable], backing: .buffered, defer: false)

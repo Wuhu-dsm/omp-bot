@@ -5,12 +5,12 @@ import { api, dashboard } from "../protocol.ts";
 import { childEnv } from "../profile.ts";
 import { withPrivateProfile } from "./host.ts";
 
-function inspect(provider: string, mode: "unsupported" | "accounts" | "resets") {
+function inspect(mode: "unsupported" | "accounts" | "resets", ...providers: string[]) {
   return withPrivateProfile(async opts => {
     const proc = Bun.spawn([
       "/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-outbound)",
       process.execPath, "--no-env-file", "--no-install", "--config=" + join(opts.sdkRoot, "bunfig.toml"),
-      join(import.meta.dir, "../../omp-adapter/tests/usage.ts"), provider, mode,
+      join(import.meta.dir, "../../omp-adapter/tests/usage.ts"), mode, ...providers,
     ], { env: childEnv(opts), cwd: opts.p.workspace, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     const body = await new Response(proc.stdout).text();
     expect(await proc.exited).toBe(0);
@@ -20,7 +20,7 @@ function inspect(provider: string, mode: "unsupported" | "accounts" | "resets") 
 
 test("M5.5 keep unsupported probes credential free and unknown amounts distinct from zero", async () => {
   const provider = authorization.providers.find(entry => !entry.usage)!.id;
-  const { result, reads } = await inspect(provider, "unsupported");
+  const { result, reads } = await inspect("unsupported", provider);
   expect(reads).toBe(0);
   expect(dashboard.parse(result)).toMatchObject({ quotaStatus: "unsupported", providers: [] });
   const limit = { label: "Credits", unit: "credits" };
@@ -39,7 +39,7 @@ test("M5.5 keep unsupported probes credential free and unknown amounts distinct 
 
 test("M5.5 attribute only confirmed answers to current authorized identities", async () => {
   const provider = authorization.providers[0]!.id;
-  const { before, after, usage, edit, committed } = await inspect(provider, "accounts");
+  const { before, after, usage, edit, committed } = await inspect("accounts", provider);
   expect(usage).not.toHaveProperty("account");
   expect(edit).toEqual({ model: "meter" });
   expect(committed).toEqual({ model: "meter", account: "red" });
@@ -58,8 +58,11 @@ test("M5.5 attribute only confirmed answers to current authorized identities", a
 });
 
 test("M5.5 keep reset credits read only without an approved redemption route", async () => {
-  for (const { id } of authorization.providers) {
-    expect(await inspect(id, "resets")).toEqual({ count: 0, code: "unsupported_provider", ok: false, calls: 0 });
+  const providers = authorization.providers.map(({ id }) => id);
+  const { rows, calls } = await inspect("resets", ...providers);
+  expect(calls).toBe(0);
+  expect(rows).toEqual(providers.map(provider => ({ provider, count: 0, code: "unsupported_provider", ok: false })));
+  for (const id of providers) {
     const envelope = { jsonrpc: "2.0", id: 1 };
     expect(api.safeParse({ ...envelope, method: "usage.reset", params: { provider: id, confirm: true } }).success)
       .toBe(false);

@@ -10,32 +10,10 @@ final class ArtClock {
     private var previous: TimeInterval?
     private var nextFrame: TimeInterval = 0
     private(set) var time: TimeInterval = 0
-    private(set) var egg = ArtClock.inactive
     private(set) var pat = ArtClock.inactive
-    private(set) var pulse = ArtClock.inactive
-    private(set) var impact = CGPoint.zero
     var motion = true
 
-    // One slow change in the sunlight across the water, controls and welcome artwork.
-    var sunlight: Float {
-        Float(0.64 + 0.24 * sin(time * 1.32) + 0.12 * sin(time * 2.05 + 0.3))
-    }
-
     func attach(_ view: ArtView) { views.add(view) }
-
-    func reset() {
-        egg = Self.inactive
-        pulse = Self.inactive
-        pat = Self.inactive
-        impact = .zero
-    }
-
-    func tap(at point: CGPoint, reveal: Bool) {
-        impact = point
-        pulse = 0
-        if reveal { egg = 0 }
-        nextFrame = 0
-    }
 
     func pet() { pat = 0; nextFrame = 0 }
 
@@ -59,7 +37,7 @@ final class ArtClock {
     private func step(_ now: TimeInterval, interval: TimeInterval) {
         let visible = views.allObjects.filter { $0.canAnimate }
         guard !visible.isEmpty else { updateRunState(); return }
-        let active = egg < 7.4 || pulse < 2.8 || pat < 1.5 || visible.contains { $0.tracking }
+        let active = pat < 1.5 || visible.contains { $0.tracking }
         // Follow every refresh during interaction. Round ambient frames to the nearest refresh.
         if !active && now + interval * 0.5 < nextFrame { return }
         nextFrame = active ? 0 : now + 1.0 / 30
@@ -71,8 +49,6 @@ final class ArtClock {
         let dt = min(0.1, max(0, now - (previous ?? now)))
         previous = now
         time += dt
-        egg += dt
-        pulse += dt
         pat += dt
         for view in views.allObjects where view.window == nil || view.canAnimate { view.advance(dt) }
     }
@@ -93,7 +69,6 @@ class ArtView: NSView {
     private(set) var hover: Float = 0
     private(set) var image: NSImage?
     private(set) var source: MTLTexture?
-    private(set) var shader: ArtShader?
     private(set) var failure: Error?
 
     init(_ look: DesktopAppearance) {
@@ -117,7 +92,7 @@ class ArtView: NSView {
             || abs(pointer.x - target.x) > 0.0002 || abs(pointer.y - target.y) > 0.0002
     }
     var canAnimate: Bool {
-        guard let window, !isHiddenOrHasHiddenAncestor, !bounds.isEmpty, shader != nil, program != nil
+        guard let window, !isHiddenOrHasHiddenAncestor, !bounds.isEmpty, program != nil
         else { return false }
         return window.isKeyWindow && !window.isMiniaturized && window.occlusionState.contains(.visible)
     }
@@ -178,8 +153,6 @@ class ArtView: NSView {
         }
     }
 
-    func appearanceChanged() { redraw() }
-
     func advance(_ dt: TimeInterval) {
         let k = 1 - exp(-14 * dt)
         pointer.x += (target.x - pointer.x) * k
@@ -188,24 +161,23 @@ class ArtView: NSView {
         redraw()
     }
 
-    func install(_ next: ArtShader?, image: NSImage? = nil) {
-        if next == shader, self.image === image { redraw(); return }
+    func appearanceChanged() {
+        let image = look.cat
+        if self.image === image { redraw(); return }
         pending?.cancel()
         program = nil
         failure = nil
         source = nil
-        shader = next
         self.image = image
         canvas.isHidden = true
         needsDisplay = true
-        guard let next, let renderer = look.renderer else { look.clock.updateRunState(); return }
+        guard let renderer = look.renderer else { look.clock.updateRunState(); return }
         pending = Task { [weak self] in
             do {
-                let pipeline = try await renderer.pipeline(next)
+                let pipeline = try await renderer.pipeline()
                 guard !Task.isCancelled, let self else { return }
-                self.source = try image.map { try renderer.texture($0, backdrop: self.keepsBackdrop) }
+                self.source = try renderer.texture(image)
                 self.program = pipeline
-                self.rendererDidChange()
                 self.redraw()
                 self.look.clock.updateRunState()
             } catch {
@@ -214,15 +186,12 @@ class ArtView: NSView {
         }
     }
 
-    func rendererDidChange() {}
-
     private func report(_ error: Error) {
         failure = error
         program = nil
-        rendererDidChange()
         canvas.isHidden = true
         needsDisplay = true
-        NSLog("外观绘制失败 [%@] %@", shader?.rawValue ?? "", error.localizedDescription)
+        NSLog("猫咪绘制失败 %@", error.localizedDescription)
         look.clock.updateRunState()
     }
 
@@ -235,7 +204,7 @@ class ArtView: NSView {
     }
 
     func render(_ frame: ArtFrame, to target: MTLTexture) throws -> MTLCommandBuffer {
-        guard let program, let renderer = look.renderer else { throw DesktopAssetError("Metal") }
+        guard let program, let source, let renderer = look.renderer else { throw DesktopAssetError("Metal") }
         return try renderer.encode(frame: frame, size: bounds.size, source: source,
                                    pipeline: program, destination: target)
     }
@@ -249,19 +218,14 @@ class ArtView: NSView {
             buffer.commit()
             if canvas.isHidden {
                 canvas.isHidden = false
-                if !keepsBackdrop { needsDisplay = true }
+                needsDisplay = true
             }
         } catch { report(error) }
     }
 
-    // Opaque scenery can keep its still beneath the first drawable. Transparent
-    // artwork (logo, rim) must clear its fallback when the canvas appears.
-    var keepsBackdrop: Bool { false }
-    var fallbackFrame: NSRect { bounds }
-
     override func draw(_ dirtyRect: NSRect) {
-        guard canvas.isHidden || keepsBackdrop, let image else { return }
-        image.draw(in: fallbackFrame, from: .zero, operation: .sourceOver, fraction: 1,
+        guard canvas.isHidden, let image else { return }
+        image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1,
                    respectFlipped: true, hints: nil)
     }
 }

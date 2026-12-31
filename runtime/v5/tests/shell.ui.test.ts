@@ -170,17 +170,16 @@ test("render symbolic run states without status copy", async () => {
   ]);
 });
 
-test("restore the editor after reversing welcome and immersive transitions", async () => {
+test("restore the editor after reversing welcome transitions", async () => {
   expect(await windowCase("stage")).toEqual(["首行\n次行", "欢迎", "会话"]);
 });
 
-test("keep both rails translucent over scenery and solid on request", async () => {
-  expect(await windowCase("lighting")).toEqual(["新建会话", "复制代码", "代码行尾", "发送"]);
-  expect(await windowCase("rails")).toEqual(["toussaint", "wulin", "lujia", "plain"]);
+test("keep both rails translucent in light and dark and solid on request", async () => {
+  expect(await windowCase("rails")).toEqual(["light", "dark"]);
 });
 
-test("change scenery in the appearance drawer without losing the draft", async () => {
-  expect(await windowCase("drawer")).toEqual(["wulin", "lujia", "wulin", "lujia", "plain", "lujia"]);
+test("switch the open appearance drawer without losing the draft or exposing scene controls", async () => {
+  expect(await windowCase("drawer")).toEqual(["dark", "light", "dark"]);
 });
 
 test("isolate the provisioned desktop profile from other workspaces", async () => {
@@ -283,7 +282,7 @@ test("anchor slash and reference lists without displacing the welcome tray", asy
 });
 
 test("update open completion surfaces across glass and solid themes", async () => {
-  expect(await windowCase("completion-theme")).toEqual([20, 0]);
+  expect(await windowCase("completion-theme")).toEqual([8, 0]);
 });
 
 test("discover and resume side chat through slash completion", async () => {
@@ -335,7 +334,9 @@ test("keep side question drafts and navigation independent", async () => {
 });
 
 test("theme transcript code cards and copy literal source", async () => {
-  expect(await windowCase("code-cards")).toEqual(Array(3).fill("  let x = 1\n    print(x)"));
+  const shortCode = "  let x = 1\n    print(x)";
+  const longCode = (shortCode + " // 保留行尾\n").repeat(44) + "  return x";
+  expect(await windowCase("code-cards")).toEqual([shortCode, longCode]);
 });
 
 test("wrap transcript table cells without shifting adjacent columns", async () => {

@@ -1,4 +1,5 @@
 import AppKit
+import OmpClient
 
 private struct ReadingFailure: Error {
     let reason: String
@@ -181,14 +182,6 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     reader.show(lines, streamingID: "c")
     guard try reader.ink("全文") > 0.8 else { throw ReadingFailure("paused animation hid text") }
     guard try reader.copy() == "第一段", doc.string.contains("继续生成") else { throw ReadingFailure("stream cleared selection") }
-    let blank = NSPoint(x: doc.frame.midX, y: try reader.point("第一段", atEnd: false).y)
-    var received: NSPoint?
-    reader.view.onBackdrop = { received = $0 }
-    NSApp.postEvent(reader.event(.leftMouseUp, blank), atStart: true)
-    doc.mouseDown(with: reader.event(.leftMouseDown, blank))
-    _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
-    guard received == reader.view.convert(blank, from: nil) else { throw ReadingFailure("backdrop click swallowed") }
-    theme.restoreScene()
     reader.view.apply()
     reader.view.layoutSubtreeIfNeeded()
     guard let transcript = doc as? TranscriptDocument else { throw ReadingFailure("missing transcript") }
@@ -448,8 +441,8 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         guard let color = rep.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB) else { throw ReadingFailure("missing color") }
         return color
     }
-    func change(_ scene: String?, _ width: Int = 808) {
-        theme.select(scene)
+    func change(_ mode: DesktopTheme.Mode, _ width: Int = 808) {
+        theme.setTheme(mode)
         reader.window.setContentSize(.init(width: width, height: 550))
         reader.view.apply()
         reader.view.layoutSubtreeIfNeeded()
@@ -476,51 +469,52 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     switch action {
     case "code-cards":
         reader.show([answer(fence)])
-        var copied = [String]()
-        for scene in ["wulin", "lujia", "toussaint"] {
-            change(scene)
-            guard let copy = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
+        for mode in [DesktopTheme.Mode.dark, .light] {
+            change(mode)
+            guard let copy = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }),
+                  copy.isEnabled else {
                 throw ReadingFailure("missing code control")
             }
             try checkCardGlass()
             let content = try pixel(.init(x: doc.bounds.midX, y: point("print").y))
             let header = try pixel(.init(x: doc.bounds.midX, y: copy.frame.midY))
             try check(!theme.usesGlass || (0.15...0.20).contains(content.alphaComponent),
-                      "unexpected code card wash \(scene) alpha \(content.alphaComponent)")
+                      "unexpected code card wash \(mode) alpha \(content.alphaComponent)")
             try check(header != content && (theme.isDark ? content.redComponent < 0.4 : content.redComponent > 0.7),
                       "flat code surface or stale palette")
             let call = (doc.string as NSString).range(of: "print")
             try check(call.location != NSNotFound, "function lost")
             let foreground = doc.textStorage?.attribute(.foregroundColor, at: call.location, effectiveRange: nil) as? NSColor
-            try check(foreground?.rgba == theme.palette.alternate.rgba, "wrong function color \(scene)")
-            copy.performClick(nil)
-            copied.append(reader.copyboard.string(forType: .string) ?? "")
-            let long = String(repeating: literal + " // 保留行尾\n", count: 44) + "  return x"
-            reader.show([answer("```swift\n" + long + "\n```")])
-            reader.pane.contentView.scroll(to: .zero)
-            reader.view.layoutSubtreeIfNeeded()
-            guard let action = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
-                throw ReadingFailure("missing long code control")
-            }
-            reader.copyboard.clearContents()
-            action.performClick(nil)
-            try check(reader.copyboard.string(forType: .string) == long, "long literal \(scene)")
-            reader.show([answer(fence)])
+            try check(foreground?.rgba == theme.palette.alternate.rgba, "wrong function color \(mode)")
             theme.toggleTransparency()
-            change(scene)
+            change(mode)
             try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
                       "reduced transparency left a hole")
-            theme.toggleTransparency()
-            change(nil)
             try checkCardGlass()
-            try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
-                      "plain code surface is translucent")
+            theme.toggleTransparency()
+            change(mode)
+            try checkCardGlass()
         }
-        return copied
+        func copyCode(_ source: String) throws -> String {
+            reader.show([answer("```swift\n" + source + "\n```")])
+            reader.pane.contentView.scroll(to: .zero)
+            reader.view.layoutSubtreeIfNeeded()
+            guard let button = doc.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制代码" }) else {
+                throw ReadingFailure("missing code copy action")
+            }
+            reader.copyboard.clearContents()
+            button.performClick(nil)
+            guard let copied = reader.copyboard.string(forType: .string) else {
+                throw ReadingFailure("code copy produced no text")
+            }
+            return copied
+        }
+        let longCode = String(repeating: literal + " // 保留行尾\n", count: 44) + "  return x"
+        return [try copyCode(literal), try copyCode(longCode)]
     case "table-cells":
         reader.show([answer(table)])
-        for (scene, width) in [("wulin", 344), ("lujia", 640), ("toussaint", 808)] {
-            change(scene, width)
+        for (mode, width) in [(DesktopTheme.Mode.dark, 344), (.light, 640), (.dark, 808)] {
+            change(mode, width)
             try checkCardGlass()
             let name = try point("小红"), age = try point("14"), subject = try point("物理")
             let heading = try point("年龄")
@@ -547,8 +541,8 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     case "rich-spacing":
         let reply = TranscriptLine(id: "next", role: "assistant", text: String(repeating: "回答", count: 32), thinking: nil)
         reader.show([answer("上轮回复"), question, reply])
-        for (scene, width) in [(Optional("wulin"), 808), ("toussaint", 344), (nil, 640)] {
-            change(scene, width)
+        for (mode, width) in [(DesktopTheme.Mode.dark, 808), (.light, 344), (.dark, 640)] {
+            change(mode, width)
             guard doc.blocks.count == 3, let area = doc.blocks[1].control as? BubbleActions,
                   let copy = area.subviews.first(where: { $0 is TranscriptCopy }) else {
                 throw ReadingFailure("missing copy control")
@@ -565,8 +559,8 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         var checked = [String]()
         for (name, text) in [("代码", fence), ("表格", table), ("预览", "```svg\n" + svg + "\n```")] {
             reader.show([answer(text), question])
-            for (scene, width) in [("wulin", 808), ("toussaint", 344)] {
-                change(scene, width)
+            for (mode, width) in [(DesktopTheme.Mode.dark, 808), (.light, 344)] {
+                change(mode, width)
                 guard let bubble = doc.blocks.last, bubble.bubbleWidth > 0 else { throw ReadingFailure("no bubble") }
                 guard let rep = doc.bitmapImageRepForCachingDisplay(in: doc.bounds) else { throw ReadingFailure("no transcript pixels") }
                 doc.cacheDisplay(in: doc.bounds, to: rep)

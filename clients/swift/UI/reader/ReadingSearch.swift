@@ -179,7 +179,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         header.arrange(panel, in: bounds, results: list, footer: linksOnly ? nil : scopes)
-        revealScenery(behind: panel)
+        revealWorkspaceBackground(behind: panel)
     }
 
     override func mouseDown(with event: NSEvent) {

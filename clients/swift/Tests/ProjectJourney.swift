@@ -113,8 +113,13 @@ func projectJourney(_ action: String, root: URL, assets: URL) async throws -> An
         let text = "首次发送时保留角色"
         try driver.submit(text)
         try await driver.finish(text, model: pro, effort: "max")
-        try await wait { editor.modelReady && !menu.loadingDirectory }
-        try check(editor.badge.preset == "Team" && !editor.badge.modified, "active preset missing after first submit")
+        do {
+            try await wait { editor.modelReady && editor.badge.preset == "Team" && !editor.badge.modified }
+        } catch {
+            let page = try? await session.connection?.browseModels(session.selection, kind: "chat")
+            throw InspectionFailure("active preset after first submit: UI \(editor.badge.preset ?? "none"), " +
+                                    "modified \(editor.badge.modified), SDK \(page?.active ?? "none")")
+        }
         body.completions.pickModel(.session, query: "@")
         try await wait { body.quickPicker?.page != nil }
         let marked = body.quickPicker?.results.cells.filter { $0.rootView.current }.map { $0.rootView.entry.id }

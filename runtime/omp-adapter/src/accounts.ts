@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ConfigurationAPI, Domain, settingsView } from "./configuration.ts";
-import type { ModelSource } from "./model.ts";
+import { personalModelBase, type ModelSource } from "./model.ts";
 import type { Agent } from "./session-types.ts";
 
 type Account = { accountId?: string; credentialId: number };
@@ -66,7 +66,14 @@ export async function modelAccess(sdk: ModelSource, api: ConfigurationAPI, domai
         })) ?? [],
       });
     }
+    if (domain.oauthProvider) auth.keys.setRuntime(domain.oauthProvider, "isolated-placeholder");
     await registry.refresh("offline");
+    if (domain.oauthProvider) {
+      const id = domain.oauthProvider;
+      const endpoint = registry.getAvailableForProviders(new Set([id])).map(row =>
+        row.provider === id ? personalModelBase(api, row) : undefined).find(Boolean);
+      if (endpoint) providers.push({ id, origin: endpoint.origin, method: "key", accounts: [] });
+    }
     return { registry, close, providers, auth };
   } catch (error) {
     close();

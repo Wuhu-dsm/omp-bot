@@ -3,7 +3,7 @@ import { preferenceAllowed, preferenceLayer } from "./preference-layer.ts";
 import { lstatSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Model, ModelSource, ProviderGrant } from "./model.ts";
+import { personalModelBase, type ChatTransports, type Model, type ModelSource, type ProviderGrant } from "./model.ts";
 import { projectMemory } from "./project-memory.ts";
 
 // The host supplies authorization only. Registry data, presets, thinking levels
@@ -40,7 +40,7 @@ export type Settings = {
   previewSessionModelPreset(preset: Preset | undefined): Settings;
 };
 export type AccountPolicyConfig = { accountPolicies: readonly unknown[]; defaultReservePct: number };
-export type ConfigurationAPI = FallbackAPI & {
+export type ConfigurationAPI = FallbackAPI & ChatTransports & {
   cfgTaskAgentModelOverrides: {
     get(settings: Settings): Record<string, string | string[]>;
     override(settings: Settings, next: Record<string, string | string[]>): void;
@@ -77,7 +77,7 @@ export type ConfigurationAPI = FallbackAPI & {
 export type Selection = { taskModel?: string; account?: string; model?: string; effort?: string; images?: readonly unknown[] };
 export type Domain = {
   workspace: string; agent: string; project?: boolean; grant?: Permission;
-  port?: number; personal?: string; providers: ProviderGrant[];
+  port?: number; personal?: string | true; oauthProvider?: string; providers: ProviderGrant[];
 };
 export const advisorOptions = { reviewMode: "agent-end", syncBacklog: "strict" } as const;
 
@@ -129,7 +129,7 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
   // a separate Server reservation and cannot be borrowed by the SDK.
   const permitted = authorizedFallbacks(domain, !!retry && authorized("retry.modelFallback") === true);
   const fallbackEnabled = permitted.size > 0 && desktop.fallbackEnabled;
-  const baseDelay = Number(authorized("retry.baseDelayMs") ?? 500);
+  const baseDelay = Number(keys.get("retry.baseDelayMs")?.get(operator));
   const policy: Record<string, string> = {};
   const approvals = keys.get("tools.approval");
   if (project && approvals) {
@@ -176,7 +176,7 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
     "lsp.lazy": true, "lsp.shared": false, "lsp.projectConfig": false,
     "lsp.localBinaries": false, "lsp.workspaceDiagnostics": false, "lsp.formatOnWrite": false,
     "lsp.diagnosticsOnWrite": false, "lsp.diagnosticsOnEdit": false,
-    "edit.mode": authorized("edit.mode") ?? "replace", "models.offline": true,
+    "edit.mode": keys.get("edit.mode")?.get(operator), "models.offline": true,
     "models.noJudge": true, "models.noSpotlight": true, "prewalk.enabled": false,
     "composer.predictions": false, "images.describeForTextModels": false,
     "launch.enabled": false, "tools.intentTracing": authorized("tools.intentTracing") !== false,
@@ -241,10 +241,14 @@ export function bindSession(view: Awaited<ReturnType<typeof settingsView>>, valu
 type Registry = InstanceType<ModelSource["ModelRegistry"]>;
 export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: Registry,
   view: Awaited<ReturnType<typeof settingsView>>, selection: Selection = {}, directoryOnly = false) {
-  const { grant, project, providers } = domain;
+  const { grant, project, providers, oauthProvider } = domain;
+  const modelId = (model: Model) => domain.personal === true ? api.formatModelString(model) : model.id;
   const authorizedModels: Model[] = [];
   const permissions = new Map<Model, ProviderGrant>();
-  if (providers.length) {
+  if (oauthProvider) {
+    authorizedModels.push(...registry.getAvailableForProviders(new Set([oauthProvider]))
+      .filter(item => item.provider === oauthProvider && personalModelBase(api, item) && modelId(item).length <= 128));
+  } else if (providers.length) {
     const authorized = registry.getAvailableForProviders(new Set(providers.map(provider => provider.id)));
     for (const provider of providers) {
       for (const id of provider.models) {
@@ -274,7 +278,7 @@ export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: R
   // but never silently promotes one of them to the missing selection.
   if (pattern && !role.model && !directoryOnly && !selection.model) throw Error("not_configured");
   const initial = role.model ?? (pattern ? undefined : api.pickDefaultAvailableModel(available));
-  const selected = selection.model ?? initial?.id;
+  const selected = selection.model ?? (initial && modelId(initial));
   const imagesBlocked = view.get("images.blockImages") === true;
   const items = available.map(model => {
     const roleLevel = role.model?.id === model.id && role.explicitThinkingLevel ? role.thinkingLevel : undefined;
@@ -284,18 +288,18 @@ export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: R
     const levels = slider.disabled ? [] : slider.steps;
     const defaultLevel = slider.disabled ? undefined : slider.value;
     const label = permissions.get(model)?.label;
-    const title = !providers.length ? model.id : label ? label + " " + model.name : model.name;
-    return { id: model.id, provider: model.provider, selector: api.formatModelString(model),
+    const title = !providers.length && !oauthProvider ? model.id : label ? label + " " + model.name : model.name;
+    return { id: modelId(model), provider: model.provider, selector: api.formatModelString(model),
       title, levels, defaultLevel,
       vision: !imagesBlocked && api.sendsImageInputOnWire(model),
       tools: api.resolveDialect("auto", model) === undefined, context: model.contextWindow };
   });
-  const model = available.find(m => m.id === selected);
+  const model = available.find(m => modelId(m) === selected);
   const item = items.find(m => m.id === selected);
   const effort = directoryOnly && !item ? undefined : selection.effort ?? item?.defaultLevel;
   if (selection.model && !model && !directoryOnly) throw Error("not_configured");
   if (effort && !item?.levels.includes(effort)) throw Error("unsupported_effort");
   if (selection.images?.length && !item?.vision) throw Error("attachment_unavailable");
-  return { choice: { items, model: model?.id ?? "", effort }, model, effort, permission: model && permissions.get(model),
-    available, initial };
+  return { choice: { items, model: item?.id ?? "", effort }, model, effort, permission: model && permissions.get(model),
+    available, initial, modelId };
 }

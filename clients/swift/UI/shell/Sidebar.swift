@@ -31,6 +31,10 @@ extension RunState {
     }
 }
 
+extension Run {
+    var sidebarStatus: RunState { summaryState ?? state }
+}
+
 struct RunStatusMark: View {
     static let slotWidth: CGFloat = 16
     let state: RunState
@@ -120,7 +124,7 @@ final class Sidebar: Plane {
     private func content() -> SidebarContent {
         SidebarContent(workspace: workspace, runs: runs, current: current, names: titles, repeated: repeated,
                        settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
-                       palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass,
+                       palette: theme.palette, dark: theme.isDark,
                        motion: theme.animatesControls && focused,
                        project: onProject, account: accountsAvailable ? onAccount : nil,
                        settingsAvailable: settingsAvailable,
@@ -172,7 +176,7 @@ struct SidebarContent: View {
     let repeated: Set<String>
     let settingsSelected, visible: Bool
     let palette: Palette
-    let dark, glass, motion: Bool
+    let dark, motion: Bool
     let project, account: (() -> Void)?
     let settingsAvailable: Bool
     let create, settings: () -> Void
@@ -181,7 +185,6 @@ struct SidebarContent: View {
     @Namespace var selection
     @Environment(\.colorSchemeContrast) var contrast
     private var ink: Color { Color(nsColor: palette.ink) }
-    private var accent: Color { contrast == .increased ? ink : Color(nsColor: palette.accent) }
     private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
     private var highlight: some View { GlassSelection(palette: palette) }
 
@@ -189,7 +192,7 @@ struct SidebarContent: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: create) {
                 HStack(spacing: 9) {
-                    Image(systemName: "plus").frame(width: 16).foregroundStyle(accent)
+                    icon("plus")
                     Text("新建会话")
                 }
                 .font(.glass(.bodyStrong))
@@ -204,7 +207,7 @@ struct SidebarContent: View {
             if let project {
                 Button(action: project) {
                     HStack(spacing: 9) {
-                        Image(systemName: "folder").frame(width: 16).foregroundStyle(accent)
+                        icon("folder").foregroundStyle(secondary)
                         workspaceName
                         Spacer()
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
@@ -214,7 +217,7 @@ struct SidebarContent: View {
                 .accessibilityLabel("打开本地回环项目，当前为" + workspace)
             } else {
                 HStack(spacing: 9) {
-                    Image(systemName: "folder").frame(width: 16)
+                    icon("folder")
                     workspaceName
                 }
                 .padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
@@ -225,7 +228,7 @@ struct SidebarContent: View {
             if let account {
                 Button(action: account) {
                     HStack(spacing: 9) {
-                        Image(systemName: "person.crop.circle").frame(width: 16)
+                        icon("person.crop.circle")
                         Text("供应商与账号")
                         Spacer()
                     }.padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
@@ -234,13 +237,13 @@ struct SidebarContent: View {
             let settingsTitle = settingsAvailable ? "设置" : "外观设置"
             Button(action: settings) {
                 HStack(spacing: 9) {
-                    Image(systemName: "gearshape").frame(width: 16)
+                    icon("gearshape")
                     Text(settingsTitle)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                 }
                 .padding(.horizontal, 10).frame(height: 34)
-                .foregroundStyle(settingsSelected ? accent : secondary)
+                .foregroundStyle(settingsSelected ? ink : secondary)
             }
             .background { if settingsSelected { highlight } }
             .accessibilityLabel(settingsTitle)
@@ -254,6 +257,13 @@ struct SidebarContent: View {
         .lineLimit(1)
         .buttonStyle(GlassPress(motion: motion))
         .environment(\.colorScheme, dark ? .dark : .light)
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .symbolRenderingMode(.monochrome)
+            .font(.system(size: 13, weight: .medium))
+            .frame(width: 16)
     }
 
     private func heading(_ label: String) -> some View {
@@ -307,26 +317,20 @@ struct SidebarContent: View {
         let detail = detail(for: key)
         let label = detail.map { name + " · " + $0 } ?? name
         let selected = current == key
+        let state = run.sidebarStatus
         return Button { select(key) } label: {
             HStack(spacing: 9) {
-                ZStack {
-                    if selected {
-                        Circle().fill(accent).frame(width: 6, height: 6)
-                            .background(Circle().fill(accent.opacity(dark && glass ? 0 : 0.12)).padding(-3))
-                    } else {
-                        Image(systemName: "bubble.left").font(.system(size: 12)).foregroundStyle(secondary)
-                    }
-                }
-                .frame(width: 16)
+                icon(selected ? "bubble.left.fill" : "bubble.left")
+                    .foregroundStyle(selected ? ink : secondary)
                 Text(name).font(.glass(selected ? .bodyStrong : .body))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let detail {
                     Text(detail).font(.glass(.caption)).foregroundStyle(secondary).fixedSize()
                 }
-                RunStatusMark(state: run.state, palette: palette, motion: motion)
-                    .id(run.state)
+                RunStatusMark(state: state, palette: palette, motion: motion)
+                    .id(state)
                     .transition(.opacity)
-                    .animation(motion ? GlassMotion.hover : nil, value: run.state)
+                    .animation(motion ? GlassMotion.hover : nil, value: state)
             }
             .padding(.horizontal, 10).frame(height: 32)
             .foregroundStyle(ink)
@@ -334,9 +338,9 @@ struct SidebarContent: View {
         .background {
             if selected { highlight.matchedGeometryEffect(id: "selected", in: selection) }
         }
-        .help(label + " · " + run.state.label)
+        .help(label + " · " + state.label)
         .accessibilityLabel(Text(label))
-        .accessibilityValue(Text(run.state.label))
+        .accessibilityValue(Text(state.label))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

@@ -9,7 +9,7 @@ export const localOnly = "(version 1)(allow default)(deny network-outbound (remo
   "(allow network-outbound (remote ip \"localhost:*\"))";
 
 export function launch(options: Options, args: string[] = [], env: Record<string, string> = {}) {
-  const personal = args.includes("--personal");
+  const personal = args.includes("--personal") || args.includes("--personal-oauth");
   return Bun.spawn(
     [
       ...(personal ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
@@ -130,8 +130,11 @@ export function redirectSdk(opts: Options, url: URL, pauseRegistration = true) {
     globalThis.fetch = (input, init) => {
       const request = new Request(input, init);
       const source = request.redirect === "error" && request.method === "POST" ? request.url : "unexpected_request";
+      const headers = { source, auth: Bun.hash(request.headers.get("authorization") ?? "").toString() };
+      const encoding = request.headers.get("content-encoding");
+      if (encoding) headers["content-encoding"] = encoding;
       return send("${url}", { method: "POST", redirect: request.redirect, body: request.body,
-        headers: { source, auth: Bun.hash(request.headers.get("authorization") ?? "").toString() } });
+        headers });
     };
   `);
 }

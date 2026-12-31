@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { childEnv, profile } from "../profile.ts";
 import { run } from "./fixture.ts";
 import { sample } from "./loopback.ts";
-import { swiftModuleCache } from "./desktop.ts";
 
 test(
   "resume Swift sessions and deny through the public socket",
@@ -20,8 +19,9 @@ test(
       for (const key of ["SDKROOT", "DEVELOPER_DIR", "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion"]) {
         if (process.env[key]) buildEnv[key] = process.env[key]!;
       }
+      const moduleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(lab.p.temp, "swift-modules");
       const compiler = Bun.spawn(
-        ["swiftc", "-swift-version", "6", "-module-cache-path", swiftModuleCache, source, "-o", client],
+        ["swiftc", "-swift-version", "6", "-module-cache-path", moduleCache, source, "-o", client],
         { cwd: lab.p.temp, env: buildEnv, stdout: "ignore", stderr: "inherit", timeout: 90000 },
       );
       expect(await compiler.exited).toBe(0);
