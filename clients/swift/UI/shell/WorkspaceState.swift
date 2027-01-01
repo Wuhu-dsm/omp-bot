@@ -35,6 +35,15 @@ struct WorkspaceState {
         return service.configured ? nil : .setup(expanded)
     }
 
+    var portrait: NianGaoPose {
+        if welcome { return .wave }
+        if loading || waitingForReceipt { return .think }
+        guard connected, approval == nil, review == nil else { return .idle }
+        if active?.state == .running { return .work }
+        if active?.state == .preparing || active?.state == .queued { return .think }
+        return .idle
+    }
+
     var placeholder: String {
         if loading { return "正在读取会话…" }
         if !connected { return "连接恢复后可以发送" }
@@ -46,31 +55,30 @@ struct WorkspaceState {
     }
 }
 
-/// The welcome tray grows down from its empty-draft origin. Reserve a row of
-/// attachments and room for the menu even before the first slash is typed.
+/// Reserve a stable origin for the first draft. Long input grows downwards;
+/// completion rows claim space above it, before the greeting or portrait.
 struct WelcomeLayout {
     static let minimumArtwork: CGFloat = 44
     static let popupGap: CGFloat = 8
-    let trayTop, logoHeight, logoTop, limit: CGFloat
+    let trayTop, diameter, headingSize, headingGap, limit: CGFloat
 
-    init(height: CGFloat, head: CGFloat, floor: CGFloat, notice: CGFloat, narrow: Bool,
-         shelf: CGFloat, minimumPickerBottom: CGFloat) {
-        let gap: CGFloat = height <= 570 ? 8 : 14
-        let logo: CGFloat = height <= 570 ? 120 : narrow ? 134 : 160
-        let lift = min(136, 0.15 * height) + 6
-        let single: CGFloat = 133
-        let block = single + gap + logo + notice
-        let preferred = (floor + head - (narrow ? 22 : 0) - block - lift) / 2 + logo + gap
-        let bottom = floor - max(14, notice + 6)
-        let minimum = single + max(37, shelf)
-        let normalTop = min(preferred.rounded(), floor - max(94, notice + 6) - minimum)
-        // Keep the tray anchored from the empty draft. Short windows can use
-        // some of the bottom whitespace to keep a readable brand above the picker.
-        // Error notices do not move this anchor or reduce the long-draft viewport.
-        let brandAndPicker = minimumPickerBottom + Self.minimumArtwork + Self.popupGap
-        trayTop = max(normalTop, min(brandAndPicker, bottom - minimum))
-        logoHeight = min(logo, max(0, trayTop - gap - head))
-        logoTop = trayTop - gap - logoHeight
+    init(height: CGFloat, top: CGFloat, floor: CGFloat, notice: CGFloat, shelf: CGFloat,
+         minimumPickerBottom: CGFloat) {
+        let short = height < 586
+        let size = short ? min(104, max(88, height * 0.19)) : min(128, max(96, height * 0.16))
+        diameter = (size / 2).rounded() * 2
+        headingSize = short ? 22 : min(34, max(25, (height * 0.035).rounded()))
+        headingGap = (headingSize * 1.4).rounded() + (short ? 28 : 44)
+        let lift = short ? height * 0.02 : min(70, height * 0.08)
+        let single = Composer.welcomeHeight
+        let preferred = (floor + top + diameter + headingGap - single - notice - lift) / 2
+        let bottom = floor - notice - (short ? 10 : 16)
+        let latest = bottom - single - shelf
+        let roomForPicker = minimumPickerBottom + Self.minimumArtwork + Self.popupGap
+        // Keep a usable viewport even in a 480 pt window. Setup can take up
+        // most of that reserve, so the first draft and actual shelf win.
+        let anchor = min(preferred.rounded(), bottom - single - 68)
+        trayTop = min(latest, max(anchor, roomForPicker))
         limit = bottom - trayTop
     }
 }
@@ -81,6 +89,9 @@ extension Workspace {
         let lostContext = switched || !value.editable || !value.connected
         if lostContext { editor.secretAliases.removeAll() }
         if lostContext || blocked || lostFocus { completions.dismiss() }
+        if lostContext || lostFocus || state.approval != value.approval || state.review != value.review {
+            composerPopup?.close(restore: false)
+        }
         if let panel = settingsPanel, !value.connected || blocked ||
             !panel.claiming && (switched || state.editable && !value.editable) {
             panel.close(focus: false)

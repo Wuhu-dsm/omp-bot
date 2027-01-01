@@ -32,21 +32,21 @@ extension SettingsContent {
     @ViewBuilder var appearance: some View {
         block("窗口") {
             local("外观模式", "更改后即时预览主窗口。", \.theme.mode) {
-                ThemeButtons(palette: p, dark: look.isDark, motion: look.animatesControls) { mode in
+                ThemeButtons(look: look, palette: p, dark: look.isDark, motion: look.animatesControls) { mode in
                     form.change { $0.theme.mode = mode }
                 }
             }
             rule
-            flag("界面动效", "控制窗口过渡。", \.theme.motion)
+            flag("界面动效", "控制窗口过渡、选择和角色动画。", \.theme.motion)
             rule
-            flag("降低透明度", "增强窗口内容与背景的对比。", \.theme.reduceTransparency)
+            flag("降低透明度", "用纯色背景显示浮动菜单。", \.theme.reduceTransparency)
         }
         block("字体与字号") {
             local("聊天字体", "用于对话和输入框。", \.controls.font) {
                 Picker("聊天字体", selection: preference(\.controls.font)) {
-                    Text("跟随外观").tag(DesktopControls.Font.system)
-                    Text("Geist").tag(DesktopControls.Font.geist)
-                    Text("Ioskeley Mono").tag(DesktopControls.Font.ioskeleyMono)
+                    Text("系统字体").tag(DesktopControls.Font.system)
+                    Text("系统圆体").tag(DesktopControls.Font.geist)
+                    Text("系统等宽").tag(DesktopControls.Font.ioskeleyMono)
                 }
                 .labelsHidden().frame(width: compact ? 145 : 175)
             }
@@ -88,11 +88,9 @@ extension SettingsContent {
                 Button("还原全部") { form.restoreKeys() }.buttonStyle(.borderless)
                     .disabled(modified.isEmpty)
             }
-            Picker("筛选快捷键", selection: $form.modifiedKeys) {
-                Text("全部").tag(false)
-                Text("已修改 \(modified.count)").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 173)
+            DesktopSegments(options: [(false, "全部"), (true, "已修改 \(modified.count)")],
+                            selection: $form.modifiedKeys, palette: p, motion: look.animatesControls)
+                .accessibilityLabel("筛选快捷键")
             if form.displayedActions.isEmpty {
                 information("没有修改的快捷键。", "keyboard")
             } else {
@@ -128,10 +126,10 @@ extension SettingsContent {
                 if recording { form.cancelRecording() } else { form.beginRecording(action) }
             } label: {
                 Text(recording ? "等待按键…" : current.shortcutLabel)
-                    .font(.glass(.labelStrong)).frame(minWidth: 71, minHeight: 28)
-                    .padding(.horizontal, 6).background(GlassInset(palette: p))
-                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                        .stroke(recording ? accent : .clear, lineWidth: GlassStroke.focus))
+                    .font(.desktop(.labelStrong)).frame(minWidth: 71, minHeight: 28)
+                    .padding(.horizontal, 6).background(DesktopInset(palette: p))
+                    .overlay(RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
+                        .stroke(recording ? accent : .clear, lineWidth: DesktopStroke.focus))
             }
             .buttonStyle(press)
             .accessibilityLabel("录制" + title)

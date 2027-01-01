@@ -158,7 +158,7 @@ def models(source: str, plan: dict, prototypes: dict) -> dict:
     missing = {key: sorted({'L2', 'L2.5'} - {row['layer'] for row in entries.values()})
                for key, entries in bindings.items()}
     pending = {key: layers for key, layers in missing.items() if layers}
-    unsigned = [key for key in bindings if key != 'F15' and prototypes.get(key) not in {'Signed', 'TextDecisionOnly'}]
+    unsigned = [key for key in bindings if key != 'F15' and prototypes.get(key) != 'Signed']
     return dict(bindings=bindings, pending=pending, unsigned=unsigned, executed={})
 
 

@@ -14,6 +14,19 @@ final class AppWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, let body = contentView as? Workspace, body.handle(event) { return }
+        if event.type == .leftMouseDown, let body = contentView as? Workspace,
+           !body.backdrop.coveredByPanel, !body.editor.input.hasMarkedText(),
+           !body.editor.covered, body.completions.isHidden,
+           let hit = body.hitTest(event.locationInWindow) {
+            let editor = body.editor
+            if !hit.isDescendant(of: editor), firstResponder === editor.input {
+                makeFirstResponder(nil)
+            } else if hit.isDescendant(of: editor), !hit.isDescendant(of: editor.bar),
+                      !hit.isDescendant(of: editor.location), editor.input.isEditable,
+                      !(hit is NSControl) {
+                makeFirstResponder(editor.input)
+            }
+        }
         super.sendEvent(event)
     }
 }

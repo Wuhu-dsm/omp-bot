@@ -66,7 +66,10 @@ class Action: MotionButton {
     override var alignmentRectInsets: NSEdgeInsets { .init() }
     enum Look { case plain, feature, primary, send, subtle, line, picked, danger, accent }
     var style: Look { didSet { needsDisplay = true } }
-    var radius: CGFloat = 8
+    var radius: CGFloat = DesktopMetrics.controlRadius {
+        didSet { needsDisplay = true; noteFocusRingMaskChanged() }
+    }
+    override var faceRadius: CGFloat { radius }
     var leading = false
     var perform: (() -> Void)?
     private var gap: CGFloat { title.isEmpty || image == nil ? 0 : leading ? 9 : 6 }
@@ -74,16 +77,21 @@ class Action: MotionButton {
     private var decoration: CGFloat { inset * 2 + (image?.size.width ?? 0) + gap }
 
     init(_ theme: DesktopAppearance, _ label: String, icon: String? = nil,
-         text: String = "", style: Look = .plain, role: GlassTextRole = .label) {
+         text: String = "", style: Look = .plain, role: DesktopTextRole = .label) {
         self.style = style
         super.init(theme)
         title = text
+        if style == .primary || style == .subtle || style == .send {
+            radius = DesktopMetrics.sendSize / 2
+        }
         if let icon { image = symbol(icon, 13) }
-        font = theme.font(style == .primary ? .labelStrong : role)
+        font = theme.font(style == .primary || style == .subtle ? .bodyStrong : role)
         setButtonType(.momentaryChange)
         focusRingType = .exterior
         target = self
         action = #selector(fire)
+        setAccessibilityRole(.button)
+        setAccessibilityElement(true)
         identify(label)
     }
 
@@ -94,61 +102,63 @@ class Action: MotionButton {
         toolTip = name
     }
 
-    @objc private func fire() {
-        guard isEnabled else { return }
+    var canDispatch: Bool {
+        guard isEnabled else { return false }
         if let chrome = (window?.contentView as? Workspace)?.backdrop,
-           chrome.coveredByPanel && isDescendant(of: chrome) { return }
+           chrome.coveredByPanel && isDescendant(of: chrome) { return false }
+        return true
+    }
+
+    @objc private func fire() {
+        guard canDispatch else { return }
         perform?()
+    }
+
+    // Borderless NSButtons can dispatch the action yet report failure to VoiceOver.
+    // Use the same target as the keyboard and pointer, and dispatch exactly once.
+    override func accessibilityPerformPress() -> Bool {
+        guard canDispatch, isAccessibilityElement(), !isHiddenOrHasHiddenAncestor else { return false }
+        return sendAction(action, to: target)
+    }
+
+    private func colors(_ p: Palette) -> (ink: NSColor, fill: NSColor) {
+        if !isEnabled {
+            let filled = style == .primary || style == .subtle || style == .send
+            return (p.highContrast ? p.ink : p.muted, filled ? p.action : .clear)
+        }
+        switch style {
+        case .plain: return (rollover > 0.4 ? p.ink : p.secondary, .clear)
+        case .feature: return (p.accent, .clear)
+        case .subtle: return (p.ink, p.buttonFill(.secondary, hover: rollover, down: isHighlighted))
+        case .picked: return (p.ink, p.picked)
+        case .line: return (p.secondary, .clear)
+        case .accent: return (p.accent, p.accent.withAlphaComponent(0.12))
+        case .danger: return (p.error, p.error.withAlphaComponent(0.08))
+        case .primary: return (p.primaryForeground, p.buttonFill(.primary, hover: rollover, down: isHighlighted))
+        case .send: return (p.sendForeground, p.send)
+        }
     }
 
     override func drawFace(_ dirtyRect: NSRect) {
         let p = theme.palette
-        let hot = isEnabled ? rollover : 0
-        let down = isEnabled && isHighlighted
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-        let tint: NSColor
-        let background: NSColor
-        let prominent = style == .primary || (style == .send && isEnabled)
-        switch style {
-        case .plain: tint = hot > 0.4 ? p.ink : p.secondary; background = .clear
-        case .feature: tint = p.accent; background = .clear
-        case .subtle:
-            tint = p.ink
-            background = theme.usesGlass ? p.hover : p.control
-        case .picked: tint = p.accent; background = p.picked
-        case .line: tint = p.secondary; background = .clear
-        case .accent: tint = p.accent; background = p.accent.withAlphaComponent(0.12)
-        case .danger: tint = p.error; background = p.error.withAlphaComponent(0.08)
-        case .send where !isEnabled:
-            tint = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? p.ink : p.secondary
-            background = p.control.blended(withFraction: 0.08, of: p.ink) ?? p.control
-        case .primary, .send:
-            tint = p.sendForeground
-            background = p.primary.withAlphaComponent(isEnabled ? 1 : 0.69)
-        }
+        let (color, background) = colors(p)
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         background.setFill()
         shape.fill()
-        if prominent {
-            let top = NSColor.white.withAlphaComponent(0.27 + 0.14 * hot)
-            let y: CGFloat = isFlipped ? 0 : bounds.height
-            NSGraphicsContext.saveGraphicsState()
-            shape.addClip()
-            NSGradient(starting: top, ending: .clear)?.draw(from: .init(x: 0, y: y),
-                to: .init(x: 0, y: y + (isFlipped ? 4 : -4)), options: [])
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        if down || hot > 0 {
-            let effect = prominent ? p.sendForeground.withAlphaComponent(0.12) : p.hover
-            let pressed = prominent ? p.sendForeground.withAlphaComponent(0.18) : p.picked
-            (down ? pressed : effect.withAlphaComponent(effect.alphaComponent * hot)).setFill()
+        if isEnabled && style != .primary && style != .subtle && (isHighlighted || rollover > 0) {
+            let tint = isHighlighted ? Palette.press : p.hover.withAlphaComponent(p.hover.alphaComponent * rollover)
+            tint.setFill()
             shape.fill()
         }
-        if (style == .subtle || style == .line || style == .accent) &&
-            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+        if p.highContrast && (style != .plain || isHighlighted || rollover > 0) {
+            let w = DesktopStroke.contrast
+            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: w / 2, dy: w / 2),
+                                       xRadius: radius, yRadius: radius)
+            outline.lineWidth = w
+            if !isEnabled { outline.setLineDash([3, 3], count: 2, phase: 0) }
             p.ink.setStroke()
-            shape.stroke()
+            outline.stroke()
         }
-        let color = isEnabled || style == .primary || style == .send || style == .line ? tint : p.muted
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let body = NSAttributedString(string: title, attributes: [.font: font ?? theme.font(.label),
@@ -160,7 +170,7 @@ class Action: MotionButton {
         if let image {
             let rect = NSRect(x: x, y: ((bounds.height - image.size.height) / 2).rounded(),
                               width: width, height: image.size.height)
-            let icon = image.isTemplate ? image.tinted(style == .subtle ? p.accent : color) : image
+            let icon = image.isTemplate ? image.tinted(color) : image
             icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
         if !title.isEmpty {

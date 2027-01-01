@@ -21,19 +21,32 @@ ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts
 NATIVE = 'sdk/packages/natives/native'
 SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-agent/THIRD-PARTY-NOTICES.txt',
              'packages/natives/package.json', 'packages/natives/THIRD-PARTY-NOTICES.txt')
-PROVIDER_ART = load(Path(__file__).resolve().parents[2] / 'assets/desktop/providers/manifest.json')
-require(isinstance(PROVIDER_ART, dict) and len(PROVIDER_ART) > 0 and all(
-    re.fullmatch(r'provider-[a-z0-9-]+\.svg', name) and isinstance(checksum, str)
-    and re.fullmatch(r'[0-9a-f]{64}', checksum) for name, checksum in PROVIDER_ART.items()
-), 'invalid Tern provider asset manifest')
-DESKTOP = (
-    'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg',
-    'providers/manifest.json', 'providers/TERN-LICENSE.txt', 'providers/TERN-NOTICE.md',
-    *(f'providers/{name}' for name in PROVIDER_ART),
-    'Geist.ttf', 'IoskeleyMono.ttf', 'TsangerJinKai02-W04.ttf', 'TsangerJinKai02-W05.ttf',
-    'TsangerJinKai02-LICENSE.txt', 'TsangerJinKai02.sha256', 'theme-colors.json',
-    'catboy.wgsl',
-)
+ASSETS = Path(__file__).resolve().parents[2] / 'assets/desktop'
+
+
+def desktop_resource(directory: Path, name: str) -> Path:
+    path = directory / name
+    require(path.is_file() and path.resolve() == path and path.stat().st_size > 0,
+            f'missing or unsafe desktop resource: {name}')
+    return path
+
+
+def desktop_resources() -> dict[str, str]:
+    files = {name: file_hash(desktop_resource(ASSETS, name)) for name in (
+        'catboy-app.png', 'catboy-tray-48.png', 'theme-colors.json',
+        'providers/TERN-LICENSE.txt', 'providers/TERN-NOTICE.md',
+    )}
+    for folder, pattern in (('providers', r'provider-[a-z0-9-]+\.svg'),
+                            ('niangao', r'[a-z0-9-]+\.(?:webp|svg)|rail-motion\.json')):
+        name = f'{folder}/manifest.json'
+        path = desktop_resource(ASSETS, name)
+        entries = load(path)
+        require(isinstance(entries, dict) and entries and all(
+            re.fullmatch(pattern, item) and isinstance(checksum, str) and re.fullmatch(r'[0-9a-f]{64}', checksum)
+            for item, checksum in entries.items()), f'invalid {folder} asset manifest')
+        files[name] = file_hash(path)
+        files.update((f'{folder}/{item}', checksum) for item, checksum in entries.items())
+    return files
 
 
 def run(args, env, cwd=None, timeout=90):
@@ -43,32 +56,43 @@ def run(args, env, cwd=None, timeout=90):
     return result.stdout.strip()
 
 
-def validate_desktop(directory: Path):
-    require(len(set(DESKTOP)) == len(DESKTOP), 'duplicate desktop resource name')
-    catalog = load(directory / 'theme-colors.json')
+def validate_desktop(directory: Path, resources: dict[str, str]):
+    files = {name: desktop_resource(directory, name) for name in resources}
+    art = {p.relative_to(directory).as_posix() for p in directory.rglob('*')
+           if p.suffix.lower() in ('.webp', '.wgsl', '.metal', '.metallib', '.svg', '.png', '.ttf', '.otf')}
+    require(art <= resources.keys(), 'unexpected desktop artwork')
+    catalog = load(files['theme-colors.json'])
     require(isinstance(catalog, dict) and set(catalog) == {'baseWithoutBackground'}, 'unexpected desktop catalog')
     palettes = catalog['baseWithoutBackground']
     require(isinstance(palettes, dict) and set(palettes) == {'light', 'dark'} and
-            all(isinstance(p, dict) and p for p in palettes.values()), 'unexpected desktop palettes')
-    art = {p.relative_to(directory).as_posix() for p in directory.rglob('*')
-           if p.suffix.lower() in ('.webp', '.wgsl', '.metal', '.metallib')}
-    require(art == {'catboy.wgsl'}, 'unexpected desktop artwork')
-    providers = directory / 'providers'
-    require(load(providers / 'manifest.json') == PROVIDER_ART, 'unexpected Tern provider asset manifest')
-    for name, checksum in PROVIDER_ART.items():
-        require(file_hash(providers / name) == checksum, f'changed Tern provider asset: {name}')
+            all(isinstance(p, dict) for p in palettes.values()), 'unexpected desktop palettes')
+    required = {'ink', 'secondary', 'muted', 'faint', 'stock', 'chrome', 'control', 'popover',
+                'line', 'border', 'focus', 'primary', 'userBubble'}
+    require(required <= palettes['dark'].keys() == palettes['light'].keys(), 'unexpected desktop color roles')
+    for palette in palettes.values():
+        require(all(isinstance(c, dict) and set(c) == {'srgb', 'alpha'} and isinstance(c['srgb'], str)
+                    and re.fullmatch(r'#[a-fA-F0-9]{6}', c['srgb']) and type(c['alpha']) in (int, float)
+                    and 0 <= c['alpha'] <= 1 for c in palette.values())
+                and palette['stock']['alpha'] == 1, 'unexpected desktop colors')
+    for name, path in files.items():
+        require(file_hash(path) == resources[name], f'changed desktop asset: {name}')
+
+
+def desktop_sources(root: Path, files: set[str]):
+    resources = desktop_resources()
+    actual = {p.removeprefix('assets/desktop/') for p in files if p.startswith('assets/desktop/')}
+    require(actual == resources.keys(), f'unexpected desktop inventory: {sorted(actual ^ resources.keys())[:3]}')
+    validate_desktop(root / 'assets/desktop', resources)
 
 
 def desktop(root: Path, resources: Path, env: dict[str, str], *, invoke=run):
     source = root / 'assets/desktop'
-    for name in DESKTOP:
-        path = source / name
-        require(path.is_file() and path.resolve() == root.resolve() / 'assets/desktop' / name,
-                f'missing or unsafe desktop resource: {name}')
+    expected = desktop_resources()
+    validate_desktop(source, expected)
+    for name in expected:
         target = resources / 'desktop' / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-    validate_desktop(source)
+        shutil.copyfile(source / name, target)
     with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as work:
         icons = Path(work) / 'AppIcon.iconset'
         icons.mkdir()
@@ -84,10 +108,11 @@ def desktop(root: Path, resources: Path, env: dict[str, str], *, invoke=run):
 def inventory(app: Path):
     contents = app / 'Contents'
     resources = contents / 'Resources'
+    expected = desktop_resources()
     allowed = {
         contents / 'MacOS' / APP_NAME, contents / 'Helpers/bun', contents / 'Info.plist',
         contents / '_CodeSignature/CodeResources', resources / 'AppIcon.icns',
-        *(resources / 'desktop' / name for name in DESKTOP),
+        *(resources / 'desktop' / name for name in expected),
         resources / 'service/Zod-LICENSE', *(resources / 'service' / name for name in ENTRIES),
         resources / 'sdk/bunfig.toml', *(resources / 'sdk' / name for name in SDK_FILES),
         resources / NATIVE / ADDON, resources / NATIVE / 'sdk.js', resources / NATIVE / 'CHANGELOG.md',
@@ -100,7 +125,6 @@ def inventory(app: Path):
                     f'invalid bundle item: {path.relative_to(app)}')
             allowed.remove(path)
     require(not allowed, f'missing bundle items: {sorted(str(path.relative_to(app)) for path in allowed)[:3]}')
-    validate_desktop(resources / "desktop")
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     require(app.name == f'{APP_NAME}.app' and info.get('CFBundleIdentifier') == BUNDLE_ID
             and info.get('CFBundleIconFile') == 'AppIcon.icns'
@@ -110,6 +134,7 @@ def inventory(app: Path):
         manifest = load(resources / 'sdk/packages' / name / 'package.json')
         require(isinstance(manifest, dict) and manifest.get('name') == f'@oh-my-pi/pi-{name}'
                 and manifest.get('version') == VERSION, f'wrong bundled SDK: {name}')
+    validate_desktop(resources / 'desktop', expected)
 
 
 # Bundling both public namespaces into one module preserves the SDK's registries.
@@ -118,7 +143,7 @@ SDK_BUILD = r"""
 import {createLegacyPiVirtualModulePlugin} from "./scripts/legacy-pi-virtual-module.ts";
 const source = process.cwd() + "/src/";
 const entry = source + "desktop-bundle.ts";
-const api = "AuthStorage, ModelRegistry, SessionManager, AgentRegistry, Settings, createAgentSession, loadExtensions, resolveDialect";
+const api = "AuthStorage, ModelRegistry, SessionManager, AgentRegistry, Settings, createAgentSession, resolveDialect";
 await Bun.build({
     entrypoints: [entry],
     files: { [entry]: "export {" + api + "} from " + JSON.stringify(source + "index.ts") +
@@ -133,8 +158,6 @@ await Bun.build({
         "; export {MCPManager} from " + JSON.stringify(source + "mcp/manager.ts") +
         "; export {mapPromptArguments, missingRequiredPromptArguments} from " + JSON.stringify(source + "mcp/prompt-args.ts") +
         "; export {getMCPToolOriginKey, createMCPToolName} from " + JSON.stringify(source + "mcp/tool-bridge.ts") +
-        "; export {refreshConfig, getServersForFile} from " + JSON.stringify(source + "lsp/config.ts") +
-        "; export {shutdownStaleClients, getActiveOrPendingClient} from " + JSON.stringify(source + "lsp/client.ts") +
         "; export {filterAvailableModelsByEnabledPatterns, pickDefaultAvailableModel, resolveModelRoleValue, formatModelString, resolveAdvisorRoleSelection, resolveCliModel, splitCliModelSpeed, getModelMatchPreferences} from " + JSON.stringify(source + "config/model-resolver.ts") +
         "; export {defaultSessionModelPreset, sessionModelPresetThinkingLevel, editSessionModelRole, isValidModelPresetName, getModelPreset, sessionModelPresetInEffect, unsavedModelPresetWarning, saveModelPreset, deleteModelPreset, applyModelPreset} from " + JSON.stringify(source + "config/model-presets.ts") +
         "; export {modelMentionSelector} from " + JSON.stringify(source + "session/model-mention-syntax.ts") +
@@ -208,8 +231,7 @@ await Bun.build({
         "; export {BUILTIN_MODE_SLASH_COMMANDS} from " + JSON.stringify(source + "slash-commands/builtin-modes.ts") +
         "; export {cfgExtendedContext} from " + JSON.stringify(source + "session/context-settings.ts") +
         "; export {extractFileMentions} from " + JSON.stringify(source + "utils/file-mentions.ts") +
-        "; export {resolveReadPath, splitPathAndSelPreferringLiteral} from " + JSON.stringify(source + "tools/path-utils.ts") +
-        "; export {parseSel} from " + JSON.stringify(source + "tools/read-selector.ts") +
+        "; export {resolveReadPath} from " + JSON.stringify(source + "tools/path-utils.ts") +
         "; export {isContinueShortcut} from " + JSON.stringify(source + "modes/settings.ts") +
         "; export {getSkillSlashCommandName, parseSkillInvocation, loadSkills} from " + JSON.stringify(source + "extensibility/skills.ts") +
         "; export {cfgSkills, cfgDisabledExtensions} from " + JSON.stringify(source + "extensibility/settings.ts") +

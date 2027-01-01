@@ -19,9 +19,7 @@ final class AsideDetail: Plane {
     lazy var retry = Action(look, "重试侧问", icon: "arrow.clockwise")
     lazy var pasteboard: NSPasteboard = .general
     lazy var copyReply = Action(look, "复制回答", icon: "doc.on.doc")
-    private lazy var retryGlass = GlassHost(look, radius: 14)
-    private lazy var actionsGlass = GlassHost(look, radius: 15)
-    private lazy var noteGlass = GlassHost(look, radius: 15)
+    private lazy var noteBackground = DesktopHost(look, role: .control)
     private lazy var heading = caption()
     private lazy var status = caption()
     private var preview: NSScrollView { review.preview }
@@ -66,9 +64,13 @@ final class AsideDetail: Plane {
     func prepare() {
         guard !prepared else { apply(); return }
         prepared = true
-        install(retryGlass, actionsGlass, noteGlass, overview, heading, retry, copyReply, transfer, branch,
+        install(noteBackground, overview, heading, retry, copyReply, transfer, branch,
                 transcript, note, save, editor, status,
                 preview, confirm, dismiss)
+        overview.image = NianGaoIcon.prList.image(look, size: 18)
+        branch.image = NianGaoIcon.branch.image(look, size: 18)
+        copyReply.image = NianGaoIcon.copy.image(look, size: 18)
+        save.image = NianGaoIcon.check.image(look, size: 16)
         note.setAccessibilityLabel("本地便笺")
         note.stringValue = savedNote
         review.notify = { [weak self] message in
@@ -94,7 +96,7 @@ final class AsideDetail: Plane {
 
     func apply() {
         guard prepared else { return }
-        for host in [retryGlass, actionsGlass, noteGlass] { host.apply(look) }
+        noteBackground.apply(look)
         editor.apply()
         transcript.apply()
         status.textColor = look.palette.secondary
@@ -133,15 +135,16 @@ final class AsideDetail: Plane {
         retry.isEnabled = allowed && session.canSend && (!submitted.isEmpty || !submittedItems.isEmpty)
         retry.isHidden = ![.cancelled, .failed].contains(session.active?.state)
         for item: NSView in [dismiss, confirm, preview] { item.isHidden = !checking }
-        for item: NSView in [transcript, editor, noteGlass, note, save, actionsGlass, transfer, copyReply, branch] {
+        for item: NSView in [transcript, editor, noteBackground, note, save, transfer, copyReply, branch] {
             item.isHidden = checking
         }
         if checking { retry.isHidden = true }
-        retryGlass.isHidden = retry.isHidden
         editor.update(welcome: false, editable: editing && (!session.connected || allowed),
-                      ready: allowed && session.canSend && !sending, active: active, stopping: false,
+                      ready: allowed && session.canSend && !sending, active: active,
+                      stopping: session.active?.state == .cancelling,
                       model: session.service?.model,
-                      placeholder: promoted ? "已转为" + branchName + "，请打开后继续…" : "在侧问中追问…")
+                      placeholder: promoted ? "已转为" + branchName + "，请打开后继续…" : "在侧问中追问…",
+                      target: active ? session.active?.id : session.selection)
         if session.connected, session.selection == id { conversation.render(session, in: transcript) }
         needsLayout = true
     }
@@ -153,21 +156,19 @@ final class AsideDetail: Plane {
         overview.place(10, 9, 30, 30)
         heading.place(46, 13, w - 126, 24)
         retry.place(12, 47, 30, 28)
-        retryGlass.frame = retry.frame
-        actionsGlass.place(w - 196, 46, 186, 30)
         copyReply.place(w - 192, 47, 30, 28)
         branch.place(w - 158, 47, 30, 28)
-        transfer.place(w - 121, 47, 108, 28)
-        editor.limit = max(108, min(h * 0.45, 245))
+        transfer.place(w - 121, 45, 108, 32)
+        editor.limit = max(Composer.compactHeight + editor.attachments.height, min(h * 0.45, 245))
         let top = h - min(editor.preferredHeight, editor.limit) - 12
         editor.place(11, top, w - 22, h - top - 12)
-        noteGlass.place(11, top - 39, w - 22, 30)
-        note.place(21, top - 36, w - 105, 25)
-        save.place(w - 79, top - 38, 68, 28)
+        noteBackground.place(11, top - 42, w - 22, 34)
+        note.placeLine(x: 21, centerY: top - 25, width: w - 105)
+        save.place(w - 79, top - 40, 68, 30)
         status.place(16, confirmation == nil ? top - 63 : 47, w - 32, 21)
         transcript.place(4, 82, w - 8, top - 147)
         preview.place(12, 77, w - 24, h - 138)
-        dismiss.place(w - 190, h - 46, 70, 30)
-        confirm.place(w - 111, h - 46, 95, 30)
+        dismiss.place(w - 190, h - 46, 70, 32)
+        confirm.place(w - 111, h - 46, 95, 32)
     }
 }

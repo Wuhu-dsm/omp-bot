@@ -42,21 +42,22 @@ class GateChecksTest(unittest.TestCase):
             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Synthetic test baseline')
 
     def test_font_roles_closed(self):
-        banned = {
-            'NSFont system fallback': r'NSFont\.systemFont|NSFont\.monospacedSystemFont|\.systemFont\(ofSize',
-            'hard-coded CJK face': r'STSongti|Songti',
-            'font descriptor bypass': r'Font\(NSFont\(name:',
-            'numeric type role bypass': r'(?:theme|look)\.font\(\s*\d',
-            'synthetic text weight': r'\.(?:bold|fontWeight)\s*\(',
-            'system text face': r'Text\([^\n]*\.font\(\s*\.system',
-        }
-        failures = []
+        file = 'clients/swift/UI/composer/ComposerBar.swift'
+        typography = 'clients/swift/UI/shell/Appearance/DesktopTypography.swift'
         for path in (gate.ROOT / 'clients/swift/UI').rglob('*.swift'):
-            source = path.read_text(encoding='utf-8')
-            for label, pattern in banned.items():
-                if re.search(pattern, source):
-                    failures.append(f'{path.relative_to(gate.ROOT)}: {label}')
-        self.assertEqual(failures, [])
+            deps.native_typography(path.relative_to(gate.ROOT).as_posix(), path.read_text(encoding='utf-8'))
+        for source in ('NSFont.systemFont(ofSize: 15)', '.monospacedSystemFont(ofSize: 13, weight: .regular)',
+                       'NSFont(descriptor: descriptor, size: 12)', 'Font(NSFont(name: "Raw", size: 15)!)',
+                       'Text("正文").font(.custom("Geist", size: 16))', 'Text("正文")\n.font(.system(size: 13))',
+                       'Text("提示").fontWeight(.medium)', 'title.bold()', 'theme.font(13)', 'look.chatFont(17)'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'typography'):
+                deps.repository_rules(file, source)
+        for face in ('STSongti', 'TsangerJinKai02-W04', 'Ioskeley-Mono', 'Geist-Regular'):
+            with self.assertRaisesRegex(ValueError, 'typography'):
+                deps.native_typography(typography, f'let face = "{face}"')
+        deps.native_typography(typography, 'NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)')
+        deps.native_typography(file, 'Image(systemName: "xmark").font(.system(size: 14))')
+        deps.native_typography('clients/swift/UI/rich/MathText.swift', 'NSFont(name: "STIXTwoMath-Regular", size: 14)')
 
     def test_mac_assets(self):
         from gate_lib import macos
@@ -71,8 +72,18 @@ class GateChecksTest(unittest.TestCase):
         self.assertNotEqual(palettes['light']['stock'], palettes['dark']['stock'])
         for palette in palettes.values():
             self.assertEqual(palette['stock']['alpha'], 1)
-        self.assertEqual({p.as_posix() for p in assets if p.suffix in ('.wgsl', '.webp')}, {'catboy.wgsl'})
-        self.assertEqual(assets, set(map(Path, macos.DESKTOP)))
+        self.assertEqual({mode: colors['userBubble']['srgb'] for mode, colors in palettes.items()},
+                         {'dark': '#5c4d50', 'light': '#d6cdcf'})
+        self.assertTrue(all(p['primary']['srgb'] == '#0064d4' for p in palettes.values()))
+        self.assertIn(Path('niangao/wave.webp'), assets)
+        self.assertFalse(any(p.suffix in {'.wgsl', '.ttf', '.otf'} for p in assets))
+        self.assertEqual(assets, set(map(Path, macos.desktop_resources())))
+        names = {'assets/desktop/' + p.as_posix() for p in assets}
+        macos.desktop_sources(gate.ROOT, names)
+        with self.assertRaisesRegex(ValueError, 'desktop inventory'):
+            macos.desktop_sources(gate.ROOT, names - {'assets/desktop/niangao/wave.webp'})
+        with self.assertRaisesRegex(ValueError, 'desktop inventory'):
+            macos.desktop_sources(gate.ROOT, names | {'assets/desktop/index.html'})
         for name in assets:
             original = base / name
             self.assertTrue(original.is_file() and original.resolve() == original, name)
@@ -89,33 +100,50 @@ class GateChecksTest(unittest.TestCase):
         self.assertEqual(actual, assets)
         codex = destination / 'desktop/providers/provider-openai-codex.svg'
         self.assertIn(codex.relative_to(destination / 'desktop'), actual)
-        self.assertEqual(macos.file_hash(codex), 'b33b6c002ecdcad81cb70882732ba024926912185de2aa2bd3a5d50467010784')
-        upstream = source / codex.relative_to(destination / 'desktop')
-        original_svg = upstream.read_bytes()
-        upstream.write_bytes(original_svg + b' ')
-        with self.assertRaisesRegex(ValueError, 'changed Tern provider asset'):
-            macos.desktop(self.root, destination, isolated_environment(self.root))
-        upstream.write_bytes(original_svg)
+        # This SVG separates adjacent elliptical arc flags for AppKit (TERN-NOTICE.md).
+        self.assertEqual(macos.file_hash(codex), '87d44e4fe9113afd1ede46eb823403559e20a84d25f879188cf53b300f03064f')
+        for name in (codex.relative_to(destination / 'desktop'), 'niangao/wave.webp',
+                     'niangao/rail-motion.json', 'niangao/composer-arrow.svg',
+                     'niangao/i-model.svg', 'niangao/i-mic.svg'):
+            upstream = source / name
+            original = upstream.read_bytes()
+            upstream.write_bytes(original + b' ')
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'changed desktop asset'):
+                macos.desktop(self.root, destination, isolated_environment(self.root))
+            upstream.write_bytes(original)
+        manifest = source / 'niangao/manifest.json'
+        entries = json.loads(manifest.read_bytes())
+        pristine = manifest.read_bytes()
+        with patch.object(macos, 'ASSETS', source):
+            for name, digest in (('../escaped.svg', 'a' * 64), ('preview.js', 'b' * 64),
+                                 ('icon.svg', 'not a digest'), ('other.json', 'c' * 64)):
+                manifest.write_text(json.dumps({**entries, name: digest}))
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'niangao asset manifest'):
+                    macos.desktop_resources()
+        manifest.write_bytes(pristine)
         self.assertEqual(private.read_text(), 'private')
         catalog = source / 'theme-colors.json'
         original = catalog.read_bytes()
         for invalid in ({'baseWithoutBackground': palettes, 'landscapes': []},
                         {'baseWithoutBackground': {'light': palettes['light']}},
-                        {'baseWithoutBackground': {**palettes, 'other': palettes['dark']}}):
+                        {'baseWithoutBackground': {**palettes, 'other': palettes['dark']}},
+                        {'baseWithoutBackground': {**palettes, 'light': {**palettes['light'], 'ink': {}}}},
+                        {'baseWithoutBackground': {**palettes, 'dark': {'stock': palettes['dark']['stock']}}}):
             catalog.write_text(json.dumps(invalid))
             with self.assertRaisesRegex(ValueError, 'unexpected desktop'):
                 macos.desktop(self.root, destination, isolated_environment(self.root))
         catalog.write_bytes(original)
-        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl', 'glass.wgsl', 'scrim.wgsl'):
+        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl', 'glass.wgsl', 'scrim.wgsl',
+                     'catboy.wgsl', 'Geist.ttf', 'catboy-light.svg', 'niangao/undeclared.svg'):
             extra = self.write('assets/desktop/' + name, 'retired')
             with self.assertRaisesRegex(ValueError, 'unexpected desktop artwork'):
                 macos.desktop(self.root, destination, isolated_environment(self.root))
             extra.unlink()
-        for name in ('Geist.ttf', 'catboy-app.png', 'catboy.wgsl', 'theme-colors.json'):
+        for name in ('niangao/wave.webp', 'catboy-app.png', 'niangao/composer-arrow.svg', 'theme-colors.json'):
             path = source / name
             data = path.read_bytes()
             path.unlink()
-            if name.endswith('ttf'):
+            if name.endswith('webp'):
                 path.symlink_to(private)
             with self.assertRaises(ValueError):
                 macos.desktop(self.root, self.root / name, isolated_environment(self.root))
@@ -166,10 +194,10 @@ class GateChecksTest(unittest.TestCase):
                      'Resources/sdk/packages/natives/THIRD-PARTY-NOTICES.txt',
                      'Resources/sdk/packages/coding-agent/THIRD-PARTY-NOTICES.txt'):
             self.write(prefix + path, 'data').chmod(0o755)
-        for asset in macos.DESKTOP:
-            target = self.write(prefix + 'Resources/desktop/' + asset, 'asset')
-            if asset.endswith(('.wgsl', '.json')) or asset.startswith('providers/'):
-                shutil.copyfile(gate.ROOT / 'assets/desktop' / asset, target)
+        for asset in macos.desktop_resources():
+            target = app / 'Contents/Resources/desktop' / asset
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(gate.ROOT / 'assets/desktop' / asset, target)
         addon = self.write(prefix + 'Resources/sdk/packages/natives/native/' + macos.ADDON, 'addon')
         manifests = [
             self.write(prefix + f'Resources/sdk/packages/{name}/package.json',
@@ -186,14 +214,19 @@ class GateChecksTest(unittest.TestCase):
         plist.write_bytes(plistlib.dumps(info))
         macos.inventory(app)
         desktop = app / 'Contents/Resources/desktop'
-        for name in ('catboy.wgsl', 'catboy-light.svg', 'catboy-dark.svg', 'theme-colors.json'):
+        for name in ('niangao/wave.webp', 'niangao/composer-arrow.svg', 'niangao/rail-motion.json',
+                     'niangao/manifest.json', 'catboy-app.png', 'catboy-tray-48.png', 'theme-colors.json'):
             path = desktop / name
             original = path.read_bytes()
             path.unlink()
             with self.assertRaisesRegex(ValueError, 'missing bundle items'):
                 macos.inventory(app)
+            path.write_bytes(original + b' ')
+            with self.assertRaisesRegex(ValueError, 'changed desktop asset', msg=name):
+                macos.inventory(app)
             path.write_bytes(original)
-        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl'):
+        for name in ('lujia.webp', 'previews/lujia.webp', 'scenery/lujia.wgsl', 'catboy-dark.svg',
+                     'catboy.wgsl', 'Geist.ttf', 'niangao/library.html'):
             extra = self.write(prefix + 'Resources/desktop/' + name, 'retired')
             with self.assertRaisesRegex(ValueError, 'invalid bundle item'):
                 macos.inventory(app)
@@ -363,14 +396,17 @@ class GateChecksTest(unittest.TestCase):
             with patch('sys.stderr'), self.assertRaises(SystemExit):
                 gate.arguments([*args, '--m5'])
         source, plan, keys = self.model_fixture()
+        page, _, _, assets = self.prototype_fixture()
         matrix = ('## 原型状态矩阵\n| 切片 | 状态 | 模块 | 资产 |\n| - | - | - | - |\n'
-                  '| M5.1 | Signed | `clients/swift/UI/setup` | `ui-reference/setup.html` |\n'
-                  '| M5.2–M5.5 | TextDecisionOnly | `clients/swift/UI/settings` | `ui-reference/settings.md` |\n## 下一节')
-        ready = docs.prototypes(matrix, {'ui-reference/setup.html', 'ui-reference/settings.md'})['m5']
+                  f'| M5.1 | Signed | `clients/swift/UI/setup` | `{page}#login` |\n'
+                  f'| M5.2–M5.5 | Signed | `clients/swift/UI/settings` | `{page}#options` |\n## 下一节')
+        ready = docs.prototypes(self.root, matrix, assets)['m5']
+        with self.assertRaisesRegex(ValueError, 'M5.1: no approved'):
+            docs.prototypes(self.root, matrix.replace('#login', '#setup'), assets)
         report = milestone.models(source, plan, ready)
         self.assertEqual(report['executed'], {})
         self.assertEqual(milestone.model_reviews(report), {'L3.5a': keys, 'L3.5b': keys, 'L4-ONLY': []})
-        for status in ('Draft', 'Unprototyped', None):
+        for status in ('Draft', 'Unprototyped', 'Inherited', 'TextDecisionOnly', None):
             with self.assertRaisesRegex(ValueError, 'M5.3'):
                 milestone.model_reviews(milestone.models(source, plan, {**ready, 'M5.3': status}))
         for missing in ('M79.2-03', 'M84.3-03'):
@@ -592,7 +628,7 @@ class GateChecksTest(unittest.TestCase):
         attestation = self.write('evidence/attestation.json', json.dumps(identity))
         artifact = self.write('evidence/events.log', '录入两问，核对提问文本和回环请求')
         image = self.root / 'evidence/window.webp'
-        shutil.copyfile(gate.ROOT / 'assets/desktop/previews/wulin.webp', image)
+        shutil.copyfile(gate.ROOT / 'docs/acceptance-assets/macos/m2/aside.webp', image)
         files = {f.name: file_hash(f) for f in (attestation, artifact, image)}
         expected = {'L3.5a': ['A'], 'L3.5b': ['B'], 'L4-ONLY': ['C']}
         a = dict(status='passed', observation='第二问包含原消息和已完成的回答',
@@ -781,22 +817,23 @@ class GateChecksTest(unittest.TestCase):
         for s in ('\n'*801, 'runRpcMode()', 'import "electron"', 'gen:rpc'):
             with self.assertRaises(ValueError):
                 deps.repository_rules(source, s)
-        kit = 'clients/swift/UI/shell/Appearance/GlassKit.swift'
-        sample = 'tile.glassEffect(.clear, in: tile)\nglass.style = .clear'
+        kit = 'clients/swift/UI/shell/Appearance/DesktopSurface.swift'
+        sample = 'if role == .menu && palette.allowsMenuBlur { let v = NSVisualEffectView(); v.material = .menu }'
         self.assertEqual(deps.repository_rules(kit, sample), [])
-        for bad in (sample.replace('.clear', '.regular', 1), sample.replace('= .clear', '= .regular')):
-            with self.assertRaisesRegex(ValueError, 'Glass'):
+        for bad in (sample.replace('.menu', '.control', 1), sample.replace('= .menu }', '= .sidebar }'),
+                    sample.replace(' && palette.allowsMenuBlur', ''), 'tile.glassEffect(.clear, in: tile)'):
+            with self.assertRaisesRegex(ValueError, 'surface'):
                 deps.repository_rules(kit, bad)
         pane = 'clients/swift/UI/shell/NewCard.swift'
         self.assertEqual(deps.repository_rules(pane, 'struct NewCard: View { var body: some View { '
-                                                     'GlassSurface(theme, radius: 16) } }'), [])
+                                                     'DesktopSurface(theme, radius: 16) } }'), [])
         self.assertEqual(deps.repository_rules(pane, 'struct Card: Codable { let title: String }'), [])
         for value in ('struct NewCard: View { var body: some View { Color.gray } }',
                       'final class NewPanel: NSView { }', 'struct NewDrawerView: View { }',
-                      '.glassEffect(.regular, in: tile)', '.background(.thinMaterial)',
+                      '.glassEffect(.regular, in: tile)', '.background(.thinMaterial)', '.background(Material.thin)',
                       'let host = NSGlassEffectView()', 'let host = NSVisualEffectView()',
                       'GlassSurface(theme, radius: 16, clearGlass: false)'):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Glass'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'surface'):
                 deps.repository_rules(pane, value)
         link = f'160000 {REVISION} 0\t{SDK}'
         cfg = (gate.ROOT / '.gitmodules').read_text(encoding='utf-8')
@@ -804,27 +841,117 @@ class GateChecksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             deps.check_pin(link.replace(REVISION, '0'*40), REVISION + VERSION, cfg)
 
+    def prototype_fixture(self):
+        folder = 'docs/ui-signed/niangao/'
+        page, script = folder + 'library.html', folder + 'catalog/items.js'
+        sample = folder + 'catalog/examples.html'
+        clips = {'assets/desktop/niangao/wave.webp', folder + 'portraits/wave.webp', folder + 'frames/wave.webp'}
+        self.write(sample, '<script>document.oninput = render</script>')
+        groups = [
+            {'items': [{'id': 'overview', 'approvedFor': 'A'}, {'id': 'button', 'sample': True},
+                       {'id': 'tool', 'approvedFor': 'M3.1'}, {'id': 'login', 'approvedFor': 'M5.1'},
+                       {'id': 'options', 'approvedFor': 'M5.2–M5.5'}, {'id': 'plain'}]},
+            {'sample': True, 'items': [{'id': 'setup', 'approvedFor': 'M5.1'}]},
+        ]
+        for group in groups:
+            for item in group['items']:
+                item['states'] = {'预览': 'scene=send'}
+        self.write(script, 'const collections = ' + json.dumps(groups))
+        self.write(page, '<script src="catalog/items.js"></script><script>document.onclick = render</script>')
+        return page, script, sample, {page, script, sample} | clips
+
     def test_prototype_matrix(self):
+        page, script, sample, assets = self.prototype_fixture()
+        folder = 'docs/ui-signed/niangao/'
+        view = 'clients/swift/UI/shell/Example.swift'
         table = ('## 原型状态矩阵\n| 切片 | 状态 | 模块 | 资产 |\n| - | - | - | - |\n'
-                 '| A | Signed | `clients/swift/UI/shell` | `ui-reference/a.html?x=3` |\n'
-                 '| B | Draft | `clients/swift/UI/shell/draft` | — |\n## 下一节')
-        files = {'ui-reference/a.html', 'clients/swift/UI/shell/Example.swift'}
-        self.assertEqual(docs.prototypes(table, files)['sources'], 1)
-        signed = table.replace('ui-reference/a.html', 'docs/ui-signed/B/index.html')
-        updated = {'docs/ui-signed/B/index.html', 'clients/swift/UI/shell/Example.swift'}
-        self.assertEqual(docs.prototypes(signed, updated)['sources'], 1)
-        for invalid in (signed.replace('Signed', 'Draft'), signed.replace('index.html', 'index.png'),
-                        signed.replace('ui-signed/', 'draft/')):
-            with self.assertRaises(ValueError):
-                docs.prototypes(invalid, {'docs/ui-signed/B/index.html', 'docs/ui-signed/B/index.png',
-                                          'docs/draft/B/index.html'})
-        for bad in (files - {'ui-reference/a.html'}, files | {'clients/swift/UI/shell/draft/View.swift'},
+                 f'| A | Signed | `clients/swift/UI/shell` | `{page}#overview` |\n'
+                 f'| B | Draft | `clients/swift/UI/shell/draft` | `{page}#plain` |\n## 下一节')
+        files = assets | {view}
+        self.assertEqual(docs.prototypes(self.root, table, files)['sources'], 1)
+        active = {'id': 'preview', 'approvedFor': 'A', 'states': {'待发送': 'scene=send'}}
+        for field, value in (('states', {}), ('states', {'错误': ''}), ('swift', 'Gone.swift'),
+                             ('source', 'catalog/retired.js')):
+            data = [{'items': [{**active, field: value}]}]
+            with self.subTest(item=data), self.assertRaisesRegex(ValueError, field):
+                docs.catalog_approvals('const collections = ' + json.dumps(data), files)
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            docs.catalog_approvals('const collections = ' + json.dumps([{'items': [active, active]}]), files)
+        pending = table.replace(f'`{page}#plain`', '—')
+        with self.assertRaisesRegex(ValueError, 'interactive HTML'):
+            docs.prototypes(self.root, pending, files)
+        self.assertEqual(docs.prototypes(self.root, pending.replace('Draft', 'Unprototyped'), files)
+                         ['statuses']['Unprototyped'], 1)
+        split = files | {'clients/swift/UI/shell/Split.swift'}
+        self.assertEqual(docs.prototypes(self.root, table, split, {view})['sources'], 1)
+        added = files | {'clients/swift/UI/shell/NewBusiness/Feature.swift'}
+        with self.assertRaisesRegex(ValueError, 'new UI directory'):
+            docs.prototypes(self.root, table, added, {view})
+        row = f'| M3.1 | Signed | `clients/swift/UI/shell/NewBusiness` | `{page}#tool` |'
+        updated = table.replace('## 下一节', row + '\n## 下一节')
+        self.assertEqual(docs.prototypes(self.root, updated, added, {view})['statuses']['Signed'], 2)
+        for item in ('button', 'overview', 'plain'):
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, 'M3.1: no approved'):
+                docs.prototypes(self.root, updated.replace('#tool', '#' + item), added, {view})
+        for bad in (files - {folder + 'frames/wave.webp'}, files - {folder + 'portraits/wave.webp'},
+                    files | {folder + 'frames/obsolete.webp'}, files | {'assets/desktop/niangao/blue-idle.webp'}):
+            with self.subTest(changed=files ^ bad), self.assertRaisesRegex(ValueError, 'prototype clips'):
+                docs.prototypes(self.root, table, bad)
+        inherited = table.replace('Signed', 'Inherited')
+        self.assertEqual(docs.prototypes(self.root, inherited, files, {view})['statuses']['Inherited'], 1)
+        with self.assertRaisesRegex(ValueError, 'new UI directory'):
+            docs.prototypes(self.root, inherited, files | {'clients/swift/UI/shell/extra/Panel.swift'}, {view})
+        with self.assertRaisesRegex(ValueError, 'missing prototype slices'):
+            docs.prototypes(self.root, table, files, {view}, {'A', 'B', 'C'})
+        with self.assertRaisesRegex(ValueError, 'missing approved workspace'):
+            docs.prototypes(self.root, table, files, {view}, {'A', 'B'})
+        workspace = folder + 'index.html'
+        self.write(workspace, "<script>document.addEventListener('click', send)</script>")
+        full = table.replace('#overview`', '#overview` `' + workspace + '?scene=send&accent=rose`')
+        self.assertEqual(docs.prototypes(self.root, full, files | {workspace}, {view}, {'A', 'B'})['sources'], 2)
+        for bad in (files - {page}, files - {script}, files | {'clients/swift/UI/shell/draft/View.swift'},
                     files | {'clients/swift/UI/unknown.swift'}):
             with self.assertRaises(ValueError):
-                docs.prototypes(table, bad)
-        for bad in (table.replace('Signed', 'Pending'), table.replace('.html', '.png')):
+                docs.prototypes(self.root, table, bad)
+        for status in ('Inherited', 'Draft', 'Unprototyped', 'TextDecisionOnly', 'Pending'):
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                docs.prototypes(self.root, table.replace('Signed', status), files)
+        with self.assertRaisesRegex(ValueError, 'examples.html'):
+            docs.prototypes(self.root, table, files - {sample})
+        self.write(sample, '<script src="missing.js"></script>')
+        with self.assertRaisesRegex(ValueError, 'missing.js'):
+            docs.prototypes(self.root, table, files)
+        self.write(sample, '<script>document.oninput = render</script>')
+        with self.assertRaisesRegex(ValueError, 'button-missing'):
+            docs.prototypes(self.root, table.replace('#overview', '#button-missing'), files)
+        for archive in ('ui-reference/', 'docs/ui-signed/M5-models/'):
+            old = archive + 'library.html'
+            self.write(old, '<script>document.onclick = openMenu</script>')
             with self.assertRaises(ValueError):
-                docs.prototypes(bad, files | {'ui-reference/a.png'})
+                docs.prototypes(self.root, table.replace(page, old), files | {old})
+        for wrong in ('library.png', '../M5-models/library.html', 'library.md'):
+            with self.assertRaises(ValueError):
+                docs.prototypes(self.root, table.replace(page, folder + wrong), files | {folder + wrong})
+        for html in ('<img src="shot.png">', '<script>void 0</script>', '<!-- <script>document.onclick = f</script> -->',
+                     '<script>window.onload = render</script>', '<script>/* document.onclick = f */</script>',
+                     '<script src="https://example.invalid/ui.js"></script>',
+                     '<script src="../M5-models/old.js"></script>', '<script src="missing.js"></script>'):
+            self.write(page, html)
+            with self.subTest(html=html), self.assertRaisesRegex(ValueError, 'interaction handler|prototype asset'):
+                docs.prototypes(self.root, table, files)
+        self.repo()
+        docs.archives(self.root, 'HEAD')
+        for archive in ('ui-reference/', 'docs/ui-signed/M5-models/'):
+            extra = self.write(archive + 'new.html', 'draft')
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                docs.archives(self.root, 'HEAD')
+            extra.unlink()
+            old = self.root / archive / 'library.html'
+            original = old.read_bytes()
+            old.unlink()
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                docs.archives(self.root, 'HEAD')
+            old.write_bytes(original)
 
     def test_document_consistency(self):
         content = {p.relative_to(gate.ROOT).as_posix(): p.read_text(encoding='utf-8')
@@ -846,7 +973,8 @@ class GateChecksTest(unittest.TestCase):
                        row.replace('| — |', '| ✅ 越层 |', 1)):
             with self.assertRaises(ValueError):
                 docs.acceptance_cases({**content, report: content[report].replace(row, broken)})
-        for ref in ('missing.md', 'a.md#missing'):
+        self.assertEqual(docs.links({'a.md': '[试用](index.html?scene=send&accent=rose)'}, {'index.html'}), 1)
+        for ref in ('missing.md', 'a.md#missing', 'missing.html?scene=send', 'a.md?x=1#missing'):
             with self.assertRaises(ValueError):
                 docs.links({'a.md': f'# Hello\n[link]({ref})'}, {'a.md'})
 
@@ -1113,16 +1241,16 @@ class GateChecksTest(unittest.TestCase):
                 paired('M3.0.' + case, trace)
 
         baseline = 'M3.0.1-05'
-        first = dict(request, tools=[], calls=[], results=[], attachments=[], system=[], context=[a])
+        first = dict(request, calls=[], results=[], attachments=[], context=[b, a])
         tui = dict(left, case=baseline, requests=[first], effects=[])
         desktop = dict(right, case=baseline, requests=[first], effects=[])
         self.assertEqual(observations.compare(baseline, tui, desktop, 'run', 'once'),
                          dict(requests=1, events=2, effects=0))
-        extra = dict(first, system=[a], context=[b, a])
+        missing_system = dict(first, system=[])
         with self.assertRaisesRegex(ValueError, 'system'):
-            observations.compare(baseline, dict(tui, requests=[extra]), desktop, 'run', 'once')
-        for change in (dict(requests=[first, first]), dict(requests=[extra]), dict(requests=[dict(first, tools=[a])]),
-                       dict(requests=[dict(first, context=[b, a])]), dict(effects=[b]), dict(events=[a]),
+            observations.compare(baseline, dict(tui, requests=[missing_system]), desktop, 'run', 'once')
+        for change in (dict(requests=[first, first]), dict(requests=[missing_system]), dict(requests=[dict(first, tools=[])]),
+                       dict(requests=[dict(first, context=[a])]), dict(effects=[b]), dict(events=[a]),
                        dict(events=[a, a])):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'first turn'):
                 observations.compare(baseline, dict(tui, **change), dict(desktop, **change), 'run', 'once')

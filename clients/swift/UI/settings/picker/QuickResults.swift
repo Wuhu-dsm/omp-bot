@@ -26,14 +26,6 @@ extension ModelOption {
     }
 }
 
-/// Pointer movement must have no side effects. Model rows and the scope rail
-/// use selection, keyboard focus and press feedback only.
-private struct ChooseStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.68 : 1)
-    }
-}
-
 struct ProviderRail: View {
     let look: DesktopAppearance
     let providers: [String]
@@ -47,18 +39,18 @@ struct ProviderRail: View {
         VStack(spacing: 2) {
             Button(action: toggleTask) {
                 Image(systemName: "person.2").settingsSymbol().frame(width: 34, height: 31)
-                    .background { if task { GlassSelection(palette: p) } }
+                    .background { if task { DesktopSurface(palette: p, role: .badge) } }
             }
             .disabled(!allowsTasks).accessibilityLabel(task ? "回到主会话" : "切换任务模型")
             .help(task ? "回到主会话" : "切换任务模型")
             .accessibilityValue(task ? "已选" : "未选")
-            Rectangle().fill(Color(nsColor: p.line)).frame(height: GlassStroke.separator)
+            Rectangle().fill(Color(nsColor: p.line)).frame(height: DesktopStroke.separator)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 3) {
                     ForEach(providers, id: \.self) { id in
                         Button { pick(id == selected ? nil : id) } label: {
                             ProviderMark(id: id, size: 18, look: look).frame(width: 34, height: 33)
-                                .background { if id == selected { GlassSelection(palette: p) } }
+                                .background { if id == selected { DesktopSurface(palette: p, role: .badge) } }
                         }.accessibilityLabel(ModelRoleName.provider(id))
                             .help(ModelRoleName.provider(id))
                             .accessibilityValue(id == selected ? "已选" : "未选")
@@ -73,8 +65,8 @@ struct ProviderRail: View {
         }
         .padding(.vertical, 4)
         .foregroundStyle(Color(nsColor: p.secondary))
-        .buttonStyle(ChooseStyle())
-        .overlay(alignment: .trailing) { Color(nsColor: p.line).frame(width: GlassStroke.separator) }
+        .buttonStyle(DesktopPress(motion: look.animatesControls, palette: p))
+        .overlay(alignment: .trailing) { Color(nsColor: p.line).frame(width: DesktopStroke.separator) }
     }
 }
 
@@ -107,7 +99,7 @@ struct QuickMetrics: View {
             }
             Text(headings ? "$/百万" : price).frame(width: 85, alignment: .trailing)
         }
-        .font(.glass(headings ? .captionStrong : .caption))
+        .font(.desktop(headings ? .captionStrong : .caption))
         .foregroundStyle(Color(nsColor: palette.secondary))
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.83)
     }
@@ -123,23 +115,23 @@ struct QuickResult: View {
         let p = look.palette
         HStack(spacing: 7) {
             if entry.reset {
-                Image(systemName: "arrow.counterclockwise").settingsSymbol()
+                NianGaoSymbol(.replay, look, size: 17)
             } else if let provider = entry.option?.provider {
                 ProviderMark(id: provider, size: 17, look: look)
             } else {
-                Image(systemName: "cpu").settingsSymbol()
+                NianGaoSymbol(.chip, look, size: 17)
             }
             if let role = entry.role {
-                Text("@" + role.id).foregroundStyle(Color(nsColor: p.accent)).layoutPriority(1)
+                Text("@" + role.id).font(.desktop(.labelStrong)).foregroundStyle(Color(nsColor: p.ink)).layoutPriority(1)
             }
-            Text(entry.title).font(.glass(focused ? .labelStrong : .label))
-                .foregroundStyle(Color(nsColor: p.ink)).truncationMode(.tail)
+            Text(entry.title).font(.desktop(focused ? .bodyStrong : .body))
+                .foregroundStyle(Color(nsColor: p.ink)).truncationMode(.middle).help(entry.title)
             if !narrow, entry.role == nil {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 3) {
                         ForEach(entry.tags.prefix(2), id: \.self) { label in
-                            Text(label).font(.glass(.caption)).padding(.horizontal, 5).frame(height: 19)
-                                .background(Color(nsColor: p.control).opacity(0.72), in: Capsule())
+                            Text(label).font(.desktop(.caption)).padding(.horizontal, 5).frame(height: 19)
+                                .background(Color(nsColor: p.control), in: Capsule())
                         }
                     }.fixedSize()
                     Color.clear.frame(width: 0, height: 0)
@@ -150,14 +142,17 @@ struct QuickResult: View {
                 QuickMetrics(item: entry.info, headings: false, narrow: narrow,
                              roles: entry.role != nil, palette: p)
             }
-            Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(nsColor: p.success)).opacity(current ? 1 : 0)
+            NianGaoSymbol(.tick, look, size: 14)
+                .foregroundStyle(Color(nsColor: p.accent)).opacity(current ? 1 : 0)
         }
-        .font(.glass(.label)).lineLimit(1)
+        .font(.desktop(.label)).lineLimit(1)
         .foregroundStyle(Color(nsColor: p.secondary))
         .padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if focused { GlassSelection(palette: p) } }
+        .background { if focused { DesktopSurface(palette: p, role: .badge) } }
+        .contentShape(Rectangle())
+        .modifier(DesktopFeedback(motion: look.animatesControls, radius: DesktopMetrics.controlRadius, palette: p))
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(focused ? .isSelected : [])
         .accessibilityValue(current ? "当前模型，" + source : (focused ? "候选" : ""))
     }
 }
@@ -171,8 +166,15 @@ final class CandidateRow: NSHostingView<QuickResult> {
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self
     }
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        alphaValue = 0.72
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if pressed { alphaValue = bounds.contains(convert(event.locationInWindow, from: nil)) ? 0.72 : 1 }
+    }
     override func mouseUp(with event: NSEvent) {
+        alphaValue = 1
         defer { pressed = false }
         if pressed, bounds.contains(convert(event.locationInWindow, from: nil)) { _ = activate() }
     }
@@ -255,16 +257,16 @@ final class QuickResults: NSScrollView {
     override func layout() {
         super.layout()
         let width = contentSize.width
-        var y: CGFloat = 3
+        var y: CGFloat = 6
         for (i, cell) in cells.enumerated() {
             if let heading = headers.first(where: { $0.0 == i })?.1 {
                 heading.place(18, y + 5, width - 27, 18)
                 y += 27
             }
-            cell.place(8, y, width - 16, 33)
-            y += 34
+            cell.place(8, y, width - 16, DesktopMetrics.rowHeight)
+            y += DesktopMetrics.rowHeight + 1
         }
-        content.place(0, 0, width, max(contentSize.height, y + 4))
+        content.place(0, 0, width, max(contentSize.height, y + 5))
         emptyLabel.place(8, max(0, contentSize.height / 2 - 11), width - 16, 22)
     }
 }

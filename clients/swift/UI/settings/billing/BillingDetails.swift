@@ -10,7 +10,7 @@ extension BillingContent {
     @ViewBuilder func details(width: CGFloat) -> some View {
         let rows = flow.rows
         HStack {
-            Text(requestTitle(rows)).font(.glass(.title))
+            Text(requestTitle(rows)).font(.desktop(.title))
             Spacer()
             if !flow.accounts.isEmpty {
                 Picker("按获准账号筛选", selection: $flow.filter) {
@@ -30,18 +30,18 @@ extension BillingContent {
         note("按 SDK 记录统计，同一请求内的重试不另计。输入、输出和缓存以 Token 计，费用以美元计。缺报显示“—”。")
         if flow.project { note("账号筛选只包含归属已确认的主请求。顾问和归属不明的请求只计入汇总。") }
         if !flow.advisors.isEmpty {
-            Text("其中包含的顾问请求").font(.glass(.title))
+            Text("其中包含的顾问请求").font(.desktop(.title))
             table(flow.advisors, width: width, source: "顾问请求")
         }
         if flow.filter.isEmpty, let usage = context.session.snapshot.usage {
-            Text("当前会话用量").font(.glass(.title))
+            Text("当前会话用量").font(.desktop(.title))
             VStack(spacing: 0) {
                 detail("实收模型", "以会话回执为准", usage.model)
                 if flow.project {
                     Divider()
                     detail("确认账号", "仅展示仍获准的账号", flow.confirmedAccount?.id ?? "归属不可用")
                 }
-            }.background(GlassInset(palette: palette))
+            }.background(DesktopSurface(palette: palette, role: .tile))
         }
     }
 
@@ -54,7 +54,7 @@ extension BillingContent {
                     ForEach(["请求", "输入", "输出", "缓存读", "缓存写", "费用"], id: \.self) { name in
                         Text(name).frame(width: unit, alignment: .trailing)
                     }
-                }.font(.glass(.captionStrong)).foregroundStyle(secondary).padding(.vertical, 12)
+                }.font(.desktop(.captionStrong)).foregroundStyle(secondary).padding(.vertical, 12)
                 ForEach(rows.indices, id: \.self) { index in
                     let row = rows[index]
                     let name = flow.catalog?.items.first { $0.id == row.model && $0.provider == row.provider }?.title
@@ -65,20 +65,20 @@ extension BillingContent {
                         pair(name ?? row.model, detail).frame(width: unit * 2.5, alignment: .leading).help(row.model)
                         ForEach(values.indices, id: \.self) { i in
                             Text(values[i]).monospacedDigit().lineLimit(1)
-                                .minimumScaleFactor(GlassTextRole.micro.size / GlassTextRole.label.size)
+                                .minimumScaleFactor(DesktopTextRole.micro.size / DesktopTextRole.label.size)
                                 .frame(width: unit, alignment: .trailing).help(values[i])
                         }
                     }.padding(.vertical, 11)
                 }
             }.padding(.horizontal, 14)
-        }.background(GlassInset(palette: palette))
+        }.background(DesktopSurface(palette: palette, role: .tile))
     }
 
     @ViewBuilder var limits: some View {
         HStack {
-            Text("项目剩余轮次").font(.glass(.title))
+            Text("项目剩余轮次").font(.desktop(.title))
             Spacer()
-            GlassBadge(title: "只读", symbol: "lock", palette: palette, glass: context.look.usesGlass)
+            DesktopBadge(title: "只读", symbol: "lock", palette: palette)
         }
         VStack(spacing: 0) {
             ForEach(flow.budgets, id: \.model) { item in
@@ -86,10 +86,10 @@ extension BillingContent {
                 if item.model != flow.budgets.last?.model { Divider() }
             }
             if flow.budgets.isEmpty { detail("项目限额", "服务未上报轮次上限。", "—") }
-        }.background(GlassInset(palette: palette))
+        }.background(DesktopSurface(palette: palette, role: .tile))
         note("主轮按受理模型预留，耗尽即暂停。限流时仅允许已获授权的备用模型接手，顾问调用单独记录。")
         HStack {
-            Text("账号策略").font(.glass(.title))
+            Text("账号策略").font(.desktop(.title))
             Spacer()
             link("管理账号") { context.show(.accounts) }
         }
@@ -109,7 +109,7 @@ extension BillingContent {
                 if item.id != flow.accounts.last?.id { Divider() }
             }
             if flow.accounts.isEmpty { detail("当前没有可用账号", "", "—") }
-        }.background(GlassInset(palette: palette))
+        }.background(DesktopSurface(palette: palette, role: .tile))
         if let policy = flow.report?.details?.policy {
             note("默认保留比例为 \(policy.defaultReservePct.formatted())%。优先级和保留比例由授权策略提供。固定账号失效后需明确恢复自动选择。", symbol: "lock")
         }

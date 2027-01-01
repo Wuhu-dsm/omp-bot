@@ -79,10 +79,12 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     let input = InputText()
     var recall: Recall { input.recall }
     private var sent = false
-    let send: Action
-    let workspace = ActionLabel()
-    let branch = ActionLabel()
-    private let machine = ActionLabel()
+    let send: SendAction
+    var sendPresentation: SendPresentation { send.presentation }
+    var sendVisible: Bool { sendPresentation != .hidden }
+    let location: ComposerLocation
+    var workspace: ActionLabel { location.project }
+    var branch: ActionLabel { location.branch }
     private var model = "未配置模型"
     private var modelOverride: String?
     var completionChanged, onReplace, onSelection: (() -> Void)?
@@ -115,13 +117,16 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         onSelection?()
     }
     private(set) lazy var bar = NSHostingView(rootView: controls())
-    private let examples: Action
+    let examples: AttachmentAction
     private let prompt = caption()
     private let scroll = NSScrollView()
     // One live backing from first display through recent-session restoration.
     private let surface: Panel
     private let content = Plane()
-    func useParentSurface() { surface.embedded = true }
+    func useParentSurface() {
+        surface.embedded = true
+        updateButton()
+    }
     let theme: DesktopAppearance
     var modelReady = true {
         didSet {
@@ -138,6 +143,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             guard covered != oldValue else { return }
             input.isEditable = editable && !covered
             examples.isEnabled = editable && !covered
+            if covered { popover?.close(restore: false) }
+            refreshExpansion()
             bar.rootView = controls()
             updateButton()
         }
@@ -145,8 +152,56 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private var stopping = false
     private(set) var interruptible = false
     private var welcome = true
-    var welcomeInset: CGFloat { 47 }
-    private(set) var preferredHeight: CGFloat = 133
+    nonisolated static let expandedHeight: CGFloat = 112
+    nonisolated static let welcomeHeight: CGFloat = expandedHeight + 36
+    nonisolated static let compactHeight: CGFloat = 58
+    var welcomeInset: CGFloat { 36 }
+    private(set) var preferredHeight = Composer.compactHeight + 36
+    private(set) var expanded = false
+    private var editing = false
+    private var revealSelection = false
+    private var expansion: CGFloat = 0
+    private var activeWindow = true
+    weak var anchor: NSView? { didSet { refreshExpansion() } }
+    weak var popover: ComposerPopover?
+    var startDictation = SystemDictation.start
+
+    // The search field in a picker takes keyboard focus, but the tray
+    // underneath it must stay put until the picker gives focus back.
+    private func refreshExpansion() {
+        let header = welcome ? welcomeInset : 0
+        let fits = limit >= header + attachments.height + Self.expandedHeight
+        let open = !covered && activeWindow && fits && (editing || anchor != nil)
+        guard open != expanded else { return }
+        expanded = open
+        revealSelection = open
+        bar.rootView = controls()
+        needsLayout = true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow { popover?.close(restore: false) }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window { center.addObserver(self, selector: #selector(activation(_:)), name: name, object: window) }
+        }
+        activeWindow = true
+        editing = window?.firstResponder === input
+        refreshExpansion()
+    }
+
+    @objc private func activation(_ event: Notification) {
+        activeWindow = event.name == NSWindow.didBecomeKeyNotification
+        if !activeWindow { popover?.close(restore: false) }
+        refreshExpansion()
+    }
+
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
@@ -164,9 +219,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
         self.theme = theme
-        send = Action(theme, "发送", icon: "arrow.up", style: .send)
-        examples = Action(theme, "添加附件或插入示例提问", style: .plain)
-        examples.image = symbol("plus", 13, weight: .medium)
+        location = ComposerLocation(directory: path, branch: name, look: theme)
+        send = SendAction(theme, "发送", style: .send)
+        examples = AttachmentAction(theme, "添加附件或插入示例提问", style: .plain)
+        examples.image = NianGaoIcon.plus.image(theme, size: 18)
         surface = Panel(theme, .tray)
         super.init(frame: .zero)
         let menu = NSMenu()
@@ -175,16 +231,14 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "添加图片或文本文件…", action: #selector(chooseAttachments), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "麦克风暂不可用", action: nil, keyEquivalent: "").isEnabled = false
         examples.menu = menu
         examples.perform = { [weak self] in
             guard let self, !input.hasMarkedText() else { return }
-            examples.menu?.popUp(positioning: nil, at: .init(x: 0, y: examples.bounds.height + 4), in: examples)
+            presentAdditions()
         }
-        machine.set("本机", symbol: "desktopcomputer")
-        workspace.set(path.lastPathComponent, symbol: "folder")
-        workspace.toolTip = path.path
-        branch.set(name, symbol: "point.3.connected.trianglepath.dotted")
+        if #available(macOS 14, *) { clipsToBounds = false }
+        input.focusRingType = .none
+        scroll.focusRingType = .none
         input.isRichText = false
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
@@ -192,7 +246,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.isAutomaticSpellingCorrectionEnabled = false
         input.allowsUndo = true
         input.drawsBackground = false
-        input.textContainerInset = NSSize(width: 0, height: 2)
+        input.textContainerInset = NSSize(width: 0, height: 4)
         input.textContainer?.lineFragmentPadding = 0
         input.isHorizontallyResizable = false
         input.isVerticallyResizable = true
@@ -205,6 +259,8 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.onFocus = { [weak self] value in
             if !value { self?.pendingAlias?.cancel() }
             self?.surface.focused = value
+            self?.editing = value
+            self?.refreshExpansion()
         }
         input.onSubmit = { [weak self] in self?.submit() }
         send.perform = { [weak self] in
@@ -216,10 +272,10 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
-        install(surface, machine, workspace, branch, content)
+        install(surface, location, content)
         bar.matchContainer()
         strip.matchContainer()
-        content.install(prompt, scroll, bar, strip)
+        content.install(bar, prompt, scroll, strip)
         startAttachments()
         apply()
     }
@@ -236,17 +292,21 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         let revoke: (() -> Void)? = revokeOwner == nil ? nil : { [weak self, revokeGeneration] in
             self?.onRevokeTools?(revokeGeneration)
         }
+        let target = send.actionID
         return ComposerBar(usage: usage.onContext == nil || !theme.options.controls.showContext ? nil : usage, examples: examples, send: send,
                     model: modelOverride ?? model, project: attachments.project, choose: input.isEditable ? onModel : nil,
                     canChoose: (modelReady || badge.selectable) && editable && !covered && !interruptible && ready, motion: theme.animatesControls,
                     enqueue: { [weak self] in self?.onFollowUp?() }, steer: interruptible ? onSteer : nil,
-                    palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass, revoke: revoke, automatic: automatic,
+                    palette: theme.palette, dark: theme.isDark, revoke: revoke, automatic: automatic,
                     badge: badge, look: theme, pickPreset: badge.preset == nil ? nil : onPreset,
-                    canPickPreset: editable && !covered && !interruptible && ready)
+                    canPickPreset: editable && !covered && !interruptible && ready,
+                    expanded: expanded, sendVisible: sendVisible, canDictate: input.isEditable, progress: expansion,
+                    onPermissions: { [weak self] in self?.presentPermissions(target: target, revoke: revoke) },
+                    onSpeak: { [weak self] in self?.dictate(target: target) })
     }
 
     private func attachmentStrip() -> AttachmentStrip {
-        AttachmentStrip(shelf: attachments, motion: theme.animatesControls, palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass)
+        AttachmentStrip(shelf: attachments, motion: theme.animatesControls, palette: theme.palette, dark: theme.isDark)
     }
 
     func apply() {
@@ -254,51 +314,54 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         strip.rootView = attachmentStrip()
         surface.apply()
         input.controls = theme.savedOptions.controls
-        prompt.font = theme.composerFont
+        let font = theme.composerFont
+        prompt.font = font
         prompt.textColor = p.muted
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = max(theme.composerRole.lineHeight, theme.composerFont.pointSize + 7)
+        style.minimumLineHeight = max(theme.composerRole.lineHeight, font.pointSize + 7)
         style.maximumLineHeight = style.minimumLineHeight
+        // AppKit adds fixed line-height leading above the text. Share it evenly
+        // so the glyphs and badge titles stay centered on the insertion caret.
+        input.badges.editorBaseline = ((style.minimumLineHeight + font.ascender + font.descender) / 2).rounded()
         input.defaultParagraphStyle = style
         input.typingAttributes[.paragraphStyle] = style
         if let storage = input.textStorage {
             storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
         }
-        input.font = prompt.font
-        send.radius = 16
-        examples.radius = 15
+        input.font = font
+        examples.radius = DesktopMetrics.sendSize / 2
         bar.rootView = controls()
         input.textColor = p.ink
-        input.insertionPointColor = p.accent
+        input.insertionPointColor = p.ink
         input.animateCaret = theme.animatesControls
         input.selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(0.28)]
-        for pill in [machine, workspace, branch] { pill.apply(theme, role: .bodyStrong) }
+        location.apply(theme)
         for button in [send, examples] { button.needsDisplay = true }
         updateButton()
         needsLayout = true
     }
 
     func update(welcome: Bool, editable: Bool, ready: Bool, active: Bool, stopping: Bool,
-                model: String?, placeholder: String) {
-        self.welcome = welcome
-        let readinessChanged = self.ready != ready
-        self.ready = ready
-        examples.isEnabled = editable && !covered
-        self.stopping = stopping
+                model: String?, placeholder: String, target: String? = nil) {
         let caption = model ?? "未配置模型"
+        let refresh = self.ready != ready || self.editable != editable || self.model != caption ||
+            input.isEditable != (editable && !covered) || interruptible != active ||
+            send.actionID != target || bar.rootView.project != attachments.project
+        send.actionID = target
+        self.welcome = welcome
+        self.ready = ready
+        self.stopping = stopping
+        self.editable = editable
         self.model = caption
-        bar.rootView = controls()
+        interruptible = active
+        examples.isEnabled = editable && !covered
         prompt.stringValue = placeholder
-        if readinessChanged || self.editable != editable || input.isEditable != (editable && !covered) || interruptible != active {
-            self.editable = editable
+        if refresh {
             input.isEditable = editable && !covered
-            interruptible = active
             bar.rootView = controls()
-            send.image = symbol(active ? "stop.fill" : editable ? "arrow.up" : "lock", active ? 12 : 15)
         }
-        send.identify(stopping ? "正在中断" : active ? "中断" : editable ? "发送" : "只读")
-        surface.setWelcome(welcome)
-        for item in [machine, workspace, branch] { item.isHidden = !welcome }
+        location.isHidden = !welcome
+        refreshExpansion()
         updateButton()
         needsLayout = true
     }
@@ -311,7 +374,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         onReplace?()
         recall.reset()
         sent = false
-        input.string = text
+        input.replaceDraft(text)
         PromptChips.setCommand(sideCommand, in: input)
         attachments.restore(in: text)
         input.undoManager?.removeAllActions(withTarget: input)
@@ -363,76 +426,72 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     private func updateButton() {
         let nonempty = !attachments.images.isEmpty || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        send.isEnabled = !covered && !stopping && (interruptible || (ready && modelReady && !attachments.blocked && input.isEditable && !input.hasMarkedText() && nonempty))
+        let previous = sendVisible
+        let valid = ready && modelReady && !attachments.blocked && input.isEditable && !input.hasMarkedText()
+        send.isEnabled = !covered && !stopping && (interruptible || (valid && nonempty))
+        let face: SendPresentation
+        if interruptible { face = .stop }
+        else if surface.embedded { face = .save }
+        else if !editable { face = .locked }
+        else { face = nonempty ? .send : .hidden }
+        send.present(face, stopping: stopping)
+        examples.hasContent = nonempty
+        if previous != sendVisible { bar.rootView = controls() }
     }
 
     override func layout() {
         super.layout()
-        let w = bounds.width
-        let edge: CGFloat = welcome ? 5 : 0
-        let header = welcome ? welcomeInset - edge : 0
-        let controls: CGFloat = 59
+        let width = bounds.width
+        let header = welcome ? welcomeInset : 0
         let shelf = attachments.height
-        let fixed = header + edge + controls + shelf
-        surface.frame = bounds
-        let row: CGFloat = 6
-        machine.place(20, row, 58, 28)
-        let room = max(0, w - 116)
-        let project = min(room * 0.58, max(64, workspace.idealWidth))
-        workspace.place(86, row, project, 28)
-        branch.place(98 + project, row, room - project, 28)
-        content.place(edge, header, w - 2 * edge, bounds.height - header - edge)
-        let width = content.bounds.width, h = content.bounds.height
+        refreshExpansion()
+        let target = expanded ? Self.expandedHeight : Self.compactHeight
+        let fixed = header + target - 32 + shelf
+        let h = max(0, bounds.height - header)
+        let delta = Self.expandedHeight - Self.compactHeight
+        let t = min(1, max(0, (h - shelf - Self.compactHeight) / delta))
+        surface.place(0, header, width, h)
+        location.position(in: width)
+        content.place(0, header, width, h)
         strip.isHidden = shelf == 0
-        strip.place(14, 9, width - 28, shelf)
-        let barTop = h - 39
-        let textHeight = h - controls - shelf
-        scroll.place(18, shelf + (barTop - shelf - textHeight) / 2, width - 36, textHeight)
-        prompt.placeLine(x: 16, centerY: scroll.frame.midY, width: width - 34)
-        input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(22, input.frame.height)))
+        strip.place(16, 9, width - 32, shelf)
+        if expansion != t {
+            expansion = t
+            bar.rootView.progress = t
+        }
+        bar.place(0, h - 45, width, 32)
+        let x = 53 - 34 * t
+        let trailing: CGFloat = sendVisible ? x : 19
+        let line = (input.defaultParagraphStyle?.minimumLineHeight ?? 24) + input.textContainerInset.height
+        let compact = !expanded && t == 0
+        // Tight windows can borrow up to 8 pt of the 18 pt gap over the tools
+        // as the draft approaches its height limit. Single lines keep 32 pt.
+        let cap = min(192, floor((window?.contentView?.bounds.height ?? .greatestFiniteMagnitude) * 0.24))
+        let extra = max(0, h - shelf - Self.expandedHeight)
+        let borrow = max(0, min(8, extra, bounds.height - limit + 8, cap - 32 - extra))
+        let textHeight = compact ? min(line, 32) : 32 + extra + borrow
+        if scroll.hasVerticalScroller == compact { scroll.hasVerticalScroller = !compact }
+        scroll.place(x, shelf + 13 + 4 * t, width - x - trailing, textHeight)
+        prompt.placeLine(x: x - 2, centerY: scroll.frame.minY + 16, width: scroll.bounds.width)
+        input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(32, input.frame.height)))
         if let layout = input.layoutManager, let container = input.textContainer {
             input.badges.update(in: input, ranges: input.chipRanges().sorted { $0.location < $1.location },
                                 theme: theme, layout: layout)
             layout.ensureLayout(for: container)
             input.badges.position(in: input, layout: layout, container: container)
             let lines = ceil(max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY))
-            let viewport = window?.contentView?.bounds.height ?? .greatestFiniteMagnitude
-            let cap = min(256, floor(viewport * 0.26), limit - fixed)
-            let height = max(27, min(cap, lines + 4))
-            if preferredHeight != fixed + height {
-                preferredHeight = fixed + height
+            let height: CGFloat = expanded ? max(32, min(cap, lines + 8, limit - fixed)) : 32
+            let total = fixed + height
+            if preferredHeight != total {
+                preferredHeight = total
                 onHeight?()
             }
+            if compact && scroll.documentVisibleRect.minY != 0 {
+                scroll.contentView.scroll(to: .zero)
+            } else if revealSelection && abs(bounds.height - preferredHeight) < 1 {
+                revealSelection = false
+                input.scrollRangeToVisible(input.selectedRange())
+            }
         }
-        bar.place(0, barTop, width, 34)
-    }
-}
-
-final class ActionLabel: Plane {
-    private let glyph = NSImageView()
-    private let label = caption()
-    var value: String {
-        get { label.stringValue }
-        set { label.stringValue = newValue }
-    }
-    var idealWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 30 }
-
-    func set(_ title: String, symbol name: String) {
-        glyph.image = symbol(name, 13, weight: .medium)
-        label.stringValue = title
-        install(glyph, label)
-    }
-
-    func apply(_ theme: DesktopAppearance, role: GlassTextRole = .label, attention: Bool = false) {
-        label.font = theme.font(role)
-        label.textColor = attention || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            ? theme.palette.ink : theme.palette.secondary
-        glyph.contentTintColor = attention ? theme.palette.accent : label.textColor
-    }
-
-    override func layout() {
-        super.layout()
-        glyph.place(0, 6, 16, 16)
-        label.placeLine(x: 22, centerY: bounds.midY, width: bounds.width - 22)
     }
 }

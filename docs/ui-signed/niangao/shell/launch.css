@@ -1,0 +1,54 @@
+#boot{
+ --placeholder:#212122;--well:#2c2d2e;
+ position:fixed;inset:0;z-index:50;background:var(--bg);
+ transition:opacity .19s var(--ease);
+}
+[data-mode=light] #boot{--placeholder:#efeff0;--well:#ececee}
+#boot[data-stage=ready]{opacity:0;pointer-events:none}
+.boot-ring{
+ width:60px;height:60px;position:absolute;left:50%;top:50%;translate:-50% -50%;
+ transition:opacity .16s ease-out;
+ animation:arc-first 2.5s cubic-bezier(.55,0,.23,1),arc-loop 2.5s cubic-bezier(.55,0,.23,1) 2.5s infinite;
+}
+.boot-ring svg{display:block;animation:arc-spin 2.5s linear infinite}
+@keyframes arc-first{to{transform:rotate(-180deg)}}
+@keyframes arc-loop{from{transform:rotate(-180deg)}to{transform:rotate(-540deg)}}
+@keyframes arc-spin{to{transform:rotate(-720deg)}}
+#boot:not([data-stage=ring]) .boot-ring{opacity:0}
+#skeleton{opacity:0;transition:opacity .19s var(--ease)}
+#boot[data-stage=skeleton] #skeleton{opacity:1}
+#skeleton [hidden]{display:none}
+#skeleton>div,#skWelcome>*{position:absolute}
+#skeleton :is(b,i){display:block;background:var(--placeholder);animation:placeholder-pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+#skeleton b{border-radius:4px}
+#skeleton i{border-radius:50%}
+@keyframes placeholder-pulse{50%{opacity:.5}}
+#skRail{
+ border-right:1px solid var(--line);display:flex;align-items:center;justify-content:center;
+}
+#skRail>div{display:flex;flex-direction:column;align-items:center;gap:32px}
+#skRail i{width:44px;height:44px;margin-bottom:-10px}
+#skRail b{width:24px;height:24px}
+#skRail>b{position:absolute;bottom:20px}
+#skList{padding:12px;border-right:1px solid var(--line);display:grid;align-content:start;gap:22px}
+#skList b{height:14px;margin-left:12px;width:52%}
+#skList b:first-child{width:82%;height:36px;border-radius:18px;margin-left:0}
+#skList b:nth-child(2){width:66%}
+#skList b:last-child{width:74%}
+#skWelcome>*{position:fixed}
+#skWelcome b{border-radius:16px;scale:1 .7}
+#skChat{display:grid;gap:12px}
+#skChat b{width:calc(100% / 3);height:16px}
+#skChat b:nth-child(2){width:50%}
+#skChat b:nth-child(3){width:40%}
+#skTray{
+ background:var(--tray);border-radius:32px;display:flex;gap:8px;
+ padding:13px;align-items:flex-end;box-shadow:var(--shade);
+}
+#skTray .ic{width:18px;height:18px;color:var(--secondary);margin:7px}
+#skTray b,#skTray i{background:var(--well);border-radius:50px}
+#skTray b:first-of-type{width:64px;height:12px;margin:10px auto 10px 0}
+#skTray b:nth-of-type(2){width:12px;height:20px;margin:6px 4px}
+#skTray i{width:32px;height:32px}
+@media(max-height:455px){#skRail>div{gap:18px}}
+.reduce #boot,.reduce #boot *{animation:none;transition:none}

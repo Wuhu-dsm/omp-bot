@@ -55,12 +55,10 @@ extension RuntimeSettings {
 
 extension SettingsContent {
     @ViewBuilder var trust: some View {
-        Picker("权限与信任", selection: Binding(get: { form.access }, set: { target in
-            form.navigate(.access, access: target)
-        })) {
-            ForEach(TrustSection.allCases) { category in Text(category.rawValue).tag(category) }
-        }
-        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 458)
+        DesktopSegments(options: TrustSection.allCases.map { ($0, $0.rawValue) },
+                        selection: Binding(get: { form.access }, set: { form.navigate(.access, access: $0) }),
+                        palette: p, motion: form.look.animatesControls)
+        .accessibilityLabel("权限与信任")
         .accessibilityIdentifier("settings.access")
         switch form.access {
         case .tools: policy
@@ -169,7 +167,7 @@ extension SettingsContent {
         let items = form.internalItems
         information("这些设置由配置文件、策略或专用入口管理。")
         HStack {
-            TextField("搜索标识或来源", text: $form.pathQuery).font(.glass(.body)).textFieldStyle(.roundedBorder)
+            TextField("搜索标识或来源", text: $form.pathQuery).font(.desktop(.body)).textFieldStyle(.roundedBorder)
             Picker("筛选标识", selection: $form.pathFilter) {
                 Text("全部分类").tag(SettingRow.Access?.none)
                 ForEach([SettingRow.Access.file, .policy, .dedicated, .readonly], id: \.self) { kind in
@@ -186,7 +184,7 @@ extension SettingsContent {
                     if item != items.first { rule }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(item.id).font(.glass(.code))
+                            Text(item.id).font(.desktop(.code))
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 5)
                             chip(item.category)
@@ -197,7 +195,7 @@ extension SettingsContent {
                     .padding(gap)
                     .accessibilityIdentifier("settings.path." + item.id)
                 }
-            }.background(GlassInset(palette: p))
+            }.background(DesktopSurface(palette: p, role: .tile))
         }
     }
 
@@ -219,6 +217,7 @@ extension SettingsContent {
                     block("引用预览") {
                         row(reference.title, "只插入受保护的占位符。切换会话、撤销授权或断线后无法继续使用。") {
                             Button("插入草稿") { form.insertSecret() }
+                                .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .primary))
                                 .disabled(!form.canManage || form.context.insertSecret == nil)
                                 .accessibilityIdentifier("settings.secret.insert")
                         }
@@ -229,7 +228,9 @@ extension SettingsContent {
             information("请从当前可编辑的会话重新查看授权。", "lock")
         }
         if !form.busy && form.secretTicket == nil {
-            Button("重新核对授权") { form.perform { await form.readSecrets() } }.disabled(!form.active)
+            Button("重新核对授权") { form.perform { await form.readSecrets() } }
+                .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .secondary))
+                .disabled(!form.active)
         }
         block("登录凭据") {
             jump(.accounts, "登录身份独立管理，不向项目委托账号凭据。")
@@ -254,6 +255,8 @@ extension SettingsContent {
                         .disabled(!form.canManage || !item.stored || form.context.insertSecret == nil)
                 }
             }
-        }.accessibilityIdentifier("settings.alias." + item.title)
+        }
+        .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .secondary))
+        .accessibilityIdentifier("settings.alias." + item.title)
     }
 }

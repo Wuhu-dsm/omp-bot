@@ -61,9 +61,8 @@ type Row = ReturnType<typeof item>;
 
 function trust(view: View, domain: Domain) {
   if (!domain.project) return [];
-  const applied = view.get("tools.approval") as Record<string, string>;
   return projectBuiltins(domain.grant?.tools).map(tool => ({
-    tool, restriction: view.desktop.policy[tool], effective: applied[tool] ?? "inherit",
+    tool, restriction: view.desktop.policy[tool], effective: view.policy[tool] ?? "inherit",
   }));
 }
 

@@ -271,21 +271,25 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             view.layoutSubtreeIfNeeded()
             try check(pane.frame == original && input.isEditable, "restore changed drawer size")
         }
-        func checkGlass(_ container: NSView, under target: NSView) throws {
+        func checkSurface(_ container: NSView, under target: NSView) throws {
             let rect = target.convert(target.bounds, to: container)
-            let hosts = container.subviews.compactMap { $0 as? GlassHost }
-            try check(hosts.contains { !$0.isHiddenOrHasHiddenAncestor && $0.frame.height <= 36 && $0.frame.contains(rect) &&
-                $0.rootView.glass == view.look.usesGlass && $0.hitTest(rect.origin) == nil },
-                "missing or stale glass under " + (target.accessibilityLabel() ?? target.description))
+            try check(!target.isHiddenOrHasHiddenAncestor && !rect.isEmpty && container.bounds.contains(rect),
+                      "hidden or clipped control " + (target.accessibilityLabel() ?? target.description))
+            let panel = (container as? Panel) ?? view.aside.panel
+            let hosts = panel.subviews.compactMap { $0 as? DesktopHost }
+            try check(hosts.count == 1 && hosts[0].paintedColor?.matches(view.look.palette.stock) == true &&
+                      hosts[0].frame.contains(panel.convert(target.bounds, from: target)) &&
+                      hosts[0].hitTest(panel.convert(rect.origin, from: container)) == nil,
+                      "missing solid backing or blocked control " + (target.accessibilityLabel() ?? target.description))
         }
         for w in [1280, 960, 640] {
             view.look.setTheme(w == 960 ? .light : .dark)
             ShellChecks.resize(view, w, 680)
             view.aside.show(topic)
             view.layoutSubtreeIfNeeded()
-            try checkGlass(view.aside.panel, under: view.aside.closeButton)
+            try checkSurface(view.aside.panel, under: view.aside.closeButton)
             for control in [topic.note, topic.save, topic.transfer, topic.copyReply, topic.branch] as [NSView] {
-                try checkGlass(topic, under: control)
+                try checkSurface(topic, under: control)
             }
             let side = view.aside.frame
             let close = try frame("关闭", view.aside)
@@ -294,8 +298,8 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
             let drawer = reader.drawer
             try check(view.aside.isHidden && !drawer.isHidden && side == drawer.frame,
                       "switch displaced drawer \(side) / \(drawer.frame)")
-            try checkGlass(drawer.panel, under: drawer.tabs)
-            try checkGlass(drawer.panel, under: drawer.closeButton)
+            try checkSurface(drawer.panel, under: drawer.tabs)
+            try checkSurface(drawer.panel, under: drawer.closeButton)
             let readingClose = try frame("关闭", drawer)
             try check(readingClose == close, "mismatched close controls")
             let readingZoom = try? frame("放大", drawer)
@@ -562,15 +566,11 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
                   "missing book-weight heading from outline: \(String(describing: outline?.itemTitles))")
         func checkSurface(_ surface: NSView) throws {
             guard let panel = surface.subviews.compactMap({ $0 as? Panel }).first,
-                  let host = panel.subviews.compactMap({ $0 as? GlassHost }).first else {
+                  let host = panel.subviews.compactMap({ $0 as? DesktopHost }).first else {
                 throw InspectionFailure("missing drawer finish")
             }
-            try check(host.rootView.dark == view.look.isDark && host.rootView.glass == view.look.usesGlass,
-                      "drawer material did not follow appearance")
-            let expected = view.look.palette.chrome.rgba
-            let actual = host.rootView.solid.rgba
-            try check(abs(expected.x - actual.x) + abs(expected.y - actual.y) + abs(expected.z - actual.z) < 0.05,
-                      "drawer still uses old theme")
+            try check(host.frame == panel.bounds && host.paintedColor?.matches(view.look.palette.stock) == true,
+                      "drawer base color did not follow appearance")
         }
         let range = NSRange(location: 0, length: 2)
         drawer.text.setSelectedRange(range)
@@ -592,8 +592,12 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         try check(drawer.tabs.numberOfItems == 2 && drawer.text.string == "附录", "missing tab")
         let end = drawer.text.string
         ShellChecks.resize(view, 640, 480)
-        try check(drawer.frame.width > 600 && drawer.frame.minY >= 66 && drawer.frame.minX > 0,
-                  "narrow preview clipped title bar")
+        func checkOverlay(_ panel: NSView) throws {
+            try check(panel.frame.minY >= 66 && panel.frame.maxY == view.status.frame.minY &&
+                      panel.frame.minX == 0 && panel.frame.maxX == view.bounds.maxX,
+                      "narrow drawer clipped title, status or window edge: \(panel.frame) in \(view.bounds)")
+        }
+        try checkOverlay(drawer)
         let paste = URL(string: "local://paste/" + UUID().uuidString)!
         reader.localText = { $0 == paste ? "正文" : nil }
         view.openReadingURL(paste)
@@ -605,7 +609,7 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         try fallback()
         view.aside.overview()
         view.layoutSubtreeIfNeeded()
-        try check(view.aside.frame.minY >= 66 && view.aside.frame.minX > 0, "side question hides title bar")
+        try checkOverlay(view.aside)
         view.aside.close()
         return [start, end]
     default:
@@ -636,7 +640,7 @@ func inspectReading(_ action: String, _ view: Workspace) async throws -> Any {
         if let browser = reader.drawer.browser as? WKWebView { browserRef.add(browser) }
         var browser: WKWebView? { browserRef.anyObject }
         try check(browser?.isHidden == true && browser?.underPageBackgroundColor.alphaComponent == 0,
-                  "uncommitted web page obscured drawer glass")
+                  "uncommitted web page obscured drawer content")
         try await until { browser?.title == "静态页" && browser?.isLoading == false }
         try check(requests.contains(style) && requests.allSatisfy { $0 == source || $0 == style },
                   "local stylesheet missing or unauthorized resource exposed")

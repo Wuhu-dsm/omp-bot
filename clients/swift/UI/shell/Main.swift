@@ -26,7 +26,7 @@ struct Catboy {
 }
 
 @MainActor
-private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowMenuTarget {
+private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowMenuTarget, NSMenuItemValidation {
     private var launch: ServiceLaunch?
     private var windows = [ChatWindow]()
     private var configurations = [ObjectIdentifier: ServiceLaunch]()
@@ -100,6 +100,14 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
         item.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         item.begin()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(WindowMenuTarget.openProject), #selector(WindowMenuTarget.sideChat), #selector(WindowMenuTarget.service):
+            return active?.starting != true
+        default: return true
+        }
     }
 
     func another() {

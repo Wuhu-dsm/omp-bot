@@ -12,6 +12,7 @@ final class Completions: Plane {
     private var submenu: DesktopCommand?
     private var generation = 0
     private var references: Bool { token.hasPrefix("@") }
+    private var choices: ChoiceLayout { ChoiceLayout(command: token.hasPrefix("/")) }
     var choosingModel: Bool { !isHidden && token.hasPrefix("^") }
     var scope: String { roles[active] }
     var resourceGeneration: String?
@@ -39,9 +40,10 @@ final class Completions: Plane {
 
     init(_ body: Workspace) {
         self.body = body
-        surface = Panel(body.look, .right)
+        surface = Panel(body.look, .suggestions)
         super.init(frame: .zero)
         wantsLayer = true
+        if #available(macOS 14, *) { clipsToBounds = false }
         isHidden = true
         list.matchContainer()
         tabs.matchContainer()
@@ -83,7 +85,7 @@ final class Completions: Plane {
         let theme = body.look
         let highlighted = rows.indices.contains(index) ? rows[index] : nil
         return ReferenceTabs(palette: theme.palette, motion: theme.animatesControls,
-                             glass: theme.usesGlass, dark: theme.isDark, selected: active, typed: typed, highlighted: highlighted,
+                             dark: theme.isDark, selected: active, typed: typed, highlighted: highlighted,
                              pick: { [weak self] in self?.category($0) },
                              confirm: { [weak self, generation] in
                                  guard let self, self.generation == generation else { return }
@@ -99,7 +101,7 @@ final class Completions: Plane {
                               guard let self, generation == version else { return }
                               select($0 + offset, execute: $1)
                           },
-                          feedback: message, references: references)
+                          feedback: message, references: references, layout: choices)
     }
 
     private func revealSelection() {
@@ -107,31 +109,25 @@ final class Completions: Plane {
         refreshRows()
     }
 
-    private static let listInset: CGFloat = 8
-    private static let barGap: CGFloat = 6
-    static let editorGap: CGFloat = 6
-
-    private static var referenceControlsHeight: CGFloat { ReferenceTabs.height + barGap }
-    static var referenceReserve: CGFloat {
-        2 * listInset + referenceControlsHeight + CommandMenu.rowHeight + editorGap
-    }
     private var controlsHeight: CGFloat { references ? Self.referenceControlsHeight : 0 }
 
     var minimumHeight: CGFloat {
         if references { return Self.referenceReserve - Self.editorGap }
-        let count = body.state.welcome && body.state.service?.project == true && token.hasPrefix("/") ? 10 : 2
+        let count = body.state.welcome && choices.command ? choices.capacity(.infinity, padding: 2 * Self.listInset) : 2
         let visible = CGFloat(min(count, max(1, rows.count)))
-        return 2 * Self.listInset + CommandMenu.rowHeight * visible
+        return 2 * Self.listInset + choices.rowHeight * visible
     }
 
     func position(ceiling: CGFloat) {
         guard !isHidden else { return }
         let editor = body.editor.frame, w = editor.width
-        let available = editor.minY - Self.editorGap - ceiling
+        let minimum = body.titleHeight + WelcomeLayout.minimumArtwork + WelcomeLayout.popupGap
+        let top = body.state.welcome ? max(ceiling, minimum) : ceiling
+        let available = editor.minY - Self.editorGap - top
         let padding = 2 * Self.listInset
         let oldCapacity = capacity
-        capacity = min(10, max(1, Int((available - padding - controlsHeight) / CommandMenu.rowHeight)))
-        let content = CommandMenu.rowHeight * CGFloat(min(capacity, max(1, rows.count)))
+        capacity = choices.capacity(available - controlsHeight, padding: padding)
+        let content = choices.rowHeight * CGFloat(min(capacity, max(1, rows.count)))
         let panelHeight = content + padding
         let total = panelHeight + controlsHeight
         place(editor.minX, editor.minY - Self.editorGap - total, w, total)
@@ -149,6 +145,7 @@ final class Completions: Plane {
         index = 0
         navigated = false
         start = 0
+        layer?.removeAnimation(forKey: "transition")
         isHidden = false
         body.resizeForCompletions()
         refreshRows()
@@ -168,7 +165,7 @@ final class Completions: Plane {
         pending = nil
         ghost.isHidden = true
         body.editor.suggesting = false
-        if !isHidden { isHidden = true; body.resizeForCompletions() }
+        if !isHidden { hideChoices(); body.resizeForCompletions() }
         rows = []
         levels = [:]
         submenu = nil

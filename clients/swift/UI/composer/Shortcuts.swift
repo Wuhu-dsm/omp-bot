@@ -8,6 +8,7 @@ struct ShortcutRows: View {
     let query: String
     let message: String?
     let palette: Palette
+    let template, searchIcon: NSImage
     let isDark, motion: Bool
     let pick: (Int) -> Void
 
@@ -24,12 +25,13 @@ struct ShortcutRows: View {
         let p = palette
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: page == .sessions ? 1 : 2) {
                     if let message {
                         Text(message).foregroundStyle(Color(nsColor: p.secondary)).padding(10)
                     } else if !items.isEmpty && page != .help {
-                        Text(page.rawValue).font(.glass(.captionStrong))
-                            .foregroundStyle(Color(nsColor: p.muted)).padding(10).id("head")
+                        Text(page == .sessions ? "会话" : page.rawValue).font(.desktop(.labelStrong))
+                            .foregroundStyle(Color(nsColor: p.secondary))
+                            .padding(.horizontal, 8).frame(height: page == .sessions ? 22 : 36).id("head")
                     }
                     ForEach(items.indices, id: \.self) { index in
                         let item = items[index].label
@@ -38,19 +40,33 @@ struct ShortcutRows: View {
                             HStack {
                                 Text(pair[0])
                                 Spacer()
-                                Text(pair[1]).font(.glass(.labelStrong)).foregroundStyle(Color(nsColor: p.secondary))
+                                Text(pair[1]).font(.desktop(.labelStrong)).foregroundStyle(Color(nsColor: p.secondary))
                             }.padding(.horizontal, 10).frame(height: 35)
                         } else {
-                            SearchResult(icon: symbol, title: item, detail: "", query: query, lines: 1,
+                            SearchResult(icon: symbol, title: item, detail: items[index].detail, query: query, lines: 1,
                                          selected: selected == index, palette: p, motion: motion,
-                                         currentValue: items[index].current ? "当前节点" : nil) { pick(index) }
+                                         currentValue: items[index].current ? "当前节点" : nil,
+                                         template: template) { pick(index) }
                                 .id(index)
                         }
                     }
                 }
             }
             .overlay {
-                if items.isEmpty && message == nil { Text("无匹配项").foregroundStyle(Color(nsColor: p.secondary)) }
+                if items.isEmpty && message == nil {
+                    if page == .sessions {
+                        VStack(spacing: 6) {
+                            Image(nsImage: searchIcon).renderingMode(.template)
+                                .frame(width: 28, height: 28).accessibilityHidden(true)
+                            Text(query.isEmpty ? "暂无会话" : "没有找到相关会话")
+                                .font(.desktop(.labelStrong)).foregroundStyle(Color(nsColor: p.ink))
+                            Text(query.isEmpty ? "新建会话后就能在这里找到它" : "换个标题或会话编号试试")
+                        }
+                        .foregroundStyle(Color(nsColor: p.secondary))
+                    } else {
+                        Text("无匹配项").foregroundStyle(Color(nsColor: p.secondary))
+                    }
+                }
             }
             .task(id: selected) {
                 if selected == 0 { proxy.scrollTo("head", anchor: .top) }
@@ -58,16 +74,17 @@ struct ShortcutRows: View {
             }
             .id(query)
         }
-        .font(.glass(.label)).foregroundStyle(Color(nsColor: p.ink))
+        .font(.desktop(.label)).foregroundStyle(Color(nsColor: p.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }
 
-final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
+final class ShortcutPanel: DesktopOverlay, NSTextFieldDelegate {
     enum Page: String { case branches = "会话分支", history = "搜索输入历史", sessions = "切换会话", help = "快捷键" }
     struct Row {
         let key: String
         let label: String
+        var detail: String = ""
         var prompt: PromptComposition?
         var current = false
         @MainActor static func history(_ prompt: PromptComposition) -> Row {
@@ -91,7 +108,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
         self.theme = theme
         self.choose = choose
         self.source = rows
-        surface = Panel(theme, .notice)
+        surface = Panel(theme, page == .help ? .dialog : .finder)
         let prompt: String?
         switch page {
         case .history: prompt = "输入曾经发送的内容…"
@@ -111,7 +128,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
         filter()
         if theme.animatesControls {
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.duration = GlassMotion.hoverDuration
+            fade.duration = DesktopMotion.enterDuration
             fade.fromValue = 0
             fade.toValue = 1
             layer?.add(fade, forKey: "entry")
@@ -130,8 +147,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
-        header.arrange(surface, in: bounds, results: rows)
-        revealWorkspaceBackground(behind: surface)
+        header.arrange(surface, in: bounds, results: rows, sessionCount: page == .sessions ? results.count : nil)
     }
 
     var hasLoadedHistory: Bool { loading == nil }
@@ -178,6 +194,7 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
 
     private func refresh() {
         rows.rootView = content()
+        if page == .sessions { needsLayout = true }
     }
 
     private func accept() {
@@ -186,8 +203,15 @@ final class ShortcutPanel: GlassOverlay, NSTextFieldDelegate {
     }
 
     private func content() -> ShortcutRows {
-        ShortcutRows(items: results, page: page, selected: selected, query: search.stringValue, message: message,
-                     palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls,
+        let icon: NianGaoIcon = switch page {
+        case .history: .clock
+        case .sessions: .bubble
+        case .branches: .branch
+        case .help: .prefKeyboard
+        }
+        return ShortcutRows(items: results, page: page, selected: selected, query: search.stringValue, message: message,
+                     palette: theme.palette, template: icon.image(theme, size: 18),
+                     searchIcon: NianGaoIcon.search.image(theme, size: 28), isDark: theme.isDark, motion: theme.animatesControls,
                      pick: { [weak self] in self?.pick($0) })
     }
 
@@ -245,7 +269,12 @@ extension Workspace {
                     "粘回或轮换剪切记录\t⌃ Y / ⌥ Y", "关闭面板\tEsc"].map { .init(key: "", label: $0) }
         case .sessions:
             let list = sidebar.host.rootView
-            rows = list.runs.map { .init(key: $0.conversation, label: list.names[$0.conversation] ?? $0.conversation) }
+            let ids = list.runs.map(\.conversation)
+            let counts = Dictionary(grouping: ids, by: { list.names[$0] ?? $0 }).mapValues(\.count)
+            rows = ids.map { id in
+                let title = list.names[id] ?? id
+                return .init(key: id, label: title, detail: counts[title] == 1 || title == id ? "" : id)
+            }
         case .history:
             rows = editor.recall.prompts().map { ShortcutPanel.Row.history($0) }
         }
@@ -273,16 +302,19 @@ extension Workspace {
 
 extension Workspace {
     func handle(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown && divider.dragging { return divider.handle(event) }
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
         if let sessionSheet { return sessionSheet.handle(event) }
         if card.confirmingTakeover { return card.key(event) }
         if let settingsPanel { return settingsPanel.handle(event) }
         if let quickPicker { return quickPicker.handle(event) }
+        if let composerPopup { return composerPopup.handle(event) }
         if status.usage.isPresented {
             if event.keyCode == 53 { status.closeUsage(); return true }
             // Leave standard controls and window shortcuts to AppKit, without rerouting them to chat.
             return false
         }
+        if !backdrop.coveredByPanel && !coverRight && sidebar.filtering { return sidebar.handleFilter(event) }
         if event.keyCode == 53 && completions.handle(event) { return true }
         if aside.presented {
             if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
@@ -292,6 +324,7 @@ extension Workspace {
         if let shortcuts { return shortcuts.handle(event) }
         if reading.search != nil { return reading.handle(event) }
         if outbox.draft?.input.hasMarkedText() == true { return false }
+        if handleNavigation(event) { return true }
         if shielded {
             if event.keyCode == 53 { dismissOverlay(); return true }
             if let draft = outbox.draft, window?.firstResponder === draft.input { return true }
@@ -317,7 +350,11 @@ extension Workspace {
         }
         if event.keyCode == 53 {
             if !error.isHidden { error.present(nil); return true }
-            if state.interruptible { editor.onCancel?(); return true }
+            if state.interruptible {
+                // A cancelling run remains in flight while the service acknowledges it.
+                if !event.isARepeat, editor.interruptible, editor.send.isEnabled { editor.onCancel?() }
+                return true
+            }
             if window?.firstResponder === editor.input { window?.makeFirstResponder(nil); return true }
         }
         return false

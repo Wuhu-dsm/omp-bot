@@ -74,7 +74,7 @@ final class Outbox: Plane {
             draft?.apply()
             if wasHidden && motion {
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.duration = GlassMotion.hoverDuration
+                fade.duration = DesktopMotion.enterDuration
                 fade.fromValue = 0
                 fade.toValue = 1
                 layer?.add(fade, forKey: "entry")
@@ -116,7 +116,7 @@ final class Outbox: Plane {
 
     func toggle() {
         collapsed.toggle()
-        folding.move(body, seconds: motion && body.state.focused ? GlassMotion.panelDuration : 0,
+        folding.move(body, seconds: motion && body.state.focused ? DesktopMotion.panelDuration : 0,
                      to: [(\.outbox.revealed, collapsed ? 0 : 1)])
         redraw()
     }
@@ -136,8 +136,6 @@ final class Outbox: Plane {
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
                      model: "保存到待发消息", placeholder: "编辑消息…")
         field.useParentSurface()
-        field.send.identify("保存修改")
-        field.send.image = symbol("checkmark")
         let stored = PromptComposition(text: item.text, chips: item.chips ?? []).draft(keepingImages: true)
         field.replace(stored.text)
         field.attachments.items = stored.items
@@ -163,22 +161,23 @@ final class Outbox: Plane {
     func position(at frame: NSRect, ceiling: CGFloat) -> CGFloat {
         guard !isHidden else { return 0 }
         let top: CGFloat = retry == nil ? 0 : 30
-        let room = max(0, frame.minY - ceiling - 4)
+        let room = max(0, frame.minY - ceiling - 12)
         let height: CGFloat
         if let draft {
-            draft.limit = max(90, room - 50)
+            draft.limit = max(Composer.compactHeight + draft.attachments.height, room - top - 50)
             height = top + 50 + draft.preferredHeight
         } else {
-            height = top + (items.isEmpty ? 8 : 42 + revealed * CGFloat(min(3, items.count)) * 32)
+            height = top + (items.isEmpty ? 8 : 42 + revealed * CGFloat(min(3, items.count)) * 36)
         }
         let h = min(height, room)
-        place(frame.minX, frame.minY - h - 7, frame.width, h)
-        return h + 7
+        place(frame.minX, frame.minY - h - 12, frame.width, h)
+        return h + 12
     }
 
     override func layout() {
         super.layout()
         surface.frame = bounds
+        host.layer?.masksToBounds = true
         let upper: CGFloat = 38 + (retry == nil ? 0 : 30)
         host.place(0, 4, bounds.width, draft == nil ? bounds.height - 8 : upper - 4)
         draft?.place(5, upper, bounds.width - 10, bounds.height - upper - 5)

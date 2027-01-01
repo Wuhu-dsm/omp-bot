@@ -87,7 +87,7 @@ struct TranscriptTable {
                 block.setWidth(8, type: .absolute, for: .padding, edge: .maxY)
                 block.backgroundColor = r == 0 ? header : .clear
                 block.setBorderColor(rule, for: .maxY)
-                block.setWidth(GlassStroke.separator, type: .absolute, for: .border, edge: .maxY)
+                block.setWidth(DesktopStroke.separator, type: .absolute, for: .border, edge: .maxY)
                 if r == 0 { block.setWidth(Self.before, type: .absolute, for: .margin, edge: .minY) }
                 if r + 1 == rows.count { block.setWidth(Self.after, type: .absolute, for: .margin, edge: .maxY) }
                 let style = NSMutableParagraphStyle()

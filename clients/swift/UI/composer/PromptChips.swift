@@ -161,7 +161,7 @@ enum PromptChips {
 /// Only the first glyph takes up space. The other glyphs are hidden inside the same badge.
 @MainActor
 final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
-    private final class Host: NSHostingView<GlassBadge> {
+    private final class Host: NSHostingView<DesktopBadge> {
         var activate: (() -> Void)?
         var restingY: CGFloat = 0
         override func hitTest(_ point: NSPoint) -> NSView? {
@@ -177,7 +177,10 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
             activate()
             return true
         }
-        var measuredWidth: CGFloat { min(220, ceil(intrinsicContentSize.width)) + 4 }
+    }
+
+    private static func measuredWidth(_ host: NSView) -> CGFloat {
+        min(220, ceil(host.intrinsicContentSize.width)) + 4
     }
 
     private struct Item {
@@ -191,27 +194,29 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
     var open: ((NSRange) -> Void)?
     var present: (AttachmentPreview, NSWindow) -> Void = { $0.show(in: $1) }
 
-    private static func badge(_ token: String, reference: PromptReference?, theme: DesktopAppearance) -> GlassBadge {
+    private static func badge(_ token: String, reference: PromptReference?, theme: DesktopAppearance) -> DesktopBadge {
         if let reference {
-            return GlassBadge(title: reference.safeTitle, symbol: reference.symbol,
-                              palette: theme.palette, style: .inline, glass: theme.usesGlass)
+            return DesktopBadge(title: reference.safeTitle, symbol: reference.symbol,
+                              palette: theme.palette, style: .inline)
         }
         let side = token == PromptChips.sidePrefix
         let title = side ? DesktopCommand.aside.rawValue : PromptChips.title(token)
         let icon = side ? "bubble.left.and.bubble.right" : token.hasPrefix("〔图片") ? "photo"
             : token.hasPrefix("〔文档") ? "doc.text" : "doc.on.clipboard"
-        return GlassBadge(title: title, symbol: icon, palette: theme.palette, style: .inline, glass: theme.usesGlass)
+        return DesktopBadge(title: title, symbol: icon, palette: theme.palette, style: .inline)
     }
 
     // Measure the visible pill in place of its backing string, even when it is the only item on a line.
-    static func width(of span: NSAttributedString, font: NSFont, theme: DesktopAppearance) -> CGFloat {
+    static func width(of span: NSAttributedString, font: NSFont, theme: DesktopAppearance, displayScale: CGFloat) -> CGFloat {
         let text = span.string as NSString
         var longest: CGFloat = 0, line: CGFloat = 0
         span.enumerateAttribute(PromptChips.attribute, in: NSRange(location: 0, length: span.length)) { tag, range, _ in
             let part = text.substring(with: range)
             if tag != nil {
                 let ref = span.attribute(PromptChips.reference, at: range.location, effectiveRange: nil) as? PromptReference
-                line += Host(rootView: badge(part, reference: ref, theme: theme)).measuredWidth
+                // A detached hosting view defaults to 1×. Match the eventual window before rounding each pill.
+                let pill = badge(part, reference: ref, theme: theme).environment(\.displayScale, displayScale)
+                line += measuredWidth(NSHostingView(rootView: pill))
             } else {
                 for (index, piece) in part.components(separatedBy: .newlines).enumerated() {
                     if index != 0 { longest = max(longest, line); line = 0 }
@@ -224,6 +229,13 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
 
     func update(in input: NSTextView, ranges: [NSRange], theme: DesktopAppearance, layout: NSLayoutManager) {
         guard !ranges.isEmpty || !items.isEmpty else { return }
+        // TextKit otherwise inserts punctuation spacing inside hidden CJK tokens.
+        // It can move the caret or wrap a pair of badges that fits exactly.
+        if let storage = input.textStorage {
+            for range in ranges where storage.attribute(.kern, at: range.location, effectiveRange: nil) == nil {
+                storage.addAttribute(.kern, value: 0, range: range)
+            }
+        }
         let source = input.string as NSString
         let previous = items
         let palette = theme.palette
@@ -238,9 +250,9 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
                 host = old.host
                 host.toolTip = ref?.kind == "git" || ref?.kind == "file" ? token.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                 let existing = host.rootView
-                if existing.title == badge.title, existing.symbol == badge.symbol, existing.glass == badge.glass,
+                if existing.title == badge.title, existing.symbol == badge.symbol, existing.palette.highContrast == palette.highContrast,
                    existing.palette.ink == palette.ink, existing.palette.border == palette.border,
-                   existing.palette.accent == palette.accent, existing.palette.control == palette.control {
+                   existing.palette.accent == palette.accent, existing.palette.action == palette.action {
                     return Item(range: range, host: host, width: old.width)
                 }
                 host.rootView = badge
@@ -263,7 +275,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
             }
             host.setAccessibilityElement(interactive)
             host.setAccessibilityHidden(!interactive)
-            let width = host.measuredWidth
+            let width = Self.measuredWidth(host)
             return Item(range: range, host: host, width: width)
         }
         previous.dropFirst(items.count).forEach { $0.host.removeFromSuperview() }
@@ -291,7 +303,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
             let baseline = origin.y + line.minY + layout.location(forGlyphAt: first).y
             let top = baseline - item.host.firstBaselineOffsetFromTop - 0.5
             item.host.restingY = top
-            item.host.place(origin.x + box.minX + 2, top, item.width - 4, GlassBadge.inlineHeight)
+            item.host.place(origin.x + box.minX + 2, top, item.width - 4, DesktopBadge.inlineHeight)
             item.host.setFrameOrigin(NSPoint(x: item.host.frame.minX, y: top))
             item.host.isHidden = clipped && (box.width < item.width - 1 || item.host.frame.maxX > input.bounds.maxX ||
                 item.host.frame.maxY > input.bounds.maxY)
@@ -307,6 +319,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
     }
 
     static let bubbleBaseline = NSAttributedString.Key("catboy.bubbleBaseline")
+    var editorBaseline: CGFloat?
 
     // Move the TextKit baseline itself so selection, badge placement and the send animation agree.
     func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect line: UnsafeMutablePointer<NSRect>,
@@ -315,7 +328,7 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
         guard range.length > 0, let storage = manager.textStorage else { return false }
         let start = manager.characterIndexForGlyph(at: range.location)
         guard start < storage.length,
-              let baseline = storage.attribute(Self.bubbleBaseline, at: start, effectiveRange: nil) as? CGFloat else { return false }
+              let baseline = editorBaseline ?? (storage.attribute(Self.bubbleBaseline, at: start, effectiveRange: nil) as? CGFloat) else { return false }
         // The first line after a reply includes paragraphSpacingBefore in the fragment, outside the used rect.
         baselineOffset.pointee = used.pointee.minY - line.pointee.minY + baseline
         return true
@@ -343,6 +356,6 @@ final class InlineBadges: NSObject, @MainActor NSLayoutManagerDelegate {
     func layoutManager(_ manager: NSLayoutManager, boundingBoxForControlGlyphAt glyphIndex: Int,
                        for container: NSTextContainer, proposedLineFragment rect: NSRect,
                        glyphPosition point: NSPoint, characterIndex index: Int) -> NSRect {
-        NSRect(x: point.x, y: point.y, width: items.first { $0.range.location == index }?.width ?? 0, height: GlassBadge.inlineHeight)
+        NSRect(x: point.x, y: point.y, width: items.first { $0.range.location == index }?.width ?? 0, height: DesktopBadge.inlineHeight)
     }
 }

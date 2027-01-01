@@ -3,8 +3,7 @@ import OmpClient
 
 final class StatusBar: Plane {
     private let theme: DesktopAppearance
-    private let tint = CAGradientLayer()
-    private let gleam = CAGradientLayer()
+    private let topRule = CALayer()
     private let divider = CALayer()
     let model = ActionLabel()
     let usageButton: Action
@@ -21,14 +20,12 @@ final class StatusBar: Plane {
         self.theme = theme
         super.init(frame: .zero)
         wantsLayer = true
-        for finish in [tint, gleam, divider] { layer?.addSublayer(finish) }
-        gleam.startPoint = CGPoint(x: 0, y: 0.5)
-        gleam.endPoint = CGPoint(x: 1, y: 0.5)
-        gleam.locations = [0, 0.09, 0.46, 1]
-        model.set("用量 · 正在连接", symbol: "gauge.with.dots.needle.50percent")
+        layer?.addSublayer(topRule)
+        layer?.addSublayer(divider)
+        model.set("用量 · 正在连接", image: NianGaoIcon.gauge.image(theme, size: 16))
         usageButton.perform = { [weak self] in self?.showUsage() }
         usage.onContext = { [weak self] in self?.showUsage(.context) }
-        memory.set("", symbol: "memorychip")
+        memory.set("", image: NianGaoIcon.chip.image(theme, size: 16))
         model.install(usageButton)
         install(model, memory)
         apply()
@@ -59,6 +56,7 @@ final class StatusBar: Plane {
             closeUsage()
         }
         overlay = panel
+        if section == .context { workspace.editor.anchor = panel }
         panel.frame = workspace.bounds
         panel.autoresizingMask = [.width, .height]
         workspace.addSubview(panel)
@@ -73,6 +71,9 @@ final class StatusBar: Plane {
         overlay = nil
         usage.isPresented = false
         usage.dismiss()
+        if let workspace = window?.contentView as? Workspace, workspace.editor.anchor === panel {
+            workspace.editor.anchor = nil
+        }
         panel.removeFromSuperview()
         if restoreFocus, let window, let workspace = window.contentView as? Workspace,
            workspace.editor.input.isEditable, !workspace.editor.input.isHiddenOrHasHiddenAncestor {
@@ -82,24 +83,13 @@ final class StatusBar: Plane {
 
     func apply() {
         overlay?.apply()
-        // Tint the same continuous surface. A soft bevel distinguishes the footer from navigation.
-        let p = theme.palette, dark = theme.isDark
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        if theme.usesGlass {
-            tint.colors = [p.shine.withAlphaComponent(0.05).cgColor, NSColor.clear.cgColor,
-                           p.chrome.withAlphaComponent(0.04).cgColor]
-        } else if !dark {
-            let top = p.statusBar.blended(withFraction: 0.20, of: .white) ?? p.statusBar
-            let bottom = p.statusBar.blended(withFraction: 0.36, of: p.stock) ?? p.statusBar
-            tint.colors = [top.cgColor, p.statusBar.cgColor, bottom.cgColor]
-        } else {
-            tint.colors = [p.shine.withAlphaComponent(0.09).cgColor, p.statusBar.withAlphaComponent(0.15).cgColor,
-                           NSColor.black.withAlphaComponent(0.20).cgColor]
-        }
-        tint.locations = [0, 0.32, 1]
-        let edge = contrast ? p.ink : NSColor.white
-        gleam.colors = [0.06, dark ? 0.24 : 0.66, 0.14, 0.03].map { edge.withAlphaComponent($0).cgColor }
-        divider.backgroundColor = (contrast ? p.ink : p.border).cgColor
+        let p = theme.palette
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = p.statusBar.cgColor
+        topRule.backgroundColor = p.line.cgColor
+        divider.backgroundColor = p.line.cgColor
+        CATransaction.commit()
         model.apply(theme)
         usageButton.needsDisplay = true
         memory.isHidden = !theme.options.controls.showMemory
@@ -152,9 +142,11 @@ final class StatusBar: Plane {
         model.place(14, 1, width, 28)
         usageButton.frame = model.bounds
         memory.place(width + 38, 1, min(memory.idealWidth, bounds.width - width - 48), 28)
-        tint.frame = bounds
-        gleam.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        topRule.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
         divider.frame = CGRect(x: width + 25, y: 9, width: 1, height: 12)
+        CATransaction.commit()
     }
 }
 
@@ -166,11 +158,12 @@ final class Banner: Plane {
 
     init(_ theme: DesktopAppearance) {
         self.theme = theme
-        dismiss = Action(theme, "关闭提示", icon: "xmark")
+        dismiss = Action(theme, "关闭提示")
         super.init(frame: .zero)
         wantsLayer = true
+        dismiss.image = NianGaoIcon.close.image(theme, size: 18)
         layer?.cornerCurve = .continuous
-        layer?.cornerRadius = GlassMetrics.controlRadius
+        layer?.cornerRadius = DesktopMetrics.controlRadius
         install(text, dismiss)
         dismiss.perform = { [weak self] in self?.present(nil) }
         isHidden = true
@@ -180,8 +173,8 @@ final class Banner: Plane {
     required init?(coder: NSCoder) { nil }
 
     func apply() {
-        layer?.backgroundColor = theme.palette.chrome.cgColor
-        layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? GlassStroke.contrast : GlassStroke.none
+        layer?.backgroundColor = theme.palette.panel.cgColor
+        layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? DesktopStroke.contrast : DesktopStroke.none
         layer?.borderColor = theme.palette.error.cgColor
         layer?.shadowColor = theme.palette.shadow.cgColor
         layer?.shadowRadius = 7

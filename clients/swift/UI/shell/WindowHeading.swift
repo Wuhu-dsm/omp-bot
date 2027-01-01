@@ -1,112 +1,56 @@
-import SwiftUI
-
-/// A single hosting view keeps hover, press and accessibility identity through rail transitions.
-final class HeadingHost: NSHostingView<WindowHeading> {
-    static func lightsEdge(in window: NSWindow) -> CGFloat {
-        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-            .compactMap { window.standardWindowButton($0) }
-            // AppKit may fade the frame or hide its container without removing the controls.
-            .filter { !$0.isHidden }
-            .map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let x = convert(point, from: superview).x
-        let controls = rootView.expanded ? WindowHeading.toolsWidth : WindowHeading.toolsWidth / 2
-        if x > WindowHeading.markWidth && x < bounds.width - controls { return nil }
-        return super.hitTest(point)
-    }
-}
-
-struct WindowHeading: View {
-    static let markWidth: CGFloat = 88
-    static let toolsWidth: CGFloat = 64
-    static let compactWidth: CGFloat = markWidth + 6 + toolsWidth / 2
-
-    let expanded: Bool
-    let home, newWindow, toggleSidebar: () -> Void
-    private let mark: NSImage
-    private let palette: Palette
-    private let dark, glass, motion: Bool
-
-    init(_ workspace: Workspace, expanded: Bool) {
-        let look = workspace.look
-        self.expanded = expanded
-        home = { [weak workspace] in workspace?.onHome?() }
-        newWindow = { [weak workspace] in workspace?.onNewWindow?() }
-        toggleSidebar = { [weak workspace] in workspace?.toggleSidebar() }
-        mark = look.wordmark
-        palette = look.palette
-        dark = look.isDark
-        glass = look.usesGlass
-        motion = look.animatesControls
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let room = geometry.size.width - Self.compactWidth
-            let reveal = min(1, max(0, room / (Self.toolsWidth / 2)))
-            HStack(spacing: 0) {
-                Button(action: home) {
-                    Image(nsImage: mark).resizable().renderingMode(.template)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 78, height: 24)
-                        .foregroundStyle(Color(nsColor: palette.ink))
-                        .frame(width: Self.markWidth, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(GlassPress(motion: motion, radius: 15))
-                .accessibilityLabel("catboy，返回欢迎页").help("返回欢迎页")
-                Spacer(minLength: 0)
-                HStack(spacing: 0) {
-                    tool("macwindow.badge.plus", "打开另一个窗口", newWindow)
-                        .opacity(reveal)
-                        .frame(width: Self.toolsWidth / 2 * reveal)
-                        .clipped()
-                        .allowsHitTesting(expanded && reveal == 1)
-                        .disabled(!expanded || reveal < 1)
-                        .accessibilityHidden(!expanded || reveal < 1)
-                    tool("sidebar.left", expanded ? "收起侧边栏" : "展开侧边栏", toggleSidebar)
-                }
-                .background { surface }
-                .shadow(color: Color(nsColor: palette.shadow).opacity(glass ? 0.14 : 0), radius: 3, y: 1)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-        }
-        .foregroundStyle(Color(nsColor: palette.ink))
-        .environment(\.colorScheme, dark ? .dark : .light)
-    }
-
-    private func tool(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                .frame(width: Self.toolsWidth / 2, height: 28).contentShape(Rectangle())
-        }
-        .buttonStyle(GlassPress(motion: motion, radius: 15))
-        .accessibilityLabel(Text(label)).help(Text(label))
-    }
-
-    @ViewBuilder private var surface: some View {
-        if expanded && !glass {
-            Capsule().fill(Color(nsColor: palette.hover))
-        } else {
-            GlassSurface(glass: glass, dark: dark, radius: 14, solid: palette.control, border: palette.border)
-        }
-    }
-}
+import AppKit
 
 class TitleStrip: Plane {
     override var mouseDownCanMoveWindow: Bool { true }
+
+    static func lightsEdge(in window: NSWindow) -> CGFloat {
+        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .filter { !$0.isHidden }
+            .map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
+    }
 }
 
+/// The title and reserved gap for the live portrait use the same center as the conversation.
 final class ConversationHeading: TitleStrip {
     private let look: DesktopAppearance
     private let workspace: String
-    private let path, tools: GlassHost
-    private let theme: Action
-    private let breadcrumb = caption()
-    private var measuredWidth: CGFloat = 0
+    let openSide, activity, find, theme: Action
+    let breadcrumb = caption()
     private var page = "新建会话"
+    private var compact = false
+
+    init(_ look: DesktopAppearance, workspace: String) {
+        self.look = look
+        self.workspace = workspace
+        openSide = Action(look, "展开侧边栏")
+        activity = Action(look, "动态", text: "动态", style: .subtle)
+        find = Action(look, "搜索会话 ⌘K")
+        theme = Action(look, "切换明暗主题")
+        super.init(frame: .zero)
+        install(openSide, find, breadcrumb, activity, theme)
+        breadcrumb.lineBreakMode = .byTruncatingMiddle
+        breadcrumb.font = look.font(.label)
+        openSide.image = NianGaoIcon.columns.image(look, size: 20)
+        activity.image = NianGaoIcon.activity.image(look, size: 18)
+        find.image = NianGaoIcon.fieldSearch.image(look, size: 18)
+        for action in [openSide, find, theme, activity] { action.radius = 18 }
+        theme.perform = { [weak look] in look?.toggleTheme() }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func apply() {
+        theme.setAccessibilityValue(look.isDark ? "深色" : "浅色")
+        theme.image = (look.isDark ? NianGaoIcon.sun : .moon).image(look, size: 18)
+        for action in [openSide, find, theme, activity] { action.needsDisplay = true }
+        updateTitle()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.title = "catboy · " + page
+    }
 
     func updatePage(_ selected: String?, titles: [String: String]) {
         page = selected.map { titles[$0] ?? "会话 · " + String($0.prefix(8)) } ?? "新建会话"
@@ -114,63 +58,80 @@ final class ConversationHeading: TitleStrip {
         updateTitle()
     }
 
-    init(_ look: DesktopAppearance, workspace: String) {
-        self.look = look
-        self.workspace = workspace
-        theme = Action(look, "切换明暗主题", icon: "moon")
-        path = GlassHost(look, radius: 15)
-        tools = GlassHost(look, radius: 15)
-        super.init(frame: .zero)
-        wantsLayer = true
-        install(path, breadcrumb, tools, theme)
-        theme.radius = 15
-        theme.perform = { [weak look] in look?.toggleTheme() }
+    private func updateTitle() {
+        let p = look.palette
+        let title = NSMutableAttributedString()
+        if !compact {
+            title.append(NSAttributedString(string: workspace, attributes: [.foregroundColor: p.secondary]))
+            title.append(NSAttributedString(string: "   /   ", attributes: [.foregroundColor: p.faint]))
+        }
+        title.append(NSAttributedString(string: page, attributes: [.foregroundColor: p.ink]))
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        title.addAttributes([.font: look.font(.label), .paragraphStyle: style],
+                             range: NSRange(location: 0, length: title.length))
+        breadcrumb.attributedStringValue = title
+        breadcrumb.toolTip = workspace + " / " + page
+        breadcrumb.setAccessibilityLabel(breadcrumb.toolTip)
+    }
+
+    func position(area: CGRect, leading: CGFloat, narrow: Bool, reserved: CGFloat) {
+        frame = area
+        let short = area.height < 48
+        let small = short || area.width < 600
+        if compact != (small || narrow) {
+            compact = small || narrow
+            updateTitle()
+        }
+        let inset: CGFloat = short ? 6 : 12
+        let size: CGFloat = short ? 32 : 36
+        let top = (area.height - size) / 2
+        let start = max(inset, leading)
+        openSide.isHidden = !narrow
+        find.isHidden = !narrow
+        openSide.place(start, top, size, size)
+        find.place(openSide.frame.maxX + 2, top, size, size)
+        theme.place(area.width - inset - size, top, size, size)
+        if activity.title.isEmpty != small { activity.title = small ? "" : "动态" }
+        let buttonWidth: CGFloat = small ? size : 78
+        activity.place(theme.frame.minX - 6 - buttonWidth, top, buttonWidth, size)
+        let x = narrow ? find.frame.maxX + 8 : start + 6
+        let end = min(activity.frame.minX - 12, reserved > 0 ? area.width / 2 - reserved / 2 - 10 : .infinity)
+        breadcrumb.isHidden = end - x < 46
+        breadcrumb.placeLine(x: x, centerY: area.height / 2, width: min(end - x, breadcrumb.intrinsicContentSize.width + 4))
+    }
+}
+
+final class PortraitName: Action {
+    var waiting = false {
+        didSet {
+            guard waiting != oldValue else { return }
+            identify(waiting ? "年糕，需要批准，查看资料" : "年糕，查看资料")
+            needsDisplay = true
+        }
+    }
+
+    init(_ look: DesktopAppearance) {
+        super.init(look, "年糕，查看资料")
+        radius = 16
     }
 
     required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
 
-    func apply() {
-        path.apply(look)
-        tools.apply(look)
-        theme.setAccessibilityValue(look.isDark ? "深色" : "浅色")
-        theme.image = symbol(look.isDark ? "sun.max" : "moon", 13, weight: .medium)
-        theme.needsDisplay = true
-        updateTitle()
-    }
-
-    private func updateTitle() {
-        let p = look.palette
-        let font = look.font(.title)
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        style.lineBreakMode = .byTruncatingMiddle
-        let text = NSMutableAttributedString(string: workspace, attributes: [.foregroundColor: p.ink])
-        text.append(NSAttributedString(string: "   /   ", attributes: [.foregroundColor: p.faint]))
-        text.append(NSAttributedString(string: page, attributes: [.foregroundColor: p.ink]))
-        text.addAttributes([.font: font, .paragraphStyle: style], range: NSRange(location: 0, length: text.length))
-        breadcrumb.font = font
-        breadcrumb.alignment = .center
-        breadcrumb.lineBreakMode = .byTruncatingMiddle
-        breadcrumb.attributedStringValue = text
-        breadcrumb.toolTip = text.string
-        // Measure the complete line before AppKit truncation, including the field's side bearings.
-        measuredWidth = ceil(text.size().width) + 6
-        fitPath(leading: path.frame.minX + 10, top: path.frame.minY)
-    }
-
-    func position(width: CGFloat, height: CGFloat, leading: CGFloat, covered: Bool) {
-        place(0, 0, width, height)
-        tools.place(width - 48, 3, 30, 30)
-        theme.frame = tools.frame
-        breadcrumb.isHidden = covered
-        path.isHidden = covered
-        fitPath(leading: leading, top: height > 44 ? 36 : 3)
-    }
-
-    private func fitPath(leading: CGFloat, top: CGFloat) {
-        let available = tools.frame.minX - leading - 18
-        let width = min(measuredWidth, max(0, available))
-        path.place(leading - 10, top, width + 20, 30)
-        breadcrumb.placeLine(x: leading, centerY: path.frame.midY, width: width)
+    override func drawFace(_ dirtyRect: NSRect) {
+        let p = theme.palette
+        p.control.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        super.drawFace(dirtyRect)
+        func center(_ text: String, y: CGFloat, font: NSFont, color: NSColor) {
+            let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+            let size = label.size()
+            label.draw(at: CGPoint(x: ((bounds.width - size.width) / 2).rounded(), y: (y - size.height / 2).rounded()))
+        }
+        center("年糕", y: waiting ? bounds.midY - 7 : bounds.midY, font: theme.font(.labelStrong), color: p.ink)
+        if waiting {
+            center("需要批准", y: bounds.midY + 8, font: theme.font(.captionStrong), color: p.statusBlue)
+        }
     }
 }

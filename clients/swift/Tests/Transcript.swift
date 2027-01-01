@@ -60,32 +60,33 @@ private final class Reader {
     }
 
     func inspectBubble() throws {
+        guard let doc = document as? TranscriptDocument,
+              let row = doc.blocks.first(where: { $0.bubbleWidth > 0 }) else { throw ReadingFailure("missing bubble") }
         let center = document.convert(try point("问", atEnd: true), from: nil)
-        let margin = document.textContainerOrigin.x
-        let right = document.frame.width - margin
-        guard center.x > right - 24, center.x < right - 10,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw ReadingFailure("user alignment") }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        func alpha(_ dy: CGFloat) -> CGFloat {
-            let x = Int((right - 4) * CGFloat(rep.pixelsWide) / view.bounds.width)
-            let y = Int((center.y + dy) * CGFloat(rep.pixelsHigh) / view.bounds.height)
-            return rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
-        }
-        guard alpha(0) > 0.5, alpha(-19) < 0.3, alpha(19) < 0.3
-        else { throw ReadingFailure("missing or square user bubble") }
+        let right = row.frame.maxX
+        try check((10...22).contains(right - center.x) && row.frame.height >= 44 &&
+                  abs(right - (doc.bounds.maxX - doc.textContainerOrigin.x)) <= 1, "user alignment \(row.frame)")
+        try check(try sampleColor(in: doc, at: NSPoint(x: right - 5, y: row.frame.midY)).matches(doc.theme.palette.userBubble),
+                  "missing user bubble color")
+        let corner = NSPoint(x: right - 2, y: row.frame.minY + 2)
+        try check(try sampleColor(in: doc, at: corner).alphaComponent < 0.3, "square user bubble")
     }
 
     func ink(_ text: String) throws -> CGFloat {
         let from = view.convert(try point(text, atEnd: false), from: nil)
         let to = view.convert(try point(text, atEnd: true), from: nil)
         let box = NSRect(x: from.x + 1, y: from.y - 7, width: to.x - from.x - 2, height: 14).integral
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: box) else { throw ReadingFailure("missing glyphs") }
-        view.cacheDisplay(in: box, to: rep)
-        var maximum: CGFloat = 0
+        let rep = try captureSRGB(in: view, rect: box)
+        guard let doc = document as? TranscriptDocument else { throw ReadingFailure("missing transcript") }
+        let base = doc.theme.palette.agentBubble.rgba.x, ink = doc.theme.palette.ink.rgba.x
+        var maximum: Float = 0
         for y in 0..<rep.pixelsHigh {
-            for x in 0..<rep.pixelsWide { maximum = max(maximum, rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) }
+            for x in 0..<rep.pixelsWide {
+                guard let value = rep.sampledSRGB(x: x, y: y)?.rgba, value.w > 0.9 else { continue }
+                maximum = max(maximum, (value.x - base) / (ink - base))
+            }
         }
-        return maximum
+        return CGFloat(maximum)
     }
 
     func drag(_ start: NSPoint, _ end: NSPoint) throws -> String {
@@ -120,6 +121,13 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     guard collapsed == hidden, controls.count == 2 else { throw ReadingFailure("default disclosure") }
     let top = controls.sorted { $0.frame.minY < $1.frame.minY }[0]
     reader.show(lines)
+    guard let hint = top.subviews.compactMap({ $0 as? DisclosureShortcut }).first,
+          let key = hint.subviews.compactMap({ $0 as? NSTextField }).first,
+          key.stringValue == "Ctrl+T", !key.isEditable, !key.isSelectable,
+          key.intrinsicContentSize.width <= hint.bounds.width,
+          hint.hitTest(NSPoint(x: hint.frame.midX, y: hint.frame.midY)) == nil else {
+        throw ReadingFailure("shortcut label is missing, clipped or captures clicks")
+    }
     guard top.superview === doc, !top.isBordered, top.image != nil,
           top.frame.maxY < doc.convert(try reader.point("第一段", atEnd: false), from: nil).y
     else { throw ReadingFailure("duplicate rebuilt or covered the body") }
@@ -185,103 +193,94 @@ func inspectDisclosure(_ theme: DesktopAppearance) throws -> [String: Any] {
     reader.view.apply()
     reader.view.layoutSubtreeIfNeeded()
     guard let transcript = doc as? TranscriptDocument else { throw ReadingFailure("missing transcript") }
-    func materials() -> [NSView] {
-        reader.view.subviews.filter {
-            if #available(macOS 26, *) { return $0 is NSGlassEffectView }
-            return $0 is NSVisualEffectView
-        }
+    guard let bubble = transcript.blocks.first, let store = doc.textStorage,
+          let font = store.attribute(.font, at: bubble.range.location, effectiveRange: nil) as? NSFont else {
+        throw ReadingFailure("missing user text")
     }
-    func inspectGlass() throws {
-        let visible = reader.pane.documentVisibleRect
-        let rows = transcript.blocks.filter { $0.bubbleWidth > 0 && $0.frame.intersects(visible) }
-        let surfaces = materials()
-        try check(!rows.isEmpty && surfaces.count == rows.count, "glass count \(surfaces.count) expected \(rows.count)")
-        for (row, glass) in zip(rows, surfaces) {
-            let expected = reader.view.convert(transcript.bubbleFrame(row), from: doc)
-            try check(glass.frame == expected && !glass.isHidden && glass.layer?.borderWidth == 0,
-                      "bubble detached from text: \(glass.frame) vs \(expected)")
-            if #available(macOS 26, *) {
-                let effect = glass as? NSGlassEffectView
-                try check(effect?.style == .clear && effect?.cornerRadius == 21, "opaque or square glass")
-            } else {
-                try check(glass.layer?.cornerRadius == 21, "square backdrop on older macOS")
+    try check(matchesFace(font, expected: NSFont.systemFont(ofSize: 16), sample: "用"), "user message font")
+    doc.setSelectedRange(NSRange(location: 0, length: 0))
+    try checkConversationColors(reader, transcript)
+    for message in ["告诉我动能定理公式", "第一行内容\n第二行内容", "第二轮问题"] {
+        let prefix = message == "第二轮问题" ? [lines[1]] : []
+        reader.show(prefix + [.init(id: "center", role: "user", text: message, thinking: nil)])
+        guard let frame = transcript.blocks.last?.frame else { throw ReadingFailure("missing bubble text") }
+        let image = try captureSRGB(in: doc, rect: frame)
+        let base = theme.palette.userBubble.rgba.x, ink = theme.palette.ink.rgba.x
+        let inset = Int(CGFloat(image.pixelsWide) * 8 / frame.width)
+        let rows = (0..<image.pixelsHigh).filter { y in
+            (inset..<(image.pixelsWide - inset)).contains { x in
+                guard let value = image.sampledSRGB(x: x, y: y)?.rgba, value.w > 0.95 else { return false }
+                return (value.x - base) / (ink - base) > 0.6
             }
         }
+        guard let first = rows.first, let last = rows.last else { throw ReadingFailure("empty bubble") }
+        let offset = CGFloat(first + last + 1 - image.pixelsHigh) * frame.height / CGFloat(2 * image.pixelsHigh)
+        try check(abs(offset) <= 1, "bubble ink offset \(offset) pt at \(reader.view.frame.width) pt")
     }
-    if theme.usesGlass {
-        try inspectGlass()
-        guard let bubble = transcript.blocks.first, let store = doc.textStorage,
-              let font = store.attribute(.font, at: bubble.range.location, effectiveRange: nil) as? NSFont else {
-            throw ReadingFailure("missing user text")
-        }
-        try check(font.fontName == "TsangerJinKai02-W04", "user message font")
-        let sample = NSRect(x: bubble.frame.midX, y: bubble.frame.minY + 3, width: 1, height: 1)
-        guard let rep = doc.bitmapImageRepForCachingDisplay(in: sample) else { throw ReadingFailure("bubble bitmap") }
-        doc.cacheDisplay(in: sample, to: rep)
-        try check(rep.colorAt(x: 0, y: 0)?.alphaComponent == 0, "extra fill over the glass")
-        for message in ["告诉我动能定理公式", "第一行内容\n第二行内容", "第二轮问题"] {
-            let prefix = message == "第二轮问题" ? [lines[1]] : []
-            reader.show(prefix + [.init(id: "center", role: "user", text: message, thinking: nil)])
-            guard let frame = transcript.blocks.last?.frame, let image = doc.bitmapImageRepForCachingDisplay(in: frame)
-            else { throw ReadingFailure("missing bubble text") }
-            doc.cacheDisplay(in: frame, to: image)
-            let rows = (0..<image.pixelsHigh).filter { y in
-                (0..<image.pixelsWide).contains { x in (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.6 }
-            }
-            guard let first = rows.first, let last = rows.last else { throw ReadingFailure("empty bubble") }
-            let offset = CGFloat(first + last + 1 - image.pixelsHigh) * frame.height / CGFloat(2 * image.pixelsHigh)
-            try check(abs(offset) <= 1, "bubble ink offset \(offset) pt at \(reader.view.frame.width) pt")
-        }
-        let history = (0..<14).flatMap { i in
-            [TranscriptLine(id: "q\(i)", role: "user", text: "第\(i)次提问", thinking: nil),
-             TranscriptLine(id: "r\(i)", role: "assistant", text: "第一段\n第二段", thinking: nil)]
-        }
-        reader.show(history)
-        try inspectGlass()
-        reader.view.reveal("q3")
-        try inspectGlass()
-        reader.show([
-            .init(id: "plain", role: "assistant", text: String(repeating: "正文\n", count: 40), thinking: nil),
-            .init(id: "bubble", role: "user", text: "示例", thinking: nil),
-            .init(id: "code", role: "assistant", text: "代码 `let`", thinking: nil)
-        ], in: "mixed")
-        let end = reader.pane.contentView.bounds.origin
-        let original = materials()
-        guard end.y > 0, original.count == 2, let bubbleRow = transcript.blocks.first(where: { $0.id == "bubble" }),
-              let codeRect = transcript.blocks.last?.inlineCode.first else { throw ReadingFailure("missing mixed glass") }
-        reader.pane.contentView.scroll(to: .zero)
-        reader.pane.reflectScrolledClipView(reader.pane.contentView)
-        try check(materials().isEmpty, "offscreen glass still attached")
-        reader.pane.contentView.scroll(to: end)
-        reader.pane.reflectScrolledClipView(reader.pane.contentView)
-        try check(materials().count == 2, "lost glass on reverse scroll")
-        for frame in [bubbleRow.frame, codeRect] {
-            let expected = reader.view.convert(frame, from: doc)
-            guard let surface = original.first(where: { $0.frame == expected }) else {
-                throw ReadingFailure("mixed glass detached from text")
-            }
-            try check(surface.superview === reader.view, "recreated glass on reverse scroll at \(expected)")
-        }
-        let dense = TranscriptLine(id: "dense", role: "assistant",
-                                   text: String(repeating: " `let` ", count: 15), thinking: nil)
-        reader.show([dense], in: "dense")
-        let crowded = materials()
-        try check(crowded.count > 8, "dense code did not exercise the glass limit")
-        reader.show([lines[1]], in: "other")
-        try check(materials().isEmpty, "ghost bubbles on assistant-only conversation")
-        reader.show([dense], in: "dense")
-        let retained = crowded.filter { $0.superview === reader.view }
-        try check(materials().count == crowded.count && (1...8).contains(retained.count),
-                  "unbounded or lost glass reuse: \(retained.count) of \(crowded.count)")
-        reader.show(lines)
-        try inspectGlass()
+    let history = (0..<14).flatMap { i in
+        [TranscriptLine(id: "q\(i)", role: "user", text: "第\(i)次提问", thinking: nil),
+         TranscriptLine(id: "r\(i)", role: "assistant", text: "第一段\n第二段", thinking: nil)]
     }
+    reader.show(history)
+    try checkConversationColors(reader, transcript)
+    reader.view.reveal("q3")
+    try checkConversationColors(reader, transcript)
+    reader.show([
+        .init(id: "plain", role: "assistant", text: String(repeating: "正文\n", count: 40), thinking: nil),
+        .init(id: "bubble", role: "user", text: "示例", thinking: nil),
+        .init(id: "code", role: "assistant", text: "代码 `let`", thinking: nil)
+    ], in: "mixed")
+    let mixedTail = reader.pane.contentView.bounds.origin
+    guard mixedTail.y > 0, let bubbleRow = transcript.blocks.first(where: { $0.id == "bubble" }),
+          let codeRect = transcript.blocks.last?.inlineCode.first else { throw ReadingFailure("missing mixed content") }
+    let probe = NSPoint(x: codeRect.midX, y: codeRect.minY + 1)
+    let original = try sampleColor(in: transcript, at: probe)
+    try checkConversationColors(reader, transcript)
+    reader.pane.contentView.scroll(to: .zero)
+    reader.pane.reflectScrolledClipView(reader.pane.contentView)
+    try check(!reader.pane.documentVisibleRect.intersects(bubbleRow.frame) &&
+              !reader.pane.documentVisibleRect.intersects(codeRect), "scroll did not leave mixed content")
+    reader.pane.contentView.scroll(to: mixedTail)
+    reader.pane.reflectScrolledClipView(reader.pane.contentView)
+    try check(try sampleColor(in: transcript, at: probe).matches(original) &&
+              transcript.blocks.last?.inlineCode.first == codeRect, "inline code detached on reverse scroll")
+    try checkConversationColors(reader, transcript)
+    let dense = TranscriptLine(id: "dense", role: "assistant",
+                               text: String(repeating: " `let` ", count: 15), thinking: nil)
+    reader.show([dense], in: "dense")
+    let crowded = transcript.blocks.flatMap(\.inlineCode)
+    try check(crowded.count > 8, "dense code did not exercise repeated spans")
+    reader.show([lines[1]], in: "other")
+    try check(transcript.blocks.allSatisfy { $0.bubbleWidth == 0 && $0.inlineCode.isEmpty },
+              "stale user or code background after switching")
+    reader.show([dense], in: "dense")
+    try check(transcript.blocks.flatMap(\.inlineCode) == crowded, "lost code runs on return")
+    reader.show(lines)
     theme.toggleTransparency()
     reader.view.apply()
     reader.view.layoutSubtreeIfNeeded()
-    try check(materials().isEmpty, "glass ignored transparency setting")
+    try checkConversationColors(reader, transcript)
     try reader.inspectBubble()
     return ["forward": forward, "backward": backward, "expanded": expanded, "collapsed": collapsed]
+}
+
+@MainActor
+private func checkConversationColors(_ reader: Reader, _ doc: TranscriptDocument) throws {
+    let visible = reader.pane.documentVisibleRect
+    let user = doc.blocks.filter { $0.bubbleWidth > 0 }.map(\.frame)
+    let replies = doc.blocks.flatMap(\.replyRects)
+    let width = doc.columnWidth
+    for (frames, fill, limit) in [(user, doc.theme.palette.userBubble, min(520, floor(width * 0.88))),
+                                  (replies, doc.theme.palette.agentBubble, width)] {
+        let shown = frames.filter { visible.contains($0) }
+        try check(!shown.isEmpty, "no full bubble for \(fill) in \(visible)")
+        for frame in shown {
+            try check(frame.width <= limit && frame.height >= 44, "bubble size \(frame)")
+            let sample = NSPoint(x: frame.midX, y: frame.minY + 4)
+            let pixel = try sampleColor(in: doc, at: sample)
+            try check(pixel.matches(fill), "bubble color \(pixel), expected \(fill) at \(sample)")
+        }
+    }
 }
 
 @MainActor
@@ -404,16 +403,22 @@ func inspectSentBubble(_ document: TranscriptDocument, animates: Bool) async thr
     guard bubbles.count >= 2, let old = bubbles.first, let sent = bubbles.last else {
         throw InspectionFailure("expected existing and newly sent bubbles")
     }
-    func top(_ row: TranscriptDocument.Block) throws -> Int {
-        let rect = NSRect(x: floor(row.frame.midX), y: floor(row.frame.minY), width: 1, height: 16)
-        guard let rep = document.bitmapImageRepForCachingDisplay(in: rect) else { throw ReadingFailure("bubble bitmap") }
-        document.cacheDisplay(in: rect, to: rep)
-        guard let pixel = (0..<rep.pixelsHigh).first(where: { (rep.colorAt(x: 0, y: $0)?.alphaComponent ?? 0) > 0.2 })
-        else { throw InspectionFailure("bubble was invisible") }
-        return pixel
+    func top(_ row: TranscriptDocument.Block) throws -> CGFloat {
+        let frame = row.frame
+        let rect = NSRect(x: floor(frame.midX) - 2, y: floor(frame.minY), width: 5, height: ceil(frame.height / 2))
+        let rep = try captureSRGB(in: document, rect: rect)
+        let fill = document.theme.palette.userBubble
+        for y in 0..<rep.pixelsHigh {
+            let rose = (0..<rep.pixelsWide).filter { x in
+                guard let color = rep.sampledSRGB(x: x, y: y), color.alphaComponent > 0.3 else { return false }
+                return color.withAlphaComponent(1).matches(fill, tolerance: 0.04)
+            }
+            if rose.count > rep.pixelsWide / 2 { return CGFloat(y) * rect.height / CGFloat(rep.pixelsHigh) }
+        }
+        throw InspectionFailure("no user fill at \(rect) in \(frame)")
     }
     let history = try top(old), start = try top(sent)
-    try check(history <= 2 && (animates ? start > history + 3 : start <= 2), "bubble first frame \(history), \(start)")
+    try check(history <= 2 && (animates ? start > history + 3 : start <= 2), "bubble first frame \(history), \(start) for \(sent.id)")
     guard animates else { return }
     let end = ContinuousClock.now.advanced(by: .seconds(1))
     var middle = false
@@ -434,34 +439,20 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
     let question = TranscriptLine(id: "ask", role: "user", text: "下一条", thinking: nil)
     func answer(_ text: String) -> TranscriptLine { .init(id: "reply", role: "assistant", text: text, thinking: nil) }
     func point(_ text: String) throws -> NSPoint { doc.convert(try reader.point(text, atEnd: false), from: nil) }
-    func pixel(_ point: NSPoint) throws -> NSColor {
-        let area = NSRect(x: floor(point.x), y: floor(point.y), width: 1, height: 1)
-        guard let rep = doc.bitmapImageRepForCachingDisplay(in: area) else { throw ReadingFailure("missing bitmap") }
-        doc.cacheDisplay(in: area, to: rep)
-        guard let color = rep.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB) else { throw ReadingFailure("missing color") }
-        return color
-    }
+    func pixel(_ point: NSPoint) throws -> NSColor { try sampleColor(in: doc, at: point) }
     func change(_ mode: DesktopTheme.Mode, _ width: Int = 808) {
         theme.setTheme(mode)
         reader.window.setContentSize(.init(width: width, height: 550))
         reader.view.apply()
         reader.view.layoutSubtreeIfNeeded()
     }
-    func checkCardGlass() throws {
-        let surfaces = reader.view.subviews.filter {
-            if #available(macOS 26, *) { return $0 is NSGlassEffectView }
-            return $0 is NSVisualEffectView
-        }
+    func checkCard() throws {
         let cards = doc.blocks.compactMap { $0.rich?.cardBounds }.filter { !$0.isNull }
-        try check(cards.count == 1 && surfaces.count == (theme.usesGlass ? 1 : 0),
-                  "expected a single backing for the visible card")
-        if let surface = surfaces.first {
-            try check(surface.frame == reader.view.convert(cards[0], from: doc), "card glass detached")
-            if #available(macOS 26, *) {
-                let effect = surface as? NSGlassEffectView
-                try check(effect?.style == .clear && effect?.cornerRadius == 16, "card lost clear glass")
-            }
+        guard cards.count == 1, let card = cards.first, doc.bounds.contains(card) else {
+            throw ReadingFailure("missing or clipped content card")
         }
+        let center = NSPoint(x: card.midX, y: card.minY + 4)
+        try check(try pixel(center).alphaComponent > 0.98, "transparent header in \(card)")
     }
     let literal = "  let x = 1\n    print(x)"
     let fence = "```swift\n" + literal + "\n```"
@@ -475,10 +466,10 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   copy.isEnabled else {
                 throw ReadingFailure("missing code control")
             }
-            try checkCardGlass()
+            try checkCard()
             let content = try pixel(.init(x: doc.bounds.midX, y: point("print").y))
             let header = try pixel(.init(x: doc.bounds.midX, y: copy.frame.midY))
-            try check(!theme.usesGlass || (0.15...0.20).contains(content.alphaComponent),
+            try check(content.matches(theme.palette.code),
                       "unexpected code card wash \(mode) alpha \(content.alphaComponent)")
             try check(header != content && (theme.isDark ? content.redComponent < 0.4 : content.redComponent > 0.7),
                       "flat code surface or stale palette")
@@ -490,10 +481,10 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             change(mode)
             try check(try pixel(.init(x: doc.bounds.midX, y: point("print").y)).alphaComponent > 0.98,
                       "reduced transparency left a hole")
-            try checkCardGlass()
+            try checkCard()
             theme.toggleTransparency()
             change(mode)
-            try checkCardGlass()
+            try checkCard()
         }
         func copyCode(_ source: String) throws -> String {
             reader.show([answer("```swift\n" + source + "\n```")])
@@ -515,7 +506,7 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         reader.show([answer(table)])
         for (mode, width) in [(DesktopTheme.Mode.dark, 344), (.light, 640), (.dark, 808)] {
             change(mode, width)
-            try checkCardGlass()
+            try checkCard()
             let name = try point("小红"), age = try point("14"), subject = try point("物理")
             let heading = try point("年龄")
             try check(abs(name.y - age.y) < 2 && abs(age.y - subject.y) < 2 && abs(age.x - heading.x) < 2,
@@ -561,10 +552,12 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             reader.show([answer(text), question])
             for (mode, width) in [(DesktopTheme.Mode.dark, 808), (.light, 344)] {
                 change(mode, width)
-                guard let bubble = doc.blocks.last, bubble.bubbleWidth > 0 else { throw ReadingFailure("no bubble") }
-                guard let rep = doc.bitmapImageRepForCachingDisplay(in: doc.bounds) else { throw ReadingFailure("no transcript pixels") }
-                doc.cacheDisplay(in: doc.bounds, to: rep)
-                let x = Int(bubble.frame.midX * CGFloat(rep.pixelsWide) / doc.bounds.width)
+                guard let bubble = doc.blocks.last, bubble.bubbleWidth > 0,
+                      let card = doc.blocks.first?.rich?.cardFrames.last else { throw ReadingFailure("missing bubble or card") }
+                let rep = try captureSRGB(in: doc, rect: doc.bounds)
+                try check((14...40).contains(bubble.frame.minY - card.maxY),
+                          "\(name) card \(card) too close or far from \(bubble.frame)")
+                let x = Int(card.midX * CGFloat(rep.pixelsWide) / doc.bounds.width)
                 let scale = CGFloat(rep.pixelsHigh) / doc.bounds.height
                 var gap = 0
                 for y in 1...64 where bubble.frame.minY >= CGFloat(y) {
@@ -593,13 +586,14 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         guard bubbles.count == 2 else { throw ReadingFailure("missing questions") }
         let selection = (doc.string as NSString).range(of: "print")
         doc.setSelectedRange(selection)
-        func hover(_ index: Int, entering: Bool) throws -> NSButton {
-            let rows = doc.blocks.filter { $0.bubbleWidth > 0 }
+        func hover(_ index: Int, entering: Bool, reply: Bool = false) throws -> NSButton {
+            let label = reply ? "复制回复" : "复制消息"
+            let rows = doc.blocks.filter { reply ? !$0.replyRects.isEmpty : $0.bubbleWidth > 0 }
             guard rows.indices.contains(index) else { throw ReadingFailure("missing bubble") }
             let frame = rows[index].frame
             let position = NSPoint(x: frame.midX, y: frame.midY)
-            guard let area = doc.subviews.first(where: { $0.frame.contains(position) && !$0.trackingAreas.isEmpty }),
-                  let copy = area.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "复制消息" }),
+            guard let area = rows[index].control, area.frame.contains(position),
+                  let copy = area.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == label }),
                   let tracking = area.trackingAreas.first, tracking.options.contains(.mouseEnteredAndExited)
             else { throw ReadingFailure("missing bubble copy tracking") }
             let key = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited,
@@ -609,9 +603,17 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             if entering { area.mouseEntered(with: key) } else { area.mouseExited(with: key) }
             let button = doc.convert(copy.bounds, from: copy)
             try check(entering == (!copy.isHidden && copy.alphaValue > 0.9) && copy.image != nil &&
-                      copy.accessibilityLabel() == "复制消息", "wrong hover state or label")
-            try check(button.minY >= frame.maxY && button.maxX <= frame.maxX + 1 && area.frame.contains(button),
-                      "copy not below its bubble or unreachable")
+                      copy.accessibilityLabel() == label, "wrong hover state or label")
+            let size: CGFloat = reply ? 28 : 24
+            try check(area.frame.contains(button) && button.width == size && button.height == size,
+                      "copy target unreachable or incorrectly sized")
+            if reply && doc.columnWidth >= 430 {
+                try check(button.minX == frame.maxX + 8 && abs(button.midY - frame.midY) <= 1,
+                          "short reply lost its side copy action")
+            } else {
+                try check(button.minY >= frame.maxY && button.maxX <= frame.maxX + 1,
+                          "copy not below its bubble")
+            }
             let hit = area.hitTest(.init(x: button.midX, y: button.midY))
             try check(area.hitTest(position) == nil && (entering ? hit === copy : hit == nil),
                       "copy blocked selection, missed pointer or took hidden clicks")
@@ -640,6 +642,20 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
             return reader.view.hitTest(button.convert(center, to: reader.view.superview))
         }
+        let reply = "年糕 **回复**"
+        for width in [808, 344] {
+            change(width == 808 ? .light : .dark, width)
+            reader.show([question, answer(reply)], in: "answer-\(width)")
+            try checkConversationColors(reader, doc)
+            guard let rect = doc.blocks.last?.replyRects.first else { throw ReadingFailure("missing reply fill") }
+            try check(rect.minX == doc.textContainerOrigin.x, "reply left the reading edge")
+            let copy = try hover(0, entering: true, reply: true)
+            reader.copyboard.clearContents()
+            try check(hit(copy) === copy, "reply copy blocked by another view")
+            copy.performClick(nil)
+            try check(reader.copyboard.string(forType: .string) == reply, "copy discarded Markdown source")
+            _ = try hover(0, entering: false, reply: true)
+        }
         let filler = String(repeating: "正文\n", count: 32)
         for width: CGFloat in [640, 416, 808, 1100] {
             reader.window.setContentSize(.init(width: width, height: 320))
@@ -664,11 +680,125 @@ func inspectCards(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             reader.copyboard.clearContents()
             button.performClick(nil)
             try check(reader.copyboard.string(forType: .string) == probe.text && jump.frame == fixed &&
-                      (width < 1100 || fixed.minX == width - 48),
+                      fixed.size == NSSize(width: 32, height: 32) && fixed.midX == reader.view.bounds.midX &&
+                      fixed.maxY == reader.view.bounds.maxY - 16,
                       "wrong copy or displaced return button")
             jump.performClick(nil)
             try check(jump.isHidden, "failed to return to tail")
         }
         return [copied, first]
     }
+}
+
+@MainActor
+private func waitingDots(in doc: TranscriptDocument) throws -> [CALayer] {
+    guard let view = doc.subviews.first(where: { $0.accessibilityRole() == .progressIndicator && !$0.isHidden }),
+          let layer = view.layer else { throw InspectionFailure("no visible waiting indicator") }
+    let dots = (layer.sublayers ?? []).filter { $0.bounds.size == CGSize(width: 8, height: 8) }
+    let colors = doc.theme.palette
+    let dotColor = (colors.highContrast ? colors.ink : colors.tertiary).cgColor
+    try check(view.frame.size == NSSize(width: 62, height: 44) && view.frame.minX == doc.textContainerOrigin.x &&
+              view.hitTest(NSPoint(x: view.frame.midX, y: view.frame.midY)) == nil &&
+              dots.count == 3 && Set(dots.map { $0.frame.midX }).count == 3 &&
+              dots.allSatisfy { $0.cornerRadius == 4 && $0.backgroundColor == dotColor && layer.bounds.contains($0.frame) },
+              "waiting layout \(view.frame), dots \(dots.map(\.frame)), origin \(doc.textContainerOrigin)")
+    return dots
+}
+
+// A deferred window without a backing store drops animations at the first Core Animation commit.
+// Inspect the submitted animations before yielding, then verify that whitespace keeps the same dots.
+@MainActor
+private func inspectProgress(in doc: TranscriptDocument) throws -> [CALayer] {
+    let dots = try waitingDots(in: doc)
+    let animate = doc.theme.animatesControls && !doc.theme.palette.highContrast
+    let pulses = dots.compactMap { $0.animation(forKey: "pulse") }
+    let rises = dots.compactMap { $0.animation(forKey: "rise") }
+    let staggered = Set(pulses.map(\.timeOffset)).count == 3 && Set(rises.map(\.beginTime)).count == 3
+    try check(animate ? staggered && (pulses + rises).allSatisfy { $0.repeatCount.isInfinite } : pulses.isEmpty && rises.isEmpty,
+              "waiting motion \(animate), pulses \(pulses.map(\.timeOffset)), rises \(rises.map(\.beginTime))")
+    return dots
+}
+
+@MainActor
+func feedback(_ client: ChatWindow) async throws -> [String] {
+    let session = client.session
+    try await session.select("a")
+    let view = client.body
+    guard let scroll = view.transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
+          let doc = scroll.documentView as? TranscriptDocument else { throw InspectionFailure("missing transcript") }
+    try check(!working(client), "idle history is busy")
+    try enter(client, "相同的问题")
+    try check(working(client), "no feedback on the frame that submitted the question")
+    try check(client.transcript.lines.map(\.text) == ["相同的问题", "历史回答", "相同的问题"],
+              "missing, duplicate or persisted waiting line")
+    let submitted = try inspectProgress(in: doc)
+    try await inspectSentBubble(doc, animates: view.look.animatesControls)
+    try await wait { session.streaming == " \n" }
+    try check(working(client), "whitespace hid the waiting state")
+    let waiting = try waitingDots(in: doc)
+    try check(submitted.elementsEqual(waiting, by: { $0 === $1 }), "whitespace replaced the waiting dots")
+    try check(view.editor.interruptible && view.editor.sendVisible && view.editor.sendPresentation == .stop,
+              "an interruptible turn has no stop control")
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    doc.selectAll(nil)
+    try check(doc.writeSelection(to: board, type: .string) && board.string(forType: .string) == "相同的问题\n\n历史回答\n\n相同的问题",
+              "copy included waiting text or empty content")
+    try await session.select("b")
+    try check(!working(client) && doc.string.isEmpty, "waiting state leaked into another conversation")
+    try await session.select("a")
+    try check(working(client), "live task lost waiting state when reopened")
+    try await inspectSentBubble(doc, animates: false)
+    guard let id = session.active?.id, let connection = session.connection else { throw InspectionFailure("lost task") }
+    let previous = view.transcript.onLinesChanged
+    var fullLayout: Bool?
+    view.transcript.onLinesChanged = { [weak view] in
+        if let view, view.transcript.lines.last?.text == " \n示例" { fullLayout = view.needsLayout }
+        previous?()
+    }
+    view.layoutSubtreeIfNeeded()
+    _ = try await connection.run(id)
+    try await wait { client.transcript.lines.last?.text == " \n示例" }
+    view.transcript.onLinesChanged = previous
+    try check(fullLayout == false, "stream delta invalidated the whole workspace")
+    try check(!working(client), "first visible delta did not replace waiting state")
+    let render = session.onChange
+    var cancelling: String?
+    session.onChange = { [weak client] in
+        render?()
+        if client?.session.active?.state == .cancelled, client?.session.loading == true {
+            cancelling = client?.transcript.lines.last?.text
+        }
+    }
+    try await session.cancel(id)
+    try await wait { session.canSend && session.active?.state == .cancelled }
+    session.onChange = render
+    try check(cancelling == " \n示例" && client.transcript.lines.last?.text == "示例" && session.streaming.isEmpty,
+              "cancel should preserve visible text until the snapshot replaces it")
+    view.look.toggleMotion()
+    try enter(client, "拒收")
+    try check(working(client), "paused motion hid the status")
+    _ = try inspectProgress(in: doc)
+    try await inspectSentBubble(doc, animates: false)
+    try await wait { view.editor.input.string == "拒收" }
+    try check(!working(client) && !doc.string.contains("拒收"), "rejected message remained in transcript")
+    view.look.toggleMotion()
+    view.editor.replace("")
+    try enter(client, "秒答")
+    try check(working(client), "next send lost its feedback")
+    // The receipt can arrive before or after the animation settles. Sample the outgoing frame immediately.
+    let receipt = Task { @MainActor in
+        try await wait { session.canSend && session.snapshot.items.last?.id == "a3" }
+        try check(!working(client) && doc.string.contains("收到"), "held back a fast answer")
+    }
+    defer { receipt.cancel() }
+    try await inspectSentBubble(doc, animates: view.look.animatesControls)
+    try await receipt.value
+    let messages = client.transcript.lines.map(\.text)
+    try enter(client, "仍在等待")
+    try await wait { session.active?.id == "offline" }
+    try check(working(client), "waiting state ended on receipt")
+    session.disconnect()
+    try check(!working(client), "disconnect left a waiting state")
+    return messages
 }

@@ -1,0 +1,82 @@
+#approval{position:relative;z-index:1;display:grid;gap:12px;background:var(--tray);border-radius:24px;padding:16px;margin-bottom:12px;box-shadow:var(--shade);animation:decision-in .38s ease-out}
+@keyframes decision-in{from{opacity:.35;translate:0 7px}}
+#requestTitle{font:500 14px/20px var(--ui);display:flex;align-items:center;gap:8px}
+#requestImage{width:24px;height:24px;object-fit:contain;background:var(--portrait-bg);border-radius:7px}
+.request-box{background:var(--panel);border-radius:12px;color:var(--muted);font:400 13px/18px var(--ui)}
+#workspace #approvalSummary{width:100%;white-space:normal;text-align:left;padding:12px;justify-content:space-between}
+#approvalSummary .ic{width:18px;height:18px;transition:rotate .22s var(--ease)}
+#approvalSummary[aria-expanded=true] .ic{rotate:180deg}
+#approvalDetails{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .32s var(--disclose,var(--ease)),opacity .2s}
+[aria-expanded=false]+#approvalDetails{grid-template-rows:0fr;opacity:0}
+#approvalDetails>div{overflow:hidden}
+#approvalDetails dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;padding:0 12px 12px}
+#approvalDetails dd{margin:0;color:var(--ink)}
+.decision-actions{display:flex;gap:8px}
+#workspace .actionButton{height:32px;min-width:100px;padding:0 12px;border-radius:99px;background:var(--action-bg);font:500 14px/20px var(--ui)}
+#workspace .actionButton.primary{background:var(--primary);color:#fff}
+#workspace .actionButton:disabled{opacity:.5}
+#workspace .actionButton:enabled:hover{filter:brightness(1.15)}
+#workspace .primary:enabled:hover{filter:brightness(1.1)}
+#workspace .actionButton:enabled:active{filter:brightness(.9)}
+#workspace .primary:enabled:active{filter:brightness(.95)}
+[data-mode=light] #workspace .actionButton:enabled:hover{filter:brightness(.975)}
+[data-mode=light] #workspace .primary:enabled:hover{filter:brightness(.95)}
+[data-mode=light] #workspace .actionButton:enabled:active{filter:brightness(.965)}
+[data-mode=light] #workspace .primary:enabled:active{filter:brightness(.9)}
+#workspace #approvalSummary:hover{background:var(--hover);color:var(--ink)}
+#workspace #approvalSummary:active{background:var(--action-bg)}
+#workspace .looks{width:min(345px,100%);padding:17px}
+.looks>div{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#workspace .pose-choice{width:100%;aspect-ratio:1;position:relative;background:var(--panel);border-radius:12px;overflow:hidden;outline-offset:3px;transition:opacity .2s,background .2s,box-shadow .2s,transform .14s}
+.pose-choice img{display:block;width:100%;height:100%;object-fit:contain;padding:6px;transition:transform .32s var(--ease)}
+.pose-choice[aria-pressed=false]{opacity:.52}
+.pose-choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--look-edge)}
+#workspace .pose-choice[aria-pressed=false]:hover{opacity:1;box-shadow:inset 0 0 0 2px var(--line)}
+.pose-choice:enabled:hover img{transform:translateY(-2px) scale(1.03)}
+.pose-choice span{position:absolute;right:16px;top:16px;background:var(--look-edge);width:17px;height:17px;display:grid;place-items:center;color:var(--panel);border-radius:50%;transition:scale .25s var(--ease)}
+.pose-choice .ic{width:14px;height:14px}
+.pose-choice[aria-pressed=false] span{scale:0}
+#workspace.waiting #identity{flex-direction:column;height:46px;border-radius:18px;padding:6px 12px;gap:1px;line-height:18px}
+#identity small{color:var(--status-blue);font:500 11px/13px var(--ui);display:flex;align-items:center;gap:4px}
+.waiting #feed{padding-top:14px}
+#workspace.waiting #entry{max-height:min(16vh,120px)}
+@media(max-height:700px),(max-width:600px){
+ #approval{gap:8px;padding:12px;border-radius:21px;margin-bottom:8px}
+ #workspace #approvalSummary{padding:8px 10px;font-size:12px}
+ #approvalDetails dl{padding:0 10px 9px;font-size:12px;gap:1px 10px}
+ #workspace .looks{padding:12px}
+ #workspace.waiting #entry{max-height:70px}
+ .pose-choice span{right:9px;top:9px}
+}
+@media(max-height:520px){
+ #workspace.waiting #identity{height:32px;flex-direction:row;gap:5px}
+ #workspace.waiting #entry{max-height:48px}
+ #approval{gap:6px;padding:10px}
+ #requestTitle{font-size:13px}
+ #requestImage{height:20px;width:20px}
+}
+:root{--look-edge:#4b93ff}
+:root[data-mode=light]{--look-edge:#0064d4}
+#workspace.waiting .output .looks{width:clamp(205px,100cqh - 190px,345px);max-width:100%}
+@container (height < 378px){
+ #workspace.waiting .output .looks{width:min(432px,100%);padding:10px}
+ .waiting .looks>div{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+ .waiting .pose-choice span{right:5px;top:5px;width:14px;height:14px}
+ .waiting .pose-choice .ic{width:12px;height:12px}
+ .waiting .pose-choice img{padding:2px}
+}
+@container (width < 430px) and (height >= 378px){
+ #workspace.waiting .output .looks{width:clamp(174px,100cqh - 222px,345px)}
+}
+@container (height < 300px) or (width < 430px){
+ #workspace.waiting #reader #feed:has(>.exchange:only-child .looks){padding-block:10px calc(8px + var(--overlap))}
+ #workspace.waiting .exchange:has(.looks){gap:8px}
+ #workspace.waiting .exchange:has(.looks) .ask{text-wrap:balance}
+}
+@container (height < 300px){
+ #workspace.waiting .output .looks{width:min(288px,100%);padding:6px}
+}
+@media(max-height:440px){
+ #approval{max-height:48dvh;overflow:auto;scrollbar-width:thin}
+ #workspace.waiting #entry{max-height:36px}
+}

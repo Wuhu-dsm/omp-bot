@@ -95,33 +95,8 @@ final class EffortRibbon: Plane {
     override func accessibilityPerformDecrement() -> Bool { step(-1) }
 }
 
-private struct Heat {
-    let base, fuel, light: Color
-    let fire: Bool
-    let layers: Int
-
-    init(_ level: String) {
-        fire = level == "max" || level == "xhigh"
-        layers = fire ? 7 : level == "high" ? 5 : 3
-        let colors: (Int, Int, Int)
-        switch level {
-        case "off": colors = (0x73757A, 0x989C9F, 0xC9CCCD)
-        case "minimal": colors = (0x435275, 0x728AC1, 0xCDD3F6)
-        case "low": colors = (0x466467, 0x74A997, 0xC5E4BB)
-        case "medium": colors = (0x824760, 0xD48263, 0xFCC489)
-        case "high": colors = (0x89373B, 0xD46B34, 0xFFC263)
-        case "max", "xhigh": colors = (0x8A3328, 0xAC7114, 0xFFD963)
-        default: colors = (0x3B5969, 0x709DA3, 0xA7DFDB)
-        }
-        func color(_ n: Int) -> Color {
-            Color(.sRGB, red: Double(n >> 16) / 255, green: Double(n >> 8 & 255) / 255, blue: Double(n & 255) / 255)
-        }
-        base = color(colors.0)
-        fuel = color(colors.1)
-        light = color(colors.2)
-    }
-}
-
+/// The SDK supplies both the order and the text. Show the selected stop
+/// even when the window is inactive or the user has reduced motion.
 private struct RibbonArt: View {
     let level: String?
     let selector: String
@@ -131,85 +106,34 @@ private struct RibbonArt: View {
 
     @ViewBuilder var body: some View {
         if let level {
-            let heat = Heat(level)
-            let live = motion && level != "off"
-            ZStack {
-                Capsule().fill(Color(nsColor: palette.line))
-                GeometryReader { size in
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !live)) { tick in
-                        let t = live ? tick.date.timeIntervalSinceReferenceDate * (0.42 + fraction * 0.65) : 1.3
-                        Canvas { context, size in
-                            flow(&context, size, t: t, heat: heat)
-                        }
+            let ink = Color(nsColor: palette.ink)
+            let accent = Color(nsColor: palette.highContrast ? palette.ink : palette.accent)
+            VStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "brain").accessibilityHidden(true)
+                    Text(ModelSelection.label(level))
+                        .font(.desktop(.captionStrong)).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text(selector).font(.desktop(.caption)).truncationMode(.middle)
+                        .foregroundStyle(Color(nsColor: palette.secondary))
+                }
+                .foregroundStyle(ink).lineLimit(1)
+                GeometryReader { box in
+                    let position = max(10, box.size.width * fraction)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(nsColor: palette.line)).frame(height: 4)
+                        Capsule().fill(accent).frame(width: position, height: 4)
+                        Circle().fill(accent).frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(ink, lineWidth: DesktopStroke.hairline))
+                            .offset(x: position - 10)
                     }
-                    .frame(width: max(22, size.size.width * fraction))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(heat.light.opacity(0.56), lineWidth: GlassStroke.hairline))
-                    .shadow(color: heat.light.opacity(heat.fire ? 0.81 : 0.23), radius: heat.fire ? 8 : 3)
-                    .shadow(color: heat.fuel.opacity(heat.fire ? 0.54 : 0.18), radius: heat.fire ? 13 : 5)
+                    .frame(height: 4)
+                    .animation(motion ? DesktopMotion.hover : nil, value: fraction)
                 }
-                HStack(spacing: 4) {
-                    Image(systemName: heat.fire ? "flame.fill" : "brain")
-                        .foregroundStyle(heat.fire ? Color.orange : heat.light)
-                    Text(ModelSelection.label(level)).font(.glass(.captionStrong)).layoutPriority(1)
-                    Text("· " + selector).foregroundStyle(.white.opacity(0.78)).truncationMode(.middle)
-                }
-                .lineLimit(1).font(.glass(.caption)).foregroundStyle(.white)
-                .padding(.horizontal, 7).frame(height: 18)
-                .background(.black.opacity(0.63), in: Capsule())
-                .padding(.horizontal, 5)
-            }.frame(height: 22)
+                .frame(height: 4)
+            }.padding(.horizontal, 4)
         } else {
-            Text("当前模型无可选思考档位").font(.glass(.caption)).foregroundStyle(Color(nsColor: palette.secondary))
-        }
-    }
-
-    private func flow(_ g: inout GraphicsContext, _ size: CGSize, t: Double, heat: Heat) {
-        let w = Double(size.width), h = Double(size.height)
-        guard w > 0, h > 0 else { return }
-        let ground: [Color] = heat.fire ?
-            [heat.base, Color(red: 0.61, green: 0.26, blue: 0.14), heat.base, heat.fuel,
-             Color(red: 0.88, green: 0.59, blue: 0.09)] : [heat.base, heat.fuel, heat.base, heat.fuel]
-        g.fill(Path(CGRect(origin: .zero, size: size)),
-               with: .linearGradient(.init(colors: ground), startPoint: .zero, endPoint: .init(x: w, y: h)))
-        guard level != "off" else { return }
-        for j in 0..<heat.layers {
-            let phase = Double(j) * 1.76
-            let up = j.isMultiple(of: 2)
-            let edge = up ? h : 0
-            let wave = 0.26 + 0.13 * sin(phase + t * 0.84)
-            var path = Path()
-            path.move(to: .init(x: -2, y: edge))
-            for x in stride(from: -2.0, through: w + 4, by: 3) {
-                let a = (x / w) * 17 + phase + t * (Double(j) * 0.14 + 0.62)
-                let bend = 0.46 * sin(a * 0.74 + sin(a * 0.43 + t))
-                    + 0.25 * cos(a * 1.74 - t * 1.4 + phase) + 0.13 * sin(a * 2.44 + sin(a * 1.1) + t)
-                let y = edge + (up ? -h : h) * (wave + 0.34 * bend)
-                path.addLine(to: .init(x: x, y: y))
-            }
-            path.addLine(to: .init(x: w + 2, y: edge))
-            path.closeSubpath()
-            let colors = [j % 3 == 1 ? heat.light : heat.fuel, j % 3 == 2 ? heat.base : heat.light, heat.base]
-            g.opacity = (heat.fire ? 0.19 : 0.1) * (j % 3 == 2 ? 0.65 : 1)
-            g.fill(path, with: .linearGradient(.init(colors: colors), startPoint: .init(x: 0, y: edge),
-                                               endPoint: .init(x: 0, y: h - edge)))
-            g.stroke(path, with: .color(heat.light), lineWidth: j % 3 == 0 ? 1.4 : 0.8)
-        }
-        g.blendMode = .plusLighter
-        let strength = heat.fire ? 1.0 : 0.65
-        for j in 0..<Int(w / (heat.fire ? 14 : level == "high" ? 23 : 36)) {
-            let i = Double(j)
-            let phase = (t * (0.18 + 0.064 * sin(i * 8.8)) + 0.754877666 * i + 0.3).truncatingRemainder(dividingBy: 1)
-            let drift = w * (0.041 + 0.381966 * i + 0.053 * sin(i * 4.78))
-            let x = (drift + 7 * sin(t * 0.92 + i * 3.1) + w).truncatingRemainder(dividingBy: w)
-            let y = (0.96 - 0.93 * phase + 0.085 * sin(i * 2.51 + t)) * h
-            let r = max(0.34, 0.82 + 0.48 * cos(i * 3.72) + 0.15 * sin(i * 4.5 + t))
-            g.opacity = (0.76 + 0.2 * sin(i * 13 + t * 2.45)) * min(1, sin(phase * Double.pi) * 2.2) * strength
-            let center = CGPoint(x: x, y: y)
-            g.fill(Path(ellipseIn: .init(x: x - r * 4, y: y - r * 4, width: r * 8, height: r * 8)),
-                   with: .radialGradient(.init(colors: [heat.light.opacity(0.65), .clear]),
-                                         center: center, startRadius: 0, endRadius: r * 4))
-            g.fill(Path(ellipseIn: .init(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white))
+            Text("当前模型无可选思考档位").font(.desktop(.caption)).foregroundStyle(Color(nsColor: palette.secondary))
         }
     }
 }

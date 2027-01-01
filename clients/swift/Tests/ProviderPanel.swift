@@ -125,6 +125,9 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             guard let policy = flow.accounts.first else { throw InspectionFailure("missing account") }
             try check(flow.confirmedAccount == policy, "missing authorized account")
             flow.filter = policy.id
+            try await checkDisplayUpdates(host, flow.objectWillChange, appearance: look.toggleTheme)
+            try check(flow.tab == .details && flow.filter == policy.id && edits == 0 && refreshes == 0,
+                      "billing display change lost account, tab or isolation")
             try check(host.rootView.requestTitle(flow.rows) == "请求记录 · 1 条",
                       "filtered activity must include only records with confirmed ownership")
             try check(flow.rows.count == 1 && flow.rows[0].requests == 1 && flow.rows[0].counts == ["8", "0", "6", "2"] &&
@@ -170,11 +173,36 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             }
             try check(button?.accessibilityPerformPress?() == true, "could not activate " + title)
         }
+        func enterFocused(_ value: String, into field: KeyPath<CustomProviderDraft, String>, line: Int = #line) async throws {
+            let original = flow.customDraft[keyPath: field]
+            try await wait(line) {
+                host.layoutSubtreeIfNeeded()
+                guard let editor = window.firstResponder as? NSTextView else { return false }
+                return editor.isFieldEditor && editor.string == original
+            }
+            guard let editor = window.firstResponder as? NSTextView else { throw InspectionFailure("lost form focus") }
+            editor.insertText(value, replacementRange: NSRange(location: 0, length: original.utf16.count))
+            try await wait(line) { flow.customDraft[keyPath: field] == value }
+        }
+        func checkSecretField(line: Int = #line) async throws {
+            let key = flow.customDraft.key
+            var exposed: String?
+            try await wait(line) {
+                host.layoutSubtreeIfNeeded()
+                guard let input = panelControl(in: host, matching: {
+                    $0.accessibilityRole?() == .textField && $0.accessibilitySubrole?() == .secureTextField
+                }) else { return false }
+                exposed = input.accessibilityValue?()
+                return (exposed ?? "").isEmpty == key.isEmpty
+            }
+            try check(key.isEmpty || exposed?.contains(key) == false, "unmasked custom provider key")
+        }
         try await press("新增供应商")
         try check(flow.page == .customEdit && flow.customDraft.adding, "add did not open the form")
-        flow.customDraft.identifier = "custom-fixture"
+        try await enterFocused("custom-fixture", into: \.identifier)
         flow.customDraft.address = "https://custom.invalid/v1"
         flow.customDraft.key = "synthetic-panel-key"
+        try await checkSecretField()
         flow.customDraft.models = [.init(identifier: "demo", name: "示例模型")]
         try await press("保存")
         try await wait { flow.page == .accounts && !flow.busy && flow.customDirectory?.items.count == 1 }
@@ -182,10 +210,11 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try check(shown == .models, "saved custom models could not open the model picker")
         try await press("编辑 custom-fixture")
         try check(flow.customDraft.key.isEmpty && flow.customDraft.hasKey, "saved key was visible in edit")
+        try await checkSecretField()
         try await press("取消")
         try await wait { flow.page == .accounts && flow.customError == nil }
         try await press("编辑 custom-fixture")
-        flow.customDraft.address = "https://updated.invalid/v1"
+        try await enterFocused("https://updated.invalid/v1", into: \.address)
         try await press("保存")
         try await wait { flow.page == .accounts && !flow.busy &&
             flow.customDirectory?.items.first?.baseUrl == "https://updated.invalid/v1" }
@@ -429,6 +458,12 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
 
     if route == .accounts { flow.connect() }
     flow.query = "密钥"
+    if action == "provider-panel-observe" {
+        let focus = flow.focus
+        try await checkDisplayUpdates(host, flow.objectWillChange, appearance: look.toggleTheme)
+        try check(flow.query == "密钥" && flow.focus == focus && !flow.busy && edits == 0,
+                  "display change lost the provider search or repeated authorization")
+    }
     try check(flow.groups.count == 1 && flow.groups.first?.title == "Local", "method filter and group selection diverged")
     try tap(36)
     try check(flow.page == .methods, "group skipped method choice")

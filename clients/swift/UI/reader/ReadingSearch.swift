@@ -19,18 +19,19 @@ private extension ReadingHit {
         }
     }
 
-    var icon: String {
+    @MainActor func template(_ look: DesktopAppearance) -> NSImage? {
         switch action {
-        case .message: detail == "我" ? "person" : "bubble.left"
-        case .url(let url): url.scheme == "local" ? "doc" : "link"
-        case .top: "arrow.up.to.line"
-        case .resume: "square.and.pencil"
-        case .links: "link"
+        case .message: detail == "我" ? symbol("person") : NianGaoIcon.bubble.image(look, size: 18)
+        case .url(let url): url.scheme == "local" ? NianGaoIcon.file.image(look, size: 18) : symbol("link")
+        case .top: symbol("arrow.up.to.line")
+        case .resume: NianGaoIcon.compose.image(look, size: 18)
+        case .links: symbol("link")
         }
     }
 }
 
 struct SearchRows: View {
+    let look: DesktopAppearance
     let hits: [ReadingHit]
     let selected: Int
     let query, message: String
@@ -47,12 +48,13 @@ struct SearchRows: View {
                         let current = hits[i]
                         VStack(alignment: .leading, spacing: 0) {
                             if i == 0 || hits[i - 1].group != current.group {
-                                Text(current.group).font(.glass(.captionStrong))
+                                Text(current.group).font(.desktop(.labelStrong))
                                     .foregroundStyle(Color(nsColor: p.secondary))
                                     .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
                             }
-                            SearchResult(icon: current.icon, title: current.text, detail: current.detail,
-                                         query: query, lines: 3, selected: i == selected, palette: p, motion: motion) {
+                            SearchResult(icon: "bubble.left", title: current.text, detail: current.detail,
+                                         query: query, lines: 3, selected: i == selected, palette: p,
+                                         motion: motion, template: current.template(look)) {
                                 choose(i)
                             }
                         }.id(i)
@@ -60,14 +62,19 @@ struct SearchRows: View {
                 }
             }
             .overlay {
-                if hits.isEmpty { Text(message).foregroundStyle(Color(nsColor: p.secondary)) }
+                if hits.isEmpty {
+                    VStack(spacing: 6) {
+                        NianGaoSymbol(.search, look, size: 28)
+                        Text(message)
+                    }.foregroundStyle(Color(nsColor: p.secondary))
+                }
             }
             .task(id: selected) {
                 if hits.indices.contains(selected) { proxy.scrollTo(selected) }
             }
             .id(query)
         }
-        .font(.glass(.label))
+        .font(.desktop(.label))
         .foregroundStyle(Color(nsColor: p.ink))
         .environment(\.colorScheme, isDark ? .dark : .light)
     }
@@ -77,9 +84,9 @@ private struct ScopeBar: View {
     let tabs: PanelTabs
     let dark: Bool
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) { tabs.padding(.horizontal, 6) }
+        ScrollView(.horizontal, showsIndicators: false) { tabs.fixedSize().padding(.vertical, 8) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { Color(nsColor: tabs.palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
+            .overlay(alignment: .top) { Color(nsColor: tabs.palette.line).opacity(0.65).frame(height: DesktopStroke.separator) }
             .environment(\.colorScheme, dark ? .dark : .light)
     }
 }
@@ -118,7 +125,7 @@ final class ReadingScopes: Plane {
     }
 }
 
-final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
+final class ReadingSearch: DesktopOverlay, NSTextFieldDelegate {
     let scopes: ReadingScopes
     let header: SearchHeader
     var field: NSTextField { header.field }
@@ -139,7 +146,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
         self.transcript = transcript
         self.choose = choose
         linksOnly = links
-        panel = Panel(theme, .notice)
+        panel = Panel(theme, .finder)
         scopes = ReadingScopes(theme)
         header = SearchHeader(theme, name: links ? "历史链接" : "搜索会话内容",
                               prompt: links ? nil : "搜索聊天、操作或文件…")
@@ -160,7 +167,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = GlassMotion.hoverDuration
+            fade.duration = DesktopMotion.enterDuration
             layer?.add(fade, forKey: "search")
         }
     }
@@ -179,7 +186,6 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         header.arrange(panel, in: bounds, results: list, footer: linksOnly ? nil : scopes)
-        revealWorkspaceBackground(behind: panel)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -195,7 +201,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
     func changeScope() { query(field.stringValue) }
 
     private func rows() -> SearchRows {
-        SearchRows(hits: results, selected: selected, query: field.stringValue, message: busy ? "正在查找…" : "无匹配项",
+        SearchRows(look: theme, hits: results, selected: selected, query: field.stringValue, message: busy ? "正在查找…" : "无匹配项",
                    palette: theme.palette, isDark: theme.isDark, motion: theme.animatesControls) {
             [weak self] i in
             guard let self, results.indices.contains(i) else { return }
@@ -293,7 +299,7 @@ final class ReadingSearch: GlassOverlay, NSTextFieldDelegate {
                 raw = ReadingMarkup(line, theme: theme, width: 520, sources: sources).text.withTableTabs
             }
             if !links && [0,1,5,6].contains(scope) {
-                let who = line.role == "user" ? "我" : line.role == "assistant" ? "catboy" : "记录"
+                let who = line.role == "user" ? "我" : line.role == "assistant" ? "年糕" : "记录"
                 let summary = summaries.contains(line.id) ? line.thinking : nil
                 let visible = summary.map { ReadingText.matches(NSAttributedString(string: $0), query: query) } ?? []
                 let matches = visible + ReadingText.matches(raw, query: query)

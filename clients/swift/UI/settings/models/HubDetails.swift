@@ -14,7 +14,7 @@ struct HubDetails: View {
                         if desk.scope == .roles { roleDetails }
                         else if let item = desk.selectedItem {
                             if desk.scope == .all, desk.target == nil, let page = desk.results, !page.points.isEmpty {
-                                ModelFrontier(page: page, selected: item.selector, look: desk.look)
+                                ModelFrontier(page: page, selected: item.selector, palette: p)
                                     .frame(height: 204)
                                 Divider().padding(.vertical, 5)
                             }
@@ -36,14 +36,14 @@ struct HubDetails: View {
                 .overlay(alignment: .bottom) {
                     if desk.moreAvailable {
                         ZStack(alignment: .bottom) {
-                            LinearGradient(colors: [.clear, Color(nsColor: p.popover).opacity(0.87)],
+                            LinearGradient(colors: [.clear, Color(nsColor: p.dialog)],
                                            startPoint: .top, endPoint: .bottom).frame(height: 43).allowsHitTesting(false)
                             HubAction("查看更多", icon: "chevron.down") {
-                                withAnimation(desk.look.animatesControls ? GlassMotion.selection : nil) {
+                                withAnimation(desk.look.animatesControls ? DesktopMotion.selection : nil) {
                                     reader.scrollTo("end", anchor: .bottom)
                                 }
                             }
-                            .background(GlassInset(palette: p)).padding(.bottom, 8)
+                            .background(DesktopSurface(palette: p, role: .tile, radius: 14)).padding(.bottom, 8)
                         }
                     }
                 }
@@ -58,8 +58,8 @@ struct HubDetails: View {
             let item = desk.origin(desk.row)
             let title = backup.map { "备用 \($0 + 1)" } ?? desk.ownerLabel(owner)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.glass(.title))
-                Text(ownerHint(owner, role: role, backup: backup)).font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                Text(title).font(.desktop(.title))
+                Text(ownerHint(owner, role: role, backup: backup)).font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
             if role?.id == "advisor", backup == nil { advisorPolicy }
             if !desk.isChain {
@@ -67,19 +67,19 @@ struct HubDetails: View {
                     HStack(spacing: 10) {
                         ProviderMark(id: item.provider, size: 20, look: desk.look)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.glass(.labelStrong))
+                            Text(item.title).font(.desktop(.labelStrong))
                             Text(item.selector + " · " + (backup != nil ? "备用" : role?.automatic == true ? "自动选择" : "已指定"))
-                                .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                                .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                         }
                     }
                     .padding(.vertical, 4)
                     if !item.levels.isEmpty {
                         HStack {
-                            Text("思考档位").font(.glass(.labelStrong))
+                            Text("思考档位").font(.desktop(.labelStrong))
                             Spacer()
                             HubAction(ModelRoleName.effort(assignedLevel(owner, role, backup)),
                                       icon: "chevron.down", disabled: !desk.editable || !desk.canThink) { desk.editEffort() }
-                                .background(GlassInset(palette: p))
+                                .background(DesktopSurface(palette: p, role: .tile, radius: 14))
                         }
                     }
                 } else { Text("未指定可用模型，请检查角色用途或供应商授权。").foregroundStyle(Color(nsColor: p.muted)) }
@@ -90,9 +90,9 @@ struct HubDetails: View {
                 } else if let role, backup == nil {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("自动选择").font(.glass(.labelStrong))
+                            Text("自动选择").font(.desktop(.labelStrong))
                             Text(role.automatic ? "由系统选择适用模型。" : "开启后清除指定模型。")
-                                .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                                .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                         }
                         Spacer()
                         Toggle("自动选择", isOn: Binding(get: { role.automatic }, set: { automatic in
@@ -106,7 +106,7 @@ struct HubDetails: View {
             if let role, desk.canCycle { rotation(role.id) }
             if let item {
                 Divider().padding(.vertical, 3)
-                Text("模型规格").font(.glass(.title))
+                Text("模型规格").font(.desktop(.title))
                 modelFacts(item)
             }
         } else {
@@ -121,11 +121,11 @@ struct HubDetails: View {
     private var advisorPolicy: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("独立请求和用量").font(.glass(.title))
+                Text("独立请求和用量").font(.desktop(.title))
                 Spacer()
                 HubToken(title: desk.advisorStatus)
             }
-            Text(desk.advisorDetail).font(.glass(.caption)).fixedSize(horizontal: false, vertical: true)
+            Text(desk.advisorDetail).font(.desktop(.caption)).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(nsColor: p.muted))
             HubAction("查看策略设置", icon: "gearshape",
                       disabled: desk.context.connection?.supportsPreferences != true || desk.draft.dirty) {
@@ -159,7 +159,7 @@ struct HubDetails: View {
                     if let level { Text(level).foregroundStyle(Color(nsColor: p.muted)) }
                 }
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain).help(title)
+            }.buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p)).help(title)
             HubAction("上移", icon: "chevron.up", iconOnly: true, disabled: !desk.editable || i == 0) {
                 desk.move(entry, -1)
             }
@@ -173,14 +173,14 @@ struct HubDetails: View {
             }
         }
         .padding(.leading, 4).frame(height: 29)
-        .background { if desk.row == entry { GlassSelection(palette: p) } }
+        .background { if desk.row == entry { DesktopSelection(palette: p) } }
     }
 
     @ViewBuilder private func chain(_ owner: ModelCenter.Owner) -> some View {
         let entries = desk.draft.targets(owner)
         Divider().padding(.vertical, 3)
         HStack {
-            Text(owner.type == .role ? "角色备用链" : "模型备用链").font(.glass(.title))
+            Text(owner.type == .role ? "角色备用链" : "模型备用链").font(.desktop(.title))
             Spacer()
             HubAction("添加", icon: "plus", disabled: !desk.editable || !desk.canAdd(owner)) { desk.add(owner) }
         }
@@ -201,7 +201,7 @@ struct HubDetails: View {
         }
         policy
         if owner.type != .role {
-            Text("匹配顺序　指定模型 → 供应商 → 角色 → 默认").font(.glass(.caption))
+            Text("匹配顺序　指定模型 → 供应商 → 角色 → 默认").font(.desktop(.caption))
                 .foregroundStyle(Color(nsColor: p.muted))
         }
     }
@@ -215,7 +215,7 @@ struct HubDetails: View {
                 .disabled(!desk.editable || desk.draft.policy == nil)
             Text(desk.draft.policy == nil ? "当前工作区未授权回退。" :
                     desk.draft.policy == true ? "授权范围内依次尝试，跳过原模型及不可用项。" : "已保留顺序，发生错误时不会切换。")
-                .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -224,7 +224,7 @@ struct HubDetails: View {
         let order = desk.draft.rotation
         Divider().padding(.vertical, 3)
         HStack {
-            Text("角色轮换").font(.glass(.title))
+            Text("角色轮换").font(.desktop(.title))
             Spacer()
             HubAction(order.contains(id) ? "退出" : "加入", disabled: !desk.editable) { desk.toggleCycle(id) }
         }
@@ -263,9 +263,9 @@ struct HubDetails: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 ProviderMark(id: item.provider, size: 20, look: desk.look)
-                Text(item.title).font(.glass(.title))
+                Text(item.title).font(.desktop(.title))
             }
-            Text(item.selector).font(.glass(.code)).foregroundStyle(Color(nsColor: p.muted)).textSelection(.enabled)
+            Text(item.selector).font(.desktop(.code)).foregroundStyle(Color(nsColor: p.muted)).textSelection(.enabled)
         }
         HubFlow {
             HubToken(title: HubKind(item.kind).name)
@@ -299,7 +299,7 @@ struct HubDetails: View {
         let roles = desk.draft.roles.filter { desk.allowed(item, role: $0.id) }
         if !roles.isEmpty {
             Divider()
-            Text("可分配角色").font(.glass(.title))
+            Text("可分配角色").font(.desktop(.title))
             HubFlow {
                 ForEach(roles) { role in
                     let held = role.selector == item.selector
@@ -307,7 +307,7 @@ struct HubDetails: View {
                         HubToken(title: role.title, active: held && !role.automatic)
                     }
                     .disabled(desk.target != nil)
-                    .buttonStyle(GlassPress(motion: desk.look.animatesControls, radius: 6))
+                    .buttonStyle(DesktopPress(motion: desk.look.animatesControls, radius: 12, palette: p))
                     .help(role.title + (held ? role.automatic ? " · 自动选择" : " · 已指定" : " · 可分配"))
                 }
             }

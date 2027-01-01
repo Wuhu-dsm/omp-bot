@@ -31,10 +31,10 @@ extension BillingContent {
 
     private func quotaHeading(_ title: String, fetchedAt: Int?) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.glass(.title)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.desktop(.title)).accessibilityAddTraits(.isHeader)
             Spacer()
             if let fetchedAt {
-                Text("更新于 " + timestamp(fetchedAt)).font(.glass(.caption)).foregroundStyle(secondary)
+                Text("更新于 " + timestamp(fetchedAt)).font(.desktop(.caption)).foregroundStyle(secondary)
             }
         }
     }
@@ -50,7 +50,7 @@ extension BillingContent {
         if quota.limits.contains(where: { $0.unit == "unknown" }) {
             note("供应商未标明部分额度的单位，数值按原报告展示。")
         }
-        Text("额度管理").font(.glass(.title))
+        Text("额度管理").font(.desktop(.title))
         VStack(spacing: 0) {
             let currency = quota.limits.filter { $0.unit == "usd" }
             if currency.isEmpty { detail("货币余额", "未报告货币单位或金额。", "—") }
@@ -66,7 +66,7 @@ extension BillingContent {
             }
             Divider()
             detail("手动重置", "查看和刷新报告不会兑换额度。", "未授权")
-        }.background(GlassInset(palette: palette))
+        }.background(DesktopSurface(palette: palette, role: .tile))
     }
 
     private func missingQuota(_ reason: String) -> some View {
@@ -74,7 +74,7 @@ extension BillingContent {
             detail("额度余额", reason, "—")
             Divider()
             detail("下次重置", "未收到可用报告。", "—")
-        }.background(GlassInset(palette: palette))
+        }.background(DesktopSurface(palette: palette, role: .tile))
     }
 
     private func window(_ amount: UsageDashboard.Limit) -> some View {
@@ -83,13 +83,13 @@ extension BillingContent {
         let title = UsageFigures.period(amount.label)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(title).font(.glass(.labelStrong))
+                Text(title).font(.desktop(.labelStrong))
                 Spacer()
                 if paused { Text("额度已耗尽").foregroundStyle(warning) }
                 else if let fraction { Text(fraction.formatted(.percent.precision(.fractionLength(0...2))) + " 剩余") }
             }
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                Text(amount.remaining?.formatted() ?? "—").font(.glass(.readingMetric)).minimumScaleFactor(0.72)
+                Text(amount.remaining?.formatted() ?? "—").font(.desktop(.readingMetric)).minimumScaleFactor(0.72)
                 Text("/ " + (amount.limit?.formatted() ?? "—")).foregroundStyle(secondary)
                 if amount.unit != "unknown" { Text(amount.unit).foregroundStyle(secondary) }
             }.monospacedDigit().lineLimit(1)
@@ -104,10 +104,10 @@ extension BillingContent {
                     let interval = Duration.milliseconds(duration)
                     Text("周期 " + interval.formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated)))
                 }
-            }.font(.glass(.caption)).foregroundStyle(secondary)
+            }.font(.desktop(.caption)).foregroundStyle(secondary)
             Text(amount.resetAt.map { timestamp($0) + " 重置" } ?? "未报告重置时间")
-                .font(.glass(.caption)).foregroundStyle(secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(15).background(GlassInset(palette: palette))
+                .font(.desktop(.caption)).foregroundStyle(secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(15).background(DesktopSurface(palette: palette, role: .tile))
     }
 
     private func timestamp(_ milliseconds: Int) -> String {

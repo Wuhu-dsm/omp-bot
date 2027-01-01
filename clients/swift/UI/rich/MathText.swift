@@ -2,13 +2,14 @@ import AppKit
 
 @MainActor
 struct MathText {
+    private let theme: DesktopAppearance
     private let ink: NSColor
     private var input: Substring
     private let text = NSMutableAttributedString()
 
-    static func render(_ source: String, size: CGFloat, ink: NSColor) -> NSAttributedString? {
+    static func render(_ source: String, size: CGFloat, theme: DesktopAppearance) -> NSAttributedString? {
         guard source.utf8.count <= 8_192 else { return nil }
-        var formula = MathText(ink: ink, input: source[...])
+        var formula = MathText(theme: theme, ink: theme.palette.ink, input: source[...])
         let face = Face(size: size)
         do {
             while !formula.input.isEmpty { try formula.atom(face, depth: 0) }
@@ -45,7 +46,7 @@ struct MathText {
 
     private func put(_ value: String, _ face: Face, variable: Bool = false, at location: Int? = nil) {
         let family = variable && !face.roman ? "STIXTwoText-Italic" : "STIXTwoMath-Regular"
-        let font = NSFont(name: family, size: face.size) ?? NSFont(name: "TsangerJinKai02-W04", size: face.size)!
+        let font = NSFont(name: family, size: face.size) ?? theme.font(.readingBody, size: face.size)
         text.insert(NSAttributedString(string: value, attributes: [
             .font: font, .baselineOffset: face.shift, .foregroundColor: ink
         ]), at: location ?? text.length)
@@ -142,7 +143,7 @@ extension MathText {
     }
 
     // Protect delimiters before Markdown interprets backslashes, underscores or emphasis.
-    static func inline(_ source: String, size: CGFloat, ink: NSColor, code: NSFont,
+    static func inline(_ source: String, size: CGFloat, theme: DesktopAppearance,
                        markdown: (String) -> NSAttributedString) -> NSAttributedString {
         guard source.contains("$") || source.contains("\\(") || source.contains("\\["),
               !source.contains("\u{fffc}") else { return markdown(source) }
@@ -168,9 +169,9 @@ extension MathText {
                                                           length: range.location - NSMaxRange(pair.range)))
                 if delimiter != "$" || closesDollar(literal, followedBy: next) {
                     let fallback = raw.substring(with: NSRange(location: pair.range.location, length: end - pair.range.location))
-                    let formula = render(literal, size: size + 2, ink: ink)
+                    let formula = render(literal, size: size + 2, theme: theme)
                     spans.append(formula ?? NSAttributedString(string: fallback, attributes: [
-                        .font: code, .foregroundColor: ink
+                        .font: theme.font(.code), .foregroundColor: theme.palette.ink
                     ]))
                     masked += raw.substring(with: NSRange(location: cursor, length: pair.range.location - cursor)) + "\u{fffc}"
                     cursor = end
@@ -191,9 +192,12 @@ extension MathText {
         let positions = result.string.utf16.enumerated().compactMap { $1 == 0xfffc ? $0 : nil }
         guard positions.count == spans.count else { return markdown(source) }
         for (location, formula) in zip(positions, spans).reversed() {
-            let link = result.attribute(.link, at: location, effectiveRange: nil)
+            // Retain Markdown decorations while keeping each math glyph's face and script offset.
+            let decorations = result.attributes(at: location, effectiveRange: nil).filter {
+                $0.key == .link || $0.key == .strokeWidth || $0.key == .strikethroughStyle
+            }
             result.replaceCharacters(in: NSRange(location: location, length: 1), with: formula)
-            if let link { result.addAttribute(.link, value: link, range: NSRange(location: location, length: formula.length)) }
+            result.addAttributes(decorations, range: NSRange(location: location, length: formula.length))
         }
         return result
     }

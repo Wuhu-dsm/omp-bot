@@ -35,7 +35,8 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         let look = try DesktopAppearance(directory: assets, defaults: preferences)
         let client = ChatWindow(look: look, root: root, defaults: preferences,
                                 workspace: root.appendingPathComponent("workspace"), branch: "测试", prepare: prepare)
-        try await client.open()
+        if action == "dialogue" { try await checkWindowLaunch(client) }
+        else { try await client.open() }
         return client
     }
     if action == "drain" {
@@ -53,6 +54,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         var premature = false
         session.onChange = { [weak first] in
             changed?()
+            if starts == 2, let first, first.window.contentView !== first.body { premature = true }
             if starts == 2, let first, first.body.state.canSend,
                first.session.connection?.supportsPreferences == true && first.body.shortcutsDefault == nil {
                 premature = true
@@ -292,7 +294,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         first.body.toggleSidebar()
         try await wait {
             first.body.layoutSubtreeIfNeeded()
-            return !first.body.sidebar.isHidden && first.body.sidebar.frame.minX == 0
+            return !first.body.sidebar.isHidden && first.body.sidebar.frame.minX == 78
         }
         try check(first.body.editor.covered && !input.isEditable, "narrow sidebar did not cover the editor")
         first.body.sidebar.onSelect?(source)
@@ -339,7 +341,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             let doc = client.body.transcript.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? TranscriptDocument }.first
             try await wait {
                 client.body.layoutSubtreeIfNeeded()
-                return doc?.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView.title }.sorted() == labels.sorted()
+                return doc?.subviews.compactMap { ($0 as? NSHostingView<DesktopBadge>)?.rootView.title }.sorted() == labels.sorted()
             }
             let history = try await client.session.previousQuestions()
             try check(history.first?.visibleTitle == caption, "lost separators in reference history")
@@ -550,8 +552,11 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
               !second.body.editor.input.isEditable, "second window acquired first window's lease")
     second.body.sidebar.host.rootView.create()
     try await wait { second.session.selection == nil && second.session.canSend }
-    try checkComposerBar(first.body.editor, main: true)
-    try checkComposerBar(second.body.editor, main: true)
+    for client in [first, second] {
+        try check(client.window.makeFirstResponder(client.body.editor.input), "cannot focus composer controls")
+        client.body.layoutSubtreeIfNeeded()
+        try checkComposerBar(client.body.editor, main: true)
+    }
     try enter(second, "新窗口 V5_BETA")
     try await wait { second.session.canSend && second.session.active?.state == .completed }
     guard let b = second.session.selection else { throw InspectionFailure("missing new conversation") }
@@ -676,7 +681,7 @@ private func archive(_ client: ChatWindow, append: Bool) async throws -> Any {
 }
 
 @MainActor
-private func working(_ client: ChatWindow) -> Bool {
+func working(_ client: ChatWindow) -> Bool {
     client.body.layoutSubtreeIfNeeded()
     func visible(_ view: NSView) -> Bool {
         guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty else { return false }
@@ -684,79 +689,6 @@ private func working(_ client: ChatWindow) -> Bool {
         return view.subviews.contains { visible($0) }
     }
     return visible(client.body.transcript)
-}
-
-@MainActor
-private func feedback(_ client: ChatWindow) async throws -> [String] {
-    let session = client.session
-    try await session.select("a")
-    let view = client.body
-    guard let scroll = view.transcript.subviews.compactMap({ $0 as? NSScrollView }).first,
-          let doc = scroll.documentView as? TranscriptDocument else { throw InspectionFailure("missing transcript") }
-    try check(!working(client), "idle history is busy")
-    try enter(client, "相同的问题")
-    try check(working(client), "no feedback on the frame that submitted the question")
-    try check(client.transcript.lines.map(\.text) == ["相同的问题", "历史回答", "相同的问题"],
-              "missing, duplicate or persisted waiting line")
-    try await inspectSentBubble(doc, animates: view.look.animatesControls)
-    try await wait { session.streaming == " \n" }
-    try check(working(client), "whitespace hid the waiting state")
-    let board = NSPasteboard.withUniqueName()
-    defer { board.releaseGlobally() }
-    doc.selectAll(nil)
-    try check(doc.writeSelection(to: board, type: .string) && board.string(forType: .string) == "相同的问题\n\n历史回答\n\n相同的问题",
-              "copy included waiting text or empty content")
-    try await session.select("b")
-    try check(!working(client) && doc.string.isEmpty, "waiting state leaked into another conversation")
-    try await session.select("a")
-    try check(working(client), "live task lost waiting state when reopened")
-    try await inspectSentBubble(doc, animates: false)
-    guard let id = session.active?.id, let connection = session.connection else { throw InspectionFailure("lost task") }
-    let previous = view.transcript.onLinesChanged
-    var fullLayout: Bool?
-    view.transcript.onLinesChanged = { [weak view] in
-        if let view, view.transcript.lines.last?.text == " \n示例" { fullLayout = view.needsLayout }
-        previous?()
-    }
-    view.layoutSubtreeIfNeeded()
-    _ = try await connection.run(id)
-    try await wait { client.transcript.lines.last?.text == " \n示例" }
-    view.transcript.onLinesChanged = previous
-    try check(fullLayout == false, "stream delta invalidated the whole workspace")
-    try check(!working(client), "first visible delta did not replace waiting state")
-    let render = session.onChange
-    var cancelling: String?
-    session.onChange = { [weak client] in
-        render?()
-        if client?.session.active?.state == .cancelled, client?.session.loading == true {
-            cancelling = client?.transcript.lines.last?.text
-        }
-    }
-    try await session.cancel(id)
-    try await wait { session.canSend && session.active?.state == .cancelled }
-    session.onChange = render
-    try check(cancelling == " \n示例" && client.transcript.lines.last?.text == "示例" && session.streaming.isEmpty,
-              "cancel should preserve visible text until the snapshot replaces it")
-    view.look.toggleMotion()
-    try enter(client, "拒收")
-    try check(working(client), "paused motion hid the status")
-    try await inspectSentBubble(doc, animates: false)
-    try await wait { view.editor.input.string == "拒收" }
-    try check(!working(client) && !doc.string.contains("拒收"), "rejected message remained in transcript")
-    view.look.toggleMotion()
-    view.editor.replace("")
-    try enter(client, "秒答")
-    try check(working(client), "next send lost its feedback")
-    try await wait { session.canSend && session.snapshot.items.last?.id == "a3" }
-    try check(!working(client) && doc.string.contains("收到"), "held back a fast answer")
-    try await inspectSentBubble(doc, animates: view.look.animatesControls)
-    let messages = client.transcript.lines.map(\.text)
-    try enter(client, "仍在等待")
-    try await wait { session.active?.id == "offline" }
-    try check(working(client), "waiting state ended on receipt")
-    session.disconnect()
-    try check(!working(client), "disconnect left a waiting state")
-    return messages
 }
 
 @MainActor

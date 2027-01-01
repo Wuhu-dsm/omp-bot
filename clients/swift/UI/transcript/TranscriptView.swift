@@ -83,7 +83,7 @@ private final class ScrollRail: Plane {
             return
         }
         NSAnimationContext.runAnimationGroup {
-            $0.duration = GlassMotion.hoverDuration
+            $0.duration = DesktopMotion.hoverDuration
             view.animator().alphaValue = value
         }
     }
@@ -128,17 +128,15 @@ final class TranscriptView: Plane {
         let id: String
         let kind: TranscriptDocument.Block.Kind
         let offset: CGFloat
+        var character: Int?
+        var lineOffset: CGFloat = 0
     }
 
     private let theme: DesktopAppearance
-    private let bubbleSurfaces = TextGlass(radius: GlassMetrics.bubbleRadius)
-    private let cardSurfaces = TextGlass(radius: RichControls.radius)
-    private let codeSurfaces = TextGlass(radius: InlineCode.radius, opacity: 0.6)
     private let pane = ReadingPane()
     private let document: TranscriptDocument
     private let rail: ScrollRail
     private let jump: Action
-    private lazy var jumpGlass = GlassHost(theme, radius: 14)
     private(set) var lines: [TranscriptLine] = []
     var visibleSources: Set<String> { document.sources }
     var visibleSummaries: Set<String> { conversation.flatMap { open[$0] } ?? [] }
@@ -177,7 +175,7 @@ final class TranscriptView: Plane {
         self.theme = theme
         rail = ScrollRail(theme)
         document = TranscriptDocument(theme, pasteboard: pasteboard)
-        jump = Action(theme, "回到底部", icon: "arrow.down", style: .subtle)
+        jump = Action(theme, "回到底部", style: .subtle)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -194,15 +192,15 @@ final class TranscriptView: Plane {
         pane.onReachTop = { [weak self] in
             if self?.hasEarlier == true, self?.visibleRows.lowerBound == 0 { self?.onEarlier?() }
         }
-        document.onBubbleMoved = { [weak self] in self?.positionGlass() }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
         document.onReflow = { [weak self] in self?.invalidate() }
         document.onToggle = { [weak self] id in self?.change(id) }
-        jump.radius = 14
+        jump.radius = 16
+        jump.image = NianGaoIcon.latest.image(theme, size: 18)
         jump.perform = { [weak self] in self?.returnToTail() }
         rail.onPosition = { [weak self] fraction in self?.move(to: fraction) }
         rail.onWheel = { [weak self] event in self?.pane.scrollWheel(with: event) }
-        install(pane, rail, jumpGlass, jump)
+        install(pane, rail, jump)
         apply()
     }
 
@@ -210,7 +208,6 @@ final class TranscriptView: Plane {
 
     func apply() {
         rail.thumb.layer?.backgroundColor = theme.palette.secondary.withAlphaComponent(1).cgColor
-        jumpGlass.apply(theme)
         jump.needsDisplay = true
         invalidate()
     }
@@ -326,16 +323,17 @@ final class TranscriptView: Plane {
         } else {
             document.fit(pane.contentSize)
         }
-        // Reserve the bubble action column even when its button is hidden.
-        let right = readingRect.maxX
-        let preferred = bounds.width - 48
-        let jumpX = preferred >= right + 4 ? preferred : right - BubbleActions.clearance - 4 - 28
-        jump.place(max(0, jumpX), bounds.height - 32, 28, 28)
-        jumpGlass.frame = jump.frame
+        jump.place(bounds.midX - 16, bounds.height - 48, 32, 32)
         var target = limit
         if let anchor {
             if let block = document.blocks.first(where: { $0.id == anchor.id && $0.kind == anchor.kind }) {
                 target = block.frame.minY + anchor.offset
+                if let character = anchor.character, character < block.range.length,
+                   let layout = document.layoutManager {
+                    let glyph = layout.glyphIndexForCharacter(at: block.range.location + character)
+                    let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                    target = document.textContainerOrigin.y + line.minY + anchor.lineOffset
+                }
             } else if let message = document.blocks.first(where: { $0.id == anchor.id }) {
                 target = message.frame.minY
             }
@@ -344,7 +342,23 @@ final class TranscriptView: Plane {
         pane.reflectScrolledClipView(pane.contentView)
         dirty = false
         rebuilding = false
-        positionChanged()
+        positionChanged(retaining: target >= 0 && target <= limit ? anchor : nil)
+    }
+
+    // Track a character on the first visible line so a live column resize rewraps
+    // around the reader. Keep a row-relative fallback for non-text controls.
+    private func anchor(at y: CGFloat, in row: TranscriptDocument.Block) -> Anchor {
+        var saved = Anchor(id: row.id, kind: row.kind, offset: y - row.frame.minY)
+        guard row.isText, y >= row.frame.minY, let layout = document.layoutManager,
+              let container = document.textContainer, layout.numberOfGlyphs > 0 else { return saved }
+        let point = NSPoint(x: 0, y: y - document.textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: point, in: container)
+        guard glyph < layout.numberOfGlyphs else { return saved }
+        let character = layout.characterIndexForGlyph(at: glyph)
+        guard NSLocationInRange(character, row.range) else { return saved }
+        saved.character = character - row.range.location
+        saved.lineOffset = point.y - layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).minY
+        return saved
     }
 
     private func selectedSpan() -> (() -> Void)? {
@@ -428,7 +442,7 @@ final class TranscriptView: Plane {
         pane.reflectScrolledClipView(pane.contentView)
     }
 
-    private func positionGlass() {
+    private func locateFirstBlock() {
         guard !rebuilding else { return }
         let visible = pane.documentVisibleRect
         let blocks = document.blocks
@@ -438,28 +452,6 @@ final class TranscriptView: Plane {
             while firstBlock > 0 && blocks[firstBlock - 1].frame.maxY >= top { firstBlock -= 1 }
             while firstBlock < blocks.count && blocks[firstBlock].frame.maxY < top { firstBlock += 1 }
         } else { firstBlock = 0 }
-        var bubbles = [NSRect](), code = [NSRect](), cards = [NSRect]()
-        if theme.usesGlass {
-            // A sent bubble can still be entering just below its final position.
-            for row in blocks[max(0, firstBlock - 1)...] {
-                if orderedBlocks && row.frame.minY >= visible.maxY { break }
-                if row.bubbleWidth > 0 {
-                    let frame = document.bubbleFrame(row)
-                    if frame.intersects(visible) { bubbles.append(convert(frame, from: document)) }
-                } else if row.frame.intersects(visible) {
-                    let frames = row.rich?.cardFrames ?? []
-                    for frame in frames where frame.intersects(visible) {
-                        cards.append(convert(frame, from: document))
-                    }
-                    for frame in row.inlineCode where frame.intersects(visible) && !frames.contains(where: { $0.contains(frame) }) {
-                        code.append(convert(frame, from: document))
-                    }
-                }
-            }
-        }
-        bubbleSurfaces.position(bubbles, below: pane)
-        cardSurfaces.position(cards, below: pane)
-        codeSurfaces.position(code, below: pane)
     }
 
     private func updateRail(at y: CGFloat) {
@@ -471,19 +463,30 @@ final class TranscriptView: Plane {
         rail.thumb.place(4, fraction * (rail.bounds.height - height), 5, height)
     }
 
-    private func positionChanged() {
+    private func positionChanged(retaining saved: Anchor? = nil) {
         guard !rebuilding && !dirty else { return }
-        positionGlass()
+        locateFirstBlock()
         onReadingLayout?()
         let y = pane.contentView.bounds.minY
         let atLast = visibleRows.upperBound == lines.count
         let bottom = atLast && limit - y <= 5
+        if jump.isHidden && !bottom && theme.animatesControls {
+            let rise = CABasicAnimation(keyPath: "transform.translation.y")
+            rise.fromValue = 8
+            rise.toValue = 0
+            rise.duration = 0.15
+            rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            jump.layer?.add(rise, forKey: "rise")
+        }
         jump.isHidden = bottom
-        jumpGlass.isHidden = bottom || !theme.usesGlass
         updateRail(at: y)
         guard let conversation, !lines.isEmpty else { return }
         if !bottom, let block = document.blocks[firstBlock...].first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
-            reading[conversation] = Anchor(id: block.id, kind: block.kind, offset: y - block.frame.minY)
+            if let saved, saved.character != nil, saved.id == block.id, saved.kind == block.kind {
+                reading[conversation] = saved
+            } else {
+                reading[conversation] = anchor(at: y, in: block)
+            }
             if limit > 10 && ((y < 5 && visibleRows.lowerBound > 0) || (limit - y < 5 && !atLast)) {
                 dirty = true
                 needsLayout = true

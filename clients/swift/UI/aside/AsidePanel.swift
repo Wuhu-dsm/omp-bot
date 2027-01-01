@@ -5,9 +5,6 @@ final class AsidePanel: ContentDrawer {
     let home, back, new: Action
     private let header = caption("侧问概览")
     private let blank = caption("还没有侧问")
-    private lazy var navigation = GlassHost(theme, radius: 15)
-    private lazy var createGlass = GlassHost(theme, radius: 15)
-    private lazy var selection = GlassHost(theme, radius: GlassMetrics.controlRadius)
     private let index = Plane()
     private let scroll = NSScrollView()
     private let rows = Plane()
@@ -25,11 +22,12 @@ final class AsidePanel: ContentDrawer {
         self.path = path
         home = Action(theme, "查看主会话", icon: "chevron.left", text: "主会话")
         back = Action(theme, "返回侧问", icon: "arrow.uturn.forward", text: "返回侧问")
-        new = Action(theme, "新建侧问", icon: "plus", text: "新建侧问", style: .subtle)
+        new = Action(theme, "新建侧问", text: "新建侧问", style: .subtle)
         super.init(theme, subject: "侧问")
+        new.image = NianGaoIcon.plus.image(theme, size: 16)
         setAccessibilityLabel("侧边聊天")
         panel.install(index)
-        index.install(navigation, createGlass, header, home, back, new, scroll, blank)
+        index.install(header, home, back, new, scroll, blank)
         scroll.drawsBackground = false
         scroll.documentView = rows
         scroll.hasVerticalScroller = true
@@ -46,7 +44,6 @@ final class AsidePanel: ContentDrawer {
 
     override func apply() {
         super.apply()
-        for host in [navigation, createGlass, selection] { host.apply(theme) }
         header.font = theme.font(.bodyStrong)
         header.textColor = theme.palette.ink
         blank.font = theme.font(.label)
@@ -59,7 +56,6 @@ final class AsidePanel: ContentDrawer {
         available = state.connected && state.review == nil && state.approval == nil
         writable = state.editable && available
         new.isHidden = !writable
-        createGlass.isHidden = new.isHidden
         visible?.writable = writable
     }
 
@@ -99,7 +95,7 @@ final class AsidePanel: ContentDrawer {
     }
 
     func open() {
-        guard available else { return }
+        guard available, (window?.contentView as? Workspace)?.backdrop.coveredByPanel != true else { return }
         if let visible { show(visible) }
         else if topics.isEmpty && writable { new.perform?() }
         else { overview() }
@@ -137,11 +133,11 @@ final class AsidePanel: ContentDrawer {
         back.isHidden = last == nil
         blank.isHidden = !topics.isEmpty
         rows.subviews.forEach { $0.removeFromSuperview() }
-        if last != nil { rows.addSubview(selection) }
         for topic in topics {
             let label = topic.title.isEmpty ? "新侧问" : topic.title
-            let row = Action(theme, label, icon: topic.promoted ? "arrow.triangle.branch" : "bubble.left",
-                             text: label, style: last === topic ? .picked : .plain)
+            let row = Action(theme, label, text: label, style: last === topic ? .picked : .plain, role: .body)
+            row.image = (topic.promoted ? NianGaoIcon.branch : .bubble).image(theme, size: 18)
+            row.setAccessibilityValue(last === topic ? "当前侧问" : "")
             row.leading = true
             row.perform = { [weak self, weak topic] in if let topic { self?.show(topic) } }
             rows.addSubview(row)
@@ -162,17 +158,14 @@ final class AsidePanel: ContentDrawer {
         index.frame = bounds
         let w = bounds.width, h = bounds.height
         header.place(19, 13, w - 100, 24)
-        navigation.place(10, 46, back.isHidden ? 85 : 188, 30)
-        home.place(10, 46, 85, 30)
-        back.place(98, 46, 100, 30)
-        new.place(w - 114, 46, 100, 30)
-        createGlass.frame = new.frame
+        home.place(10, 46, 85, 32)
+        back.place(98, 46, 100, 32)
+        new.place(w - 118, 46, 106, 32)
         scroll.place(10, 85, w - 20, h - 100)
         blank.place(19, 105, w - 38, 22)
         rows.place(0, 0, scroll.contentSize.width, CGFloat(topics.count) * 38)
         for (i, row) in rows.subviews.compactMap({ $0 as? Action }).enumerated() {
-            row.place(0, CGFloat(i) * 38, rows.bounds.width, 34)
-            if row.style == .picked { selection.frame = row.frame }
+            row.place(0, CGFloat(i) * 38, rows.bounds.width, 36)
         }
     }
 }

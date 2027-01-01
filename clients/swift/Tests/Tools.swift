@@ -31,6 +31,20 @@ func inspectToolGuard(_ view: Workspace) throws -> [String] {
     state.canApprove = true
     view.update(state)
     try check(stale.isEnabled, "first card never enabled")
+    view.editor.examples.perform?()
+    view.update(state)
+    view.aside.open()
+    view.layoutSubtreeIfNeeded()
+    try check(view.composerPopup != nil && window.firstResponder === view.composerPopup &&
+              card.covered && !stale.isEnabled && visible.last == .some(nil),
+              "state refresh or side chat dismissed the popup over a pending approval")
+    try check(view.handle(key(53, "")), "close approval popup")
+    view.layoutSubtreeIfNeeded()
+    try check(!card.covered && !stale.isEnabled && actions.isEmpty, "guard missing on popup dismissal")
+    state.canApprove = false
+    view.update(state)
+    state.canApprove = true
+    view.update(state)
     view.toggleSidebar()
     view.layoutSubtreeIfNeeded()
     stale.performClick(nil)
@@ -135,8 +149,10 @@ func inspectToolProgress(_ view: Workspace, root: URL) async throws -> [[String]
         let rows = doc.blocks.filter { $0.kind == .tool }
         let buttons = rows.compactMap { $0.control as? Action }
         try check(rows.count == 2 && buttons.count == 2, "tool rows not paired")
-        try check(rows.allSatisfy { $0.frame.height == 34 } && buttons.allSatisfy { $0.image != nil },
-                  "missing native tool controls")
+        try check(rows[1].frame.minY >= rows[0].frame.maxY + 2 &&
+                  buttons.allSatisfy { $0.frame.height == 32 && $0.image != nil &&
+                      !$0.title.isEmpty && !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled },
+                  "missing or overlapping native tool controls \(rows.map(\.frame))")
         try check(session.tools.map(\.toolCallId) == ["call-a", "call-b"], "wrong ordering")
         try check(session.tools.map(\.state) == [round == 0 ? .progress : .completed, .blocked], "stale progress")
         try check(session.active?.state == .running, "tool result ended task")

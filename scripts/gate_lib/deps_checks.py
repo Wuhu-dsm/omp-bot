@@ -82,24 +82,35 @@ def is_production_code(path: str) -> bool:
             and path.endswith(SOURCES))
 
 
-def glass_surfaces(path: str, source: str):
-    """Guard the native material boundary and obvious unbacked panel declarations."""
-    source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
-    require(not re.search(r'\bclearGlass\s*:', source), f'{path}: GlassKit forbids material overrides')
-    if path == 'clients/swift/UI/shell/Appearance/GlassKit.swift':
-        require(re.search(r'\.glassEffect\s*\(\s*\.clear\s*,', source)
-                and not re.search(r'\.glassEffect\s*\((?!\s*\.clear\s*,)', source)
-                and re.search(r'\.style\s*=\s*\.clear\b', source),
-                f'{path}: GlassKit must use clear glass in SwiftUI and AppKit')
-        return
-    require(not re.search(r'\bNS(?:Glass|Visual)EffectView\b|\.glassEffect\s*\(|'
-                          r'\.(?:ultraThin|thin|regular|thick|ultraThick)Material\b', source),
-            f'{path}: use GlassKit for cards and panels')
-    # Data models named Card and native controllers do not paint their own surfaces.
+def native_typography(path: str, source: str):
+    shared = 'clients/swift/UI/shell/Appearance/DesktopTypography.swift'
+    require(not re.search(r'Songti|TsangerJinKai|Ioskeley[- ]?Mono|Geist-(?:Regular|SemiBold)|'
+                          r'\.(?:bold|fontWeight)\s*\(|\.(?:font|chatFont)\s*\(\s*\d|'
+                          r'\bText\s*\([^\n]*\)\s*\.font\s*\(\s*\.system\b|'
+                          r'\.font\s*\(\s*\.custom\b|\bFont\s*\(\s*NSFont\s*\(\s*name:', source),
+            f'{path}: bypasses shared typography roles')
+    if path != shared:
+        require(not re.search(r'\.(?:system|monospacedSystem)Font\s*\(|\bNSFont\s*\(\s*descriptor:', source),
+                f'{path}: system typography belongs in {shared}')
+        if path != 'clients/swift/UI/rich/MathText.swift':
+            require(not re.search(r'\bNSFont\s*\(\s*name:', source), f'{path}: hard-coded typography')
+
+
+def desktop_surfaces(path: str, source: str):
+    require(not re.search(r'\b(?:NSGlassEffectView|GlassSurface|clearGlass)\b|\.glassEffect\s*\(|'
+                          r'\.(?:ultraThin|thin|regular|thick|ultraThick)Material\b|'
+                          r'\bMaterial\.(?:ultraThin|thin|regular|thick|ultraThick)\b', source),
+            f'{path}: use opaque desktop surfaces')
+    if re.search(r'\bNSVisualEffectView\b', source):
+        require(path == 'clients/swift/UI/shell/Appearance/DesktopSurface.swift'
+                and re.search(r'\brole\s*==\s*\.menu\s*&&\s*\w+\.allowsMenuBlur\b', source)
+                and re.search(r'\bmaterial\s*=\s*\.menu\b', source)
+                and not re.search(r'\bmaterial\s*=(?!=)(?!\s*\.menu\b)', source),
+                f'{path}: only the shared menu surface supports optional blur')
     for view in re.finditer(r'\b(?:struct|class)\s+(\w*(?:Card|Panel|Drawer)(?:View)?)\s*(?:<[^{}]+>)?\s*:\s*'
                             r'(?:View|NSView|Plane)\b.*?(?=^\}|\Z)', source, re.M | re.S):
-        require(re.search(r'\b(?:Panel|GlassHost|GlassSurface|GlassInset|systemGlass)\s*\(', view[0]),
-                f'{path}: {view[1]} must share a GlassKit backing')
+        require(re.search(r'\b(?:Panel|DesktopHost|DesktopSurface|DesktopInset)\s*\(', view[0]),
+                f'{path}: {view[1]} must share a desktop surface')
 
 
 def import_boundaries(path: str, source: str):
@@ -117,7 +128,9 @@ def import_boundaries(path: str, source: str):
         if re.search(r'\bimport\s+(?:SwiftUI|AppKit|WinUI)\b', source):
             reject(not path.startswith('clients/swift/UI/'), 'visible module missing from Swift UI tree')
         if path.startswith('clients/swift/UI/') and path.endswith('.swift'):
-            glass_surfaces(path, source)
+            swift = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+            native_typography(path, swift)
+            desktop_surfaces(path, swift)
         if re.search(r'WKWebView|WebView2', source):
             reject(not path.startswith('clients/swift/UI/webview/'), 'system preview only')
         reject(re.search(r'AddHostObjectToScript|WebMessageReceived|PostWebMessageAs|'

@@ -131,17 +131,24 @@ async function build() {
 
 export function desktop<T>(root: string, action: string, binary = desktopBinary, ...args: string[]): Promise<T> {
   return withClientHome(async (env) => {
+    const vectors = action === "appearance-assets";
     const proc = Bun.spawn([binary, root, action, ...args], {
-      env,
+      env: vectors ? { ...env, CORESVG_VERBOSE: "1" } : env,
       cwd: swiftWork,
       stdin: "ignore",
       stdout: "pipe",
-      stderr: "inherit",
+      stderr: vectors ? "pipe" : "inherit",
       timeout: action.startsWith("appearance-") ? 90000 : 30000,
     });
-    const output = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0)
+    const [output, errors, status] = await Promise.all([
+      new Response(proc.stdout).text(),
+      vectors ? new Response(proc.stderr).text() : "",
+      proc.exited,
+    ]);
+    if (errors) process.stderr.write(errors);
+    if (status !== 0)
       throw Error("Swift " + action + " failed with " + (proc.signalCode ?? proc.exitCode));
+    if (/CoreSVG (?:warning|error|has logged an error)/i.test(errors)) throw Error("invalid desktop SVG");
     return JSON.parse(output);
   }, ["reader-preview", "reader-files", "project-preview"].includes(action));
 }

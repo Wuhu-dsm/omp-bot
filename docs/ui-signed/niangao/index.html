@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-accent="rose">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:; img-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>年糕 · catboy</title>
+<link rel="stylesheet" href="shell/layout.css">
+<link rel="stylesheet" href="shell/chat.css">
+<link rel="stylesheet" href="shell/transitions.css">
+<link rel="stylesheet" href="shell/rail.css">
+<link rel="stylesheet" href="shell/appearance.css">
+<link rel="stylesheet" href="shell/components.css">
+<link rel="stylesheet" href="shell/approval.css">
+<link rel="stylesheet" href="shell/prefs.css">
+<link rel="stylesheet" href="shell/profile.css">
+<link rel="stylesheet" href="shell/ideas.css">
+<link rel="stylesheet" href="shell/reactions.css">
+<link rel="stylesheet" href="shell/resize.css">
+<link rel="stylesheet" href="shell/actor.css">
+<link rel="stylesheet" href="shell/composer.css">
+<link rel="stylesheet" href="shell/launch.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16M6 8.5h.4m-.4 3h.4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+<symbol id="i-compose" viewBox="0 0 24 24"><path d="M12 4H8c-3 0-4 1-4 4v8c0 3 1 4 4 4h8c3 0 4-1 4-4v-4"/><path d="m10 14 .5-3L18 3.5a1.78 1.78 0 0 1 2.5 2.5L13 13.5zM16.8 4.8l2.4 2.4"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.01 1.13C7.33 1.13 7.64 1.12 7.93 1.19C8.18 1.25 8.41 1.34 8.62 1.47C8.88 1.63 9.09 1.85 9.32 2.08L10.36 3.13H18.2C19.03 3.13 19.7 3.12 20.24 3.17C20.8 3.21 21.29 3.31 21.76 3.55C22.49 3.92 23.08 4.51 23.45 5.24C23.69 5.71 23.79 6.2 23.83 6.76C23.88 7.3 23.88 7.97 23.88 8.8V15H23.87C23.87 15.92 23.87 16.68 23.82 17.3C23.76 18.02 23.63 18.64 23.34 19.21C22.88 20.13 22.13 20.88 21.21 21.34C20.64 21.64 20.02 21.76 19.3 21.82C18.59 21.88 17.71 21.88 16.6 21.88H7.4C6.29 21.88 5.41 21.88 4.7 21.82C3.98 21.76 3.36 21.64 2.79 21.34C1.87 20.88 1.12 20.13 0.66 19.21C0.37 18.64 0.24 18.02 0.18 17.3C0.13 16.68 0.13 15.92 0.13 15H0.13V6.8C0.13 5.97 0.12 5.3 0.17 4.76C0.21 4.2 0.31 3.71 0.55 3.24C0.92 2.51 1.51 1.92 2.24 1.55C2.71 1.31 3.2 1.21 3.76 1.17C4.3 1.12 4.97 1.13 5.8 1.13H7.01ZM5.8 8.88C4.95 8.88 4.36 8.88 3.9 8.91C3.45 8.95 3.21 9.02 3.04 9.11C2.64 9.31 2.31 9.64 2.11 10.04C2.02 10.21 1.95 10.45 1.91 10.9C1.88 11.36 1.88 11.95 1.88 12.8V14.6C1.88 15.73 1.88 16.53 1.93 17.16C1.98 17.77 2.07 18.14 2.22 18.42C2.52 19.01 2.99 19.48 3.58 19.78C3.86 19.93 4.23 20.02 4.84 20.07C5.47 20.12 6.27 20.13 7.4 20.13H16.6C17.73 20.13 18.53 20.12 19.16 20.07C19.77 20.02 20.14 19.93 20.42 19.78C21.01 19.48 21.48 19.01 21.78 18.42C21.93 18.14 22.02 17.77 22.07 17.16C22.12 16.53 22.13 15.73 22.13 14.6V12.8C22.13 11.95 22.12 11.36 22.09 10.9C22.05 10.45 21.98 10.21 21.89 10.04C21.69 9.64 21.36 9.31 20.96 9.11C20.79 9.02 20.55 8.95 20.1 8.91C19.64 8.88 19.05 8.88 18.2 8.88H5.8ZM5.8 2.88C4.95 2.88 4.36 2.88 3.9 2.91C3.45 2.95 3.21 3.02 3.04 3.11C2.64 3.31 2.31 3.64 2.11 4.04C2.02 4.21 1.95 4.45 1.91 4.9C1.88 5.36 1.88 5.95 1.88 6.8V7.76C1.99 7.69 2.11 7.61 2.24 7.55C2.71 7.31 3.2 7.21 3.76 7.17C4.3 7.12 4.97 7.13 5.8 7.13H18.2C19.03 7.13 19.7 7.12 20.24 7.17C20.8 7.21 21.29 7.31 21.76 7.55C21.88 7.61 22 7.68 22.12 7.76C22.12 7.42 22.11 7.14 22.09 6.9C22.05 6.45 21.98 6.21 21.89 6.04C21.69 5.64 21.36 5.31 20.96 5.11C20.79 5.02 20.55 4.95 20.1 4.91C19.64 4.88 19.05 4.88 18.2 4.88H9.64L9.38 4.62L8.08 3.32C7.8 3.03 7.75 2.99 7.71 2.97C7.65 2.93 7.59 2.91 7.52 2.89C7.48 2.88 7.41 2.88 7.01 2.88H5.8Z" fill="currentColor"/></symbol>
+<symbol id="i-bubble" viewBox="0 0 24 24" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 1.63C15.68 1.63 18.65 2.75 20.72 4.64C22.78 6.53 23.88 9.15 23.88 12C23.88 14.85 22.78 17.47 20.72 19.36C18.65 21.25 15.68 22.38 12 22.38C10 22.38 8.2 22.04 6.65 21.43C5.39 22.34 3.81 22.96 1.87 23.22C1.5 23.28 1.13 23.08 0.97 22.75C0.8 22.41 0.87 22 1.13 21.74C1.8 21.08 2.21 20.17 2.21 19.16C2.21 18.71 2.12 18.28 1.97 17.87C0.76 16.19 0.13 14.16 0.13 12C0.13 9.15 1.22 6.53 3.28 4.64C5.35 2.75 8.32 1.63 12 1.63ZM12 3.38C8.68 3.38 6.15 4.38 4.47 5.93C2.78 7.47 1.88 9.61 1.88 12C1.88 13.86 2.42 15.55 3.45 16.94C3.49 17 3.53 17.06 3.56 17.13C3.81 17.76 3.96 18.44 3.96 19.16C3.96 19.82 3.84 20.45 3.62 21.03C4.56 20.71 5.33 20.28 5.96 19.75C6.22 19.54 6.57 19.49 6.88 19.63C8.29 20.26 10 20.63 12 20.63C15.32 20.63 17.85 19.62 19.53 18.07C21.22 16.53 22.13 14.39 22.13 12C22.13 9.61 21.22 7.47 19.53 5.93C17.85 4.38 15.32 3.38 12 3.38Z" fill="currentColor"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.7 14.3A9 9 0 0 1 9.6 3.2a9.1 9.1 0 1 0 11.1 11.1Z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24" stroke="none"><path d="M12 20.47C12.48 20.47 12.87 20.86 12.88 21.35V23C12.88 23.48 12.48 23.88 12 23.88C11.52 23.88 11.13 23.48 11.13 23V21.35C11.13 20.86 11.52 20.47 12 20.47Z" fill="currentColor"/><path d="M4.77 17.99C5.11 17.65 5.67 17.65 6.01 17.99C6.35 18.33 6.35 18.89 6.01 19.23L4.84 20.4C4.5 20.74 3.95 20.74 3.6 20.4C3.26 20.05 3.26 19.5 3.6 19.16L4.77 17.99Z" fill="currentColor"/><path d="M17.99 17.99C18.33 17.65 18.89 17.65 19.23 17.99L20.4 19.16C20.74 19.5 20.74 20.05 20.4 20.4C20.05 20.74 19.5 20.74 19.16 20.4L17.99 19.23C17.65 18.89 17.65 18.33 17.99 17.99Z" fill="currentColor"/><path fill-rule="evenodd" clip-rule="evenodd" d="M12 5.13C15.8 5.13 18.88 8.2 18.88 12C18.88 15.8 15.8 18.88 12 18.88C8.2 18.88 5.13 15.8 5.13 12C5.13 8.2 8.2 5.13 12 5.13ZM12 6.88C9.17 6.88 6.88 9.17 6.88 12C6.88 14.83 9.17 17.13 12 17.13C14.83 17.13 17.13 14.83 17.13 12C17.13 9.17 14.83 6.88 12 6.88Z" fill="currentColor"/><path d="M2.65 11.13C3.14 11.13 3.53 11.52 3.53 12C3.53 12.48 3.14 12.87 2.65 12.88H1C0.52 12.88 0.13 12.48 0.13 12C0.13 11.52 0.52 11.13 1 11.13H2.65Z" fill="currentColor"/><path d="M23 11.13C23.48 11.13 23.88 11.52 23.88 12C23.88 12.48 23.48 12.88 23 12.88H21.35C20.86 12.87 20.47 12.48 20.47 12C20.47 11.52 20.86 11.13 21.35 11.13H23Z" fill="currentColor"/><path d="M3.6 3.6C3.95 3.26 4.5 3.26 4.84 3.6L6.01 4.77C6.35 5.11 6.35 5.67 6.01 6.01C5.67 6.35 5.11 6.35 4.77 6.01L3.6 4.84C3.26 4.5 3.26 3.95 3.6 3.6Z" fill="currentColor"/><path d="M19.16 3.6C19.5 3.26 20.05 3.26 20.4 3.6C20.74 3.95 20.74 4.5 20.4 4.84L19.23 6.01C18.89 6.35 18.33 6.35 17.99 6.01C17.65 5.67 17.65 5.11 17.99 4.77L19.16 3.6Z" fill="currentColor"/><path d="M12 0.13C12.48 0.13 12.88 0.52 12.88 1V2.65C12.87 3.14 12.48 3.53 12 3.53C11.52 3.53 11.13 3.14 11.13 2.65V1C11.13 0.52 11.52 0.13 12 0.13Z" fill="currentColor"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path stroke-width="2.35" d="M12 20V4M5.5 10.5 12 4l6.5 6.5"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" stroke="none" fill="currentColor"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 0.13C15.24 0.13 17.88 2.76 17.88 6V9.25C18.19 9.31 18.48 9.4 18.76 9.55C19.49 9.92 20.08 10.51 20.45 11.24C20.69 11.71 20.79 12.2 20.83 12.76C20.88 13.3 20.88 13.97 20.88 14.8V18.2C20.88 19.03 20.88 19.7 20.83 20.24C20.79 20.8 20.69 21.29 20.45 21.76C20.08 22.49 19.49 23.08 18.76 23.45C18.29 23.69 17.8 23.79 17.24 23.83C16.7 23.88 16.03 23.88 15.2 23.88H8.8C7.97 23.88 7.3 23.88 6.76 23.83C6.2 23.79 5.71 23.69 5.24 23.45C4.51 23.08 3.92 22.49 3.55 21.76C3.31 21.29 3.21 20.8 3.17 20.24C3.12 19.7 3.13 19.03 3.13 18.2V14.8C3.13 13.97 3.12 13.3 3.17 12.76C3.21 12.2 3.31 11.71 3.55 11.24C3.92 10.51 4.51 9.92 5.24 9.55C5.52 9.4 5.81 9.31 6.13 9.25V6C6.13 2.76 8.76 0.13 12 0.13ZM8.8 10.88C7.95 10.88 7.36 10.88 6.9 10.91C6.45 10.95 6.21 11.02 6.04 11.11C5.64 11.31 5.31 11.64 5.11 12.04C5.02 12.21 4.95 12.45 4.91 12.9C4.88 13.36 4.88 13.95 4.88 14.8V18.2C4.88 19.05 4.88 19.64 4.91 20.1C4.95 20.55 5.02 20.79 5.11 20.96C5.31 21.36 5.64 21.69 6.04 21.89C6.21 21.98 6.45 22.05 6.9 22.09C7.36 22.12 7.95 22.13 8.8 22.13H15.2C16.05 22.13 16.64 22.12 17.1 22.09C17.55 22.05 17.79 21.98 17.96 21.89C18.36 21.69 18.69 21.36 18.89 20.96C18.98 20.79 19.05 20.55 19.09 20.1C19.12 19.64 19.13 19.05 19.13 18.2V14.8C19.13 13.95 19.12 13.36 19.09 12.9C19.05 12.45 18.98 12.21 18.89 12.04C18.69 11.64 18.36 11.31 17.96 11.11C17.79 11.02 17.55 10.95 17.1 10.91C16.64 10.88 16.05 10.88 15.2 10.88H8.8ZM12 1.88C9.72 1.88 7.88 3.72 7.88 6V9.13H16.13V6C16.13 3.72 14.28 1.88 12 1.88Z" fill="currentColor"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 0C12.29 0 12.54 0.18 12.63 0.46L13.21 2.2C14.14 2.31 15.02 2.55 15.85 2.9L17.23 1.69C17.44 1.5 17.75 1.46 18 1.61C18.25 1.75 18.38 2.04 18.32 2.32L17.95 4.12C18.68 4.67 19.33 5.32 19.88 6.05L21.68 5.68C21.96 5.62 22.25 5.75 22.39 6C22.54 6.25 22.5 6.56 22.31 6.77L21.09 8.15C21.45 8.98 21.68 9.86 21.8 10.79L23.54 11.37C23.82 11.46 24 11.71 24 12C24 12.29 23.82 12.54 23.54 12.63L21.8 13.21C21.68 14.14 21.45 15.02 21.09 15.85L22.31 17.23C22.5 17.44 22.54 17.75 22.39 18C22.25 18.25 21.96 18.38 21.68 18.32L19.88 17.95C19.33 18.68 18.68 19.33 17.95 19.88L18.32 21.68C18.38 21.96 18.25 22.25 18 22.39C17.75 22.54 17.44 22.5 17.23 22.31L15.85 21.09C15.02 21.45 14.14 21.68 13.21 21.8L12.63 23.54C12.54 23.82 12.29 24 12 24C11.71 24 11.46 23.82 11.37 23.54L10.79 21.8C9.86 21.68 8.98 21.45 8.15 21.09L6.77 22.31C6.56 22.5 6.25 22.54 6 22.39C5.75 22.25 5.62 21.96 5.68 21.68L6.05 19.88C5.32 19.33 4.67 18.68 4.12 17.95L2.32 18.32C2.04 18.38 1.75 18.25 1.61 18C1.46 17.75 1.5 17.44 1.69 17.23L2.9 15.85C2.55 15.02 2.31 14.14 2.2 13.21L0.46 12.63C0.18 12.54 5.2e-05 12.29 0 12C1.25e-08 11.71 0.18 11.46 0.46 11.37L2.2 10.79C2.31 9.86 2.55 8.98 2.9 8.15L1.69 6.77C1.5 6.56 1.46 6.25 1.61 6C1.75 5.75 2.04 5.62 2.32 5.68L4.12 6.05C4.67 5.32 5.32 4.67 6.05 4.12L5.68 2.32C5.62 2.04 5.75 1.75 6 1.61C6.25 1.46 6.56 1.5 6.77 1.69L8.15 2.9C8.98 2.55 9.86 2.31 10.79 2.2L11.37 0.46C11.46 0.18 11.71 4.07e-07 12 0ZM15.16 12.88C14.77 14.26 13.51 15.27 12 15.27C11.72 15.27 11.44 15.24 11.18 15.17L8.72 19.43C9.72 19.88 10.83 20.13 12 20.13C16.19 20.13 19.64 16.95 20.08 12.88L15.16 12.88ZM7.2 5.44C5.19 6.92 3.88 9.31 3.88 12C3.88 14.69 5.19 17.08 7.2 18.56L9.66 14.29C9.08 13.7 8.72 12.89 8.72 12C8.72 11.11 9.08 10.3 9.67 9.71L7.2 5.44ZM12 10.47C11.16 10.47 10.47 11.16 10.47 12C10.47 12.84 11.16 13.52 12 13.52C12.84 13.52 13.52 12.84 13.52 12C13.52 11.16 12.84 10.47 12 10.47ZM12 3.88C10.83 3.88 9.72 4.12 8.72 4.57L11.18 8.83C11.44 8.76 11.72 8.72 12 8.72C13.51 8.72 14.77 9.74 15.16 11.13L20.08 11.13C19.64 7.05 16.19 3.88 12 3.88Z" fill="currentColor"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v.5M6.7 9l.5.3M6.5 14l.5-.2M17.5 14l-.5-.2M12 14l3.5-5.5"/><circle cx="12" cy="14" r="1"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24" stroke="none"><path d="M15.73 7.62C16.02 7.24 16.57 7.16 16.95 7.45C17.34 7.75 17.41 8.29 17.12 8.68L11.67 15.88C11.51 16.08 11.27 16.21 11.02 16.22C10.76 16.24 10.51 16.14 10.33 15.95L6.94 12.35C6.61 12 6.62 11.45 6.97 11.11C7.33 10.78 7.88 10.8 8.21 11.15L10.9 14L15.73 7.62Z" fill="currentColor"/><path fill-rule="evenodd" clip-rule="evenodd" d="M12.34 0.21C12.61 0.24 12.86 0.3 13.23 0.38L18.68 1.59C19.12 1.69 19.49 1.77 19.79 1.86C20.11 1.95 20.4 2.07 20.68 2.27C21.1 2.58 21.44 2.99 21.64 3.47C21.78 3.78 21.83 4.1 21.85 4.42C21.88 4.74 21.88 5.12 21.88 5.57V10.65C21.88 13.27 21.88 14.77 21.44 16.14C21.06 17.31 20.44 18.4 19.61 19.32C18.66 20.39 17.35 21.14 15.09 22.46L14.05 23.07C13.52 23.38 13.08 23.64 12.6 23.75C12.21 23.83 11.79 23.83 11.4 23.75C10.92 23.64 10.48 23.38 9.95 23.07L8.91 22.46C6.65 21.14 5.34 20.39 4.39 19.32C3.56 18.4 2.94 17.31 2.56 16.14C2.12 14.77 2.13 13.27 2.13 10.65V5.57C2.13 5.12 2.12 4.74 2.15 4.42C2.17 4.1 2.22 3.78 2.36 3.47C2.56 2.99 2.9 2.58 3.32 2.27C3.6 2.07 3.89 1.95 4.21 1.86C4.51 1.77 4.88 1.69 5.32 1.59L10.77 0.38C11.14 0.3 11.39 0.24 11.66 0.21C11.89 0.19 12.11 0.19 12.34 0.21ZM11.81 1.96C11.69 1.97 11.56 1.99 11.15 2.09L5.7 3.3C5.24 3.4 4.94 3.47 4.71 3.54C4.49 3.6 4.4 3.65 4.34 3.69C4.18 3.81 4.05 3.97 3.97 4.16C3.94 4.23 3.91 4.33 3.89 4.55C3.88 4.79 3.88 5.1 3.88 5.57V10.65C3.88 13.39 3.89 14.56 4.22 15.6C4.53 16.54 5.03 17.42 5.69 18.16C6.42 18.97 7.43 19.57 9.79 20.95L10.83 21.55C11.47 21.93 11.62 22 11.76 22.03C11.92 22.07 12.08 22.07 12.24 22.03C12.38 22 12.53 21.93 13.17 21.55L14.21 20.95C16.57 19.57 17.58 18.97 18.31 18.16C18.97 17.42 19.47 16.54 19.78 15.6C20.11 14.56 20.13 13.39 20.13 10.65V5.57C20.13 5.1 20.12 4.79 20.11 4.55C20.09 4.33 20.06 4.23 20.03 4.16C19.95 3.97 19.82 3.81 19.66 3.69C19.6 3.65 19.51 3.6 19.29 3.54C19.06 3.47 18.76 3.4 18.3 3.3L12.85 2.09C12.44 2 12.31 1.97 12.19 1.96C12.06 1.95 11.94 1.95 11.81 1.96Z" fill="currentColor"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24" stroke="none"><path d="M18.63 16.11C18.8 16.11 18.96 16.1 19.1 16.09C19.55 16.05 19.79 15.98 19.96 15.89C20.36 15.69 20.69 15.36 20.89 14.96C20.98 14.79 21.05 14.55 21.09 14.1C21.12 13.64 21.13 13.05 21.13 12.2L21.13 5.8C21.13 4.95 21.12 4.36 21.09 3.9C21.05 3.45 20.98 3.21 20.89 3.04C20.69 2.64 20.36 2.31 19.96 2.11C19.79 2.02 19.55 1.95 19.1 1.91C18.64 1.88 18.05 1.88 17.2 1.88L12.8 1.88C11.95 1.88 11.36 1.88 10.9 1.91C10.45 1.95 10.21 2.02 10.04 2.11C9.64 2.31 9.31 2.64 9.11 3.04C9.02 3.21 8.95 3.45 8.91 3.9C8.9 4.04 8.89 4.2 8.89 4.38L7.14 4.38C7.15 4.15 7.15 3.95 7.17 3.76C7.21 3.2 7.31 2.71 7.55 2.24C7.92 1.51 8.51 0.92 9.24 0.55C9.71 0.31 10.2 0.21 10.76 0.17C11.3 0.12 11.97 0.13 12.8 0.13L17.2 0.13C18.03 0.13 18.7 0.12 19.24 0.17C19.8 0.21 20.29 0.31 20.76 0.55C21.49 0.92 22.08 1.51 22.45 2.24C22.69 2.71 22.79 3.2 22.83 3.76C22.88 4.3 22.88 4.97 22.88 5.8L22.88 12.2C22.88 13.03 22.88 13.7 22.83 14.24C22.79 14.8 22.69 15.29 22.45 15.76C22.08 16.49 21.49 17.08 20.76 17.45C20.29 17.69 19.8 17.79 19.24 17.83C19.05 17.85 18.85 17.86 18.63 17.86V16.11Z" fill="currentColor"/><path fill-rule="evenodd" clip-rule="evenodd" d="M6.8 23.88C5.97 23.88 5.3 23.88 4.76 23.83C4.2 23.79 3.71 23.69 3.24 23.45C2.51 23.08 1.92 22.49 1.55 21.76C1.31 21.29 1.21 20.8 1.17 20.24C1.12 19.7 1.13 19.03 1.13 18.2L1.13 11.8C1.13 10.97 1.12 10.3 1.17 9.76C1.21 9.2 1.31 8.71 1.55 8.24C1.92 7.51 2.51 6.92 3.24 6.55C3.71 6.31 4.2 6.21 4.76 6.17C5.3 6.12 5.97 6.13 6.8 6.13L11.2 6.13C12.03 6.13 12.7 6.12 13.24 6.17C13.8 6.21 14.29 6.31 14.76 6.55C15.49 6.92 16.08 7.51 16.45 8.24C16.69 8.71 16.79 9.2 16.83 9.76C16.88 10.3 16.88 10.97 16.88 11.8L16.88 18.2C16.88 19.03 16.88 19.7 16.83 20.24C16.79 20.8 16.69 21.29 16.45 21.76C16.08 22.49 15.49 23.08 14.76 23.45C14.29 23.69 13.8 23.79 13.24 23.83C12.7 23.88 12.03 23.88 11.2 23.88H6.8ZM11.2 22.13C12.05 22.13 12.64 22.12 13.1 22.09C13.55 22.05 13.79 21.98 13.96 21.89C14.36 21.69 14.69 21.36 14.89 20.96C14.98 20.79 15.05 20.55 15.09 20.1C15.12 19.64 15.13 19.05 15.13 18.2L15.13 11.8C15.13 10.95 15.12 10.36 15.09 9.9C15.05 9.45 14.98 9.21 14.89 9.04C14.69 8.64 14.36 8.31 13.96 8.11C13.79 8.02 13.55 7.95 13.1 7.91C12.64 7.88 12.05 7.88 11.2 7.88L6.8 7.88C5.95 7.88 5.36 7.88 4.9 7.91C4.45 7.95 4.21 8.02 4.04 8.11C3.64 8.31 3.31 8.64 3.11 9.04C3.02 9.21 2.95 9.45 2.91 9.9C2.88 10.36 2.88 10.95 2.88 11.8L2.88 18.2C2.88 19.05 2.88 19.64 2.91 20.1C2.95 20.55 3.02 20.79 3.11 20.96C3.31 21.36 3.64 21.69 4.04 21.89C4.21 21.98 4.45 22.05 4.9 22.09C5.36 22.12 5.95 22.13 6.8 22.13H11.2Z" fill="currentColor"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.9"/><path d="m15.5 15.5 5 5"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" stroke="none"><path d="M19.8 3.98C20.09 3.59 20.63 3.51 21.02 3.8C21.41 4.08 21.49 4.63 21.2 5.02L9.7 20.52C9.55 20.74 9.3 20.86 9.03 20.87C8.77 20.88 8.51 20.77 8.34 20.57L2.34 13.57C2.02 13.2 2.06 12.65 2.43 12.34C2.8 12.02 3.35 12.06 3.66 12.43L8.95 18.6L19.8 3.98Z" fill="currentColor"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.8a1.7 1.7 0 0 1 2.6-1.4l12 7.2a1.65 1.65 0 0 1 0 2.8l-12 7.2A1.7 1.7 0 0 1 6 19.2z"/></symbol>
+<symbol id="i-desktop" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13.8" rx="2.5"/><path d="M12 18v3m-4 0h8"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24" stroke="none"><path d="M14 11.13C14.48 11.13 14.88 11.52 14.88 12C14.88 12.48 14.48 12.88 14 12.88H8C7.52 12.88 7.13 12.48 7.13 12C7.13 11.52 7.52 11.13 8 11.13H14Z" fill="currentColor" style="fill:black;fill-opacity:1;"/><path d="M16 6.13C16.48 6.13 16.88 6.52 16.88 7C16.88 7.48 16.48 7.88 16 7.88H8C7.52 7.88 7.13 7.48 7.13 7C7.13 6.52 7.52 6.13 8 6.13H16Z" fill="currentColor" style="fill:black;fill-opacity:1;"/><path fill-rule="evenodd" clip-rule="evenodd" d="M14.6 0.13C15.71 0.13 16.59 0.12 17.3 0.18C18.02 0.24 18.64 0.37 19.21 0.66C20.13 1.12 20.88 1.87 21.34 2.79C21.63 3.36 21.76 3.98 21.82 4.7C21.88 5.41 21.88 6.29 21.88 7.4V16.6C21.88 17.71 21.88 18.59 21.82 19.3C21.76 20.02 21.63 20.64 21.34 21.21C20.88 22.13 20.13 22.88 19.21 23.34C18.64 23.63 18.02 23.76 17.3 23.82C16.59 23.88 15.71 23.88 14.6 23.88H9.4C8.29 23.88 7.41 23.88 6.7 23.82C5.98 23.76 5.36 23.63 4.79 23.34C3.87 22.88 3.12 22.13 2.66 21.21C2.37 20.64 2.24 20.02 2.18 19.3C2.12 18.59 2.13 17.71 2.13 16.6V7.4C2.13 6.29 2.12 5.41 2.18 4.7C2.24 3.98 2.37 3.36 2.66 2.79C3.12 1.87 3.87 1.12 4.79 0.66C5.36 0.37 5.98 0.24 6.7 0.18C7.41 0.12 8.29 0.13 9.4 0.13H14.6ZM9.4 1.88C8.27 1.88 7.47 1.88 6.84 1.93C6.23 1.98 5.86 2.07 5.58 2.22C4.99 2.52 4.52 2.99 4.22 3.58C4.07 3.86 3.98 4.23 3.93 4.84C3.88 5.47 3.88 6.27 3.88 7.4V16.6C3.88 17.73 3.88 18.53 3.93 19.16C3.98 19.77 4.07 20.14 4.22 20.42C4.52 21.01 4.99 21.48 5.58 21.78C5.86 21.93 6.23 22.02 6.84 22.07C7.47 22.12 8.27 22.13 9.4 22.13H14.6C15.73 22.13 16.53 22.12 17.16 22.07C17.77 22.02 18.14 21.93 18.42 21.78C19.01 21.48 19.48 21.01 19.78 20.42C19.93 20.14 20.02 19.77 20.07 19.16C20.12 18.53 20.13 17.73 20.13 16.6V7.4C20.13 6.27 20.12 5.47 20.07 4.84C20.02 4.23 19.93 3.86 19.78 3.58C19.48 2.99 19.01 2.52 18.42 2.22C18.14 2.07 17.77 1.98 17.16 1.93C16.53 1.88 15.73 1.88 14.6 1.88H9.4Z" fill="currentColor" style="fill:black;fill-opacity:1;"/></symbol>
+<symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 9a8.5 8.5 0 1 1 .5 7m-.8-12v5.5h5.5"/></symbol>
+<symbol id="i-equal" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3m-16 10h3m4 0h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M19.5 10c0 5.3-7.5 11.5-7.5 11.5S4.5 15.3 4.5 10a7.5 7.5 0 0 1 15 0z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><path stroke-width="2.3" d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4"/></symbol>
+<symbol id="i-paw" viewBox="0 0 24 24"><g stroke-width="1.65"><path d="M12 11c-2.7 0-3.7 2-5.5 4.2-1.4 1.7-1.5 3.8-.2 5s3.5.2 5.7.2 4.4 1 5.7-.2 1.2-3.3-.2-5C15.7 13 14.7 11 12 11Z"/><ellipse cx="4.1" cy="10" rx="1.8" ry="2.5" transform="rotate(-24 4 10)"/><ellipse cx="9.2" cy="5.6" rx="1.9" ry="2.7" transform="rotate(-10 9 6)"/><ellipse cx="14.8" cy="5.6" rx="1.9" ry="2.7" transform="rotate(10 15 6)"/><ellipse cx="19.9" cy="10" rx="1.8" ry="2.5" transform="rotate(24 20 10)"/></g></symbol>
+<symbol id="i-reply" viewBox="0 0 24 24"><path d="M19 5v7a3 3 0 0 1-3 3H5m5-5-5 5 5 5"/></symbol>
+<symbol id="i-latest" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
+<symbol id="i-system" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" stroke="none" d="M12 3v18a9 9 0 0 1 0-18"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M3 4.5c3-1 6-.5 9 1.5 3-2 6-2.5 9-1.5v14c-3-1-6-.5-9 1.5-3-2-6-2.5-9-1.5zM12 6v14"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+<symbol id="composer-arrow" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M11.45 2.32C11.79 2.04 12.3 2.06 12.62 2.38L20.12 9.88C20.46 10.22 20.46 10.78 20.12 11.12C19.78 11.46 19.22 11.46 18.88 11.12L12.87 5.11V21C12.87 21.48 12.48 21.88 12 21.88C11.52 21.87 11.12 21.48 11.12 21V5.11L5.12 11.12C4.78 11.46 4.22 11.46 3.88 11.12C3.54 10.78 3.54 10.22 3.88 9.88L11.38 2.38L11.45 2.32Z"/></symbol>
+<symbol id="composer-stop" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M14.6 2.13C15.71 2.13 16.59 2.12 17.3 2.18C18.02 2.24 18.64 2.37 19.21 2.66C20.13 3.12 20.88 3.87 21.34 4.79C21.63 5.36 21.76 5.98 21.82 6.7C21.88 7.41 21.88 8.29 21.88 9.4V14.6C21.88 15.71 21.88 16.59 21.82 17.3C21.76 18.02 21.63 18.64 21.34 19.21C20.88 20.13 20.13 20.88 19.21 21.34C18.64 21.63 18.02 21.76 17.3 21.82C16.59 21.88 15.71 21.88 14.6 21.88H9.4C8.29 21.88 7.41 21.88 6.7 21.82C5.98 21.76 5.36 21.63 4.79 21.34C3.87 20.88 3.12 20.13 2.66 19.21C2.37 18.64 2.24 18.02 2.18 17.3C2.12 16.59 2.13 15.71 2.13 14.6V9.4C2.13 8.29 2.12 7.41 2.18 6.7C2.24 5.98 2.37 5.36 2.66 4.79C3.12 3.87 3.87 3.12 4.79 2.66C5.36 2.37 5.98 2.24 6.7 2.18C7.41 2.12 8.29 2.13 9.4 2.13H14.6Z"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M19.5 9.13C19.98 9.13 20.38 9.52 20.38 10V10.5C20.38 14.83 17.09 18.39 12.88 18.83V21.13H15.5C15.98 21.13 16.38 21.52 16.38 22C16.38 22.48 15.98 22.88 15.5 22.88H8.5C8.02 22.88 7.63 22.48 7.63 22C7.63 21.52 8.02 21.13 8.5 21.13H11.13V18.83C6.91 18.39 3.63 14.83 3.63 10.5V10C3.63 9.52 4.02 9.13 4.5 9.13C4.98 9.13 5.38 9.52 5.38 10V10.5C5.38 14.16 8.34 17.13 12 17.13C15.66 17.13 18.63 14.16 18.63 10.5V10C18.63 9.52 19.02 9.13 19.5 9.13Z"/><path fill-rule="evenodd" d="M12 0.63C14.42 0.63 16.38 2.58 16.38 5V10.5C16.38 12.92 14.42 14.88 12 14.88C9.58 14.88 7.63 12.92 7.63 10.5V5C7.63 2.58 9.58 0.63 12 0.63ZM12 2.38C10.55 2.38 9.38 3.55 9.38 5V10.5C9.38 11.95 10.55 13.13 12 13.13C13.45 13.13 14.63 11.95 14.63 10.5V5C14.63 3.55 13.45 2.38 12 2.38Z"/></symbol>
+<symbol id="i-model" viewBox="0 0 24 24" stroke-width="1.75"><path d="M10.87 2.98a2.5 2.5 0 0 1 2.26 0l7.63 3.86a1.12 1.12 0 0 1 0 2L13.13 12.7a2.5 2.5 0 0 1-2.26 0L3.24 8.84a1.12 1.12 0 0 1 0-2z"/><path d="m2.75 12 8.12 4.1a2.5 2.5 0 0 0 2.26 0l8.12-4.1m-18.5 4.25 8.12 4.1a2.5 2.5 0 0 0 2.26 0l8.12-4.1"/></symbol>
+<symbol id="composer-plus" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 3.13C12.48 3.13 12.88 3.52 12.88 4V11.12H20C20.48 11.12 20.87 11.51 20.88 12C20.88 12.48 20.48 12.87 20 12.87H12.88V20C12.88 20.48 12.48 20.88 12 20.88C11.52 20.87 11.13 20.48 11.13 20V12.87H4C3.52 12.87 3.13 12.48 3.13 12C3.13 11.51 3.52 11.12 4 11.12H11.13V4C11.13 3.52 11.52 3.13 12 3.13Z"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M4 10C5.1 10 6 10.9 6 12C6 13.1 5.1 14 4 14C2.9 14 2 13.1 2 12C2 10.9 2.9 10 4 10Z"/><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M12 10C13.1 10 14 10.9 14 12C14 13.1 13.1 14 12 14C10.9 14 10 13.1 10 12C10 10.9 10.9 10 12 10Z"/><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M20 10C21.1 10 22 10.9 22 12C22 13.1 21.1 14 20 14C18.9 14 18 13.1 18 12C18 10.9 18.9 10 20 10Z"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M5.7 6.4H3.8A1.8 1.8 0 0 0 2 8.2v11a2.8 2.8 0 0 0 2.8 2.5h14.1c2 0 3.1-1.3 3.1-3.2V5.3c0-2-1.1-3.2-3.1-3.2h-11c-1.5 0-2.2.8-2.2 2.2v14.6c0 1.3-.3 2.5-1.4 2.7M11 7h6m-6 4h3.2"/></symbol>
+<symbol id="i-bulb" viewBox="0 0 24 24"><path d="M8 17c0-3.7-4-4.1-4-9a8 8 0 0 1 16 0c0 4.9-4 5.3-4 9M8 17h8v2.3a1.7 1.7 0 0 1-1.7 1.7H14l-.7 1.5h-2.6L10 21h-.3A1.7 1.7 0 0 1 8 19.3z" transform="translate(1 1.3) scale(.91)"/></symbol>
+<symbol id="i-info-round" viewBox="0 0 24 24" stroke="none"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.2a9.8 9.8 0 1 0 0 19.6a9.8 9.8 0 1 0 0-19.6ZM10.85 7a1.15 1.15 0 0 1 2.3 0v.5a1.15 1.15 0 0 1-2.3 0ZM10.85 11a1.15 1.15 0 0 1 2.3 0v6a1.15 1.15 0 0 1-2.3 0Z"/></symbol>
+<symbol id="i-tick" viewBox="0 0 24 24"><path d="m5 12 5 5 9-11" stroke-width="2.2"/></symbol>
+<symbol id="i-text-edit" viewBox="0 0 24 24"><path d="m4 20 4.5-1.2L20 7.3c1.1-1.2.7-2.5-.5-3.6-1-1-2.3-1.1-3.3-.1L5 15zM14.6 5.2l3.8 3.7"/></symbol>
+<symbol id="i-session" viewBox="0 0 24 24"><path d="M4 18c-1.3-1.7-2-3.5-2-5.7 0-5 4.2-9 10-9s10 4 10 9-4 8.7-10 8.7a11 11 0 0 1-5-1.1L3 21.2Z"/></symbol>
+<symbol id="i-field-search" viewBox="0 0 24 24"><path fill-rule="evenodd" fill="currentColor" stroke="none" d="M10 1.13C14.9 1.13 18.88 5.1 18.88 10C18.88 12.14 18.12 14.09 16.86 15.63L21.62 20.38C21.96 20.72 21.96 21.28 21.62 21.62C21.28 21.96 20.72 21.96 20.38 21.62L15.63 16.86C14.09 18.12 12.14 18.88 10 18.88C5.1 18.88 1.13 14.9 1.13 10C1.13 5.1 5.1 1.13 10 1.13ZM10 2.88C6.06 2.88 2.88 6.06 2.88 10C2.88 13.94 6.06 17.13 10 17.13C13.94 17.13 17.13 13.94 17.13 10C17.13 6.06 13.94 2.88 10 2.88Z"/></symbol>
+<symbol id="i-pref-keyboard" viewBox="0 0 24 24"><rect x="1.75" y="5" width="20.5" height="14" rx="3"/><path d="M5.5 9h.25m4 0H10m4 0h.25m4 0h.25m-13 3h.25m4 0H10m4 0h.25m4 0h.25M8.25 15.25h7.5"/></symbol>
+<symbol id="i-pr-pen" viewBox="0 0 24 24"><path d="m4 20 4-1L20 7a2.85 2.85 0 0 0-4-4L4 15l-1 5zM14 5l4 4"/></symbol>
+<symbol id="i-pr-bolt" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M23 12a11 11 0 1 0-22 0 11 11 0 1 0 22 0ZM13.9 3.7 6.6 13h5l-1.5 7.3 7.4-9.8h-5.1z"/></symbol>
+<symbol id="i-pr-list" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12"/><path d="M3.5 5h.1m-.1 7h.1m-.1 7h.1" stroke-width="2.9"/></symbol>
+<symbol id="i-pr-shield" viewBox="0 0 24 24"><path d="M4 5q0-1 1-1.3l7-2 7 2Q20 4 20 5v6q0 7-8 11-8-4-8-11z"/><path d="m8.5 11.8 2.6 2.6 4.5-5.2"/></symbol>
+<symbol id="i-pr-chat" viewBox="0 0 24 24"><path d="M5.5 17.8a9.4 9.4 0 1 1 4.6 2.2l-6.6 1.4zM8 10h8m-8 4h5"/></symbol>
+<symbol id="i-pr-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.2 3 3 6-7"/></symbol>
+<symbol id="i-pr-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 7v6m0 3.6v.1"/></symbol>
+<symbol id="i-pr-skip" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M5 19 19 5"/></symbol>
+<symbol id="i-pr-run" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9M12 7v5l3.5 2"/></symbol>
+<symbol id="i-msg-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M8.1 14.1a4.8 4.8 0 0 0 7.8 0"/><path d="M8.8 9.7v.1m6.4-.1v.1" stroke-width="2.5"/></symbol>
+<symbol id="i-msg-reply" viewBox="0 0 24 24"><path d="M10 4.1 2.7 11a1 1 0 0 0 .1 1.4l7.2 6.7a.8.8 0 0 0 1.3-.6v-4.2c4.2 0 7.3 1.4 9.6 4.9.4.5 1.2.2 1.1-.5-.8-6.2-4.1-10.1-10.7-10.1V4.7a.8.8 0 0 0-1.3-.6Z"/></symbol>
+<symbol id="i-msg-more" viewBox="0 0 24 24"><path d="M4.6 12h.1m7.25 0h.1m7.25 0h.1" stroke-width="3.25"/></symbol>
+<symbol id="i-msg-select" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16m-4 0h8"/></symbol>
+</defs></svg>
+<div id="boot" role="status" aria-label="正在打开工作区" hidden>
+ <div class="boot-ring" aria-hidden="true">
+  <svg viewBox="0 0 60 60">
+   <defs><linearGradient id="arc"><stop offset=".25" stop-color="#0082fb"/><stop offset=".7" stop-color="#0064e0"/><stop offset="1" stop-color="#0040dc"/></linearGradient></defs>
+   <circle cx="30" cy="30" r="26" stroke="url(#arc)" stroke-width="8" fill="none" stroke-linecap="round" stroke-dasharray="114 14 21.36 14"/>
+  </svg>
+ </div>
+ <div id="skeleton" aria-hidden="true">
+  <div id="skRail"><div><i></i><b></b><b></b><b></b><b></b><b></b></div><b></b></div>
+  <div id="skList"><b></b><b></b><b></b><b></b></div>
+  <div id="skWelcome"><i></i><b></b><b></b></div>
+  <div id="skChat"><b></b><b></b><b></b></div>
+  <div id="skTray"><svg class="ic"><use href="#composer-plus"/></svg><b></b><b></b><i></i></div>
+ </div>
+</div>
+<script src="shell/launch.js"></script>
+<div id="workspace">
+<a class="skip" href="#entry">跳到输入框</a>
+<button id="veil" data-action="close-side" aria-label="关闭边栏" tabindex="-1"></button>
+<div id="navigation">
+<nav id="dock" aria-label="导航">
+ <button id="profileKey" data-action="profile" aria-label="年糕的资料"><img alt=""></button>
+ <div class="dockset">
+  <button class="circle" id="chatKey" aria-controls="side" aria-expanded="true" data-action="chats" aria-label="会话"><i data-i="bubble"></i></button>
+  <button class="circle" id="searchKey" data-action="search" aria-label="搜索会话"><i data-i="search"></i></button>
+  <button class="circle" id="activityKey" data-action="activity" aria-label="动态"><i data-i="activity"></i></button>
+  <button class="circle" id="ideasKey" data-action="ideas" aria-label="点子"><i data-i="bulb"></i></button>
+  <button class="circle" data-action="gallery" aria-label="年糕的动作"><i data-i="paw"></i></button>
+   <button class="circle" data-action="compose" aria-label="新建会话"><svg class="create-pen" aria-hidden="true" viewBox="0 0 24 24"><path d="M12.8 4.1H7.2a3.9 3.9 0 0 0-4 4v9a3.9 3.9 0 0 0 4 4h9.3c2.5 0 4.1-1.6 4.1-4v-5.4"/><path class="ink" d="M6.7 15.5l1.8 1 1.8-1 1.8.5"/><g class="pencil"><path d="M9 15l.9-3.7L18.5 2.7a1.96 1.96 0 0 1 2.8 2.8l-8.6 8.6L9 15Z" /><path d="m17.1 4.2 2.7 2.7"/></g></svg></button>
+ </div>
+ <button class="circle" data-action="settings" aria-label="外观设置"><i data-i="gear"></i></button>
+</nav>
+<aside id="side" aria-label="会话列表">
+ <div class="listtop">
+  <label class="searchfield"><i data-i="field-search"></i><input id="query" autocomplete="off" placeholder="搜索" aria-label="筛选会话">
+   <button class="circle" data-action="clear-search" title="清空搜索" aria-label="清空搜索" hidden><i data-i="close"></i></button>
+  </label>
+  <button class="circle" id="moreChats" data-action="more-chats" aria-label="更多会话操作" aria-expanded="false" aria-controls="sideMenu"><i data-i="more"></i></button>
+ </div>
+ <div id="threads"><div id="cursor"></div><div id="rows"></div><div id="empty" hidden><i data-i="search"></i>没找到相关会话<button data-action="clear-search">清空搜索</button></div></div>
+</aside>
+<div id="sideResize" role="separator" aria-label="调整会话栏宽度" aria-controls="side" aria-orientation="vertical" tabindex="0"></div>
+</div>
+<main id="room">
+ <header id="toolbar">
+  <button class="square" id="openSide" aria-controls="side" aria-label="展开侧边栏" title="展开侧边栏" data-action="fold"><i data-i="columns"></i></button>
+  <span class="crumb"><span id="space">漫游手记</span><span class="slash">/</span></span>
+  <h1 id="title"></h1>
+  <button id="newSmall" class="square" data-action="compose" aria-label="新建会话" title="新建会话"><i data-i="compose"></i></button>
+  <button class="circle" id="findSmall" data-action="search" aria-label="搜索会话"><i data-i="search"></i></button>
+  <button id="replay" data-action="replay" title="重播最后一轮" aria-label="重播最后一轮"><i data-i="replay"></i><span>重播</span></button>
+  <button id="activity" data-action="activity" aria-label="年糕的动态"><i data-i="activity"></i><span>动态</span></button>
+  <button class="square" data-action="theme" id="switchTheme"><i data-i="sun"></i><i data-i="moon"></i></button>
+  <button data-action="settings" id="settingsSmall" class="square" title="外观设置" aria-label="外观设置"><i data-i="gear"></i></button>
+ </header>
+ <section id="column">
+  <div id="presence">
+   <button id="actor" aria-label="年糕的动作" data-action="gallery" title="查看年糕的动作"></button>
+   <button id="identity" data-action="profile" aria-label="查看年糕的资料"><span>年糕</span><small hidden><i data-i="info-round"></i>需要批准</small></button>
+   <h2>今天想做点什么？</h2>
+  </div>
+  <div id="reader" tabindex="0" aria-label="消息记录"><div id="feed"></div></div>
+  <div id="compose">
+   <button id="latest" data-action="latest" aria-label="回到底部" title="回到底部" class="circle" hidden><i data-i="latest"></i></button>
+   <section id="approval" aria-labelledby="requestTitle" hidden>
+ <h2 id="requestTitle"><img alt="" id="requestImage">允许年糕更换头像吗？</h2>
+ <div class="request-box">
+  <button id="approvalSummary" data-action="details" aria-controls="approvalDetails" aria-expanded="true"><span></span><i data-i="down"></i></button>
+  <div id="approvalDetails"><div><dl><dt>新头像</dt><dd id="requestLook"></dd><dt>生效范围</dt><dd>仅此预览，刷新后恢复</dd></dl></div></div>
+ </div>
+ <div class="decision-actions">
+  <button class="actionButton primary" data-action="allow" id="allow" title="允许一次 ⌃↩" disabled>更换头像</button>
+  <button class="actionButton" data-action="decline" id="decline" title="不更改 Esc">不更改</button>
+ </div>
+</section>
+
+   <div id="workPath">
+    <div role="group" aria-label="当前工作区">
+     <span><i data-i="desktop"></i>本机</span><span><i data-i="folder"></i>漫游手记</span>
+     <span><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 7.5C18 14 6 10 6 16.5"/></svg>main</span>
+    </div>
+   </div>
+   <div id="tray">
+    <div id="traySkin" aria-hidden="true"></div>
+    <textarea id="entry" rows="1" maxlength="2000" spellcheck="false" placeholder="消息" aria-label="给年糕发消息"></textarea>
+    <div id="entryActions">
+     <button id="plus" class="circle" aria-label="示例问题" title="示例问题" aria-controls="examples" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#composer-plus"/></svg></button>
+     <button id="privacy" class="tray-tool" aria-label="工具权限，需确认" title="工具权限" aria-controls="info" aria-expanded="false"><i data-i="shield"></i><span>需确认</span></button>
+     <button id="usageButton" class="tray-tool" aria-label="上下文用量" title="上下文用量" aria-controls="usageHelp" aria-expanded="false"><span class="context-ring" aria-hidden="true"></span></button>
+     <button id="modelButton" class="tray-tool" aria-controls="modelMenu" aria-expanded="false" title="切换示例模型"><i data-i="model"></i><span>清风</span><i data-i="down"></i></button>
+     <button id="mic" class="circle" aria-label="听写" title="听写" aria-controls="dictation" aria-expanded="false"><i data-i="mic"></i></button>
+     <div id="sendSlot" inert>
+      <button id="send" data-action="send" aria-label="发送" disabled>
+       <span class="send-face" data-shape="arrow" aria-hidden="true"><svg><use href="#composer-arrow"/></svg></span>
+       <span class="send-face" data-shape="stop" aria-hidden="true"><svg><use href="#composer-stop"/></svg></span>
+      </button>
+     </div>
+    </div>
+   </div>
+   <div class="popup tray-menu" id="examples" hidden><h3>示例问题</h3><div id="examplesList"></div></div>
+   <div class="popup tray-menu" id="modelMenu" hidden>
+    <h3>示例模型</h3>
+    <button aria-pressed="true">清风<i data-i="check"></i></button>
+    <button aria-pressed="false">星河<i data-i="check"></i></button>
+   </div>
+   <section class="popup tray-card" id="info" aria-labelledby="permissionsTitle" hidden>
+    <button class="dismiss circle" aria-label="关闭"><i data-i="close"></i></button>
+    <h3 id="permissionsTitle"><i data-i="shield"></i>工具权限</h3>
+    <p>年糕在执行需要你确认的操作前，会先展示要做的事，等你决定。</p>
+    <p>这份预览不会执行工具，也不会更改权限。</p>
+    <button class="dismiss">知道了</button>
+   </section>
+   <section class="popup tray-card" id="usageHelp" aria-labelledby="usageTitle" hidden>
+    <button class="dismiss circle" aria-label="关闭"><i data-i="close"></i></button>
+    <h3 id="usageTitle"><span class="context-ring" aria-hidden="true"></span>上下文用量</h3>
+    <p id="usageValue"></p>
+    <p>历史消息和附件都会占用上下文。这里显示的是示例用量。</p>
+    <button class="dismiss">知道了</button>
+   </section>
+   <section class="popup tray-card" id="dictation" aria-labelledby="voiceTitle" hidden>
+    <button class="dismiss circle" aria-label="关闭"><i data-i="close"></i></button>
+    <h3 id="voiceTitle"><i data-i="mic"></i>听写</h3>
+    <p>在桌面应用中，你可以用系统听写填入草稿，检查文字后再发送。</p>
+    <p>这份预览不会启用麦克风。</p>
+    <button class="dismiss">返回输入框</button>
+   </section>
+  </div>
+  <div id="starters"></div>
+ </section>
+</main>
+<main id="ideas" aria-labelledby="ideaTitle" hidden>
+ <button id="ideaBack" class="square" aria-label="返回会话" title="返回会话"><i data-i="columns"></i></button>
+ <div id="ideaScroll" tabindex="-1">
+  <header id="ideaHeader"><h1 id="ideaTitle">点子</h1></header>
+  <div id="ideaContent">
+   <p>我给你攒了些点子。挑一个喜欢的，我们从第一步开始。</p>
+   <div id="ideaList"></div>
+   <p id="ideaEmpty" hidden>点子都藏起来了。想再看看吗？</p>
+  </div>
+ </div>
+ <div id="ideaUndo" hidden><span role="status"></span><button id="ideaRestore">恢复全部</button></div>
+ <div id="ideaMenu" role="menu" aria-label="点子操作" hidden>
+  <button id="ideaPin" role="menuitem" tabindex="-1">
+   <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 14 8 10V5a1 1 0 0 1-1-1V3h10v1a1 1 0 0 1-1 1v5l4 4v1H4zM12 15v6"/></svg>
+   <span>置顶</span>
+  </button>
+  <button id="ideaHide" role="menuitem" tabindex="-1">
+   <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4l16 16M9.3 6.4a10 10 0 0 1 2.7-.4c6.5 0 10 6 10 6s-1.1 2-3.4 3.7M15.6 17.4q-1.6.6-3.6.6C5.5 18 2 12 2 12s1.3-2.4 4.1-4.2M9.9 10a2.9 2.9 0 0 0 4.1 4.1"/></svg>
+   隐藏这个点子
+  </button>
+ </div>
+</main>
+
+<button id="profileVeil" data-action="profile" aria-label="关闭资料栏" tabindex="-1" inert></button>
+<aside id="profile" aria-labelledby="pr-name" inert>
+ <button id="profileClose" class="circle" data-action="profile" aria-label="关闭资料栏" title="关闭资料栏"><i data-i="close"></i></button>
+ <header class="pr-heading">
+  <button id="pr-picture" aria-label="为年糕换睡衣" title="为年糕换睡衣">
+   <span class="pr-photo"><img id="pr-portrait" alt="" draggable="false"></span>
+   <span class="pr-edit"><i data-i="pr-pen"></i></span>
+  </button>
+  <h2 id="pr-name">年糕</h2>
+  <p id="pr-status"><i data-i="pr-bolt"></i><span>本地演示</span></p>
+ </header>
+ <nav id="profileTabs" role="tablist" aria-label="年糕资料">
+  <button id="pr-activity" data-profile-tab="activity" role="tab" aria-controls="profilePanel" aria-selected="true" aria-label="活动" title="活动"><i data-i="pr-list"></i></button>
+  <button id="pr-approval" data-profile-tab="approval" role="tab" aria-controls="profilePanel" aria-selected="false" aria-label="审批" title="审批" tabindex="-1"><i data-i="pr-shield"></i></button>
+  <button id="pr-actions" data-profile-tab="actions" role="tab" aria-controls="profilePanel" aria-selected="false" aria-label="动作" title="动作" tabindex="-1"><i data-i="paw"></i></button>
+  <button id="pr-chats" data-profile-tab="chats" role="tab" aria-controls="profilePanel" aria-selected="false" aria-label="会话" title="会话" tabindex="-1"><i data-i="pr-chat"></i></button>
+ </nav>
+ <div id="profilePanel" role="tabpanel" aria-labelledby="pr-activity"></div>
+</aside>
+
+<dialog id="finder" aria-label="搜索会话" class="sheet">
+ <div class="finder-head"><i data-i="search"></i>
+ <input id="findQuery" placeholder="搜索" aria-label="搜索" role="combobox" aria-autocomplete="list" aria-controls="matchList" aria-expanded="true" autocomplete="off" data-autofocus>
+ <button id="findClear" class="circle" aria-label="清空搜索" hidden><i data-i="close"></i></button></div>
+ <div class="finder-results"><h3 id="matchHeading">最近访问</h3><div id="matchList" role="listbox" aria-labelledby="matchHeading"></div>
+ <div id="findEmpty" hidden><i data-i="search"></i><strong>没找到相关会话</strong><span>换个标题或消息关键词试试</span></div></div>
+</dialog>
+<dialog id="rename" class="sheet" aria-labelledby="renameTitle">
+ <form id="nameForm"><h2 id="renameTitle">重命名会话</h2>
+ <input id="nameInput" maxlength="80" autocomplete="off" data-autofocus aria-label="会话名称">
+ <div class="decision-actions"><button class="actionButton" type="button" data-action="cancel-name">取消</button><button class="actionButton primary" id="saveName" type="submit">保存</button></div></form>
+</dialog>
+<div id="sideMenu" class="popup" hidden aria-label="会话选项">
+ <button data-action="compose"><i data-i="compose"></i>新建会话</button>
+ <button data-action="search"><i data-i="search"></i>搜索全部会话<kbd>⌘K</kbd></button>
+ <button data-action="rename"><i data-i="text-edit"></i>重命名会话</button>
+ <hr><button data-action="approval"><i data-i="shield"></i>体验审批</button>
+ <button data-action="settings"><i data-i="gear"></i>设置</button>
+</div>
+
+<dialog id="settings" aria-labelledby="prefs">
+ <div class="pref-side">
+  <h2 id="prefs">设置</h2>
+  <div class="pref-tabs" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+   <i class="pref-cursor" aria-hidden="true"></i>
+   <button role="tab" id="pref-general" aria-controls="prefs-general" aria-selected="true" data-autofocus><i data-i="gear"></i>通用</button>
+   <button role="tab" id="pref-read" aria-controls="prefs-read" aria-selected="false" tabindex="-1"><i data-i="bubble"></i>消息</button>
+   <button role="tab" id="pref-avatar" aria-controls="prefs-avatar" aria-selected="false" tabindex="-1"><i data-i="paw"></i>虚拟形象</button>
+   <button role="tab" id="pref-keys" aria-controls="prefs-keys" aria-selected="false" tabindex="-1"><i data-i="pref-keyboard"></i>快捷键</button>
+   <button role="tab" id="pref-data" aria-controls="prefs-data" aria-selected="false" tabindex="-1"><i data-i="lock"></i>数据与隐私</button>
+  </div>
+ </div>
+ <div class="pref-content">
+  <header><h2 id="pref-title">通用</h2><button data-action="close-settings" aria-label="关闭设置" class="circle"><i data-i="close"></i></button></header>
+  <div class="pref-page" id="prefs-general" role="tabpanel" aria-labelledby="pref-general">
+   <div class="pref-group pref-lead">
+    <button class="pref-link" data-pref-goto="pref-avatar"><span class="pref-portrait"></span><span>年糕<small class="pref-coat"></small></span><i data-i="right"></i></button>
+   </div>
+   <h3>外观</h3>
+   <div class="pref-group">
+    <div class="option"><span>配色</span><div class="seg" role="group" aria-label="配色"><button data-mode-choice="light">浅色</button><button data-mode-choice="dark">深色</button><button data-mode-choice="system">跟随系统</button></div></div>
+    <div class="option"><span>字体</span><div class="seg" role="group" aria-label="字体"><button data-type-choice="system">系统</button><button data-type-choice="round">系统圆体</button><button data-type-choice="mono">系统等宽</button></div></div>
+    <div class="option"><span>气泡颜色</span><div class="pref-tints" role="group" aria-label="气泡颜色">
+     <button data-pref-accent="blue" aria-label="系统蓝" title="系统蓝" aria-pressed="true"><i data-i="check"></i></button>
+     <button data-pref-accent="rose" aria-label="烟粉" title="烟粉" aria-pressed="false"><i data-i="check"></i></button>
+     <button data-pref-accent="sage" aria-label="鼠尾草" title="鼠尾草" aria-pressed="false"><i data-i="check"></i></button>
+    </div></div>
+   </div>
+   <h3>辅助功能</h3>
+   <div class="pref-group">
+    <label class="option" for="motion"><span>减少动态效果<small id="systemNote" hidden>系统已开启减少动态效果。</small></span><input type="checkbox" role="switch" id="motion"></label>
+    <label class="option" for="solid"><span>减少透明度<small id="solidNote" hidden>系统已开启减少透明度或提高对比度。</small></span><input type="checkbox" role="switch" id="solid"></label>
+   </div>
+   <div class="pref-group">
+    <button class="pref-link" data-pref-goto="pref-keys"><i data-i="pref-keyboard"></i>键盘快捷键<i data-i="right"></i></button>
+   </div>
+  </div>
+  <div class="pref-page" id="prefs-read" role="tabpanel" aria-labelledby="pref-read" hidden>
+   <div class="pref-preview"><p class="pref-demo">沿着白堤慢慢走，正好能赶上日落。</p></div>
+   <h3>阅读</h3>
+   <div class="pref-group">
+    <div class="option"><span>正文字号</span><div class="seg" role="group" aria-label="正文字号"><button data-pref-size="small" aria-pressed="false">小</button><button data-pref-size="normal" aria-pressed="true">标准</button><button data-pref-size="large" aria-pressed="false">大</button></div></div>
+    <label class="option"><span>加宽行距</span><input type="checkbox" role="switch" id="pref-spaced"></label>
+    <label class="option"><span>代码自动换行<small>长代码在气泡内折行显示。</small></span><input type="checkbox" role="switch" id="pref-wrap"></label>
+   </div>
+  </div>
+  <div class="pref-page" id="prefs-avatar" role="tabpanel" aria-labelledby="pref-avatar" hidden>
+   <div class="pref-identity"><span class="pref-portrait"></span><h3>年糕</h3><p class="pref-coat"></p></div>
+   <div class="pref-group"><button class="pref-link" id="pref-choose"><i data-i="paw"></i><span>换睡衣与预览动作<small>在动作面板中选择，返回会话后生效。</small></span><i data-i="right"></i></button></div>
+  </div>
+  <div class="pref-page" id="prefs-keys" role="tabpanel" aria-labelledby="pref-keys" tabindex="0" hidden>
+   <div class="pref-group">
+    <div class="option"><span>搜索会话</span><kbd>⌘ K</kbd></div>
+    <div class="option"><span>发送消息</span><kbd>Return</kbd></div>
+    <div class="option"><span>输入换行</span><kbd>Shift + Return</kbd></div>
+    <div class="option"><span>允许本次更换头像</span><kbd>⌃ Return</kbd></div>
+    <div class="option"><span>关闭弹窗、拒绝或停止生成</span><kbd>Esc</kbd></div>
+   </div>
+   <h3>设置</h3>
+   <div class="pref-group">
+    <div class="option"><span>移动焦点</span><kbd>Tab</kbd></div>
+    <div class="option"><span>切换分类</span><kbd>↑ ↓</kbd></div>
+    <div class="option"><span>切换开关</span><kbd>空格</kbd></div>
+   </div>
+  </div>
+  <div class="pref-page" id="prefs-data" role="tabpanel" aria-labelledby="pref-data" tabindex="0" hidden>
+   <div class="pref-group">
+    <div class="option"><span>当前窗口的会话</span><span id="pref-count"></span></div>
+    <div class="option"><span>未发送的草稿</span><span id="pref-drafts"></span></div>
+   </div>
+   <h3>本地演示</h3>
+   <div class="pref-group">
+    <div class="option"><span>会话与草稿<small>输入只保留在当前页面。刷新后会恢复示例会话，未发送的草稿也会清空。</small></span></div>
+    <div class="option"><span>设置与虚拟形象<small>本页的外观和换装只在本次预览中有效，不会更改系统设置。</small></span></div>
+   </div>
+  </div>
+ </div>
+</dialog>
+
+<div id="notice" hidden></div>
+<div role="status" aria-live="polite" id="announcement"></div>
+</div>
+<dialog id="ng-stage" aria-labelledby="ng-heading">
+ <header><h2 id="ng-heading">年糕的动作</h2>
+  <div id="ng-suits" role="group" aria-label="给年糕换睡衣">
+   <button data-coat="cream" aria-pressed="true" title="奶白折耳">奶白</button>
+   <button data-coat="blue" aria-pressed="false" title="蓝灰睡衣">蓝灰</button>
+   <button data-coat="cocoa" aria-pressed="false" title="可可睡衣">可可</button>
+  </div>
+  <button class="ng-circle" aria-label="关闭" title="关闭" id="ng-close" data-autofocus><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+ </header>
+ <div class="ng-columns">
+  <div class="ng-stage-left">
+   <div id="ng-screen" role="img"></div>
+   <div id="ng-notice" role="alert" hidden></div>
+   <div class="ng-timeline">
+    <input id="ng-seek" aria-label="按帧定位" title="拖动定位 · 方向键逐帧查看" type="range" min="0" max="155" value="0" step="1">
+    <span id="ng-position" aria-hidden="true">1 / 156</span>
+   </div>
+   <div class="ng-controls" role="group" aria-label="播放控制">
+    <button id="ng-again" class="ng-circle" title="从头播放" aria-label="从头播放"><svg viewBox="0 0 24 24"><path d="M3.5 10.2A8.5 8.5 0 1 1 6 18M3.5 4v6.2h6.2"/></svg></button>
+    <button id="ng-prev" class="ng-circle" aria-label="上一帧" title="上一帧（←）"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 9 12l10 7Z"/></svg></button>
+    <button id="ng-toggle" class="ng-circle" aria-label="暂停"><svg viewBox="0 0 24 24" fill="currentColor"><path class="ng-start" d="M6 4.7c0-1.3 1.15-2 2.18-1.32l11 7.25a1.63 1.63 0 0 1 0 2.74l-11 7.25C7.15 21.3 6 20.6 6 19.3Z"/><path class="ng-stop" d="M5.3 4.4a1.4 1.4 0 0 1 1.4-1.4h2.1a1.4 1.4 0 0 1 1.4 1.4v15.2A1.4 1.4 0 0 1 8.8 21H6.7a1.4 1.4 0 0 1-1.4-1.4Zm8.5 0a1.4 1.4 0 0 1 1.4-1.4h2.1a1.4 1.4 0 0 1 1.4 1.4v15.2a1.4 1.4 0 0 1-1.4 1.4h-2.1a1.4 1.4 0 0 1-1.4-1.4Z"/></svg></button>
+    <button id="ng-next" class="ng-circle" aria-label="下一帧" title="下一帧（→）"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7Z"/></svg></button>
+    <button id="ng-speed" aria-label="播放速度 1 倍" title="切换速度 · 0.5× / 1× / 1.5×">1×</button>
+   </div>
+  </div>
+  <div id="ng-list" role="group" aria-label="选择动作"></div>
+ </div>
+</dialog>
+<script src="shell/player.js"></script>
+<script src="shell/samples.js"></script>
+<script src="shell/workbench.js"></script>
+<script src="shell/turns.js"></script>
+<script src="shell/segment.js"></script>
+<script src="shell/appearance.js"></script>
+<script src="shell/components.js"></script>
+<script src="shell/approval.js"></script>
+<script src="shell/prefs.js"></script>
+<script src="shell/profile.js"></script>
+<script src="shell/ideas.js"></script>
+<script src="shell/reactions.js"></script>
+<script src="shell/resize.js"></script>
+<script src="shell/composer.js"></script>
+<script src="shell/events.js"></script>
+<script src="shell/rail.js"></script>
+</body>
+</html>

@@ -2,182 +2,302 @@
   "baseWithoutBackground": {
     "dark": {
       "ink": {
-        "srgb": "#eeeeef",
+        "srgb": "#ffffff",
         "alpha": 1.0
       },
       "secondary": {
-        "srgb": "#c3c5c8",
+        "srgb": "#c4c6c9",
         "alpha": 1.0
       },
       "muted": {
-        "srgb": "#a5a8ac",
+        "srgb": "#a1a4a8",
         "alpha": 1.0
       },
       "faint": {
-        "srgb": "#909398",
+        "srgb": "#818487",
         "alpha": 1.0
+      },
+      "tertiary": {
+        "srgb": "#f1f6ff",
+        "alpha": 0.38039216
+      },
+      "section": {
+        "srgb": "#f2f7ff",
+        "alpha": 0.52941176
       },
       "stock": {
-        "srgb": "#161718",
-        "alpha": 1.0
-      },
-      "foil": {
-        "srgb": "#c3c5c8",
+        "srgb": "#181819",
         "alpha": 1.0
       },
       "chrome": {
-        "srgb": "#202123",
+        "srgb": "#181819",
         "alpha": 1.0
       },
-      "hover": {
-        "srgb": "#f4f5f6",
-        "alpha": 0.07
-      },
-      "control": {
-        "srgb": "#292a2c",
+      "panel": {
+        "srgb": "#28292b",
         "alpha": 1.0
       },
       "popover": {
-        "srgb": "#252628",
+        "srgb": "#323435",
         "alpha": 1.0
       },
+      "menuTint": {
+        "srgb": "#383838",
+        "alpha": 0.8
+      },
+      "profile": {
+        "srgb": "#383b3d",
+        "alpha": 1.0
+      },
+      "control": {
+        "srgb": "#1f1f20",
+        "alpha": 1.0
+      },
+      "userBubble": {
+        "srgb": "#5c4d50",
+        "alpha": 1.0
+      },
+      "composer": {
+        "srgb": "#323232",
+        "alpha": 1.0
+      },
+      "solidComposer": {
+        "srgb": "#343435",
+        "alpha": 1.0
+      },
+      "dialog": {
+        "srgb": "#28292b",
+        "alpha": 1.0
+      },
+      "tile": {
+        "srgb": "#414244",
+        "alpha": 1.0
+      },
+      "action": {
+        "srgb": "#ffffff",
+        "alpha": 0.12156863
+      },
+      "row": {
+        "srgb": "#ffffff",
+        "alpha": 0.05882353
+      },
+      "picked": {
+        "srgb": "#343435",
+        "alpha": 1.0
+      },
+      "thumb": {
+        "srgb": "#525456",
+        "alpha": 1.0
+      },
+      "track": {
+        "srgb": "#000000",
+        "alpha": 0.13333333
+      },
+      "hover": {
+        "srgb": "#ffffff",
+        "alpha": 0.0627451
+      },
       "line": {
-        "srgb": "#f4f5f6",
-        "alpha": 0.07
+        "srgb": "#ffffff",
+        "alpha": 0.12156863
       },
       "border": {
-        "srgb": "#f4f5f6",
-        "alpha": 0.1
+        "srgb": "#ffffff",
+        "alpha": 0.12156863
       },
-      "glass_focus": {
-        "srgb": "#a8c9e7",
+      "focus": {
+        "srgb": "#43a9ff",
+        "alpha": 1.0
+      },
+      "accent": {
+        "srgb": "#1793ff",
+        "alpha": 1.0
+      },
+      "statusBlue": {
+        "srgb": "#0088ff",
         "alpha": 1.0
       },
       "primary": {
-        "srgb": "#ecedee",
+        "srgb": "#0064d4",
         "alpha": 1.0
       },
-      "send_fg": {
-        "srgb": "#171819",
+      "primaryForeground": {
+        "srgb": "#ffffff",
         "alpha": 1.0
       },
-      "pink": {
-        "srgb": "#e0bac1",
+      "error": {
+        "srgb": "#efa9a2",
         "alpha": 1.0
       },
-      "violet": {
-        "srgb": "#c1bcdf",
+      "warning": {
+        "srgb": "#e4c084",
         "alpha": 1.0
       },
-      "cyan": {
+      "success": {
+        "srgb": "#93d2ae",
+        "alpha": 1.0
+      },
+      "alternate": {
         "srgb": "#abc9c2",
         "alpha": 1.0
       },
-      "cta_ink": {
-        "srgb": "#161718",
+      "shadow": {
+        "srgb": "#111112",
         "alpha": 1.0
       },
-      "picked": {
-        "srgb": "#e6e9ed",
-        "alpha": 0.14
-      },
-      "rule": {
-        "srgb": "#38393c",
-        "alpha": 1.0
-      },
-      "active": {
-        "srgb": "#b9cadd",
-        "alpha": 1.0
+      "scrim": {
+        "srgb": "#000000",
+        "alpha": 0.4
       }
     },
     "light": {
       "ink": {
-        "srgb": "#1d1e20",
+        "srgb": "#111112",
         "alpha": 1.0
       },
       "secondary": {
-        "srgb": "#494c50",
+        "srgb": "#4b4d4f",
         "alpha": 1.0
       },
       "muted": {
-        "srgb": "#5f6368",
+        "srgb": "#626569",
         "alpha": 1.0
       },
       "faint": {
-        "srgb": "#66696d",
+        "srgb": "#818487",
         "alpha": 1.0
+      },
+      "tertiary": {
+        "srgb": "#000711",
+        "alpha": 0.36862745
+      },
+      "section": {
+        "srgb": "#000409",
+        "alpha": 0.58823529
       },
       "stock": {
-        "srgb": "#f6f6f6",
-        "alpha": 1.0
-      },
-      "foil": {
-        "srgb": "#5f6368",
+        "srgb": "#fcfcfc",
         "alpha": 1.0
       },
       "chrome": {
-        "srgb": "#fbfbfb",
+        "srgb": "#f3f4f5",
         "alpha": 1.0
       },
-      "hover": {
-        "srgb": "#202226",
-        "alpha": 0.045
+      "panel": {
+        "srgb": "#f3f4f5",
+        "alpha": 1.0
+      },
+      "popover": {
+        "srgb": "#ffffff",
+        "alpha": 1.0
+      },
+      "menuTint": {
+        "srgb": "#ffffff",
+        "alpha": 0.76078431
+      },
+      "profile": {
+        "srgb": "#ffffff",
+        "alpha": 1.0
       },
       "control": {
         "srgb": "#e9eaeb",
         "alpha": 1.0
       },
-      "popover": {
+      "userBubble": {
+        "srgb": "#d6cdcf",
+        "alpha": 1.0
+      },
+      "composer": {
+        "srgb": "#fefefe",
+        "alpha": 1.0
+      },
+      "solidComposer": {
         "srgb": "#ffffff",
         "alpha": 1.0
       },
+      "dialog": {
+        "srgb": "#fcfcfc",
+        "alpha": 1.0
+      },
+      "tile": {
+        "srgb": "#efefef",
+        "alpha": 1.0
+      },
+      "action": {
+        "srgb": "#000000",
+        "alpha": 0.05098039
+      },
+      "row": {
+        "srgb": "#000000",
+        "alpha": 0.02352941
+      },
+      "picked": {
+        "srgb": "#000000",
+        "alpha": 0.0745098
+      },
+      "thumb": {
+        "srgb": "#ffffff",
+        "alpha": 1.0
+      },
+      "track": {
+        "srgb": "#000000",
+        "alpha": 0.06666667
+      },
+      "hover": {
+        "srgb": "#000000",
+        "alpha": 0.05098039
+      },
       "line": {
-        "srgb": "#202226",
-        "alpha": 0.08
+        "srgb": "#000000",
+        "alpha": 0.10196078
       },
       "border": {
-        "srgb": "#202226",
-        "alpha": 0.12
+        "srgb": "#000000",
+        "alpha": 0.10196078
       },
-      "glass_focus": {
-        "srgb": "#42688a",
+      "focus": {
+        "srgb": "#1277d2",
+        "alpha": 1.0
+      },
+      "accent": {
+        "srgb": "#0064d4",
+        "alpha": 1.0
+      },
+      "statusBlue": {
+        "srgb": "#0064d4",
         "alpha": 1.0
       },
       "primary": {
-        "srgb": "#222325",
+        "srgb": "#0064d4",
         "alpha": 1.0
       },
-      "send_fg": {
+      "primaryForeground": {
         "srgb": "#ffffff",
         "alpha": 1.0
       },
-      "pink": {
-        "srgb": "#875e67",
+      "error": {
+        "srgb": "#a23935",
         "alpha": 1.0
       },
-      "violet": {
-        "srgb": "#565878",
+      "warning": {
+        "srgb": "#80521b",
         "alpha": 1.0
       },
-      "cyan": {
+      "success": {
+        "srgb": "#286247",
+        "alpha": 1.0
+      },
+      "alternate": {
         "srgb": "#45625d",
         "alpha": 1.0
       },
-      "cta_ink": {
-        "srgb": "#f6f6f6",
+      "shadow": {
+        "srgb": "#111112",
         "alpha": 1.0
       },
-      "picked": {
-        "srgb": "#24282c",
-        "alpha": 0.1
-      },
-      "rule": {
-        "srgb": "#d9dadc",
-        "alpha": 1.0
-      },
-      "active": {
-        "srgb": "#40566b",
-        "alpha": 1.0
+      "scrim": {
+        "srgb": "#000000",
+        "alpha": 0.10196078
       }
     }
   }

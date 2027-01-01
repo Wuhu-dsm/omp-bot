@@ -1,5 +1,5 @@
 import AppKit
-import CoreText
+import Combine
 import OmpClient
 
 struct DesktopAssetError: LocalizedError {
@@ -10,7 +10,8 @@ struct DesktopAssetError: LocalizedError {
 
 private extension NSColor {
     convenience init(hex: String, alpha: CGFloat = 1) throws {
-        guard hex.count == 7, hex.first == "#", let n = UInt32(hex.dropFirst(), radix: 16),
+        guard hex.count == 7, hex.first == "#", hex.dropFirst().allSatisfy({ $0.isHexDigit }),
+              let n = UInt32(hex.dropFirst(), radix: 16),
               (0...1).contains(alpha) else { throw DesktopAssetError("theme-colors.json") }
         self.init(srgbRed: CGFloat(n >> 16) / 255, green: CGFloat(n >> 8 & 255) / 255,
                   blue: CGFloat(n & 255) / 255, alpha: alpha)
@@ -26,13 +27,21 @@ private struct ThemeFile: Decodable {
 }
 
 struct Palette {
-    // Capture the window's accessibility and transparency policy with its colors.
-    fileprivate(set) var usesGlass = false
-    let ink, secondary, muted, faint, stock, chrome, hover, picked, control, popover: NSColor
-    let line, border, accent, glassFocus, primary, sendForeground, statusBar: NSColor
-    let error, warning, success, alternate, shine, shadow: NSColor
-    let scrim = NSColor(srgbRed: 12/255, green: 17/255, blue: 25/255, alpha: 0.26)
-    let prism: [NSColor]
+    let dark: Bool
+    fileprivate(set) var highContrast = false
+    fileprivate(set) var allowsMenuBlur = false
+    let ink, stock, chrome, panel, popover, menuTint, profile, control, userBubble: NSColor
+    let dialog, tile, action, row, picked, thumb, track, hover: NSColor
+    let focus, accent, statusBlue, primary, primaryForeground: NSColor
+    let error, warning, success, alternate, shadow, scrim: NSColor
+    fileprivate(set) var secondary, muted, faint, tertiary, section, line, border, composer: NSColor
+    fileprivate let solidComposer: NSColor
+
+    var send: NSColor { userBubble }
+    var sendForeground: NSColor { ink }
+    var agentBubble: NSColor { control }
+    var statusBar: NSColor { chrome }
+    var code: NSColor { panel }
 
     fileprivate init(_ file: ThemeFile, dark: Bool) throws {
         let base = file.baseWithoutBackground[dark ? "dark" : "light"]
@@ -40,30 +49,44 @@ struct Palette {
             guard let color = base?[name] else { throw DesktopAssetError("theme-colors.json · \(name)") }
             return try NSColor(hex: color.srgb, alpha: color.alpha)
         }
-        shine = NSColor.white.withAlphaComponent(dark ? 0.21 : 0.94)
-        shadow = try NSColor(hex: dark ? "#060708" : "#2e3338")
-        error = try NSColor(hex: dark ? "#efa9a2" : "#a23935")
-        warning = try NSColor(hex: dark ? "#e4c084" : "#80521b")
-        success = try NSColor(hex: dark ? "#93d2ae" : "#286247")
+        self.dark = dark
         ink = try swatch("ink")
         secondary = try swatch("secondary")
         muted = try swatch("muted")
         faint = try swatch("faint")
+        tertiary = try swatch("tertiary")
+        section = try swatch("section")
         stock = try swatch("stock")
         chrome = try swatch("chrome")
-        hover = try swatch("hover")
-        picked = try swatch("picked")
-        control = try swatch("control")
+        panel = try swatch("panel")
         popover = try swatch("popover")
+        menuTint = try swatch("menuTint")
+        profile = try swatch("profile")
+        control = try swatch("control")
+        userBubble = try swatch("userBubble")
+        composer = try swatch("composer")
+        solidComposer = try swatch("solidComposer")
+        dialog = try swatch("dialog")
+        tile = try swatch("tile")
+        action = try swatch("action")
+        row = try swatch("row")
+        picked = try swatch("picked")
+        thumb = try swatch("thumb")
+        track = try swatch("track")
+        hover = try swatch("hover")
         line = try swatch("line")
         border = try swatch("border")
-        accent = try swatch("active")
-        alternate = try swatch("cyan")
-        glassFocus = try swatch("glass_focus")
+        focus = try swatch("focus")
+        accent = try swatch("accent")
+        statusBlue = try swatch("statusBlue")
         primary = try swatch("primary")
-        sendForeground = try swatch("send_fg")
-        statusBar = try NSColor(hex: dark ? "#111213" : "#ecedee")
-        prism = try [swatch("pink"), swatch("violet"), swatch("cyan")]
+        primaryForeground = try swatch("primaryForeground")
+        error = try swatch("error")
+        warning = try swatch("warning")
+        success = try swatch("success")
+        alternate = try swatch("alternate")
+        shadow = try swatch("shadow")
+        scrim = try swatch("scrim")
     }
 }
 
@@ -79,28 +102,35 @@ extension AppearancePreferences {
 }
 
 @MainActor
-final class DesktopAppearance {
+final class DesktopAppearance: ObservableObject {
     private typealias Settings = DesktopTheme
     private static let key = Settings.preferenceKey
     private let defaults: any AppearancePreferences
     private let lightPalette, darkPalette: Palette
-    private let lightCat, darkCat: NSImage
-    private let fonts: [String: CTFontDescriptor]
+    private static let coatKey = "desktop.niangao.coat"
     private var settings: Settings { options.theme }
     private var pending: (owner: UUID, value: DesktopOptions)?
     private var systemObservation: NSKeyValueObservation?
     private(set) var savedOptions = DesktopOptions()
     private(set) var options = DesktopOptions()
-    let wordmark, trayIcon, appIcon: NSImage
+    let trayIcon, appIcon: NSImage
+    let niangao: NianGaoAssets
     let directory: URL
-    let clock = ArtClock()
-    lazy var renderer = ArtRenderer(directory: directory)
+    @Published private var selectedCoat: NianGaoCoat = .milk
+    var coat: NianGaoCoat {
+        get { selectedCoat }
+        set {
+            guard selectedCoat != newValue else { return }
+            defaults.set(Data(newValue.rawValue.utf8), forKey: Self.coatKey)
+            refreshPreferences()
+        }
+    }
     var onChange: (() -> Void)?
 
     var isDark: Bool { settings.dark }
     var motion: Bool { settings.motion }
     var reduceTransparency: Bool { settings.reduceTransparency }
-    var usesGlass: Bool {
+    var allowsMenuBlur: Bool {
         !reduceTransparency && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
@@ -110,10 +140,20 @@ final class DesktopAppearance {
     }
     var palette: Palette {
         var colors = isDark ? darkPalette : lightPalette
-        colors.usesGlass = usesGlass
+        colors.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        colors.allowsMenuBlur = allowsMenuBlur
+        if !colors.allowsMenuBlur { colors.composer = colors.solidComposer }
+        if colors.highContrast {
+            colors.secondary = colors.ink
+            colors.muted = colors.ink
+            colors.tertiary = colors.ink
+            colors.section = colors.ink
+            colors.line = colors.faint
+            colors.border = colors.ink
+            colors.faint = colors.ink
+        }
         return colors
     }
-    var cat: NSImage { isDark ? darkCat : lightCat }
 
     init(directory: URL, defaults: any AppearancePreferences) throws {
         self.directory = directory
@@ -129,39 +169,12 @@ final class DesktopAppearance {
         }
         trayIcon = try image("catboy-tray-48.png", template: true)
         appIcon = try image("catboy-app.png")
-        lightCat = try image("catboy-light.svg")
-        darkCat = try image("catboy-dark.svg")
-        // The ink and drops occupy the lower band of the 540 × 320 welcome SVG.
-        let band = NSRect(x: 132, y: 26, width: 274, height: 81)
-        wordmark = NSImage(size: band.size, flipped: false) { [lightCat] rect in
-            NSBezierPath(rect: rect).addClip()
-            lightCat.draw(in: rect, from: band, operation: .sourceOver, fraction: 1)
-            return true
-        }
-        wordmark.isTemplate = true
-
-        var descriptors: [String: CTFontDescriptor] = [:]
-        for name in ["Geist.ttf", "IoskeleyMono.ttf", "TsangerJinKai02-W04.ttf", "TsangerJinKai02-W05.ttf"] {
-            let url = directory.appendingPathComponent(name)
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            guard let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
-            else { throw DesktopAssetError(name) }
-            for face in faces {
-                let font = CTFontCreateWithFontDescriptor(face, 13, nil)
-                descriptors[CTFontCopyPostScriptName(font) as String] = face
-            }
-        }
-        for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Bold", "Ioskeley-Mono",
-                     "TsangerJinKai02-W04", "TsangerJinKai02-W05"]
-            where descriptors[name] == nil { throw DesktopAssetError(name) }
-        fonts = descriptors
-
+        niangao = try NianGaoAssets(directory: directory)
         let data = try Data(contentsOf: directory.appendingPathComponent("theme-colors.json"))
         let file = try JSONDecoder().decode(ThemeFile.self, from: data)
         lightPalette = try Palette(file, dark: false)
         darkPalette = try Palette(file, dark: true)
         refreshPreferences()
-        clock.motion = animatesControls
         systemObservation = NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.display() }
         }
@@ -179,6 +192,10 @@ final class DesktopAppearance {
                 savedOptions.theme = try JSONDecoder().decode(Settings.self, from: data)
             }
         } catch { return }
+        let savedCoat = defaults.data(forKey: Self.coatKey).flatMap {
+            NianGaoCoat(rawValue: String(decoding: $0, as: UTF8.self))
+        } ?? .milk
+        if savedCoat != selectedCoat { selectedCoat = savedCoat }
         if savedOptions.theme.version < Settings.currentVersion {
             savedOptions.theme.version = Settings.currentVersion
             savedOptions.theme.motion = true
@@ -202,34 +219,9 @@ final class DesktopAppearance {
         var next = pending?.value ?? savedOptions
         next.theme = next.theme.resolved(systemDark: systemDark)
         guard force || next != options else { return }
+        objectWillChange.send()
         options = next
-        clock.motion = animatesControls
-        clock.appearanceChanged()
         onChange?()
-    }
-
-    var composerRole: GlassTextRole { .input }
-    var composerFont: NSFont { chatFont(composerRole) }
-
-    func chatFont(_ role: GlassTextRole) -> NSFont {
-        let controls = options.controls
-        return font(role, size: controls.customSize.map { CGFloat($0) }, face: controls.font)
-    }
-
-    func font(_ role: GlassTextRole, size: CGFloat? = nil, face: DesktopControls.Font = .system) -> NSFont {
-        let size = size ?? role.size
-        let name = switch face {
-        case .system: role.fontName
-        case .geist: role.weight == .regular ? "Geist-Regular" : "Geist-Medium"
-        case .ioskeleyMono: GlassTextRole.code.fontName
-        }
-        guard var descriptor = fonts[name] else { preconditionFailure("unregistered font \(name)") }
-        if face != .system || role == .code,
-           let fallback = fonts[(role.weight == .regular ? GlassTextRole.body : .bodyStrong).fontName] {
-            let attributes = [kCTFontCascadeListAttribute: [fallback]]
-            descriptor = CTFontDescriptorCreateCopyWithAttributes(descriptor, attributes as CFDictionary)
-        }
-        return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
     }
 
     func setTheme(_ mode: DesktopTheme.Mode) { change { $0.mode = mode } }

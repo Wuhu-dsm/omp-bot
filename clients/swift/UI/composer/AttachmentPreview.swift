@@ -2,18 +2,18 @@ import SwiftUI
 import OmpClient
 
 extension NSScrollView {
-    /// Approval, transfer and attachment excerpts already sit inside a material panel.
+    /// Distinguish long selectable text from the surrounding controls.
     func stylePreview(in theme: DesktopAppearance) {
         let p = theme.palette
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let contrast = p.highContrast
         drawsBackground = false
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.cornerRadius = GlassMetrics.controlRadius
+        layer?.cornerRadius = DesktopMetrics.controlRadius
         layer?.masksToBounds = true
-        layer?.backgroundColor = (theme.usesGlass ? p.hover : p.control.withAlphaComponent(1)).cgColor
+        layer?.backgroundColor = p.panel.cgColor
         layer?.borderColor = p.ink.cgColor
-        layer?.borderWidth = contrast ? GlassStroke.contrast : GlassStroke.none
+        layer?.borderWidth = contrast ? DesktopStroke.contrast : DesktopStroke.none
     }
 }
 
@@ -25,7 +25,7 @@ final class AttachmentPreview: NSPanel {
     let field = NSTextView()
     let done, expand, dismiss: Action
     private let surface: Panel
-    private let badge: NSHostingView<GlassBadge>
+    private let badge: NSHostingView<DesktopBadge>
     private let note: NSTextField
     private let scroll = NSScrollView()
     private var hasError = false
@@ -44,8 +44,8 @@ final class AttachmentPreview: NSPanel {
         expand = Action(theme, "展开到输入框", icon: "arrow.up.left.and.arrow.down.right", text: "展开到输入框", style: .accent)
         let cancel = editable ? "取消" : "关闭"
         dismiss = Action(theme, cancel, text: cancel, style: .subtle)
-        surface = Panel(theme, .notice)
-        badge = NSHostingView(rootView: GlassBadge(title: heading, symbol: symbol, palette: theme.palette, glass: theme.usesGlass))
+        surface = Panel(theme, .dialog)
+        badge = NSHostingView(rootView: DesktopBadge(title: heading, symbol: symbol, palette: theme.palette))
         note = caption(reference == nil ? "\(PasteStyle.lines(body)) 行" : "仅引用")
         super.init(contentRect: .init(x: 0, y: 0, width: width, height: height),
                    styleMask: .borderless, backing: .buffered, defer: true)
@@ -55,7 +55,7 @@ final class AttachmentPreview: NSPanel {
         hasShadow = true
         contentView = surface
         // Give the symbol and the CJK title the same rounding allowance as inline chips.
-        let headerWidth = ceil(badge.intrinsicContentSize.width) + 4
+        let headerWidth = min(width - 108, ceil(badge.intrinsicContentSize.width) + 4)
         badge.matchContainer()
         badge.place(16, 14, headerWidth, 27)
         note.font = theme.font(.caption)
@@ -79,17 +79,17 @@ final class AttachmentPreview: NSPanel {
         field.string = body
         scroll.documentView = field
         surface.install(badge, note, scroll, dismiss)
-        dismiss.place(width - (editable ? 152 : 80), height - 46, 64, 30)
+        dismiss.place(width - (editable ? 224 : 116), height - 48, 100, 32)
         self.apply(theme)
         dismiss.keyEquivalent = "\u{1b}"
         dismiss.keyEquivalentModifierMask = []
         dismiss.perform = { [weak self] in self?.cancelOperation(nil) }
         guard editable, let apply else { return }
         surface.install(done, expand)
-        done.place(width - 80, height - 46, 64, 30)
+        done.place(width - 116, height - 48, 100, 32)
         done.keyEquivalent = "\r"
         done.keyEquivalentModifierMask = .command
-        expand.place(16, height - 46, 128, 30)
+        expand.place(16, height - 48, 144, 32)
         for (button, action) in [(done, Change.save), (expand, .expand)] {
             button.perform = { [weak self] in
                 guard let self, !field.hasMarkedText() else { return }
@@ -117,10 +117,10 @@ final class AttachmentPreview: NSPanel {
         appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
         surface.apply()
         scroll.stylePreview(in: theme)
-        badge.rootView = GlassBadge(title: title, symbol: badge.rootView.symbol, palette: p, glass: theme.usesGlass)
+        badge.rootView = DesktopBadge(title: title, symbol: badge.rootView.symbol, palette: p)
         note.textColor = hasError ? p.error : p.secondary
         field.textColor = p.ink
-        field.insertionPointColor = p.accent
+        field.insertionPointColor = p.focus
         for button in [dismiss, done, expand] { button.needsDisplay = true }
     }
 

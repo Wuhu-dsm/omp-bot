@@ -9,8 +9,8 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     var state = try ShellChecks.state()
     state.selected = "a"
     state.rights = .edit
-    func active(_ id: String, failed: Bool) throws {
-        let raw = ["id": id, "conversation": "a", "seq": 1, "state": failed ? "failed" : "running"] as [String: Any]
+    func active(_ id: String, _ phase: RunState) throws {
+        let raw = ["id": id, "conversation": "a", "seq": 1, "state": phase.rawValue] as [String: Any]
         state.active = try JSONDecoder().decode(Run.self, from: JSONSerialization.data(withJSONObject: raw))
         body.update(state)
     }
@@ -22,24 +22,36 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
         try await Task.sleep(for: .milliseconds(20))
         return view?.items ?? []
     }
-    try active("f1", failed: action == "queue-retry")
+    try active("f1", action == "queue-retry" ? .failed : .running)
     let editor = body.editor
     body.window?.makeFirstResponder(editor.input)
     editor.replace("主草稿")
     if action == "queue-retry" {
+        ShellChecks.resize(body, 1100, 680)
+        guard let window = body.window, !body.sidebar.isHidden, window.makeFirstResponder(body.sidebar.filter),
+              body.sidebar.filtering else { throw InspectionFailure("cannot focus the session filter") }
+        window.sendEvent(key(15, "r", .option))
+        try check(!view.busy && ids.isEmpty && editor.input.string == "主草稿",
+                  "Option R retried a failed turn while filtering sessions")
+        try check(window.makeFirstResponder(editor.input), "cannot return from search to the editor")
+        for event in [key(15, "r", .option), key(96, "")] {
+            try ShellChecks.interruptResize(body, with: event)
+            try check(!view.busy && ids.isEmpty, "dragging the divider retried a turn")
+        }
+        ShellChecks.resize(body, 640, 480)
         let retry = key(96, "")
         try check(body.handle(retry), "F5 missing")
         _ = body.handle(key(96, "", repeated: true))
         _ = body.handle(key(15, "r", .option))
         try await wait { ids.count == 1 && !view.busy }
-        try active("f1", failed: true)
+        try active("f1", .failed)
         _ = body.handle(retry)
-        try active("f2", failed: true)
+        try active("f2", .failed)
         try check(body.handle(key(15, "r", .option)), "Option R missing")
         try await wait { ids.count >= 2 && !view.busy }
         try check(requests.count == 2 && ids.count == 2, "reused request or replay")
         state.rights = .observe
-        try active("f3", failed: true)
+        try active("f3", .failed)
         try check(!body.handle(retry) && view.isHidden, "retry read-only")
         return ids + [editor.input.string]
     }
@@ -49,13 +61,13 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     view.show(tagged)
     body.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(90))
-    func badges(_ node: NSView) -> [NSHostingView<GlassBadge>] {
-        if let badge = node as? NSHostingView<GlassBadge> { return [badge] }
+    func badges(_ node: NSView) -> [NSHostingView<DesktopBadge>] {
+        if let badge = node as? NSHostingView<DesktopBadge> { return [badge] }
         return node.subviews.flatMap { badges($0) }
     }
     let tags = badges(view)
     try check(tags.map { $0.rootView.title } == ["图片 9", "文档 8"] &&
-              tags.allSatisfy { $0.rootView.inline && $0.rootView.glass == body.look.usesGlass &&
+              tags.allSatisfy { $0.rootView.inline && $0.rootView.palette.ink == body.look.palette.ink &&
                   $0.frame.width > 50 && !$0.isHiddenOrHasHiddenAncestor }, "queue flattened inline labels")
     for tag in tags {
         try checkBadgeBaseline(tag, at: 0)
@@ -64,6 +76,7 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     view.edit("tag")
     body.layoutSubtreeIfNeeded()
     guard let editing = view.draft else { throw InspectionFailure("missing tagged editor") }
+    try check(editing.sendPresentation == .save && editing.sendVisible, "queued draft lost its save action")
     let field = editing.input
     try check(field.string == "前〔图片 #9〕〔文档 #8〕后" && badges(field).count == 2, "edit lost existing chips")
     for tag in badges(field) { try checkBadgeBaseline(tag, at: 0) }
@@ -146,10 +159,19 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     view.edit("b")
     guard let draft = view.draft else { throw InspectionFailure("editor not opened") }
     try checkComposerBar(draft, main: false)
+    try check(draft.sendPresentation == .save && draft.send.accessibilityLabel() == "保存修改",
+              "editing queued content advertised another send")
     draft.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("demo"))
     await draft.pendingAlias?.value
     try check(draft.input.string == "相同@s:demo", "unsafe paste or wrong target")
-    view.endEdit()
+    draft.examples.perform?()
+    try check(body.composerPopup != nil, "queued menu not opened")
+    let before = view.items
+    view.show(before.filter { $0.id != "b" })
+    body.layoutSubtreeIfNeeded()
+    try check(view.draft == nil && body.composerPopup == nil && !body.backdrop.coveredByPanel &&
+              body.window?.firstResponder === editor.input, "removed queued item left a modal menu")
+    view.show(before)
     try check(editor.input.string == "主草稿", "cancel changed draft")
     var stops = 0
     editor.onCancel = { stops += 1 }
@@ -185,6 +207,19 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try await wait { !view.busy }
     try check(modes == [.steer] && changed == editor.input.string && kept != changed, "late ack erased draft")
     try check(requests.count == 2 && ids == ["b", "new"], "advance or steer duplicated")
+    var shortcutStops = 0
+    editor.onCancel = { shortcutStops += 1 }
+    try check(editor.sendPresentation == .stop && editor.send.isEnabled &&
+              body.handle(key(53, "\u{1b}", repeated: true)) && shortcutStops == 0,
+              "holding Escape stopped a run")
+    try check(body.handle(key(53, "\u{1b}")) && shortcutStops == 1, "Escape did not interrupt the run")
+    try active("f1", .cancelling)
+    try check(editor.sendPresentation == .stop && !editor.send.isEnabled &&
+              editor.send.accessibilityLabel() == "正在中断", "interrupting run still invites a click")
+    editor.send.performClick(nil)
+    _ = body.handle(key(53, "\u{1b}"))
+    try check(shortcutStops == 1 && editor.input.string == changed && ids == ["b", "new"],
+              "repeated stop changed the draft or cancelled twice")
     return [ids.first ?? "", kept, explicitStops, stops - explicitStops]
 }
 

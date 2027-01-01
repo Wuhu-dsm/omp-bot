@@ -22,14 +22,14 @@ struct HubOverlay: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
-                Text(heading.title).font(.glass(.panelTitle)).lineLimit(2)
+                Text(heading.title).font(.desktop(.panelTitle)).lineLimit(2)
                     .truncationMode(.middle).help(heading.title)
                 if !heading.hint.isEmpty {
-                    Text(heading.hint).font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted)).lineLimit(2)
+                    Text(heading.hint).font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted)).lineLimit(2)
                 }
                 Spacer(minLength: 0)
                 if desk.previewBusy { ProgressView().controlSize(.small) }
-                HubAction("返回", icon: "xmark", iconOnly: true) { desk.cancelOverlay() }
+                HubClose(title: "返回") { desk.cancelOverlay() }
             }
             ViewThatFits(in: .vertical) {
                 contents.fixedSize(horizontal: false, vertical: true)
@@ -45,12 +45,9 @@ struct HubOverlay: View {
                 Text(message).foregroundStyle(Color(nsColor: p.warning)).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 17).padding(.top, 11).padding(.bottom, 16)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(nsColor: p.popover))
-                .shadow(color: Color(nsColor: p.shadow).opacity(0.18), radius: 14, y: 3)
-        }
+        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 18)
+        .background(DesktopSurface(palette: p, role: .dialog))
+        .shadow(color: Color(nsColor: p.shadow).opacity(0.18), radius: 14, y: 3)
         .accessibilityElement(children: .contain)
     }
 
@@ -66,7 +63,7 @@ struct HubOverlay: View {
                 }
                 if desk.message == nil {
                     Text(desk.nameProblem(save: save) ?? "以英文字母开头，可使用字母、数字、短横线和下划线，最多 64 个字符。")
-                        .font(.glass(.caption))
+                        .font(.desktop(.caption))
                         .foregroundStyle(Color(nsColor: !desk.name.isEmpty && desk.nameProblem(save: save) != nil ? p.warning : p.muted))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -74,7 +71,7 @@ struct HubOverlay: View {
         case let .confirm(action):
             let item = confirmation(action)
             VStack(alignment: .leading, spacing: 12) {
-                Text(item.detail).font(.glass(.body)).fixedSize(horizontal: false, vertical: true)
+                Text(item.detail).font(.desktop(.body)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
                     HubAction("取消") { desk.cancelOverlay() }
@@ -105,7 +102,7 @@ struct HubOverlay: View {
                     }
                 }
                 HStack {
-                    Text("P / ⇧P 依次切换　·　Esc 返回").font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                    Text("P / ⇧P 依次切换　·　Esc 返回").font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                     Spacer()
                     HubAction("保存当前预设", disabled: !desk.editable) { desk.showName(save: true) }
                 }
@@ -118,13 +115,13 @@ struct HubOverlay: View {
                 if split > 0 && split < options.count { Divider() }
                 if split < options.count { chips(options, split..<options.count) }
                 Text("← → 选择　·　回车确认　·　Esc 返回" + (protect ? "" : "　·　带勾的角色可取消指定"))
-                    .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                    .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
         case let .effort(_, _, _, assigned):
             VStack(alignment: .leading, spacing: 11) {
                 chips(desk.stripChoices, desk.stripChoices.indices)
                 Text(assigned ? "已加入草稿。继承时使用默认档位，按 Esc 保留当前选择。" : "继承默认档位，按 ← → 选择其他档位。")
-                    .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                    .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
         }
     }
@@ -145,25 +142,27 @@ struct HubOverlay: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
-                    if option.held { Image(systemName: "checkmark").accessibilityHidden(true).font(.system(size: 11)) }
-                    Text(option.title).lineLimit(1).truncationMode(.middle).font(.glass(.labelStrong))
+                    if option.held {
+                        NianGaoSymbol(.tick, desk.look, size: 13).foregroundStyle(Color(nsColor: p.accent))
+                    }
+                    Text(option.title).lineLimit(1).truncationMode(.middle).font(.desktop(.labelStrong))
                 }
-                .foregroundStyle(Color(nsColor: active || option.held ? p.accent : p.ink))
+                .foregroundStyle(Color(nsColor: p.ink))
                 if option.preset != nil {
                     let details = model.map { " · " + $0.title } ?? ""
-                    Text(option.hint + details).font(.glass(.caption))
+                    Text(option.hint + details).font(.desktop(.caption))
                         .lineLimit(1).foregroundStyle(Color(nsColor: p.muted))
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: option.preset == nil ? nil : .infinity, alignment: .leading)
             .background {
-                if active { GlassSelection(palette: p) }
-                else { RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: p.control).opacity(0.76)) }
+                if active { DesktopSelection(palette: p) }
+                else { DesktopInset(palette: p) }
             }
         }
         .id(i).disabled(unavailable).opacity(unavailable ? 0.4 : 1)
-        .buttonStyle(GlassPress(motion: desk.look.animatesControls, radius: 10))
+        .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p))
         .accessibilityValue(option.held ? "已选用" : "")
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(option.hint)

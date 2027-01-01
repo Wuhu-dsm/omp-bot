@@ -1,5 +1,23 @@
 import AppKit
-import Metal
+
+extension NSColor {
+    var rgba: SIMD4<Float> {
+        guard let color = usingColorSpace(.sRGB) else { preconditionFailure("expected an sRGB color") }
+        return SIMD4(Float(color.redComponent), Float(color.greenComponent),
+                     Float(color.blueComponent), Float(color.alphaComponent))
+    }
+
+    func matches(_ other: NSColor, tolerance: Float = 0.018) -> Bool {
+        let delta = rgba - other.rgba
+        return (delta * delta).sum() <= tolerance * tolerance
+    }
+}
+
+extension DesktopHost {
+    var paintedColor: NSColor? {
+        layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }
+    }
+}
 
 @MainActor
 struct Pixels {
@@ -7,47 +25,79 @@ struct Pixels {
     let height: Int
     let bytes: [UInt8]
 
-    init(_ texture: MTLTexture) {
-        width = texture.width
-        height = texture.height
-        var bgra = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&bgra, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        bytes = bgra
-    }
-
-    func count(_ rect: CGRect, _ matches: (Int) -> Bool) -> Int {
-        var result = 0
-        for y in Int(rect.minY)..<Int(rect.maxY) {
-            for x in Int(rect.minX)..<Int(rect.maxX) where matches(4 * (y * width + x)) { result += 1 }
+    init(_ image: NSImage) throws {
+        guard let raw = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw InspectionFailure("image has no bitmap")
         }
-        return result
+        try self.init(raw)
     }
 
-    func difference(_ other: Pixels, _ rect: CGRect? = nil, threshold: Int = 8) -> Int {
-        count(rect ?? CGRect(x: 0, y: 0, width: width, height: height)) { i in
-            for n in i..<(i + 4) where abs(Int(bytes[n]) - Int(other.bytes[n])) >= threshold { return true }
-            return false
+    init(_ image: CGImage) throws {
+        let w = image.width, h = image.height
+        width = w
+        height = h
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        try data.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: buffer.baseAddress, width: w, height: h,
+                                          bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw InspectionFailure("no bitmap context") }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        bytes = data
+    }
+
+    func count(_ matches: (Int) -> Bool) -> Int {
+        stride(from: 0, to: bytes.count, by: 4).reduce(0) { total, index in
+            total + (matches(index) ? 1 : 0)
         }
     }
 
-    func ink(x: Int, dark: Bool) -> Int {
-        count(CGRect(x: x - 18, y: 106, width: 36, height: 36)) { i in
-            Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2]) < (dark ? 170 : 285) && bytes[i + 3] > 225
-        }
+    var hasInk: Bool {
+        bytes[3] == 0 && count { bytes[$0 + 3] > 100 } > width * height / 10
     }
+}
 
-    static func capture(_ view: ArtView) throws -> Pixels {
-        guard let device = view.look.renderer?.device else { throw DesktopAssetError("Metal unavailable") }
-        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
-            width: Int(view.bounds.width), height: Int(view.bounds.height), mipmapped: false)
-        format.storageMode = .shared
-        format.usage = .renderTarget
-        guard let target = device.makeTexture(descriptor: format) else { throw DesktopAssetError("render target") }
-        let buffer = try view.render(view.frameData(), to: target)
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        if let error = buffer.error { throw error }
-        guard buffer.status == .completed else { throw DesktopAssetError("incomplete Metal command") }
-        return Pixels(target)
+// AppKit's offscreen cache can default to generic RGB. Set the destination
+// profile before drawing so the sample and the product token share sRGB.
+@MainActor
+func captureSRGB(in view: NSView, rect: NSRect) throws -> NSBitmapImageRep {
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect),
+          let pixels = bitmap.retagging(with: .sRGB) else { throw InspectionFailure("no sRGB destination") }
+    pixels.size = bitmap.size
+    view.cacheDisplay(in: rect, to: pixels)
+    return pixels
+}
+
+extension NSBitmapImageRep {
+    // colorAt labels these already-sRGB channels as calibrated RGB. Reading
+    // their values avoids a second transfer-curve conversion.
+    func sampledSRGB(x: Int, y: Int) -> NSColor? {
+        guard let c = colorAt(x: x, y: y) else { return nil }
+        return NSColor(srgbRed: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: c.alphaComponent)
     }
+}
+
+@MainActor
+func sampleColor(in view: NSView, at point: NSPoint) throws -> NSColor {
+    let area = NSRect(x: floor(point.x), y: floor(point.y), width: 1, height: 1)
+    guard view.bounds.contains(area) else {
+        throw InspectionFailure("sample outside view: \(point) in \(view.bounds)")
+    }
+    let pixels = try captureSRGB(in: view, rect: area)
+    guard let sample = pixels.sampledSRGB(x: 0, y: 0) else {
+        throw InspectionFailure("missing view color at \(point)")
+    }
+    return sample
+}
+
+// TextKit can materialize the system fallback when laying out Chinese runs.
+// Ask Core Text for the effective face on each side of the comparison.
+func matchesFace(_ font: NSFont?, expected: NSFont, sample: String) -> Bool {
+    guard let font, font.pointSize == expected.pointSize else { return false }
+    let range = CFRange(location: 0, length: sample.utf16.count)
+    let actual = CTFontCreateForString(font, sample as CFString, range)
+    let wanted = CTFontCreateForString(expected, sample as CFString, range)
+    return CTFontCopyPostScriptName(actual) as String == CTFontCopyPostScriptName(wanted) as String
 }

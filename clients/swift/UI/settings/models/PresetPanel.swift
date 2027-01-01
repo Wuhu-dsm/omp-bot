@@ -1,7 +1,8 @@
 import SwiftUI
 import OmpClient
 
-struct PresetPanel: View {
+/// SettingsPanel owns the anchored .menu surface for this entire editor.
+struct PresetEditor: View {
     @EnvironmentObject private var desk: ModelWorkspace
     @Namespace private var cursor
     let compact, short: Bool
@@ -42,7 +43,6 @@ struct PresetPanel: View {
                 if !compact { Divider() }
                 PresetPreview(compact: compact)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(GlassInset(palette: p))
             }
         }
     }
@@ -51,17 +51,17 @@ struct PresetPanel: View {
         HStack(spacing: 8) {
             Image(systemName: "square.3.layers.3d").settingsSymbol()
                 .foregroundStyle(Color(nsColor: p.secondary)).accessibilityHidden(true)
-            Text(title).font(.glass(.panelTitle)).lineLimit(1).layoutPriority(1)
+            Text(title).font(.desktop(.title)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 1)
             if !desk.editable { HubToken(title: "只读") }
             if !saving && !empty {
-                Text("/modelpreset").font(.glass(.code))
+                Text("/modelpreset").font(.desktop(.code))
                     .foregroundStyle(Color(nsColor: p.muted)).lineLimit(1)
             }
-            HubAction("关闭模型预设", icon: "xmark", iconOnly: true) { desk.leave() }
+            HubClose(title: "关闭模型预设") { desk.leave() }
         }
         .padding(.horizontal, 13)
-        .frame(height: short ? 34 : 44)
+        .frame(height: short ? 36 : 48)
     }
 
     private var list: some View {
@@ -76,7 +76,7 @@ struct PresetPanel: View {
                         row(id).id(id)
                     }
                 }
-                .animation(desk.look.animatesControls ? GlassMotion.selection : nil, value: desk.previewName)
+                .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: desk.previewName)
                 .padding(.horizontal, 8).padding(.bottom, 8)
             }
             .onAppear { reader.scrollTo(desk.previewName) }
@@ -98,22 +98,22 @@ struct PresetPanel: View {
                     .settingsSymbol().foregroundStyle(Color(nsColor: focused ? p.ink : p.secondary))
                     .frame(width: short ? 24 : 31, height: short ? 24 : 31)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(desk.presetLabel(id)).lineLimit(1).truncationMode(.middle).font(.glass(.labelStrong))
+                    Text(desk.presetLabel(id)).lineLimit(1).truncationMode(.middle).font(.desktop(.labelStrong))
                     if !short {
                         Text(subtitle(preview, id: id, readOnly: readOnly)).lineLimit(1)
-                            .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                            .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                     }
                 }
                 Spacer(minLength: 4)
-                if readOnly { Image(systemName: "lock").foregroundStyle(Color(nsColor: p.muted)) }
-                if active { Image(systemName: "checkmark").accessibilityHidden(true).foregroundStyle(Color(nsColor: p.success)) }
+                if readOnly { NianGaoSymbol(.lock, desk.look, size: 16).foregroundStyle(Color(nsColor: p.secondary)) }
+                if active { NianGaoSymbol(.tick, desk.look, size: 16).foregroundStyle(Color(nsColor: p.accent)) }
             }
             .padding(.horizontal, 12)
-            .frame(height: short ? 34 : 49)
+            .frame(height: short ? 34 : 50)
             .background(HubHighlight(active: focused, namespace: cursor))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p))
         .accessibilityAddTraits(focused ? .isSelected : [])
         .accessibilityValue(active ? "当前预设" : "")
         .help(desk.presetLabel(id))
@@ -132,11 +132,11 @@ struct PresetPanel: View {
         if saving {
             let error = desk.nameProblem(save: true)
             VStack(alignment: .leading, spacing: 10) {
-                Text("预设名称").font(.glass(.labelStrong))
+                Text("预设名称").font(.desktop(.labelStrong))
                 HubInput(field: .name, title: "例如 Focus")
                 Text(!desk.name.isEmpty && error != nil ? error ?? "" : desk.draft.personal.contains(desk.name) ?
                     "已有同名预设，保存前将请你确认覆盖。" : "保存当前角色模型和默认思考档位，轮换和备用链保持不变。")
-                    .font(.glass(.caption)).fixedSize(horizontal: false, vertical: true)
+                    .font(.desktop(.caption)).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Color(nsColor: !desk.name.isEmpty && error != nil ? p.warning : p.muted))
             }
             .padding(.horizontal, 18).padding(.vertical, short ? 6 : 16)
@@ -217,16 +217,16 @@ private struct PresetPreview: View {
                 let changes = rows.filter(differs).count
                 HStack(alignment: .firstTextBaseline) {
                     Text(detail.id.isEmpty ? "配置中的角色" : detail.id)
-                        .font(.glass(compact ? .panelTitle : .title)).lineLimit(1).truncationMode(.middle)
+                        .font(.desktop(compact ? .panelTitle : .title)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
                     Text(detail.id.isEmpty ? "恢复配置" : desk.draft.personal.contains(detail.id) ? "个人预设" : "工作区 · 只读")
-                        .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+                        .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
                 }
                 HStack {
                     Text("默认思考 · " + ModelSelection.label(detail.effort))
                     Spacer()
                     Text(changes == 0 ? "与当前角色一致" : "\(changes) 项变化")
-                        .foregroundStyle(Color(nsColor: changes > 0 ? p.accent : p.muted))
+                        .foregroundStyle(Color(nsColor: changes > 0 ? p.ink : p.muted))
                 }
                 Divider()
                 ScrollView {
@@ -237,7 +237,7 @@ private struct PresetPreview: View {
                 Divider()
                 Label(detail.available ? "轮换顺序与备用链保持不变" : "默认模型不可用，原选择已保留",
                       systemImage: detail.available ? "info.circle" : "exclamationmark.triangle")
-                    .font(.glass(.caption)).foregroundStyle(Color(nsColor: detail.available ? p.muted : p.warning))
+                    .font(.desktop(.caption)).foregroundStyle(Color(nsColor: detail.available ? p.muted : p.warning))
             } else { HubEmpty(title: "选择预设以查看差异", symbol: "square.3.layers.3d") }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
@@ -252,11 +252,11 @@ private struct PresetPreview: View {
             Circle().fill(Color(nsColor: p.accent)).frame(width: 4, height: 4).opacity(changed ? 1 : 0)
             Text(entry.title).lineLimit(1).frame(width: 71, alignment: .leading)
             if let item { ProviderMark(id: item.provider, size: 14, look: desk.look) }
-            Text(item?.title ?? "自动选择").lineLimit(1).truncationMode(.middle).font(.glass(.labelStrong))
+            Text(item?.title ?? "自动选择").lineLimit(1).truncationMode(.middle).font(.desktop(.labelStrong))
             Spacer(minLength: 2)
             Text(item?.levels.isEmpty == false ? ModelRoleName.effort(entry.effort) : "—")
         }
-        .foregroundStyle(Color(nsColor: changed ? p.accent : p.ink))
+        .foregroundStyle(Color(nsColor: changed ? p.ink : p.secondary))
         .frame(height: 28)
         .help("原来 \(before) · \(ModelRoleName.effort(previous?.effort)) → \(item?.title ?? "自动选择") · \(ModelRoleName.effort(entry.effort))")
     }

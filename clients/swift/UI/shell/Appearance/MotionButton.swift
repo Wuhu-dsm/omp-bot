@@ -1,17 +1,22 @@
 import AppKit
 
+// NSButton keeps tracking, native keyboard activation and VoiceOver behaviour.
 class MotionButton: NSButton {
     let theme: DesktopAppearance
+    private lazy var clock = WindowFrameClock()
     private var inside = false
-    @objc dynamic var rollover: CGFloat = 0 { didSet { needsDisplay = true } }
-    @objc dynamic private var press: CGFloat = 0 { didSet { needsDisplay = true } }
-    var rolloverDuration: TimeInterval { GlassMotion.hoverDuration }
+    private(set) var rollover: CGFloat = 0 {
+        didSet { if rollover != oldValue { needsDisplay = true } }
+    }
+    var rolloverDuration: TimeInterval { DesktopMotion.hoverDuration }
     var pointer: NSCursor { isEnabled ? .pointingHand : .arrow }
+    var faceRadius: CGFloat { DesktopMetrics.controlRadius }
 
     init(_ theme: DesktopAppearance) {
         self.theme = theme
         super.init(frame: .zero)
         isBordered = false
+        focusRingType = .exterior
         addTrackingArea(.init(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
                               owner: self))
     }
@@ -20,79 +25,80 @@ class MotionButton: NSButton {
 
     override var isEnabled: Bool {
         didSet {
-            if oldValue != isEnabled {
-                rollover = isEnabled && inside ? 1 : 0
-                if !isEnabled { press = 0 }
-                window?.invalidateCursorRects(for: self)
-                needsDisplay = true
-            }
+            guard isEnabled != oldValue else { return }
+            refreshHover(animated: false)
+            window?.invalidateCursorRects(for: self)
+            needsDisplay = true
         }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        }
+        leave()
+        super.viewWillMove(toWindow: newWindow)
+        if let newWindow {
+            NotificationCenter.default.addObserver(self, selector: #selector(leave),
+                name: NSWindow.didResignKeyNotification, object: newWindow)
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        leave()
+    }
+
+    @objc private func leave() {
+        inside = false
+        refreshHover(animated: false)
     }
 
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: pointer) }
 
-    override func viewDidHide() {
-        super.viewDidHide()
-        inside = false
-        rollover = 0
-        press = 0
-    }
-
-    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
-        switch key {
-        case #keyPath(rollover): return CABasicAnimation()
-        case #keyPath(press):
-            let spring = CASpringAnimation(keyPath: key)
-            let omega = 2 * Double.pi / GlassMotion.pressResponse
-            spring.mass = 1
-            spring.stiffness = omega * omega
-            spring.damping = 2 * GlassMotion.pressDamping * omega
-            return spring
-        default: return super.defaultAnimation(forKey: key)
-        }
-    }
-
-    private func feedback(_ duration: TimeInterval, changes: (MotionButton) -> Void) {
-        guard theme.animatesControls, window?.isKeyWindow == true else { changes(self); return }
-        NSAnimationContext.runAnimationGroup {
-            $0.duration = duration
-            $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            changes(animator())
-        }
-    }
-
     override func mouseEntered(with event: NSEvent) {
         inside = true
-        if isEnabled { feedback(rolloverDuration) { $0.rollover = 1 } }
+        refreshHover(animated: true)
     }
 
     override func mouseExited(with event: NSEvent) {
         inside = false
-        feedback(rolloverDuration) { $0.rollover = 0 }
+        refreshHover(animated: true)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
-        feedback(GlassMotion.pressDuration) { $0.press = 1 }
-        super.mouseDown(with: event)
-        feedback(GlassMotion.pressResponse) { $0.press = 0 }
+    private func refreshHover(animated: Bool) {
+        clock.stop()
+        let target: CGFloat = isEnabled && inside ? 1 : 0
+        let initial = rollover
+        let duration = rolloverDuration * Double(abs(initial - target))
+        guard duration > 0, animated, theme.animatesControls, window?.isKeyWindow == true else {
+            rollover = target
+            return
+        }
+        let start = CACurrentMediaTime()
+        clock.start(in: window) { [weak self] now, _ in
+            guard let self else { return }
+            let t = theme.animatesControls ? min(1, max(0, (now - start) / duration)) : 1
+            rollover = target + (initial - target) * CGFloat(pow(1 - t, 3))
+            if t >= 1 { clock.stop() }
+        }
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: faceRadius, yRadius: faceRadius).fill()
     }
 
     final override func draw(_ dirtyRect: NSRect) {
-        let amount = isEnabled && theme.animatesControls ? press : 0
-        if let ctx = NSGraphicsContext.current?.cgContext, amount != 0 {
-            let delta = GlassMotion.compression * amount
-            ctx.translateBy(x: bounds.midX * delta, y: bounds.midY * delta)
-            ctx.scaleBy(x: 1 - delta, y: 1 - delta)
-        }
         drawFace(dirtyRect)
     }
 
     func drawFace(_ dirtyRect: NSRect) {
         if isEnabled && (rollover > 0 || isHighlighted) {
-            let tint = theme.palette.hover
-            (isHighlighted ? theme.palette.picked : tint.withAlphaComponent(tint.alphaComponent * rollover)).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+            let p = theme.palette
+            (isHighlighted ? Palette.press : p.hover.withAlphaComponent(p.hover.alphaComponent * rollover)).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: faceRadius, yRadius: faceRadius).fill()
         }
         super.draw(dirtyRect)
     }

@@ -3,7 +3,7 @@ import SwiftUI
 import OmpClient
 
 @MainActor
-final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
+final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
     enum Scope { case session, turn, task }
     unowned let workspace: Workspace
     var models: ModelMenu { workspace.completions.modelsMenu }
@@ -56,8 +56,8 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         self.scope = scope
         initial = scope
         savedRange = workspace.editor.input.selectedRange()
-        card = Panel(workspace.look, .notice)
-        detail = Panel(workspace.look, .notice)
+        card = Panel(workspace.look, .menu)
+        detail = Panel(workspace.look, .menu)
         ribbon = EffortRibbon(workspace.look)
         super.init(frame: workspace.bounds)
         workspace.quickPicker = self
@@ -71,7 +71,7 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         search.setAccessibilityLabel("搜索模型或轮换角色")
         search.stringValue = query
         search.delegate = self
-        lens.image = symbol("magnifyingglass", 13)
+        lens.image = NianGaoIcon.fieldSearch.image(look, size: 16)
         divider.wantsLayer = true
         rule.wantsLayer = true
         note.alignment = .center
@@ -96,6 +96,9 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         apply()
         (search.currentEditor() as? NSTextView)?.setSelectedRange(NSRange(location: query.utf16.count, length: 0))
         layoutSubtreeIfNeeded()
+        let fromBelow = card.frame.midY < workspace.editor.convert(workspace.editor.bounds, to: self).midY
+        card.reveal(fromBelow: fromBelow)
+        detail.reveal(fromBelow: fromBelow)
         if !query.isEmpty { rank() }
     }
 
@@ -105,9 +108,9 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         card.apply()
         detail.apply()
         let p = look.palette
-        search.font = look.font(.label)
+        search.font = look.font(.body)
         search.textColor = p.ink
-        (search.currentEditor() as? NSTextView)?.insertionPointColor = p.accent
+        (search.currentEditor() as? NSTextView)?.insertionPointColor = p.ink
         note.textColor = p.secondary
         lens.contentTintColor = p.secondary
         divider.layer?.backgroundColor = p.line.cgColor
@@ -173,7 +176,7 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
             frontier?.removeFromSuperview()
             frontier = nil
         } else if let page {
-            let view = ModelFrontier(page: page, selected: highlighted?.selector, look: look)
+            let view = ModelFrontier(page: page, selected: highlighted?.selector, palette: look.palette)
             if let frontier { frontier.rootView = view }
             else {
                 let host = NSHostingView(rootView: view)
@@ -208,21 +211,22 @@ final class QuickPicker: GlassOverlay, NSTextFieldDelegate {
         detail.isHidden = roles || frontier == nil || graphWidth < 270 || height < 212
         let combined = width + (detail.isHidden ? 0 : graphWidth + 10)
         let area = anchored(NSSize(width: combined, height: height), minimum: 166, in: workspace)
-        let left = area.minX, top = area.minY
+        let editor = workspace.editor.convert(workspace.editor.bounds, to: self)
+        let left = max(12, min(editor.maxX - area.width, bounds.width - 12 - area.width))
+        let top = area.minY
         card.place(left, top, width, height)
         if !detail.isHidden {
             detail.place(left + width + 10, top, graphWidth, height)
             frontier?.frame = detail.bounds
         }
-        revealWorkspaceBackground(behind: card, detail)
         let railWidth: CGFloat = roles ? 0 : 46
-        let head: CGFloat = 42
+        let head: CGFloat = 46
         let metricsWidth: CGFloat = narrow ? 85 : 173
         let foot: CGFloat = roles ? 0 : 46
         rule.isHidden = roles
         rail.place(0, 0, railWidth, height)
-        lens.place(railWidth + 16, 13, 16, 16)
-        search.place(railWidth + 40, 11, width - railWidth - 85 - metricsWidth, 22)
+        lens.place(railWidth + 16, 15, 16, 16)
+        search.place(railWidth + 40, 12, width - railWidth - 85 - metricsWidth, 22)
         columns.place(width - 36 - metricsWidth, 0, metricsWidth, head)
         divider.place(railWidth, head, width - railWidth, 1)
         results.place(railWidth, head + 1, width - railWidth - 1, height - foot - head - 1)

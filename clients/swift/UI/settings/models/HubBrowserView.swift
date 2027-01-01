@@ -30,7 +30,7 @@ struct HubBrowserView: View {
                         else {
                             if let target = desk.target {
                                 Label(taskText(target), systemImage: "arrow.left.arrow.right")
-                                    .font(.glass(.captionStrong))
+                                    .font(.desktop(.captionStrong))
                                     .foregroundStyle(Color(nsColor: p.accent))
                                     .padding(.horizontal, 12).padding(.vertical, 8)
                             }
@@ -43,7 +43,7 @@ struct HubBrowserView: View {
                     }
                     .padding(.horizontal, 11).padding(.bottom, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(desk.look.animatesControls ? GlassMotion.selection : nil, value: focusID)
+                    .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: focusID)
                 }
                 .onAppear { proxy.scrollTo(focusID) }
                 .hubObserve(focusID) { proxy.scrollTo($0) }
@@ -79,28 +79,27 @@ struct HubBrowserView: View {
     @ViewBuilder private var roleTabs: some View {
         let all = desk.draft.roles
         let chat = all.filter { $0.section == .chat }.count
-        Picker("角色类别", selection: Binding(get: { desk.section }, set: { section in
+        let options: [(value: ModelCenter.Role.Section?, title: String)] = [
+            (nil, "全部 \(all.count)"), (.chat, "对话 \(chat)"), (.kind, "类型 \(all.count - chat)"),
+        ]
+        DesktopSegments(options: options, selection: Binding(get: { desk.section }, set: { section in
             desk.section = section
             desk.info = false
             desk.keepVisibleSelection()
-        })) {
-            Text("全部 \(all.count)").tag(nil as ModelCenter.Role.Section?)
-            Text("对话 \(chat)").tag(ModelCenter.Role.Section?.some(.chat))
-            Text("类型 \(all.count - chat)").tag(ModelCenter.Role.Section?.some(.kind))
-        }
-        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 230)
+        }), palette: p, motion: desk.look.animatesControls)
+        .accessibilityLabel("角色类别")
         Spacer(minLength: 2)
         Button { desk.present(.groups) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                 Text(desk.draft.group ?? "切换预设").lineLimit(1).truncationMode(.middle)
                 if desk.draft.modified { Circle().frame(width: 5, height: 5) }
-                Image(systemName: "chevron.down").font(.system(size: 10))
+                NianGaoSymbol(.down, desk.look, size: 14)
             }
             .foregroundStyle(Color(nsColor: p.accent))
             .padding(.horizontal, 7).frame(height: 28)
         }
-        .buttonStyle(GlassPress(motion: desk.look.animatesControls))
+        .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p))
         .help("管理模型预设")
     }
 
@@ -120,17 +119,20 @@ struct HubBrowserView: View {
                                 Image(systemName: info.icon).frame(width: 16)
                                 if id.isEmpty { Text(info.name) }
                             }
-                            .font(.glass(.labelStrong))
-                            .foregroundStyle(Color(nsColor: active ? p.accent : p.muted))
+                            .font(.desktop(.labelStrong))
+                            .foregroundStyle(Color(nsColor: active ? p.ink : p.secondary))
                             .padding(.horizontal, 7).frame(height: 28)
-                            .background { if active { GlassSelection(palette: p) } }
+                            .background { if active { DesktopSurface(palette: p, role: .thumb) } }
                         }
-                        .id(id).buttonStyle(GlassPress(motion: desk.look.animatesControls, radius: 9))
+                        .id(id).buttonStyle(DesktopPress(motion: desk.look.animatesControls, radius: 14, palette: p))
                         .help(info.name).accessibilityLabel(info.name)
                         .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
             }
+            .padding(4)
+            .background(Color(nsColor: p.track), in: Capsule())
+            .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: desk.kind)
             .hubObserve(desk.kind) { proxy.scrollTo($0 ?? "") }
         }
         Picker("能力", selection: Binding(get: { desk.ability }, set: {
@@ -144,7 +146,7 @@ struct HubBrowserView: View {
 
     private func heading(_ name: String, count: Int, metrics: Bool = false) -> some View {
         HStack(spacing: 6) {
-            Text(name).font(.glass(.captionStrong)).lineLimit(1)
+            Text(name).font(.desktop(.captionStrong)).lineLimit(1)
             HubToken(title: String(count))
             Spacer(minLength: 6)
             if metrics {
@@ -156,7 +158,7 @@ struct HubBrowserView: View {
                 Text("思考").frame(width: 50, alignment: .trailing)
             }
         }
-        .font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted))
+        .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
         .padding(.horizontal, 12).padding(.top, compact ? 7 : 13).padding(.bottom, compact ? 4 : 6)
     }
 
@@ -176,11 +178,11 @@ struct HubBrowserView: View {
                 } label: {
                     HStack(spacing: 6) {
                         ProviderMark(id: model.provider, size: 18, look: desk.look)
-                        let prefix = Text(model.providerLabel + " / ").font(.glass(.label)).foregroundColor(Color(nsColor: p.muted))
-                        let label = Text(model.id).foregroundColor(Color(nsColor: selected ? p.accent : p.ink))
+                        let prefix = Text(model.providerLabel + " / ").font(.desktop(.label)).foregroundColor(Color(nsColor: p.muted))
+                        let label = Text(model.id).foregroundColor(Color(nsColor: p.ink))
                         Text("\(prefix)\(label)")
                             .lineLimit(1).truncationMode(.middle)
-                            .font(.glass(.labelStrong)).layoutPriority(1)
+                            .font(.desktop(.labelStrong)).layoutPriority(1)
                         if let first = roles.first {
                             ViewThatFits(in: .horizontal) {
                                 HStack(spacing: 4) {
@@ -193,15 +195,15 @@ struct HubBrowserView: View {
                         Spacer(minLength: 0)
                         Text(model.intelligence?.formatted() ?? "—").frame(width: 43, alignment: .trailing)
                         Text(model.speed.map { "~" + $0.formatted() } ?? "—").frame(width: 46, alignment: .trailing)
-                        Image(systemName: "checkmark").accessibilityHidden(true).frame(width: 15).foregroundStyle(Color(nsColor: p.accent))
+                        NianGaoSymbol(.tick, desk.look, size: 15).foregroundStyle(Color(nsColor: p.accent))
                             .opacity(current ? 1 : 0)
                     }
                     .lineLimit(1).monospacedDigit()
-                    .padding(.horizontal, 12).frame(height: compact ? 34 : 43)
+                    .padding(.horizontal, 12).frame(height: compact ? 36 : 40)
                     .background(HubHighlight(active: selected, namespace: cursor))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).id(model.selector)
+                .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p)).id(model.selector)
                 .help(model.selector + (current ? " · 当前会话" : ""))
                 .accessibilityValue(current ? "当前会话" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -223,11 +225,11 @@ struct HubBrowserView: View {
                     if selected && doubleClicked { desk.enter() }
                 } label: {
                     roleLabel(row)
-                        .padding(.horizontal, 12).frame(height: 34)
+                        .padding(.horizontal, 12).frame(height: 36)
                         .background(HubHighlight(active: selected, namespace: cursor))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).id(row.id)
+                .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p)).id(row.id)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -239,12 +241,12 @@ struct HubBrowserView: View {
             switch row {
             case let .role(id):
                 let role = desk.draft.role(id)
-                Text(ModelRoleName.label(id)).font(.glass(.labelStrong))
-                    .foregroundStyle(Color(nsColor: desk.row == row ? p.accent : p.ink))
+                Text(ModelRoleName.label(id)).font(.desktop(.labelStrong))
+                    .foregroundStyle(Color(nsColor: p.ink))
                 if let index = desk.draft.rotation.firstIndex(of: id) {
                     HubToken(title: "轮换 \(index + 1)", active: true)
                 }
-                if role?.title != id { Text(id).font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted)) }
+                if role?.title != id { Text(id).font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted)) }
                 Spacer(minLength: 3)
                 let auto = role?.automatic == true
                 Text(item.map { (auto ? "自动 → " : "") + $0.id } ?? (auto ? "自动" : "—"))
@@ -260,12 +262,12 @@ struct HubBrowserView: View {
                 effort(item, entries.indices.contains(index) ? entries[index].effort : nil)
             case let .chain(owner):
                 Image(systemName: "point.3.connected.trianglepath.dotted")
-                Text(desk.ownerLabel(owner)).font(.glass(.labelStrong))
+                Text(desk.ownerLabel(owner)).font(.desktop(.labelStrong))
                 Spacer()
                 Text("\(desk.draft.targets(owner).count) 个备用").foregroundStyle(Color(nsColor: p.muted))
             case .newRole, .newChain:
                 Label(row == .newRole ? "新建角色…" : "新建模型备用链…", systemImage: "plus")
-                    .foregroundStyle(Color(nsColor: p.accent))
+                    .foregroundStyle(Color(nsColor: desk.row == row ? p.ink : p.accent))
                 Spacer()
             }
         }

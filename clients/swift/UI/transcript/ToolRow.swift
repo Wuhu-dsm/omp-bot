@@ -55,13 +55,14 @@ struct ToolRow: Equatable {
     @MainActor
     func disclosure(_ theme: DesktopAppearance, expanded: Bool, frame: NSRect, toggle: @escaping () -> Void) -> Action {
         let label = title + "，调用 " + call
-        let button = Action(theme, label, text: title, style: failed ? .danger : .plain)
+        let button = Action(theme, label, text: title, style: failed ? .danger : expanded ? .picked : .plain)
         button.leading = true
+        button.radius = DesktopMetrics.sendSize / 2
         button.image = symbol(icon, 15)
         button.setAccessibilityExpanded(expanded)
         button.perform = toggle
         let width = ceil((title as NSString).size(withAttributes: [.font: button.font!]).width) + 54
-        button.place(frame.minX - 7, frame.minY, min(frame.width, width), 34)
+        button.place(frame.minX - 7, frame.minY + 1, min(frame.width, width), 32)
         return button
     }
 }

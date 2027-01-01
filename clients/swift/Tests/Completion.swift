@@ -70,14 +70,21 @@ extension ShellChecks {
                         let gap = editor.minY - menu.maxY
                         if welcome {
                             try check(editor.origin == anchor && !body.cat.isHidden && body.cat.alphaValue == 1 &&
-                                      body.cat.frame.height > 0 && body.cat.frame.minY >= (w < 840 ? 66 : 44) &&
-                                      body.cat.frame.maxY < menu.minY, "menu shifted tray or covered logo \(body.cat.frame) \(menu)")
+                                      body.cat.frame.height >= 44 && body.cat.frame.minY >= body.titleHeight &&
+                                      body.cat.frame.maxY + 8 <= menu.minY, "menu shifted tray or covered avatar \(body.cat.frame) \(menu)")
                         }
-                        try check(!panel.isHidden && menu.minX == editor.minX && menu.maxX == editor.maxX && gap == 6,
+                        try check(!panel.isHidden && menu.minX == editor.minX && menu.maxX == editor.maxX && gap == 8,
                                   "\(symbol) detached from composer \(editor) menu \(menu)")
-                        try check(menu.minY >= (w < 840 ? 66 : 44) && menu.maxY <= body.status.frame.minY &&
+                        try check(menu.minY >= body.titleHeight && menu.maxY <= body.status.frame.minY &&
                                   panel.list.bounds.height >= 32,
                                   "\(symbol) menu clipped or covers welcome \(menu)")
+                        if symbol == "/" {
+                            let count = panel.list.rootView.items.count
+                            try check(count > 0 && panel.list.bounds.height == CGFloat(count) * 56 &&
+                                      menu.height == panel.list.bounds.height + 12 && menu.height <= 256 &&
+                                      panel.list.frame.minX == 6 && panel.list.frame.minY == 6,
+                                      "slash suggestions need complete two-line rows and an inset \(menu)")
+                        }
                         if symbol == "@" {
                             if welcome {
                                 try check(body.cat.frame.height >= 44 && body.cat.frame.maxY + 8 <= menu.minY,
@@ -116,17 +123,18 @@ extension ShellChecks {
                     for _ in 0..<2 {
                         body.layoutSubtreeIfNeeded()
                         guard let surface = panel.subviews.compactMap({ $0 as? Panel }).first,
-                              let host = surface.subviews.compactMap({ $0 as? GlassHost }).first,
+                              let host = surface.subviews.compactMap({ $0 as? DesktopHost }).first,
                               !host.isHiddenOrHasHiddenAncestor else {
                             throw InspectionFailure("missing popup finish")
                         }
-                        let glass = host.rootView.glass
-                        let expected = body.look.palette.chrome
-                        try check(glass == body.look.usesGlass && host.rootView.dark == body.look.isDark &&
-                                  host.rootView.solid == expected && expected.alphaComponent == 1,
+                        let palette = body.look.palette
+                        let expected = palette.dark ? palette.panel : palette.popover
+                        try check(host.frame == surface.bounds && surface.radius == 16 &&
+                                  host.paintedColor?.matches(expected) == true,
                                   "stale popup theme \(symbol) \(mode)")
                         let list = surface.subviews.compactMap { $0 as? NSHostingView<ChoiceList> }.first
-                        try check(list?.rootView.palette.usesGlass == glass, "stale candidate highlight")
+                        try check(list?.rootView.palette.ink == body.look.palette.ink &&
+                                  list?.rootView.palette.allowsMenuBlur == body.look.allowsMenuBlur, "stale candidate highlight")
                         try check(body.window?.firstResponder === input && !panel.isHidden, "theme dismissed completion")
                         try check(contrast(body.look.palette.secondary, expected) >= 4.5,
                                   "\(symbol) popup contrast \(mode)")
@@ -153,7 +161,7 @@ extension ShellChecks {
                                     if (diff * diff).sum() < 0.025 { strong += 1 }
                                 }
                             }
-                            try check(strong > 24, "reference icons faded into the glass: \(strong) full-strength pixels")
+                            try check(strong > 24, "reference icons faded into the menu: \(strong) full-strength pixels")
                         }
                         checked += 1
                         body.look.toggleTransparency()
@@ -176,7 +184,7 @@ extension ShellChecks {
             panel.list.rootView.action(row, false)
             body.layoutSubtreeIfNeeded()
             try check(input.chipRanges() == [NSRange(location: 0, length: 5)] && input.string == "/btw " && body.aside.isHidden, "one click sent a side question")
-            let tags = input.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+            let tags = input.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }
             try check(tags.count == 1 && tags[0].frame.width > 44 && tags[0].rootView.symbol == "bubble.left.and.bubble.right" &&
                       tags[0].rootView.title == "/btw", "side command missing native badge")
             try checkBadgeCaret(input, after: tags[0])
@@ -208,7 +216,7 @@ extension ShellChecks {
             try tap(48)
             type("具体问题")
             body.layoutSubtreeIfNeeded()
-            guard let command = input.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+            guard let command = input.subviews.compactMap({ $0 as? NSHostingView<DesktopBadge> }).first else {
                 throw InspectionFailure("missing command next to question")
             }
             try checkBadgeBaseline(command, at: 5)
@@ -237,7 +245,11 @@ extension ShellChecks {
                 try check(rows.allSatisfy { NSImage(systemSymbolName: $0.icon, accessibilityDescription: nil) != nil },
                           "unavailable command symbol")
                 try check(body.bounds.contains(panel.frame) && !panel.isHidden, "offscreen commands")
-                counts.append(Int(panel.list.bounds.height) / 32)
+                let shown = panel.list.rootView.items.count
+                try check(panel.list.bounds.height == CGFloat(shown) * 56 &&
+                          panel.frame.height == panel.list.bounds.height + 12 && panel.frame.height <= 256,
+                          "cropped two-line command row")
+                counts.append(shown)
                 for row in rows.indices.dropFirst() {
                     try tap(125)
                     let visible = panel.list.rootView
@@ -386,9 +398,9 @@ extension ShellChecks {
             try tap(36)
             scopes.append(input.string)
             try await frame(body, "file marker did not acquire its inline badge") {
-                input.subviews.contains { $0 is NSHostingView<GlassBadge> }
+                input.subviews.contains { $0 is NSHostingView<DesktopBadge> }
             }
-            let selected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
+            let selected = input.subviews.compactMap { ($0 as? NSHostingView<DesktopBadge>)?.rootView }
             try check(input.chipRanges() == [NSRange(location: 3, length: 14)] &&
                       selected.map(\.title) == ["中文 1.md"] && body.editor.attachments.height == 0,
                       "selected reference did not become one inline file badge")

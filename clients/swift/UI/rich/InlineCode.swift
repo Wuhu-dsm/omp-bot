@@ -1,35 +1,5 @@
 import AppKit
 
-/// Back only visible text fragments. Both bubbles and inline code stay behind the selectable text.
-@MainActor
-final class TextGlass {
-    private let radius, opacity: CGFloat
-    private var surfaces = [NSView]()
-    // Keep a few detached views for reversals, independent of the length of a code-heavy reply.
-    private var spare = [NSView]()
-
-    init(radius: CGFloat, opacity: CGFloat = 1) {
-        self.radius = radius
-        self.opacity = opacity
-    }
-
-    func position(_ frames: [NSRect], below pane: NSView) {
-        while surfaces.count > frames.count {
-            let surface = surfaces.removeLast()
-            surface.removeFromSuperview()
-            if spare.count < 8 { spare.append(surface) }
-        }
-        for (index, frame) in frames.enumerated() {
-            if index == surfaces.count {
-                let surface = spare.popLast() ?? GlassHost.textSurface(radius: radius, opacity: opacity)
-                pane.superview?.addSubview(surface, positioned: .below, relativeTo: pane)
-                surfaces.append(surface)
-            }
-            if surfaces[index].frame != frame { surfaces[index].frame = frame }
-        }
-    }
-}
-
 @MainActor
 enum InlineCode {
     static let attribute = NSAttributedString.Key("catboy.inlineCode")
@@ -75,21 +45,16 @@ enum InlineCode {
         return frames
     }
 
-    /// Keep the same contour on solid themes and on the reader's shared glass pane.
     static func draw(_ frames: [NSRect], in dirty: NSRect, theme: DesktopAppearance) {
         guard !frames.isEmpty else { return }
         let p = theme.palette
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let glass = theme.usesGlass
-        let fill = glass ? p.ink.withAlphaComponent(0.07) :
-            (p.control.blended(withFraction: 0.07, of: p.ink) ?? p.control).withAlphaComponent(1)
         for frame in frames where frame.intersects(dirty) {
             let shape = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
-            fill.setFill()
+            p.code.setFill()
             shape.fill()
-            if contrast {
+            if p.highContrast {
                 p.ink.setStroke()
-                shape.lineWidth = GlassStroke.contrast
+                shape.lineWidth = DesktopStroke.contrast
                 shape.stroke()
             }
         }

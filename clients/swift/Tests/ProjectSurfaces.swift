@@ -157,7 +157,11 @@ func inspectProjectShell(_ body: Workspace, root: URL) async throws -> [Any] {
     try check(window.makeFirstResponder(input), "welcome focus")
     let motion = body.look.motion
     if motion { body.look.toggleMotion() }
-    try ShellChecks.checkHover(editor.send) { editor.replace("编辑草稿") }
+    try check(!editor.sendVisible && editor.sendPresentation == .hidden, "empty composer offered to send")
+    editor.replace("编辑草稿")
+    body.layoutSubtreeIfNeeded()
+    try check(editor.sendVisible && editor.sendPresentation == .send, "send did not appear")
+    try ShellChecks.checkHover(editor.send)
     if motion { body.look.toggleMotion() }
     for type in [NSEvent.EventType.mouseEntered, .mouseExited] {
         guard let event = NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
@@ -191,7 +195,7 @@ func inspectProjectShell(_ body: Workspace, root: URL) async throws -> [Any] {
     if body.look.animatesControls {
         let open = body.sidebar.frame.maxX
         try check(body.handle(key(11, "b", .command)), "sidebar shortcut")
-        try await ShellChecks.frame(body, "no partial panel") { (1..<(open - 1)).contains(body.sidebar.frame.maxX) }
+        try await ShellChecks.frame(body, "no partial panel") { (79..<(open - 1)).contains(body.sidebar.frame.maxX) }
         let midpoint = body.sidebar.frame.maxX
         body.toggleSidebar()
         body.layoutSubtreeIfNeeded()
@@ -202,7 +206,7 @@ func inspectProjectShell(_ body: Workspace, root: URL) async throws -> [Any] {
     if body.look.motion { body.look.toggleMotion() }
     body.toggleSidebar()
     body.layoutSubtreeIfNeeded()
-    try check(body.sidebar.isHidden && abs(body.editor.frame.midX - body.bounds.midX) <= 1, "motion-disabled panel remained")
+    try check(body.sidebar.isHidden && body.rail.frame.maxX == 78 && abs(body.editor.frame.midX - body.bounds.midX - 39) <= 1, "motion-disabled panel remained")
     ShellChecks.resize(body, 640, 480)
     body.toggleSidebar()
     body.layoutSubtreeIfNeeded()

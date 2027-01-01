@@ -1,0 +1,57 @@
+#ideas{position:absolute;inset:0 0 0 var(--rail-w);background:var(--bg);color:var(--ink);transition:background-color .16s,color .14s}
+#workspace #ideaBack{position:absolute;z-index:2;left:20px;top:14px;color:var(--muted)}
+#ideaBack .ic{width:24px;height:24px}
+#ideaScroll{height:100%;scroll-padding-top:64px;overflow:auto;overflow-anchor:none;outline:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--thumb) transparent}
+#ideaScroll::before{content:"";display:block;height:32px}
+#ideaHeader{height:60px;position:sticky;top:0;z-index:1;display:flex;align-items:center;padding-inline:64px}
+#ideaHeader::before{content:'';position:absolute;inset:0;background:var(--bg);border-bottom:1px solid var(--line);opacity:var(--fold,0)}
+#ideaHeader #ideaTitle{position:relative;width:100%;max-width:768px;font:600 34px/40px var(--label);margin:auto;transform-origin:left center;transform:scale(calc(1 - var(--fold,0)*.29412))}
+#ideaContent{max-width:896px;padding:0 64px 44px;margin:auto;animation:riseIn .22s var(--ease)}
+#ideaContent>p:first-child{font:400 18px/26px var(--label);opacity:calc(1 - var(--fold,0))}
+.reduce #ideaHeader #ideaTitle{transform:none}
+#ideaList{display:grid;gap:32px;margin-top:32px}
+#ideaList h2{font:600 18px/26px var(--label);padding-bottom:8px}
+.idea-row{position:relative;display:flex;align-items:flex-start;gap:12px;margin-inline:-12px;padding:12px;border-radius:16px;transition:background-color .15s}
+#workspace .idea-use{display:flex;flex:auto;gap:12px;align-items:flex-start;justify-content:start;text-align:left;white-space:normal;outline:none;min-width:0}
+#workspace .idea-use:active:not(:disabled){transform:none}
+.idea-use::after{content:'';position:absolute;inset:0;border-radius:16px}
+.idea-use:focus-visible::after{outline:2px solid var(--focus)}
+.idea-art{display:grid;place-items:center;font:40px/44px 'Apple Color Emoji',system-ui;flex:0 0 44px;transition:transform .23s var(--ease);transform-origin:center 70%}
+.idea-summary{display:grid;gap:2px;text-wrap:pretty;min-width:0;overflow-wrap:anywhere}
+.idea-summary strong{font:500 16px/22px var(--label)}
+.idea-summary small{font:400 14px/20px var(--label);color:var(--muted)}
+#workspace .idea-more{width:28px;height:28px;position:relative;top:-3px;border-radius:50%;color:var(--ink)}
+.idea-more svg{height:16px;width:16px}
+@media(hover:hover){
+ .idea-row:hover{background:var(--panel)}
+ .idea-use:hover .idea-art{transform:translateY(-2px) rotate(-5deg)}
+ #workspace .idea-more:hover,#ideaMenu button:hover,#workspace #ideaRestore:hover{background:var(--hover)}
+}
+.idea-use:active .idea-art{transform:scale(.93)}
+.idea-row:has(.idea-more[aria-expanded=true]){background:var(--panel)}
+#workspace .idea-more[aria-expanded=true]{background:var(--active)}
+#ideaMenu{position:fixed;z-index:5;width:min(224px,100vw - 24px);padding:6px;border-radius:16px;box-shadow:var(--modal);background:var(--tray);backdrop-filter:var(--menu-blur);-webkit-backdrop-filter:var(--menu-blur);transform-origin:top right;animation:popIn .15s var(--ease)}
+.solid #ideaMenu{backdrop-filter:none;-webkit-backdrop-filter:none}
+#ideaMenu.above{transform-origin:bottom right}
+#workspace #ideaMenu button{display:flex;width:100%;justify-content:flex-start;height:36px;gap:12px;padding:0 10px;border-radius:12px;font:400 14px/20px var(--ui)}
+#workspace #ideaMenu button:focus-visible{outline:none;background:var(--active)}
+#ideaMenu .ic{width:20px;height:20px}
+#ideaUndo{position:absolute;bottom:22px;left:50%;translate:-50% 0;display:flex;gap:16px;align-items:center;white-space:nowrap;background:var(--popup);font:400 14px var(--ui);border-radius:22px;padding:5px 7px 5px 16px;box-shadow:var(--modal);animation:riseIn .18s var(--ease)}
+#workspace #ideaRestore{padding:7px 10px;border-radius:17px;color:var(--link);font:500 14px var(--ui)}
+#ideas:has(#ideaUndo:not([hidden])) #ideaContent{padding-bottom:100px}
+#ideas:has(#ideaUndo:not([hidden])) #ideaScroll{scroll-padding-bottom:88px}
+#ideaEmpty{color:var(--muted);font-size:16px}
+@media(max-width:839px){
+ #ideas{left:0}
+ #workspace #ideaBack{left:11px;top:8px}
+ #ideaHeader{padding-inline:24px}
+ #ideaHeader #ideaTitle{font-size:29px;line-height:37px;transform:translateX(min(34px,68px * var(--fold,0))) scale(calc(1 - var(--fold,0)*.2))}
+ .reduce #ideaHeader #ideaTitle{padding-left:34px;font-size:24px}
+ #ideaContent{padding:0 24px 38px}
+ #ideaContent>p:first-child{font-size:16px;line-height:24px}
+ #ideaList{gap:24px;margin-top:20px}
+}
+@media(max-width:480px){
+ .idea-art{font-size:31px;flex-basis:34px}
+ .idea-row{gap:8px}
+}

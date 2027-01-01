@@ -51,7 +51,7 @@ extension ProviderContent {
                     Text("可添加").foregroundStyle(Color(nsColor: palette.success))
                 }
                 if page == .methods { Text(methods.first?.kindTitle ?? "").foregroundStyle(secondary) }
-            }.font(.glass(.caption))
+            }.font(.desktop(.caption))
         }
     }
 
@@ -81,18 +81,18 @@ extension ProviderContent {
                                 .foregroundStyle(secondary)
                         }
                     }
-                }.padding(14).background(GlassInset(palette: palette))
+                }.padding(14).background(DesktopSurface(palette: palette, role: .tile))
                 note("没有打开网页、读取本机凭据或发起授权。")
             } else if method.usesSDKLogin {
                 if let input = flow.providerInput {
-                    ProviderReply(input: input) { flow.answer(input, value: $0) }
-                        .id(input.id).padding(12).background(GlassInset(palette: palette))
+                    ProviderReply(input: input, palette: palette, motion: look.animatesControls) { flow.answer(input, value: $0) }
+                        .id(input.id).padding(12).background(DesktopSurface(palette: palette, role: .tile))
                     if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
                 } else if let authorization = flow.deviceAuthorization {
                     providerCopy("等待浏览器授权", "在供应商页面完成授权后，返回此窗口。", role: .title)
                     if let instructions = authorization.instructions {
-                        Text(instructions).font(.glass(.code)).textSelection(.enabled)
-                            .padding(12).background(GlassInset(palette: palette))
+                        Text(instructions).font(.desktop(.code)).textSelection(.enabled)
+                            .padding(12).background(DesktopSurface(palette: palette, role: .tile))
                     }
                     if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
                 } else {
@@ -100,23 +100,23 @@ extension ProviderContent {
                                    symbol: "arrow.up.forward.app", secondary: secondary)
                 }
             } else {
-                Text("选择获准账号").font(.glass(.title))
+                Text("选择获准账号").font(.desktop(.title))
                 Picker("选择获准账号", selection: $flow.alias) {
                     ForEach(flow.allowed) { account in Text(account.id).tag(account.id) }
                 }.labelsHidden().accessibilityLabel("选择获准账号").disabled(flow.busy)
                 let models = (flow.catalog?.items ?? []).filter { $0.provider == method.provider }
                 if !models.isEmpty {
-                    Text("可使用的模型").font(.glass(.title))
+                    Text("可使用的模型").font(.desktop(.title))
                     VStack(spacing: 0) {
                         ForEach(models) { model in
                             HStack {
                                 Text(model.title)
                                 Spacer()
-                                Text(model.selector ?? model.id).font(.glass(.code))
+                                Text(model.selector ?? model.id).font(.desktop(.code))
                                     .foregroundStyle(secondary)
                             }.padding(12)
                         }
-                    }.background(GlassInset(palette: palette))
+                    }.background(DesktopSurface(palette: palette, role: .tile))
                 }
                 note("仅连接已获准的示例账号。不会打开网页、显示验证码或读取真实凭据。")
             }
@@ -130,8 +130,8 @@ struct ProviderNotice: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 32)).foregroundStyle(secondary)
-            Text(title).font(.glass(.title))
-            Text(detail).font(.glass(.caption)).foregroundStyle(secondary)
+            Text(title).font(.desktop(.title))
+            Text(detail).font(.desktop(.caption)).foregroundStyle(secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 40)
     }
@@ -139,6 +139,8 @@ struct ProviderNotice: View {
 
 private struct ProviderReply: View {
     let input: ProviderInput
+    let palette: Palette
+    let motion: Bool
     let answer: (String) -> Void
     private final class Draft: ObservableObject {
         @Published var value = ""
@@ -155,9 +157,16 @@ private struct ProviderReply: View {
                 if input.secret { SecureField(input.placeholder ?? "授权输入", text: $draft.value) }
                 else { TextField(input.placeholder ?? "授权输入", text: $draft.value) }
             }
+            .textFieldStyle(.plain)
             .focused($focused).accessibilityLabel("授权输入")
+            .padding(.horizontal, 12).frame(height: 36)
+            .background(DesktopInset(palette: palette))
+            .overlay(RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
+                .strokeBorder(Color(nsColor: palette.focus).opacity(focused ? 1 : 0), lineWidth: DesktopStroke.focus))
             .onSubmit(submit)
-            Button("继续", action: submit).disabled(!permitted)
+            Button("继续", action: submit)
+                .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .primary))
+                .disabled(!permitted)
         }
         .task { focused = true }
     }

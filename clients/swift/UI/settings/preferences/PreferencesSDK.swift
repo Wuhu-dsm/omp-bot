@@ -143,10 +143,9 @@ extension SettingsContent {
             }
             HStack {
                 if writable > 0 {
-                    Picker("筛选设置", selection: $form.onlyEditable) {
-                        Text("全部 \(visible.count)").tag(false)
-                        Text("可调整 \(writable)").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 180)
+                    DesktopSegments(options: [(false, "全部 \(visible.count)"), (true, "可调整 \(writable)")],
+                                    selection: $form.onlyEditable, palette: p, motion: form.look.animatesControls)
+                        .accessibilityLabel("筛选设置")
                 } else {
                     chip("\(visible.count) 项 · 仅查看")
                 }
@@ -188,10 +187,10 @@ extension SettingsContent {
                 Image(systemName: Self.pageIcons[id] ?? "slider.horizontal.3")
                 Text(SettingText.pages[id] ?? id).lineLimit(1).allowsTightening(true)
             }
-            .font(.glass(active ? .labelStrong : .label))
-            .foregroundStyle(active ? accent : secondary)
+            .font(.desktop(active ? .labelStrong : .label))
+            .foregroundStyle(active ? Color(nsColor: p.ink) : secondary)
             .frame(maxWidth: .infinity, minHeight: 32)
-            .background { if active { GlassInset(palette: p) } }
+            .background { if active { DesktopSelection(palette: p) } }
         }
         .buttonStyle(press)
         .accessibilityIdentifier("settings.tab." + id)
@@ -204,7 +203,7 @@ extension SettingsContent {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: gap) {
                 Button {
-                    withAnimation(form.look.animatesControls ? GlassMotion.selection : nil) {
+                    withAnimation(form.look.animatesControls ? DesktopMotion.selection : nil) {
                         form.expanded = open ? nil : item.id
                     }
                 } label: {
@@ -259,7 +258,7 @@ extension SettingsContent {
         HStack(alignment: .firstTextBaseline) {
             Text(label).foregroundStyle(secondary).frame(width: 76, alignment: .leading)
             Text(value).fixedSize(horizontal: false, vertical: true)
-        }.font(.glass(.caption))
+        }.font(.desktop(.caption))
     }
 
     private func details(_ item: SettingRow) -> some View {

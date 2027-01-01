@@ -130,12 +130,12 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   !doc.string.contains("# 标题") && !doc.string.contains("|---") && !doc.string.contains("https:"),
                   "lost literal or visible markdown")
         let title = try font("标题"), bold = try font("加粗"), code = try font("print")
-        try check(title?.fontName == "TsangerJinKai02-W05" && title?.pointSize == 28 &&
-                  bold?.fontName == "TsangerJinKai02-W05" && bold?.pointSize == 16 &&
-                  code?.fontName == "Ioskeley-Mono" && code?.pointSize == 13, "Kami rich faces or sizes")
-        let bodyFont = try font("与")
-        try check(bodyFont?.fontName == "TsangerJinKai02-W04" && bodyFont?.pointSize == 16,
-                  "assistant body did not use TsangerJinKai02")
+        let strong = NSFont.systemFont(ofSize: 16, weight: .medium), regular = NSFont.systemFont(ofSize: 16)
+        let mono = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        try check(matchesFace(title, expected: .systemFont(ofSize: 28, weight: .medium), sample: "标题") &&
+                  matchesFace(bold, expected: strong, sample: "加粗") && matchesFace(code, expected: mono, sample: "print"),
+                  "rich faces or sizes")
+        try check(matchesFace(try font("与"), expected: regular, sample: "与"), "assistant body font")
         try check(!doc.string.contains("▏"), "quote retained a decorative side bar")
         try follow("链接")
         try click("复制代码")
@@ -151,14 +151,14 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         show([answer("- **本周进展：**已完成，详见**「里程碑」**清单\n**跨行\n重点**")], live: true)
         try check(doc.string == "•  本周进展：已完成，详见「里程碑」清单\n跨行\n重点\n", "中文标点或跨行强调残留 \(doc.string)")
         for word in ["本周进展", "里程碑", "跨行", "重点"] {
-            try check(try font(word)?.fontName == "TsangerJinKai02-W05", "missing emphasis \(word)")
+            try check(matchesFace(try font(word), expected: strong, sample: word), "missing emphasis \(word)")
         }
-        try check(try font("清单")?.fontName == "TsangerJinKai02-W04", "bold leaked into prose")
+        try check(matchesFace(try font("清单"), expected: regular, sample: "清单"), "bold leaked into prose")
         show([answer(#"\*\*字面\*\* 和 `**原样：**code代码` 与 **未闭合"# + "\n&#x6765;&amp;去")])
         try check(doc.string == "**字面** 和 **原样：**code代码 与 **未闭合\n来&去\n", "literal, escape or entity lost \(doc.string)")
-        try check(try font("code")?.fontName == "Ioskeley-Mono", "inline Latin code lost its face")
+        try check(matchesFace(try font("code"), expected: mono, sample: "code"), "inline Latin code lost its face")
         let cjk = try font("代码")
-        try check(cjk?.fontName == "TsangerJinKai02-W04" && cjk?.pointSize == 13,
+        try check(matchesFace(cjk, expected: mono, sample: "代码"),
                   "inline code CJK fallback \(String(describing: cjk))")
         try check(store.attribute(.backgroundColor, at: try offset("代码"), effectiveRange: nil) == nil,
                   "unexpected rectangular highlight on inline code")
@@ -172,7 +172,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         show([answer("说明**重点:**后续。参见**[文档](https://example.org/read)**原文")])
         let target = store.attribute(.link, at: try offset("文档"), effectiveRange: nil) as? URL
         try check(doc.string == "说明重点:后续。参见文档原文\n" && target?.absoluteString == "https://example.org/read" &&
-                  (try font("文档"))?.fontName == "TsangerJinKai02-W05", "adjacent bold link lost target or emphasis")
+                  matchesFace(try font("文档"), expected: strong, sample: "文档"), "adjacent bold link lost target or emphasis")
         show([answer("**结果：**见[附件](https://example.org/**a**.md) 和 `**示例：**代码`")])
         let path = store.attribute(.link, at: try offset("附件"), effectiveRange: nil) as? URL
         try check(path?.absoluteString == "https://example.org/**a**.md" &&
@@ -190,22 +190,11 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try check(fragments.count > 1 && fragments.allSatisfy { $0.height <= 22 && doc.bounds.contains($0) } &&
                   zip(fragments, fragments.dropFirst()).allSatisfy { $0.maxY < $1.minY },
                   "wrapped code backgrounds overlap or cover the fenced block: \(fragments)")
-        func codeGlass() -> [NSView] {
-            view.subviews.filter {
-                if #available(macOS 26, *) { return ($0 as? NSGlassEffectView)?.cornerRadius == InlineCode.radius }
-                return $0 is NSVisualEffectView && $0.layer?.cornerRadius == InlineCode.radius
-            }
-        }
-        if theme.usesGlass {
-            let surfaces = codeGlass()
-            try check(surfaces.count == fragments.count, "missing inline code glass")
-            for (frame, surface) in zip(fragments, surfaces) {
-                try check(view.convert(frame, from: doc) == surface.frame, "code background detached")
-                try check((0.45...0.75).contains(surface.alphaValue), "inline glass as prominent as a bubble")
-                if #available(macOS 26, *) {
-                    let effect = surface as? NSGlassEffectView
-                    try check(effect?.style == .clear && effect?.cornerRadius == 6, "inline material")
-                }
+        func checkInlineColor() throws {
+            for rect in fragments {
+                let sample = NSPoint(x: rect.minX + 2, y: rect.midY)
+                try check(try sampleColor(in: doc, at: sample).matches(theme.palette.code),
+                          "missing inline code color at \(rect)")
             }
         }
         for mode in [DesktopTheme.Mode.light, .dark] {
@@ -217,6 +206,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             try check(ink?.rgba == theme.palette.ink.rgba && keyword?.rgba == theme.palette.accent.rgba,
                       "stale reading colors \(mode)")
             try check(doc.blocks.flatMap(\.inlineCode) == fragments, "reflow after switching themes")
+            try checkInlineColor()
         }
         let visible = "前" + literalCode + "后"
         doc.setSelectedRange((doc.string as NSString).range(of: visible))
@@ -225,7 +215,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         theme.toggleTransparency()
         view.apply()
         view.layoutSubtreeIfNeeded()
-        try check(codeGlass().isEmpty && doc.blocks.flatMap(\.inlineCode) == fragments, "solid code fallback lost layout")
+        try check(doc.blocks.flatMap(\.inlineCode) == fragments, "reduced transparency changed the code layout")
         show([answer("普通正文")])
         try check(doc.blocks.flatMap(\.inlineCode).isEmpty, "stale code backgrounds")
         return links + [copied]
@@ -418,7 +408,16 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
                   visible.contains("Δ") && visible.components(separatedBy: "W合").count == 3,
                   "raw TeX in block or list: \(visible)")
         let heading = try font("动能定理公式：")
-        try check(!visible.contains("**") && heading == theme.font(.readingStrong), "emphasis lost beside equation")
+        try check(!visible.contains("**") &&
+                  matchesFace(heading, expected: theme.chatFont(.readingStrong), sample: "动能定理公式："),
+                  "emphasis lost beside equation")
+        let normal = try offset("W合"), strong = (visible as NSString).range(of: "W合", options: .backwards).location
+        func stroke(at index: Int) -> Double {
+            (store.attribute(.strokeWidth, at: index, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+        }
+        let emphasis = stroke(at: try offset("动能定理公式："))
+        try check(emphasis < 0 && stroke(at: normal) == 0 && stroke(at: strong) == emphasis,
+                  "formula emphasis flattened: \(stroke(at: normal)), \(stroke(at: strong)), expected \(emphasis)")
         let sub = store.attribute(.baselineOffset, at: try offset("合"), effectiveRange: nil) as? NSNumber
         try check((sub?.doubleValue ?? 0) < 0, "Chinese subscript has no baseline shift")
         try check(visible.components(separatedBy: "⁄").count == 5, "fractions missing in one notation")
@@ -527,11 +526,11 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         try check(userCells.count == 1 && userCells[0].frame.maxY <= bubble.frame.minY &&
                   abs(userCells[0].frame.maxX - bubble.frame.maxX) <= 1 &&
                   doc.string.contains("前〔图片 #9〕后"), "sent photo or chip misplaced")
-        let markers = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+        let markers = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }
         try check(markers.count == 1 && markers[0].rootView.title == "图片 9" && markers[0].rootView.symbol == "photo"
-                  && markers[0].rootView.inline && markers[0].rootView.glass == theme.usesGlass
+                  && markers[0].rootView.inline && markers[0].rootView.palette.ink == theme.palette.ink
                   && markers[0].frame.width > 50 && bubble.frame.contains(markers[0].frame)
-                  && markers[0].hitTest(.zero) == nil, "bubble used literal label or misplaced the glass badge")
+                  && markers[0].hitTest(.zero) == nil, "bubble used literal label or misplaced the badge")
         let before = try offset("前")
         try checkBadgeBaseline(markers[0], at: before)
         doc.badges.animate(bubble.range, dy: 3.5, alpha: 0.8)
@@ -570,14 +569,16 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         guard let pureBubble = doc.blocks.first(where: { $0.bubbleWidth > 0 }) else {
             throw InspectionFailure("pure images lost their badge bubble")
         }
-        let pureTags = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.sorted { $0.frame.minX < $1.frame.minX }
+        let pureTags = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }.sorted { $0.frame.minX < $1.frame.minX }
         let purePhotos = doc.subviews.compactMap { $0 as? TranscriptThumbnail }
         try check(pureBubble.source == "" && pureBubble.chips.count == 2 && purePhotos.count == 2 &&
                   purePhotos.allSatisfy { $0.frame.maxY <= pureBubble.frame.minY } &&
                   pureTags.map { $0.rootView.title } == ["图片 1", "图片 2"] &&
                   pureTags.allSatisfy { $0.rootView.symbol == "photo" && !$0.isHiddenOrHasHiddenAncestor &&
                       $0.frame.width > 50 && pureBubble.frame.contains($0.frame) } &&
-                  pureTags[0].frame.maxX <= pureTags[1].frame.minX, "pure image badges clipped, replaced or overlapped")
+                  pureTags[0].frame.midY == pureTags[1].frame.midY && pureTags[0].frame.maxX <= pureTags[1].frame.minX,
+                  "image bubble \(pureBubble.frame), photos \(purePhotos.map(\.frame)), " +
+                  "badges \(pureTags.map(\.frame)) \(pureTags.map { $0.rootView.title }) \(pureTags.map { $0.rootView.symbol })")
         var shown: Int?
         view.onImage = { images, index in if images == pure.images { shown = index } }
         try check(pureTags[1].accessibilityPerformPress() && shown == 1, "inline image badge did not open its own picture")
@@ -587,7 +588,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         show([partial])
         var partialIndex: Int?
         view.onImage = { _, i in partialIndex = i }
-        let second = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.first { $0.rootView.title == "图片 2" }
+        let second = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }.first { $0.rootView.title == "图片 2" }
         try check(second?.accessibilityPerformPress() == true && partialIndex == 0 && view.selectedImageNumbers == [2],
                   "partial image preview opened a neighbor")
         var mixed = TranscriptLine(id: "mixed", role: "user", text: "前📎文档段落session://abc@s:sample后", thinking: nil)
@@ -604,7 +605,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
             }
         }
         show([mixed])
-        let tags = doc.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+        let tags = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }
         try check(tags.map { $0.rootView.title } == ["文档 1", "粘贴 2", "设计", "sample"], "mixed badges changed")
         for tag in tags {
             try checkBadgeBaseline(tag, at: offset("前"))
@@ -618,7 +619,7 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         view.render([question], conversation: "two", streamingID: nil, submitted: question.id)
         view.layoutSubtreeIfNeeded()
         guard let row = doc.blocks.first(where: { $0.bubbleWidth > 0 }),
-              let sent = doc.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+              let sent = doc.subviews.compactMap({ $0 as? NSHostingView<DesktopBadge> }).first else {
             throw InspectionFailure("missing inline badge at submission")
         }
         let shift = doc.bubbleFrame(row).minY - row.frame.minY

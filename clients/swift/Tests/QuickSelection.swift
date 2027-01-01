@@ -41,6 +41,18 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     }
 
     let first = try popup()
+    for panel in [first.card, first.detail] {
+        let outer = panel.ambient, inner = panel.contact
+        guard let surface = panel.subviews.first as? DesktopHost, outer.superlayer === panel.layer,
+              inner.superlayer === panel.layer else { throw InspectionFailure("missing model card surface") }
+        try check(panel.radius == 20 && surface.radius == panel.radius && surface.role == .menu,
+                  "picker and its details have different contours")
+        if !body.look.palette.highContrast {
+            try check(outer.shadowOpacity > 0 && inner.shadowOpacity > 0 &&
+                      outer.shadowRadius == 16 && inner.shadowRadius == 8,
+                      "picker is missing its layered elevation")
+        }
+    }
     try await wait { first.page?.active == "日常" }
     first.layoutSubtreeIfNeeded()
     try check(first.focus == "first" && first.ribbon.value == "high" && !first.ribbon.isHidden,
@@ -189,8 +201,11 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     ShellChecks.resize(body, 720, 480)
     body.editor.bar.rootView.choose?()
     let narrow = try popup()
-    try check(narrow.card.frame.minY >= 66 && narrow.card.frame.maxY < body.editor.frame.minY &&
-              narrow.detail.isHidden, "narrow follow-up overlaps the title or editor")
+    let upperEdge = body.convert(NSPoint(x: 0, y: body.titleHeight), to: narrow).y
+    let editor = body.editor.convert(body.editor.bounds, to: narrow)
+    try check(narrow.card.frame.minY >= upperEdge && narrow.card.frame.maxY <= editor.minY - 8 &&
+              narrow.detail.isHidden,
+              "narrow follow-up \(narrow.card.frame) overlaps title \(upperEdge) or editor \(editor)")
     try checkPanelCoverage(body, [narrow.card])
     try checkPickerInk(narrow)
     body.look.setTheme(.light)
@@ -277,7 +292,8 @@ private func checkPickerInk(_ picker: QuickPicker) throws {
     }
     try check(edge > 20, "picker title disappears against the background (\(edge) marks)")
     try check(picker.search.shadow == nil && picker.search.textColor == p.ink, "search lost contrast")
-    try check((field as? NSTextView)?.insertionPointColor == p.accent, "search did not apply current accent to cursor")
+    try check((field as? NSTextView)?.insertionPointColor == p.ink && contrast(p.ink, p.fill(.menu)) >= 4.5,
+              "search caret must follow the current text colour and remain visible")
 }
 
 @MainActor

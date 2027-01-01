@@ -22,7 +22,7 @@ func inputChecks(_ body: Workspace, _ action: String) async throws -> Any {
 
 @MainActor
 private func checkEditing(_ body: Workspace) async throws -> Any {
-    let sizes = try ShellChecks.editorSize(body)
+    let sizes = try ShellChecks.editorSize(body, keyWindow: false)
     let rotated = try ShellChecks.editing(body)
     let recalled = try ShellChecks.recall(body)
     try check(sizes == [1280, 640] && !recalled.isEmpty && rotated[0] != rotated[1], "incomplete editor setup")
@@ -190,10 +190,23 @@ private func checkCommands(_ body: Workspace) async throws -> Any {
         type("/")
         try await wait { panel.rows.count >= 19 }
         body.layoutSubtreeIfNeeded()
-        try check(panel.rows.allSatisfy { NSImage(systemSymbolName: $0.icon, accessibilityDescription: nil) != nil } && panel.frame.maxY < body.editor.frame.minY &&
-                  panel.list.rootView.items.count == 10, "command capacity \(panel.list.rootView.items.count), welcome \(welcome) or icons")
+        try check(panel.rows.allSatisfy { NSImage(systemSymbolName: $0.icon, accessibilityDescription: nil) != nil },
+                  "missing command icon")
+        for height in [1000, 1440] {
+            ShellChecks.resize(body, 1280, height)
+            let count = panel.list.rootView.items.count
+            try check(count == 4 && panel.list.bounds.height == 56 * CGFloat(count) &&
+                      panel.frame.height <= 256 && panel.frame.maxY == body.editor.frame.minY - 8,
+                      "command viewport \(panel.frame) at height \(height), welcome \(welcome)")
+        }
         try check(panel.rows.first(where: { $0.value == "/reload" })?.disabled == welcome, "stale access")
-        for _ in 0..<14 { _ = panel.handle(key(125, "")) }
+        for index in 1...14 {
+            _ = panel.handle(key(125, ""))
+            let visible = panel.list.rootView
+            try check(visible.items.indices.contains(visible.selected) &&
+                      visible.items[visible.selected].value == panel.rows[index].value,
+                      "command selection scrolled offscreen at \(index)")
+        }
         try check(!panel.list.rootView.items.contains { $0.value == "/usage" }, "scroll did not reveal lower commands")
         type("/u")
         _ = panel.handle(key(124, ""))

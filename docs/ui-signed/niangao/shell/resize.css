@@ -1,0 +1,29 @@
+#sideResize{
+ position:absolute;z-index:3;left:calc(var(--rail-w) - 8px);top:60px;bottom:8px;width:16px;
+ pointer-events:auto;touch-action:none;user-select:none;outline:none;
+ transform:translateX(var(--wide));transition:transform .26s var(--ease);
+ --divider-glow:color-mix(in srgb,var(--line) 81.25%,var(--ink) 18.75%);
+}
+.closed #sideResize{transform:none}
+#sideResize::before{
+ content:"";position:absolute;top:-60px;bottom:-8px;left:7px;width:1px;pointer-events:none;
+ background:linear-gradient(var(--line) 15%,var(--divider-glow) 50%,var(--line) 85%);
+ opacity:0;transition:opacity .14s;
+}
+#sideResize::after{
+ content:"会话栏 · 点击收起，拖动调整宽度";position:absolute;left:calc(100% + 8px);top:12px;
+ white-space:nowrap;padding:6px 9px;border-radius:8px;color:var(--ink);background:var(--popup);
+ box-shadow:var(--modal);font:400 12px/16px var(--ui);pointer-events:none;opacity:0;
+}
+.closed #sideResize::after{content:"点击或拖动展开会话栏"}
+#sideResize:focus-visible{outline:2px solid color-mix(in srgb,var(--focus) 40%,transparent);outline-offset:-2px}
+#sideResize:is(:hover,:focus-visible)::before,.resizing-list #sideResize::before{opacity:1}
+#workspace:not(.resizing-list) #sideResize:is(:hover,:focus-visible)::after{opacity:1;transition:opacity 120ms 700ms}
+#workspace:is(.narrow,.browsing) #sideResize{display:none}
+#workspace.resizing-list,#workspace.resizing-list *{user-select:none;-webkit-user-select:none}
+#workspace.resizing-list :is(#side,#sideResize){transition:none}
+#workspace.resizing-list.closed #side{transform:translateX(calc(var(--reveal,0px) - 100%));opacity:var(--peek-opacity,0)}
+#workspace.resizing-list.closed #sideResize{transform:translateX(var(--reveal,0px))}
+#workspace.closing-list{--inset:var(--rail-w)}
+#workspace.closing-list #side{transform:translateX(-100%)}
+#workspace.closing-list #sideResize{transform:none}

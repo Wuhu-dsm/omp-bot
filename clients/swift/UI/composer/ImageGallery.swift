@@ -138,9 +138,8 @@ private struct GalleryView: View {
     let theme: DesktopAppearance
     let margins: EdgeInsets
 
-    private var glass: some View {
-        GlassSurface(glass: theme.usesGlass, dark: theme.isDark, radius: GlassMetrics.railRadius,
-                     solid: theme.palette.chrome, border: theme.palette.border)
+    private var control: some View {
+        DesktopSurface(theme, role: .popup, radius: DesktopMetrics.railRadius)
     }
 
     var body: some View {
@@ -163,10 +162,10 @@ private struct GalleryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 16) {
                     Text(gallery.name).lineLimit(1).truncationMode(.middle)
-                        .padding(.horizontal, 14).frame(height: 36).background(glass)
+                        .padding(.horizontal, 14).frame(height: 36).background(control)
                     Spacer()
-                    Button { gallery.close?() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
-                        .background(glass).accessibilityLabel("关闭图片").help("关闭图片（Esc）")
+                    Button { gallery.close?() } label: { NianGaoSymbol(.close, theme, size: 18).frame(width: 36, height: 36) }
+                        .background(control).accessibilityLabel("关闭图片").help("关闭图片（Esc）")
                         .keyboardShortcut(.cancelAction)
                 }
                 Spacer()
@@ -197,12 +196,12 @@ private struct GalleryView: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("缩放图片").help("缩放图片")
                 }
-                .monospacedDigit().padding(.horizontal, 9).frame(height: 36).background(glass)
+                .monospacedDigit().padding(.horizontal, 9).frame(height: 36).background(control)
             }
         }
         .padding(margins)
-        .font(.glass(.labelStrong))
-        .buttonStyle(GlassPress(motion: theme.animatesControls, radius: GlassMetrics.railRadius))
+        .font(.desktop(.labelStrong))
+        .buttonStyle(DesktopPress(motion: theme.animatesControls, radius: DesktopMetrics.railRadius, palette: theme.palette))
         .foregroundStyle(Color(nsColor: theme.palette.ink))
         .background(Color(nsColor: theme.palette.stock))
         .environment(\.colorScheme, theme.isDark ? .dark : .light)
@@ -213,7 +212,7 @@ private struct GalleryView: View {
             Image(systemName: value < 0 ? "chevron.left" : "chevron.right")
                 .frame(width: 40, height: 40)
         }
-        .background(glass)
+        .background(control)
         .accessibilityLabel(value < 0 ? "上一张" : "下一张")
         .help(value < 0 ? "上一张" : "下一张")
     }

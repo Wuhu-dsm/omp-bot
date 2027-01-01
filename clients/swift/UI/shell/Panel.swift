@@ -1,40 +1,11 @@
 import AppKit
 
-/// Hide workspace labels underneath clear panels without disturbing focus or selection.
-class GlassOverlay: Plane {
-    func revealWorkspaceBackground(behind panels: Panel...) {
-        guard let workspace = superview as? Workspace else { return }
-        let chrome = workspace.backdrop
-        let visible = workspace.look.usesGlass && alphaValue == 1
-            ? panels.filter { !$0.isHidden && !$0.bounds.isEmpty } : []
-        guard let layer = chrome.layer, !visible.isEmpty else {
-            clearCutout(in: workspace)
-            return
-        }
-        let path = CGMutablePath()
-        path.addRect(layer.bounds)
-        for panel in visible {
-            let area = chrome.convertToLayer(chrome.convert(panel.bounds, from: panel))
-            path.addRoundedRect(in: area, cornerWidth: panel.radius, cornerHeight: panel.radius)
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        mask.frame = layer.bounds
-        mask.fillRule = .evenOdd
-        mask.path = path
-        if layer.mask !== mask { layer.mask = mask }
-    }
-
-    private func clearCutout(in workspace: Workspace) {
-        workspace.backdrop.layer?.mask = nil
-    }
-
+class DesktopOverlay: Plane {
     override func viewWillMove(toSuperview next: NSView?) {
         if let workspace = superview as? Workspace {
-            clearCutout(in: workspace)
-            workspace.backdrop.coveredByPanel = false
+            workspace.backdrop.coveredByPanel = workspace.subviews.contains {
+                $0 !== self && $0 is DesktopOverlay && !$0.isHidden
+            }
         }
         (next as? Workspace)?.backdrop.coveredByPanel = true
         super.viewWillMove(toSuperview: next)
@@ -43,98 +14,149 @@ class GlassOverlay: Plane {
 
 final class Panel: Plane {
     enum Kind {
-        case right, tray, editor, notice
+        case right, tray, editor, approval, notice, menu, suggestions, info, finder, dialog, settings, card
+
         var isEditor: Bool { self == .tray || self == .editor }
+        var role: DesktopSurfaceRole {
+            switch self {
+            case .right, .finder: .canvas
+            case .tray, .editor, .approval: .composer
+            case .notice: .popup
+            case .menu: .menu
+            case .suggestions: .suggestions
+            case .dialog, .info: .dialog
+            case .settings: .settings
+            case .card: .tile
+            }
+        }
         var radius: CGFloat {
             switch self {
-            case .right: GlassMetrics.railRadius
-            case .editor: GlassMetrics.editorRadius
-            case .tray: GlassMetrics.trayRadius
-            case .notice: 18
+            case .notice, .approval, .finder: DesktopMetrics.dialogRadius
+            case .tray: DesktopMetrics.trayRadius
+            case .info: 32
+            default: role.radius
             }
         }
     }
+
     private let theme: DesktopAppearance
     private var kind: Kind
-    private let material: GlassHost
-    private var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
-    private var inside = false
-    var focused = false { didSet { if oldValue != focused { outline() } } }
+    private let backing: DesktopHost
+    // AppKit owns the NSView backing layers, including their shadows.
+    // Keep both cast shadows on independent layers behind the single fill.
+    let ambient = CALayer()
+    let contact = CALayer()
+    private var separator: CALayer?
+    var radius: CGFloat { kind.radius }
+    var focused = false { didSet { if oldValue != focused { apply() } } }
     var embedded = false { didSet { if oldValue != embedded { apply() } } }
-    private var rail: Bool { kind == .right }
-    fileprivate var radius: CGFloat { kind.radius }
 
     init(_ theme: DesktopAppearance, _ kind: Kind = .editor) {
         self.theme = theme
         self.kind = kind
-        material = GlassHost(theme, radius: kind.radius)
+        backing = DesktopHost(theme, role: kind.role, radius: kind.radius)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        install(material)
-        if kind.isEditor {
-            let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
-                                      owner: self)
-            addTrackingArea(area)
+        for cast in [ambient, contact] {
+            cast.zPosition = -1
+            layer?.addSublayer(cast)
+        }
+        addSubview(backing)
+        if kind == .right {
+            let rule = CALayer()
+            backing.layer?.addSublayer(rule)
+            separator = rule
         }
         apply()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override func mouseEntered(with event: NSEvent) { inside = true; outline() }
-    override func mouseExited(with event: NSEvent) { inside = false; outline() }
-
-    private func outline() {
-        guard !embedded, let layer else { return }
-        let p = theme.palette
-        let glow = kind.isEditor && focused
-        let shadow = glow ? p.accent : p.shadow
-        let edge = highContrast ? p.ink : p.glassFocus.withAlphaComponent(theme.isDark ? 0.49 : 0.48)
-        let depth: Float = theme.isDark ? 0.32 : 0.13
-        layer.borderWidth = highContrast ? (glow ? 3 : GlassStroke.contrast) : glow ? GlassStroke.editorFocus : GlassStroke.none
-        layer.borderColor = edge.cgColor
-        layer.shadowColor = shadow.cgColor
-        layer.shadowOpacity = glow ? 0.32 : inside ? depth : depth * (kind.isEditor ? 0.65 : 1)
-        layer.shadowOffset = .init(width: 0, height: glow ? 0 : 2)
-        layer.shadowRadius = glow ? 8 : rail ? 8 : 6
+    func setWelcome(_ welcome: Bool) {
+        if kind.isEditor { present(welcome ? .tray : .editor) }
     }
 
-    func setWelcome(_ welcome: Bool) {
-        let next: Kind = welcome ? .tray : .editor
-        guard kind.isEditor, kind != next else { return }
+    func present(_ next: Kind) {
+        guard kind != next else { return }
         kind = next
         apply()
     }
 
+    /// Animate the presentation only. The anchors, focus and hit regions stay put.
+    func reveal(fromBelow: Bool) {
+        guard let layer, theme.animatesControls, !bounds.isEmpty, !isHidden else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let pop = CABasicAnimation(keyPath: "transform")
+        var start = CATransform3DMakeScale(0.95, 0.95, 1)
+        start.m41 = (0.5 - layer.anchorPoint.x) * bounds.width * 0.05
+        start.m42 = (0.5 - layer.anchorPoint.y) * bounds.height * 0.05 + (fromBelow ? 8 : -8)
+        pop.fromValue = NSValue(caTransform3D: start)
+        pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        let group = CAAnimationGroup()
+        fade.duration = DesktopMotion.popoverDuration
+        pop.duration = DesktopMotion.popoverDuration
+        group.animations = [fade, pop]
+        group.duration = DesktopMotion.popoverDuration
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 1, 0.4, 1)
+        layer.add(group, forKey: "popover")
+    }
+
     func apply() {
+        guard let layer else { return }
+        let palette = theme.palette
+        let showFocus = kind.isEditor && focused
+        let modal = kind == .settings || kind == .dialog || kind == .finder
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        layer?.cornerRadius = radius
-        material.isHidden = embedded
+
+        backing.isHidden = embedded
+        layer.cornerRadius = radius
+        // Assigning a nonzero radius re-enables clipping on NSViewBackingLayer.
+        // The rounded body clips its own fill. The shadow carrier must not clip.
+        if #available(macOS 14, *) { clipsToBounds = false }
+        layer.masksToBounds = false
+        contact.shadowOpacity = 0
         if embedded {
-            layer?.shadowOpacity = 0
-            layer?.borderWidth = 0
+            ambient.shadowOpacity = 0
+            layer.borderWidth = DesktopStroke.none
             return
         }
-        let p = theme.palette
-        material.rootView = GlassSurface(glass: theme.usesGlass, dark: theme.isDark, radius: radius,
-                                         solid: rail ? p.chrome : p.popover, border: p.border, role: .panel)
-        outline()
+
+        backing.apply(theme, outlines: false, role: kind.role, radius: radius)
+        layer.borderColor = palette.ink.cgColor
+        layer.borderWidth = palette.highContrast ? (showFocus ? 3 : DesktopStroke.contrast) : DesktopStroke.none
+        separator?.backgroundColor = palette.line.cgColor
+        ambient.shadowColor = palette.shadow.cgColor
+        if palette.highContrast || kind == .card || kind == .right {
+            ambient.shadowOpacity = 0
+        } else if kind.isEditor || kind == .suggestions || kind == .info || kind == .menu || kind == .approval {
+            let outer = kind == .menu ? DesktopShadow.menuSoft : .soft
+            let inner = kind == .menu ? DesktopShadow.menuContact : .contact
+            outer.apply(to: ambient, palette: palette)
+            inner.apply(to: contact, palette: palette)
+        } else {
+            ambient.shadowOpacity = modal ? 0.22 : 0.16
+            ambient.shadowOffset = .init(width: 0, height: modal ? 6 : 2)
+            ambient.shadowRadius = modal ? 16 : 9
+        }
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        material.frame = bounds
+        backing.frame = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        // A filled shadow path shows through clear glass, especially with focus tint.
-        let contour = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        layer?.shadowPath = theme.usesGlass
-            ? contour.copy(strokingWithWidth: 5, lineCap: .round, lineJoin: .round, miterLimit: 1)
-            : contour
+        separator?.frame = NSRect(x: 0, y: 0, width: 1, height: bounds.height)
+        let path = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        for cast in [ambient, contact] {
+            cast.frame = bounds
+            cast.shadowPath = path
+        }
     }
 }

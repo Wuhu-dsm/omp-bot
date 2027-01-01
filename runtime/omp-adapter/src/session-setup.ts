@@ -1,7 +1,7 @@
 import { turnFallbacks } from "./fallbacks.ts";
 import { advisorControl } from "./advisor.ts";
 import { modelControls } from "./selection.ts";
-import { bindSession, resolveModels, settingsView, type ConfigurationAPI, type Domain, type Permission, type Selection } from "./configuration.ts";
+import { bindSession, resolveModels, sessionApprovalMode, settingsView, type ConfigurationAPI, type Domain, type Permission, type Selection } from "./configuration.ts";
 import type { DeliveryTask } from "./delivery.ts";
 import { current, sessionPath, type Binding } from "./history.ts";
 import { configuredRoute, modelAccess, oauthAccountId, storedDispatchKey, selectAccount, type PersonalAuthPool } from "./accounts.ts";
@@ -117,7 +117,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       turnFallbacks(api, modelRegistry, viewSettings, resolved, model, effort,
         selection.edit ? selection.edit.role : store.getLastModelChangeRole({ skipEphemeral: true })) : undefined;
     const settings = (recovery?.settings ?? viewSettings.settings).overlay(project ? {
-      "tools.approvalMode": "always-ask",
+      "tools.approvalMode": sessionApprovalMode,
       "tools.approval": viewSettings.policy,
     } : undefined);
     if (project) {

@@ -47,12 +47,12 @@ struct SettingsContent: View {
     var p: Palette { form.look.palette }
     var secondary: Color { Color(nsColor: p.secondary) }
     var accent: Color { Color(nsColor: p.accent) }
-    var press: GlassPress { GlassPress(motion: form.look.animatesControls, radius: 9) }
-    var gap: CGFloat { compact ? 9 : 14 }
+    var press: DesktopPress { DesktopPress(motion: form.look.animatesControls, radius: 12, palette: p) }
+    var gap: CGFloat { compact ? 12 : 16 }
     var modelTitle: String { form.model?.title ?? "尚未选择模型" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             if showingResults { search }
             else {
                 switch form.section {
@@ -75,15 +75,15 @@ struct SettingsContent: View {
             if !title.isEmpty { heading(title) }
             VStack(alignment: .leading, spacing: 0) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(GlassInset(palette: p))
+                .background(DesktopSurface(palette: p, role: .tile))
         }
     }
 
     func heading(_ text: String) -> some View {
-        Text(text).font(.glass(.captionStrong)).foregroundStyle(secondary).padding(.leading, 3)
+        Text(text).font(.desktop(.labelStrong)).foregroundStyle(Color(nsColor: p.section))
     }
 
-    var rule: some View { Color(nsColor: p.line).frame(height: GlassStroke.separator).padding(.horizontal, gap) }
+    var rule: some View { Color(nsColor: p.line).frame(height: DesktopStroke.separator).padding(.horizontal, gap) }
 
     func information(_ title: String, _ icon: String = "info.circle") -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -93,13 +93,13 @@ struct SettingsContent: View {
     }
 
     func detail(_ value: String) -> some View {
-        Text(value).font(.glass(.caption)).foregroundStyle(secondary)
+        Text(value).font(.desktop(.caption)).foregroundStyle(secondary)
             .lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
     }
 
     func name(_ title: String, _ hint: String = "") -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.glass(.labelStrong)).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.desktop(.body)).fixedSize(horizontal: false, vertical: true)
             if !hint.isEmpty { detail(hint) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,12 +110,12 @@ struct SettingsContent: View {
             name(title, hint)
             control()
         }
-        .padding(.horizontal, gap).padding(.vertical, 11).frame(minHeight: 47)
+        .padding(.horizontal, gap).padding(.vertical, 12).frame(minHeight: 54)
     }
 
     func reset(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 24)
+            NianGaoSymbol(.replay, form.look, size: 16).frame(width: 24, height: 24)
                 .foregroundStyle(enabled ? accent : secondary.opacity(0.5))
         }
         .buttonStyle(press).disabled(!enabled)
@@ -124,7 +124,7 @@ struct SettingsContent: View {
     }
 
     func chip(_ value: String) -> some View {
-        Text(value).font(.glass(.captionStrong)).foregroundStyle(secondary)
+        Text(value).font(.desktop(.captionStrong)).foregroundStyle(secondary)
             .padding(.vertical, 4).padding(.horizontal, 8)
             .background(Color(nsColor: p.picked), in: Capsule())
     }
@@ -135,10 +135,10 @@ struct SettingsContent: View {
             HStack(spacing: gap) {
                 Image(systemName: icon).settingsSymbol().foregroundStyle(secondary).accessibilityHidden(true)
                 name(title, hint)
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(secondary)
+                NianGaoSymbol(.right, form.look, size: 16).foregroundStyle(secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, gap).padding(.vertical, 11)
+            .padding(.horizontal, gap).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(press)
@@ -238,7 +238,7 @@ struct SettingsContent: View {
                          "slider.horizontal.3") { form.reveal(row) }
                 }
             }
-            .background(GlassInset(palette: p))
+            .background(DesktopSurface(palette: p, role: .tile))
         } else if form.results == nil && form.loaded {
             ProgressView().controlSize(.small)
         } else if sections.isEmpty {

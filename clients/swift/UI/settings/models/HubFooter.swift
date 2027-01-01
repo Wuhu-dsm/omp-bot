@@ -49,8 +49,8 @@ struct HubFooter: View {
                     .help("应用待审修改 · ⌘↩")
             }
         }
-        .padding(.horizontal, width < 700 ? 11 : 17)
-        .frame(height: width < 700 ? 49 : 56)
+        .padding(.horizontal, width < 700 ? 14 : 20)
+        .frame(height: width < 700 ? 52 : 60)
     }
 
     private func tools(keys: Bool) -> some View {

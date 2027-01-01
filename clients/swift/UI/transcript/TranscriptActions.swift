@@ -24,11 +24,19 @@ final class DisclosureShortcut: Plane {
     init(_ theme: DesktopAppearance) {
         self.theme = theme
         super.init(frame: NSRect(x: 92, y: 8, width: 49, height: 18))
-        passesClicks = true
+        let label = caption("Ctrl+T")
+        label.font = theme.font(.micro, face: .ioskeleyMono)
+        label.textColor = theme.palette.secondary
+        label.alignment = .center
+        label.placeLine(x: 0, centerY: bounds.midY, width: bounds.width)
+        label.setAccessibilityElement(false)
+        addSubview(label)
         setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
         let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
@@ -38,24 +46,22 @@ final class DisclosureShortcut: Plane {
             theme.palette.ink.setStroke()
             pill.stroke()
         }
-        let key = NSAttributedString(string: "Ctrl+T", attributes: [
-            .font: theme.font(.micro, face: .ioskeleyMono), .foregroundColor: theme.palette.secondary
-        ])
-        key.draw(at: NSPoint(x: (bounds.width - key.size().width) / 2, y: (bounds.height - key.size().height) / 2))
     }
 }
 
 final class TranscriptCopy: Action {
     var onFocus: ((Bool) -> Void)?
 
-    init(_ theme: DesktopAppearance, _ label: String, text: String = "", source: String, board: NSPasteboard) {
-        super.init(theme, label, icon: "doc.on.doc", text: text, role: .caption)
+    init(_ theme: DesktopAppearance, _ label: String, source: String, board: NSPasteboard, size: CGFloat = 14) {
+        super.init(theme, label, role: .caption)
+        let icon = NianGaoIcon.copy.image(theme, size: size)
+        image = icon
         perform = { [weak self] in
             board.clearContents()
-            guard board.setString(source, forType: .string) else { return }
-            self?.image = symbol("checkmark", 13)
+            guard board.setString(source, forType: .string), let self else { return }
+            image = NianGaoIcon.check.image(theme, size: size)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
-                self?.image = symbol("doc.on.doc", 13)
+                self?.image = icon
             }
         }
     }
@@ -78,23 +84,32 @@ final class TranscriptCopy: Action {
 final class BubbleActions: Plane {
     static let clearance: CGFloat = 24
     private let button: TranscriptCopy
-    private var backing: GlassHost?
     private var hovered = false
     private var focused = false
     private var active: Bool { hovered || focused || NSWorkspace.shared.isVoiceOverEnabled }
 
-    init(_ theme: DesktopAppearance, bubble: NSRect, source: String, board: NSPasteboard) {
-        button = TranscriptCopy(theme, "复制消息", source: source, board: board)
+    init(_ theme: DesktopAppearance, bubble: NSRect, source: String, board: NSPasteboard,
+         replyColumn: CGFloat? = nil) {
+        let reply = replyColumn != nil
+        let size: CGFloat = reply ? 28 : Self.clearance
+        // The floating return button occupies the central 32 points at any scroll offset.
+        let column = replyColumn ?? 0
+        let clearsCenter = abs(bubble.width + 8 + size / 2 - column / 2) >= 16 + size / 2 + 2
+        let side = clearsCenter && column >= max(ReplyBubbles.compactWidth, bubble.width + ReplyBubbles.sideActionWidth)
+        button = TranscriptCopy(theme, reply ? "复制回复" : "复制消息", source: source, board: board, size: 18)
         var area = bubble
-        area.size.height += Self.clearance
+        if side { area.size.width += size + 8 }
+        else { area.size.height += size }
         super.init(frame: area)
         passesClicks = true
-        button.style = .plain
-        button.radius = Self.clearance / 2
-        button.place(bounds.width - Self.clearance - 2, bubble.height, Self.clearance, Self.clearance)
+        button.radius = size / 2
+        if side {
+            button.place(bubble.width + 8, (bubble.height - size) / 2, size, size)
+        } else {
+            button.place(reply ? 0 : bounds.width - size - 6, bubble.height, size, size)
+        }
         addSubview(button)
         button.alphaValue = active ? 1 : 0
-        if active { highlight() }
         button.onFocus = { [weak self] focused in
             self?.focused = focused
             self?.highlight()
@@ -112,21 +127,12 @@ final class BubbleActions: Plane {
 
     private func highlight() {
         let alpha: CGFloat = active ? 1 : 0
-        if active && button.theme.usesGlass && backing == nil {
-            let glass = GlassHost(button.theme, radius: button.radius)
-            glass.frame = button.frame
-            glass.alphaValue = button.alphaValue
-            addSubview(glass, positioned: .below, relativeTo: button)
-            backing = glass
-        }
         guard button.theme.animatesControls, window?.isKeyWindow == true else {
-            backing?.alphaValue = alpha
             button.alphaValue = alpha
             return
         }
         NSAnimationContext.runAnimationGroup {
-            $0.duration = GlassMotion.hoverDuration
-            backing?.animator().alphaValue = alpha
+            $0.duration = DesktopMotion.hoverDuration
             button.animator().alphaValue = alpha
         }
     }

@@ -1,0 +1,71 @@
+.output:has(.msg-tools){position:relative}
+#workspace .toolrow:has(.msg-tools){align-self:stretch;gap:4px;min-width:0}
+#workspace .toolrow .follow{margin-left:0}
+.msg-tools{display:flex;align-items:center;transform-origin:left center;color:var(--muted);transition:opacity .14s ease-out,transform .18s var(--ease)}
+#workspace .msg-tools .circle{width:28px;height:28px;color:inherit}
+.msg-tools .ic{width:18px;height:18px}
+#workspace .msg-tools .circle[aria-expanded=true]{background:var(--selected);color:var(--ink)}
+#workspace .msg-tools .circle::after{content:attr(aria-label);position:absolute;top:calc(100% + 3px);left:50%;translate:-50% 0;pointer-events:none;z-index:3;padding:6px 8px;border-radius:8px;color:var(--ink);font:400 12px/16px var(--ui);background:var(--tray);box-shadow:var(--shade);opacity:0;transition:opacity .1s}
+#workspace .msg-tools .circle:is(:hover,:focus-visible):not([aria-expanded=true])::after{opacity:1;transition-delay:.32s}
+.bubble:has(.msg-badge:not([hidden])){position:relative;overflow:visible}
+#workspace .bubble .msg-badge{position:absolute;right:8px;bottom:-17px;z-index:1;border:2px solid var(--bg);border-radius:17px;min-width:38px;height:28px;background:var(--surface);font:400 16px/1 var(--ui);padding:0 6px}
+.msg-badge::before{content:attr(data-emoji)}
+#workspace .bubble .msg-badge:hover{background:var(--selected);transform:scale(1.05)}
+:root.reduce #workspace .bubble .msg-badge:hover{transform:none}
+#workspace .output:has(.msg-badge:not([hidden])) .toolrow:has(.follow){margin-top:15px}
+#workspace #reader[data-msg-compact] .msg-tools .circle:not([data-msg=more]),#workspace #reader:not([data-msg-compact]) .msg-menu .mini{display:none}
+@media(hover:hover) and (pointer:fine){
+ .output:not(:hover,:has(:focus-visible)) .msg-tools:not(:has([aria-expanded=true])){opacity:0;transform:scale(.95);pointer-events:none}
+}
+@container (min-width:430px){
+ .output{max-width:calc(100% - 92px)}
+ #reader[data-msg-compact] .output{max-width:calc(100% - 36px)}
+ .msg-tools{position:absolute;left:100%;top:50%;padding-left:8px;translate:0 -50%}
+ .output:has(.follow) .msg-tools{margin-top:-17px}
+ #workspace .toolrow:has(.msg-tools):not(:has(.follow)){margin-top:0}
+}
+.output .looks>div{contain:inline-size}
+@container (max-height:410px) and (min-width:430px){
+ .output:has(.looks) .msg-tools{top:auto;bottom:10px;translate:none}
+}
+@container (max-width:429.99px){
+ #workspace .msg-tools .circle::after{top:auto;bottom:calc(100% + 3px);left:-4px;translate:0 0}
+}
+#workspace .msg-pop{position:fixed;inset:auto;margin:0;border:0;padding:6px;min-width:0;border-radius:16px;background:var(--tray);color:var(--ink);box-shadow:var(--elevated);overflow:visible;font:400 14px/20px var(--ui)}
+#workspace .msg-pop:popover-open{display:flex;animation:msgPop .18s cubic-bezier(.175,.885,.32,1.275)}
+@keyframes msgPop{from{opacity:0;transform:translateY(var(--msg-offset)) scale(.95)}}
+:root:not(.solid) #workspace .msg-pop{backdrop-filter:var(--menu-blur);-webkit-backdrop-filter:var(--menu-blur)}
+#workspace .msg-picker{border-radius:26px;gap:2px;padding-inline:10px}
+#workspace .msg-picker button{width:28px;height:28px;border-radius:50%;font-size:20px}
+#workspace .msg-picker button[aria-checked=true]{background:var(--selected)}
+#workspace .msg-menu{width:min(224px,100vw - 16px);flex-direction:column}
+#workspace .msg-menu button{height:36px;justify-content:flex-start;padding:0 8px;gap:10px;border-radius:12px}
+#workspace .msg-menu .ic{width:20px;height:20px}
+#workspace .msg-pop button:hover,#workspace .msg-pop button:focus-visible{background:var(--hover);color:var(--ink)}
+#workspace .msg-pop button:focus-visible{outline-offset:-2px}
+@media(hover:hover) and (pointer:fine){
+ #workspace .msg-picker button:hover{transform:scale(1.25)}
+ :root.reduce #workspace .msg-picker button:hover{transform:none}
+}
+#quote{position:relative;display:flex;align-items:center;gap:10px;padding:6px 10px 6px 16px;margin-bottom:6px;height:50px;flex:none;color:var(--muted);font:400 13px/17px var(--ui);border-radius:20px;background:var(--tray);box-shadow:var(--shade)}
+#quote>div{min-width:0;flex:1}
+#quote strong{font:500 12px/17px var(--ui);color:var(--ink)}
+#quote p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#quote .ic{width:16px;height:16px}
+#workspace #quote button{width:28px;height:28px}
+@keyframes msgQuote{from{opacity:0;transform:translateY(-10px) scale(.97)}}
+#quote:not([hidden]){animation:msgQuote .18s var(--ease) .08s backwards}
+@media(max-height:620px){
+ #quote{height:34px;padding-block:2px;padding-left:12px;gap:7px}
+ #quote>div{display:flex;gap:8px}
+ #quote strong{flex:none}
+}
+#workspace .ask.msg-answer{display:flex;flex-direction:column;align-items:flex-end;max-width:min(88%,520px);min-width:0;padding:0;background:none}
+.msg-answer>span{background:var(--accent);color:var(--on);padding:11px 15px;max-width:100%;border-radius:22px;margin-top:-6px;position:relative}
+#workspace .ask .msg-sent{display:flex;flex-direction:column;gap:4px;align-items:flex-end;text-align:right;max-width:min(100%,320px);border-radius:16px;color:var(--muted);font:400 12px/16px var(--ui);white-space:normal;min-width:0}
+.msg-sent>span{display:flex;align-items:center;gap:5px}
+.msg-sent .ic{width:14px;height:14px}
+.msg-sent small span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.msg-sent[aria-expanded=true] small span{display:block}
+.msg-sent small{border-radius:16px;padding:10px 13px 15px;font:400 13px/18px var(--text);background:var(--panel);color:var(--sub);text-align:left;align-self:stretch}
+.msg-sent:hover small,.msg-sent:focus-visible small{color:var(--ink);background:var(--selected)}

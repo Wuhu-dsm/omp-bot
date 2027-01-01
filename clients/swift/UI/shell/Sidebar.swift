@@ -48,7 +48,8 @@ struct RunStatusMark: View {
     private var tint: NSColor {
         if contrast == .increased { return palette.ink }
         return switch state {
-        case .waiting, .uncertain: palette.warning
+        case .waiting: palette.statusBlue
+        case .uncertain: palette.warning
         case .failed: palette.error
         case .running: palette.accent
         case .preparing, .cancelling: palette.secondary
@@ -82,14 +83,25 @@ struct RunStatusMark: View {
                 if let symbol = state.statusSymbol { Image(systemName: symbol) }
             }
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.desktop(.captionStrong))
         .foregroundStyle(Color(nsColor: tint))
         .frame(width: Self.slotWidth, height: Self.slotWidth)
         .accessibilityHidden(true)
     }
 }
 
-final class Sidebar: Plane {
+final class Sidebar: Plane, NSTextFieldDelegate {
+    let filter = NSTextField()
+    private let searchBox = Plane()
+    private let searchIcon = NSImageView()
+    private let more, clear: Action
+    private let rule = Plane()
+    private var match: String?
+    private var expanded = true
+    var onWindow: (() -> Void)?
+    var onFilterFocus: (() -> Void)?
+    var filtering: Bool { filter.currentEditor() != nil }
+
     private let theme: DesktopAppearance
     private let workspace: String
     private var runs = [Run]()
@@ -114,20 +126,47 @@ final class Sidebar: Plane {
     init(_ theme: DesktopAppearance, workspace: String) {
         self.theme = theme
         self.workspace = workspace
+        more = Action(theme, "更多会话操作")
+        clear = Action(theme, "清空搜索")
         super.init(frame: .zero)
+        wantsLayer = true
+        install(searchBox, searchIcon, filter, clear, more, host, rule)
+        rule.wantsLayer = true
+        rule.passesClicks = true
         host.matchContainer()
-        install(host)
+        searchBox.wantsLayer = true
+        searchBox.layer?.cornerRadius = 18
+        searchIcon.image = NianGaoIcon.fieldSearch.image(theme, size: 18)
+        searchIcon.setAccessibilityElement(false)
+        filter.delegate = self
+        filter.setAccessibilityLabel("搜索会话标题或编号")
+        filter.maximumNumberOfLines = 1
+        filter.cell?.usesSingleLineMode = true
+        filter.cell?.isScrollable = true
+        more.image = NianGaoIcon.more.image(theme, size: 16)
+        more.perform = { [weak self] in self?.showMenu() }
+        clear.image = NianGaoIcon.close.image(theme, size: 13)
+        clear.perform = { [weak self] in self?.resetFilter() }
+        clear.isHidden = true
+        apply()
     }
 
     required init?(coder: NSCoder) { nil }
 
     private func content() -> SidebarContent {
         SidebarContent(workspace: workspace, runs: runs, current: current, names: titles, repeated: repeated,
+                       query: filter.stringValue, match: match, expanded: expanded, toggleGroup: { [weak self] in
+                           guard let self else { return }
+                           expanded.toggle()
+                           match = nil
+                           host.rootView = content()
+                       },
                        settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
                        palette: theme.palette, dark: theme.isDark,
                        motion: theme.animatesControls && focused,
                        project: onProject, account: accountsAvailable ? onAccount : nil,
                        settingsAvailable: settingsAvailable,
+                       newWindow: { [weak self] in self?.onWindow?() },
                        create: { [weak self] in self?.onCreate?() },
                        settings: { [weak self] in self?.onSettings?() },
                        select: { [weak self] in self?.onSelect?($0) },
@@ -135,7 +174,101 @@ final class Sidebar: Plane {
     }
 
     func apply() {
+        let p = theme.palette
+        layer?.backgroundColor = p.chrome.cgColor
+        rule.layer?.backgroundColor = p.line.cgColor
+        styleInsetField(filter, in: theme, placeholder: "搜索")
+        filter.font = theme.font(.bodyStrong)
+        filter.focusRingType = .none
+        filter.layer?.borderWidth = 0
+        searchIcon.contentTintColor = p.section
+        updateFocus(filtering)
+        more.needsDisplay = true
+        clear.needsDisplay = true
         host.rootView = content()
+    }
+
+    private func updateFocus(_ active: Bool) {
+        let p = theme.palette
+        searchBox.layer?.backgroundColor = (active ? p.panel : p.composer).cgColor
+        searchBox.layer?.borderColor = (active ? p.focus : p.highContrast ? p.ink : p.line).cgColor
+        searchBox.layer?.borderWidth = p.highContrast || active ? DesktopStroke.focus : 1
+    }
+
+    private func showMenu() {
+        let list = NSMenu()
+        func item(_ title: String, _ action: Selector) {
+            list.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        item("新建会话", #selector(createSession))
+        item("新建窗口", #selector(newWindow))
+        if onProject != nil { item("打开本地回环项目…", #selector(project)) }
+        list.addItem(.separator())
+        if accountsAvailable { item("供应商与账号", #selector(accounts)) }
+        item(settingsAvailable ? "设置" : "外观设置", #selector(settings))
+        list.popUp(positioning: nil, at: CGPoint(x: more.frame.minX, y: more.frame.maxY + 4), in: self)
+    }
+
+    @objc private func createSession() { onCreate?() }
+    @objc private func newWindow() { onWindow?() }
+    @objc private func project() { onProject?() }
+    @objc private func accounts() { onAccount?() }
+    @objc private func settings() { onSettings?() }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        onFilterFocus?()
+        updateFocus(true)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        match = nil
+        updateFocus(false)
+        host.rootView = content()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        filterChanged()
+    }
+
+    private func resetFilter() {
+        filter.stringValue = ""
+        filterChanged()
+        window?.makeFirstResponder(filter)
+    }
+
+    private func filterChanged() {
+        match = nil
+        clear.isHidden = filter.stringValue.isEmpty
+        host.rootView = content()
+        needsLayout = true
+    }
+
+    func handleFilter(_ event: NSEvent) -> Bool {
+        guard let editor = filter.currentEditor() as? NSTextView, !editor.hasMarkedText() else { return false }
+        // Return false to the native field editor, never to chat shortcuts.
+        if let workspace = window?.contentView as? Workspace, workspace.handleNavigation(event) { return true }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if !flags.isEmpty { return event.keyCode == 36 || event.keyCode == 76 }
+        switch event.keyCode {
+        case 53:
+            if filter.stringValue.isEmpty { window?.makeFirstResponder(nil) } else { resetFilter() }
+        case 125, 126:
+            let hits = host.rootView.visibleRuns
+            guard !hits.isEmpty else { return true }
+            let current = hits.firstIndex { $0.conversation == match } ?? -1
+            let next = min(hits.count - 1, max(0, current + (event.keyCode == 125 ? 1 : -1)))
+            match = hits[next].conversation
+            host.rootView = content()
+        case 36, 76:
+            let hits = host.rootView.visibleRuns
+            guard !event.isARepeat else { return true }
+            // A refresh can remove the keyboard selection. Never substitute
+            // a different conversation for a previously highlighted one.
+            let selected = match == nil ? hits.first : hits.first { $0.conversation == match }
+            if let selected { onSelect?(selected.conversation) }
+        default: return false
+        }
+        return true
     }
 
     func update(_ list: [Run], current: String?, names: [String: String]) {
@@ -164,7 +297,15 @@ final class Sidebar: Plane {
 
     override func layout() {
         super.layout()
-        host.frame = bounds
+        let width = bounds.width
+        rule.place(width - 1, 0, 1, bounds.height)
+        more.place(width - 40, 18, 24, 24)
+        searchBox.place(12, 12, width - 60, 36)
+        searchIcon.place(25, 21, 18, 18)
+        clear.place(searchBox.frame.maxX - 28, 19, 22, 22)
+        let end = clear.isHidden ? searchBox.frame.maxX - 12 : clear.frame.minX - 2
+        filter.placeLine(x: 50, centerY: 30, width: end - 50)
+        host.place(0, 60, width, bounds.height - 68)
     }
 }
 
@@ -174,117 +315,98 @@ struct SidebarContent: View {
     let current: String?
     let names: [String: String]
     let repeated: Set<String>
+    let query: String
+    let match: String?
+    let expanded: Bool
+    let toggleGroup: () -> Void
     let settingsSelected, visible: Bool
     let palette: Palette
     let dark, motion: Bool
     let project, account: (() -> Void)?
     let settingsAvailable: Bool
-    let create, settings: () -> Void
+    let newWindow, create, settings: () -> Void
     let select, title: (String) -> Void
 
     @Namespace var selection
     @Environment(\.colorSchemeContrast) var contrast
     private var ink: Color { Color(nsColor: palette.ink) }
     private var secondary: Color { contrast == .increased ? ink : Color(nsColor: palette.secondary) }
-    private var highlight: some View { GlassSelection(palette: palette) }
+    var visibleRuns: [Run] { expanded || !query.isEmpty ? filtered(query) : [] }
+
+    func filtered(_ query: String) -> [Run] {
+        guard !query.isEmpty else { return runs }
+        return runs.filter { run in
+            run.conversation.localizedCaseInsensitiveContains(query) ||
+                names[run.conversation]?.localizedCaseInsensitiveContains(query) == true
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: create) {
-                HStack(spacing: 9) {
-                    icon("plus")
-                    Text("新建会话")
+        VStack(alignment: .leading, spacing: 1) {
+            if query.isEmpty {
+                if let project {
+                    Button(action: project) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder").foregroundStyle(secondary)
+                            Text(workspace).truncationMode(.middle)
+                            Spacer()
+                            Image(systemName: "chevron.down").font(.desktop(.captionStrong, size: 10))
+                        }.padding(.horizontal, 12).frame(height: DesktopMetrics.rowHeight)
+                    }
+                    .help("在新窗口打开本地回环项目…")
+                    .accessibilityLabel("打开本地回环项目，当前为" + workspace)
+                } else {
+                    Text(workspace).truncationMode(.middle)
+                        .padding(.horizontal, 12).frame(height: DesktopMetrics.rowHeight)
+                        .help(workspace)
                 }
-                .font(.glass(.bodyStrong))
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
-            }
-            .background { GlassInset(palette: palette) }
-            .accessibilityLabel("新建会话")
-            heading("项目").padding(.top, 17)
-            let workspaceName = Text(workspace).font(.glass(.bodyStrong)).foregroundStyle(ink)
-                .lineLimit(1).truncationMode(.middle)
-            if let project {
-                Button(action: project) {
-                    HStack(spacing: 9) {
-                        icon("folder").foregroundStyle(secondary)
-                        workspaceName
-                        Spacer()
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
-                    }.padding(.horizontal, 10).frame(height: 32)
-                }
-                .help("在新窗口打开本地回环项目…")
-                .accessibilityLabel("打开本地回环项目，当前为" + workspace)
-            } else {
-                HStack(spacing: 9) {
-                    icon("folder")
-                    workspaceName
-                }
-                .padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
-                .help(workspace)
-            }
-            heading("会话").padding(.top, 10)
-            conversations
-            if let account {
-                Button(action: account) {
-                    HStack(spacing: 9) {
-                        icon("person.crop.circle")
-                        Text("供应商与账号")
-                        Spacer()
-                    }.padding(.horizontal, 10).frame(height: 32).foregroundStyle(secondary)
-                }
-            }
-            let settingsTitle = settingsAvailable ? "设置" : "外观设置"
-            Button(action: settings) {
-                HStack(spacing: 9) {
-                    icon("gearshape")
-                    Text(settingsTitle)
+                HStack(spacing: 0) {
+                    Button {
+                        withAnimation(motion ? DesktopMotion.selection : nil) { toggleGroup() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("会话")
+                            Image(systemName: "chevron.right").font(.desktop(.captionStrong, size: 10))
+                                .rotationEffect(.degrees(expanded ? 90 : 0))
+                        }.padding(.horizontal, 10).frame(height: 30)
+                    }
+                    .accessibilityLabel(expanded ? "收起会话列表" : "展开会话列表")
                     Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
+                    Button(action: create) {
+                        Image(systemName: "plus").frame(width: 24, height: 24)
+                    }
+                    .help("新建会话")
+                    .accessibilityLabel("新建会话")
                 }
-                .padding(.horizontal, 10).frame(height: 34)
-                .foregroundStyle(settingsSelected ? ink : secondary)
+                .font(.desktop(.bodyStrong))
+                .foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.section))
+                .padding(.trailing, 4)
+                .frame(height: DesktopMetrics.rowHeight)
             }
-            .background { if settingsSelected { highlight } }
-            .accessibilityLabel(settingsTitle)
-            .accessibilityAddTraits(settingsSelected ? .isSelected : [])
-            .padding(.top, 8)
+            if expanded || !query.isEmpty { conversations }
+            else { Spacer() }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, GlassMetrics.gutter)
+        .padding(.horizontal, 12)
         .foregroundStyle(ink)
-        .font(.glass(.body))
+        .font(.desktop(.body))
         .lineLimit(1)
-        .buttonStyle(GlassPress(motion: motion))
+        .buttonStyle(DesktopPress(motion: motion, palette: palette))
         .environment(\.colorScheme, dark ? .dark : .light)
-    }
-
-    private func icon(_ name: String) -> some View {
-        Image(systemName: name)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: 13, weight: .medium))
-            .frame(width: 16)
-    }
-
-    private func heading(_ label: String) -> some View {
-        Text(label).font(.glass(.captionStrong))
-            .foregroundStyle(contrast == .increased ? ink : Color(nsColor: palette.secondary))
-            .padding(.horizontal, 10).frame(height: 28)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private var conversations: some View {
         GeometryReader { viewport in
             let frame = CGRect(origin: .zero, size: viewport.size)
-            let target = current.flatMap { key in runs.first { $0.conversation == key } }
+            let matches = visibleRuns
+            let target = (match ?? current).flatMap { key in matches.first { $0.conversation == key } }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if runs.isEmpty {
-                            Text("暂无会话").font(.glass(.caption)).foregroundStyle(secondary)
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        if matches.isEmpty {
+                            Text(query.isEmpty ? "暂无会话" : "没有匹配的会话").font(.desktop(.caption)).foregroundStyle(secondary)
                                 .padding(.horizontal, 10).frame(height: 32)
                         }
-                        ForEach(runs, id: \.conversation) { run in
+                        ForEach(matches, id: \.conversation) { run in
                             row(run)
                                 .onGeometryChange(for: Bool.self) { [visible] cell in
                                     visible && cell.frame(in: .named("sessions")).intersects(frame)
@@ -294,8 +416,8 @@ struct SidebarContent: View {
                                 .transition(.opacity.combined(with: .offset(y: -5)))
                         }
                     }
-                    .animation(motion ? GlassMotion.selection : nil, value: current)
-                    .animation(motion ? GlassMotion.selection : nil, value: runs.count)
+                    .animation(motion ? DesktopMotion.selection : nil, value: current)
+                    .animation(motion ? DesktopMotion.selection : nil, value: runs.count)
                 }
                 .coordinateSpace(name: "sessions")
                 .accessibilityLabel("会话列表")
@@ -308,7 +430,12 @@ struct SidebarContent: View {
 
     func detail(for key: String) -> String? {
         guard let name = names[key], repeated.contains(name) else { return nil }
-        return String(key.prefix(6))
+        let siblings = runs.lazy.map(\.conversation).filter { $0 != key && names[$0] == name }
+        var length = 6
+        while length < key.count, siblings.contains(where: { $0.hasPrefix(key.prefix(length)) }) {
+            length += 1
+        }
+        return String(key.prefix(length))
     }
 
     private func row(_ run: Run) -> some View {
@@ -320,23 +447,31 @@ struct SidebarContent: View {
         let state = run.sidebarStatus
         return Button { select(key) } label: {
             HStack(spacing: 9) {
-                icon(selected ? "bubble.left.fill" : "bubble.left")
-                    .foregroundStyle(selected ? ink : secondary)
-                Text(name).font(.glass(selected ? .bodyStrong : .body))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let detail {
-                    Text(detail).font(.glass(.caption)).foregroundStyle(secondary).fixedSize()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.desktop(.body))
+                    if !query.isEmpty {
+                        Text(key).font(.desktop(.caption)).foregroundStyle(secondary).truncationMode(.middle)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let detail, query.isEmpty {
+                    Text(detail).font(.desktop(.caption)).foregroundStyle(secondary).fixedSize()
                 }
                 RunStatusMark(state: state, palette: palette, motion: motion)
                     .id(state)
                     .transition(.opacity)
-                    .animation(motion ? GlassMotion.hover : nil, value: state)
+                    .animation(motion ? DesktopMotion.hover : nil, value: state)
             }
-            .padding(.horizontal, 10).frame(height: 32)
+            .padding(.horizontal, 12).frame(height: query.isEmpty ? DesktopMetrics.rowHeight : 48)
             .foregroundStyle(ink)
         }
         .background {
-            if selected { highlight.matchedGeometryEffect(id: "selected", in: selection) }
+            if selected {
+                DesktopSurface(palette: palette, role: .row).matchedGeometryEffect(id: "selected", in: selection)
+            }
+            if match == key {
+                RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius)
+                    .strokeBorder(Color(nsColor: palette.focus), lineWidth: DesktopStroke.focus)
+            }
         }
         .help(label + " · " + state.label)
         .accessibilityLabel(Text(label))

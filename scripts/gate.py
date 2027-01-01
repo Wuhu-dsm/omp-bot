@@ -30,6 +30,7 @@ from gate_lib.deps_checks import require
 def fast(root: Path, args: argparse.Namespace, data: dict):
     files = paths(root)
     macos.swift_sources(root, files)
+    macos.desktop_sources(root, files)
     data['upstream'] = deps_checks.upstream(root)
     deps_checks.workspaces(root)
     warnings = []
@@ -40,8 +41,11 @@ def fast(root: Path, args: argparse.Namespace, data: dict):
             sources[path] = source
         warnings.extend(deps_checks.repository_rules(path, source))
     data['warnings'] = warnings
-    data['inventory'] = docs_checks.check(root, files)
     plan = cases.plan(root, files)
+    data['case_scope'] = cases.scope(root, args.base, plan, args.cases, args.no_behavior,
+                                     args.case_reason, development=args.mode == 'dev')
+    before = data['case_scope']['base']
+    data['inventory'] = docs_checks.check(root, files, before)
     data['bindings'] = dict(Counter(c.layer for c in plan.values()))
     specs = root / 'docs/manual-acceptance'
     m1 = milestone.mapping((specs / 'm1.md').read_text(encoding='utf-8'), plan)
@@ -55,12 +59,6 @@ def fast(root: Path, args: argparse.Namespace, data: dict):
         data['review_plan'] = milestone.model_reviews(data['m5'])
     else:
         data['review_plan'] = m2 if args.target == 'm2' else m1
-    data['case_scope'] = cases.scope(root, args.base, plan, args.cases, args.no_behavior,
-                                     args.case_reason, development=args.mode == 'dev')
-    before = data['case_scope']['base']
-    require(not git(root, 'diff', '--name-only', before, '--', 'ui-reference/') and
-            not git(root, 'ls-files', '--others', '--exclude-standard', '--', 'ui-reference/'),
-            'prototype originals are read-only')
     subprocess.run(['git', 'diff', '--check', before, '--'], cwd=root, check=True)
     return plan
 

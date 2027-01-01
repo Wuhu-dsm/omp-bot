@@ -42,8 +42,6 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     private let scroll = NSScrollView()
     private let webStatus = caption()
     private let source: Action
-    private lazy var outlineGlass = GlassHost(theme, radius: 14)
-    private lazy var sourceGlass = GlassHost(theme, radius: 15)
     private let outline = NSPopUpButton(frame: .zero, pullsDown: true)
     private var headings = [NSRange]()
     private var locations = [URL]()
@@ -58,10 +56,11 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     private(set) var browser: NSView?
 
     init(_ theme: DesktopAppearance) {
-        source = Action(theme, "显示原文", icon: "chevron.left.forwardslash.chevron.right")
+        source = Action(theme, "显示原文")
         super.init(theme, subject: "预览")
+        source.image = NianGaoIcon.code.image(theme, size: 18)
         setAccessibilityLabel("阅读抽屉")
-        panel.install(outlineGlass, sourceGlass, tabs, outline, source, scroll, webStatus)
+        panel.install(tabs, outline, source, scroll, webStatus)
         webStatus.alignment = .center
         webStatus.font = theme.font(.body)
         webStatus.textColor = theme.palette.secondary
@@ -102,8 +101,6 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
 
     override func apply() {
         super.apply()
-        outlineGlass.apply(theme)
-        sourceGlass.apply(theme)
         source.needsDisplay = true
         webStatus.textColor = theme.palette.secondary
         // Never navigate the WebView or re-fetch its content on a palette change.
@@ -219,20 +216,18 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
                 outline.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "")
             }
         } else {
-            text.font = theme.font(raw ? .code : .label)
+            text.font = theme.font(raw ? .code : .readingBody)
             text.textColor = theme.palette.ink
             text.string = content ?? "未授权或文档已失效"
         }
         outline.isHidden = headings.isEmpty
-        outlineGlass.isHidden = outline.isHidden
-        sourceGlass.isHidden = source.isHidden
         text.scrollRangeToVisible(NSRange(location: 0, length: 0))
         needsLayout = true
     }
 
     private func installPage(_ page: NSView) {
         page.wantsLayer = true
-        page.layer?.cornerRadius = GlassMetrics.controlRadius
+        page.layer?.cornerRadius = DesktopMetrics.controlRadius
         page.layer?.cornerCurve = .continuous
         page.layer?.masksToBounds = true
         panel.addSubview(page)
@@ -286,11 +281,9 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         super.layout()
         let width = bounds.width
         if let attachmentWidth, attachmentWidth != columnWidth, !inLiveResize, !zooming { apply() }
-        tabs.place(12, 11, width - 94, 26)
+        tabs.place(12, 11, width - (zoom.isHidden ? 60 : 96), 26)
         outline.place(12, 47, 78, 26)
-        source.place(width - 40, 46, 30, 30)
-        outlineGlass.frame = outline.frame.insetBy(dx: -2, dy: -1)
-        sourceGlass.frame = source.frame
+        source.place(width - 42, 46, 32, 32)
         let top: CGFloat = source.isHidden && outline.isHidden ? 46 : 82
         scroll.place(10, top, width - 20, bounds.height - top - 12)
         text.setFrameSize(.init(width: scroll.contentSize.width, height: max(text.frame.height, scroll.contentSize.height)))

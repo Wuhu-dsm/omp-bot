@@ -19,7 +19,7 @@ extension Run {
     }
 }
 
-final class SessionSheet: GlassOverlay {
+final class SessionSheet: DesktopOverlay {
     private weak var body: Workspace?
     let panel: Panel
     private let heading = caption()
@@ -32,7 +32,7 @@ final class SessionSheet: GlassOverlay {
          summarize: Bool = false, perform: @escaping (Bool) -> Void) {
         self.body = body
         self.perform = perform
-        panel = Panel(body.look, .notice)
+        panel = Panel(body.look, .dialog)
         confirm = Action(body.look, label, text: label, style: .primary)
         cancel = Action(body.look, "取消", text: "取消", style: .subtle)
         summary = summarize ? Action(body.look, "附摘要切换", text: "附摘要切换", style: .accent) : nil
@@ -65,21 +65,20 @@ final class SessionSheet: GlassOverlay {
         layer?.backgroundColor = theme.palette.scrim.cgColor
         heading.font = theme.font(.title)
         heading.textColor = theme.palette.ink
-        note.font = theme.font(.label)
+        note.font = theme.font(.body)
         note.textColor = theme.palette.secondary
-        for control in [confirm, cancel, summary].compactMap({ $0 }) { control.radius = 15; control.needsDisplay = true }
+        for control in [confirm, cancel, summary].compactMap({ $0 }) { control.radius = 16; control.needsDisplay = true }
     }
 
     override func layout() {
         super.layout()
         let width = min(444, bounds.width - 32)
-        panel.place((bounds.width - width) / 2, (bounds.height - 172) / 2, width, 172)
-        revealWorkspaceBackground(behind: panel)
-        heading.place(22, 20, width - 44, 22)
-        note.place(22, 50, width - 44, 58)
-        cancel.place(22, 120, 68, 31)
-        summary?.place(width - 240, 120, 106, 31)
-        confirm.place(width - 124, 120, 102, 31)
+        panel.place((bounds.width - width) / 2, (bounds.height - 184) / 2, width, 184)
+        heading.place(24, 22, width - 48, 22)
+        note.place(24, 52, width - 48, 60)
+        cancel.place(24, 128, 100, 32)
+        summary?.place(width - 248, 128, 112, 32)
+        confirm.place(width - 128, 128, 104, 32)
     }
 
     func close(focus: Bool = true) {

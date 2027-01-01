@@ -15,7 +15,6 @@ private final class HubWindow {
     var destination: SettingsRoute?
     var closed = 0, refreshed = 0, claims = 0
     private var host: NSHostingView<AnyView>?
-    private var redraw: (() -> AnyView)?
 
     init(root: URL, assets: URL, welcome: Bool) async throws {
         self.root = root
@@ -56,11 +55,10 @@ private final class HubWindow {
             model = hub.workspace
             scene = AnyView(hub)
         }
-        let content = { [look] in AnyView(scene.background(GlassSurface(look, radius: 20))
+        let content = AnyView(scene.background(DesktopSurface(look, radius: 20))
             .environment(\.accessibilityEnabled, true)
-            .environment(\.colorScheme, look.isDark ? .dark : .light)) }
-        redraw = content
-        let viewer = NSHostingView(rootView: content())
+            .environment(\.colorScheme, look.isDark ? .dark : .light))
+        let viewer = NSHostingView(rootView: content)
         viewer.matchContainer()
         window.contentView = viewer
         host = viewer
@@ -221,9 +219,8 @@ private extension HubWindow {
         let narrow = try await raster("catalog640", regions: [22...564])
         try checkFocus(moved, held: "kimi-code/k3.2-flash · 当前会话", value: "当前会话")
         model.info = true
-        guard let redraw else { throw InspectionFailure("missing content") }
-        look.toggleTheme()
-        host?.rootView = redraw()
+        guard let host else { throw InspectionFailure("missing content") }
+        try await checkDisplayUpdates(host, model.objectWillChange, appearance: look.toggleTheme)
         _ = try await raster("detail640", regions: [22...556])
         try check(model.moreAvailable && model.valid && model.selected == moved, "appearance reset cursor or detail")
         try press(53)

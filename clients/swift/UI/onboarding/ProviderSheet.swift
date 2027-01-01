@@ -20,7 +20,7 @@ struct ProviderContent: View {
     private var login: Bool { browsing || [.authorize, .connected].contains(flow.page) }
     private var selection: String {
         switch flow.page {
-        case .intro, .accounts: return flow.selected?.id ?? ""
+        case .intro: return flow.selected?.id ?? ""
         case .models: return flow.model?.id ?? ""
         default: return flow.focus
         }
@@ -30,31 +30,33 @@ struct ProviderContent: View {
         VStack(spacing: 0) {
             header
             if !wizard { Divider() }
-            if flow.loaded {
+            if flow.loaded && flow.page == .accounts {
+                accounts
+            } else if flow.loaded {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: browsing ? 2 : 14) {
+                        VStack(alignment: .leading, spacing: browsing ? 3 : 16) {
                             switch flow.page {
                             case .directory, .methods: loginList
                             case .authorize, .connected: authorization
                             case .intro, .models, .review: wizardBody
-                            case .accounts: accounts
+                            case .accounts: EmptyView()
                             case .desktop, .pin, .logout: confirmation
                             case .customEdit:
-                                CustomProviderForm(draft: $flow.customDraft, apis: flow.customDirectory?.apis ?? [], palette: palette,
-                                                   motion: look.motion, enabled: flow.canEditCustom)
+                                CustomProviderForm(draft: $flow.customDraft, apis: flow.customDirectory?.apis ?? [],
+                                                   look: look, enabled: flow.canEditCustom)
                                 if let error = flow.customError { note(error, symbol: "exclamationmark.triangle") }
                             case .customDelete: customDeletion
                             }
                         }
                         .frame(maxWidth: login ? 680 : wizard ? 720 : 850, alignment: .leading)
-                        .padding(.horizontal, browsing ? 10 : wizard ? 24 : 20)
+                        .padding(.horizontal, browsing ? 12 : 24)
                         .padding(.vertical, browsing ? 5 : 18)
                         .frame(maxWidth: .infinity)
                     }
                     .id(flow.page)
                     .task(id: selection) {
-                        withAnimation(look.motion && !reduced ? GlassMotion.selection : nil) { proxy.scrollTo(selection) }
+                        withAnimation(look.animatesControls && !reduced ? DesktopMotion.selection : nil) { proxy.scrollTo(selection) }
                     }
                 }
             } else {
@@ -62,14 +64,15 @@ struct ProviderContent: View {
                     if let error = flow.error {
                         Label(error, systemImage: "exclamationmark.triangle")
                         Button("重新读取") { Task { await flow.open() } }
+                            .buttonStyle(DesktopButtonStyle(palette: palette, motion: look.animatesControls, kind: .secondary))
                     } else { ProgressView("正在读取供应商…").controlSize(.small) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             footer
         }
-        .font(.glass(.label))
-        .foregroundStyle(Color(nsColor: palette.ink))
+        .font(.desktop(.body))
+        .settingsAppearance(look, refresh: flow.objectWillChange)
         .onAppear { [weak flow] in flow?.context.settingsKeys? { [weak flow] in flow?.handle($0) ?? false } }
         .task { await flow.open() }
         .task(id: flow.page) { searching = flow.page == .directory }
@@ -90,40 +93,45 @@ struct ProviderContent: View {
                 }
                 switch flow.page {
                 case .directory:
-                    Text("登录").font(.glass(.panelTitle))
-                    Divider().frame(height: 18)
-                    Image(systemName: "magnifyingglass").foregroundStyle(secondary)
-                    TextField("搜索供应商或登录方式…", text: $flow.query)
-                        .textFieldStyle(.plain).font(.glass(.body)).focused($searching)
-                        .accessibilityLabel("搜索供应商或登录方式")
-                    if !flow.query.isEmpty {
-                        Button { flow.query = ""; searching = true } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(secondary)
-                        }.buttonStyle(.plain).accessibilityLabel("清空搜索").help("清空搜索")
+                    Text("登录").font(.desktop(.panelTitle))
+                    HStack(spacing: 8) {
+                        NianGaoSymbol(.fieldSearch, look, size: 16).foregroundStyle(secondary)
+                        TextField("搜索供应商或登录方式…", text: $flow.query)
+                            .textFieldStyle(.plain).font(.desktop(.body)).focused($searching)
+                            .accessibilityLabel("搜索供应商或登录方式")
+                        if !flow.query.isEmpty {
+                            Button { flow.query = ""; searching = true } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(secondary)
+                            }.buttonStyle(.plain).accessibilityLabel("清空搜索").help("清空搜索")
+                        }
+                        Text("\(flow.groups.count)").font(.desktop(.caption)).foregroundStyle(secondary).monospacedDigit()
                     }
-                    Text("\(flow.groups.count)").foregroundStyle(secondary).monospacedDigit()
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .background(DesktopSurface(palette: palette, role: .tile, radius: 17))
+                    .overlay(Capsule().strokeBorder(Color(nsColor: palette.focus).opacity(searching ? 1 : 0),
+                                                    lineWidth: DesktopStroke.focus))
                 case .methods:
                     providerCopy(flow.group?.title ?? "登录", "选择登录方式", role: .panelTitle)
                     Spacer()
                     Text("\(flow.group?.methods.count ?? 0)").foregroundStyle(secondary)
                 case .authorize, .connected:
-                    Text(flow.method?.name ?? "登录").font(.glass(.panelTitle))
+                    Text(flow.method?.name ?? "登录").font(.desktop(.panelTitle))
                         .lineLimit(2).truncationMode(.middle)
                     Spacer()
-                    Text(flow.method?.kindTitle ?? "").font(.glass(.caption)).foregroundStyle(secondary)
+                    Text(flow.method?.kindTitle ?? "").font(.desktop(.caption)).foregroundStyle(secondary)
                 case .customEdit, .customDelete:
                     Text(flow.page == .customDelete ? "删除自定义供应商" :
                         flow.customDraft.adding ? "新增自定义供应商" : "编辑自定义供应商")
-                        .font(.glass(.panelTitle))
+                        .font(.desktop(.panelTitle))
                     Spacer()
                 default:
-                    Text(flow.page == .desktop ? "桌面默认模型" : "供应商与账号").font(.glass(.panelTitle))
+                    Text(flow.page == .desktop ? "桌面默认模型" : "供应商与账号").font(.desktop(.panelTitle))
                     Spacer()
                     Button { flow.close() } label: {
-                        Image(systemName: "xmark").frame(width: 28, height: 28)
-                    }.buttonStyle(GlassPress(motion: look.motion)).accessibilityLabel("关闭").help("关闭")
+                        NianGaoSymbol(.close, look, size: 14)
+                    }.buttonStyle(DesktopButtonStyle(palette: palette, motion: look.animatesControls, kind: .close)).accessibilityLabel("关闭").help("关闭")
                 }
-            }.padding(.horizontal, 20).padding(.vertical, 11).frame(minHeight: 51)
+            }.padding(.horizontal, 20).padding(.vertical, 12).frame(minHeight: 60)
         }
     }
 
@@ -167,32 +175,33 @@ struct ProviderContent: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 49)
+        .padding(.horizontal, 20).padding(.vertical, 14).frame(minHeight: 60)
     }
 
     func action(_ title: String, _ perform: @escaping () -> Void, destructive: Bool = false) -> some View {
         Button(action: perform) {
-            Text(title).font(.glass(.labelStrong))
-                .foregroundStyle(destructive ? Color(nsColor: palette.error) : Color(nsColor: palette.ink))
-                .padding(.horizontal, 12).frame(height: 30)
-        }.buttonStyle(GlassPress(motion: look.motion, radius: 9)).fixedSize()
+            if destructive { Text(title).foregroundStyle(Color(nsColor: palette.error)) }
+            else { Text(title) }
+        }
+        .buttonStyle(DesktopButtonStyle(palette: palette, motion: look.animatesControls, kind: .secondary))
+        .fixedSize()
     }
 
     private func next(_ title: String, destructive: Bool = false) -> some View {
         Button(action: flow.proceed) {
-            Text(title).font(.glass(.labelStrong)).foregroundStyle(Color(nsColor: palette.sendForeground))
-                .padding(.horizontal, 14).frame(height: 30)
-                .background(Color(nsColor: destructive ? palette.error : palette.primary),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }.buttonStyle(GlassPress(motion: look.motion, radius: 9)).fixedSize()
-            .disabled(!flow.canContinue).opacity(flow.canContinue ? 1 : 0.46)
+            if destructive { Text(title).foregroundStyle(Color(nsColor: palette.error)) }
+            else { Text(title) }
+        }
+        .buttonStyle(DesktopButtonStyle(palette: palette, motion: look.animatesControls,
+                                        kind: destructive ? .secondary : .primary))
+        .fixedSize().disabled(!flow.canContinue)
     }
 
-    func providerCopy(_ title: String, _ detail: String, role: GlassTextRole = .labelStrong) -> some View {
+    func providerCopy(_ title: String, _ detail: String, role: DesktopTextRole = .body) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.glass(role)).lineLimit(2).truncationMode(.middle)
+            Text(title).font(.desktop(role)).lineLimit(2).truncationMode(.middle).help(title)
             if !detail.isEmpty {
-                Text(detail).font(.glass(.caption)).foregroundStyle(secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.desktop(.caption)).foregroundStyle(secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -206,21 +215,21 @@ struct ProviderContent: View {
                     .accessibilityHidden(true).overlay(alignment: .bottomTrailing) {
                     if let connected {
                         Circle().fill(connected ? Color(nsColor: palette.success) : .clear)
-                            .overlay(Circle().stroke(connected ? Color(nsColor: palette.success) : secondary, lineWidth: GlassStroke.hairline))
+                            .overlay(Circle().stroke(connected ? Color(nsColor: palette.success) : secondary, lineWidth: DesktopStroke.hairline))
                             .frame(width: 5, height: 5).offset(x: 3, y: 3)
                     }
                 }
                 providerCopy(title, detail)
                 badge()
             }
-            .padding(.horizontal, 13).padding(.vertical, 7).frame(minHeight: 54)
-            .background { if selected { GlassSelection(palette: palette) } }
-            .animation(look.motion && !reduced ? GlassMotion.selection : nil, value: selected)
-        }.buttonStyle(GlassPress(motion: look.motion, radius: 9)).accessibilityAddTraits(selected ? .isSelected : [])
+            .padding(.horizontal, 12).padding(.vertical, 9).frame(minHeight: 52)
+            .background { if selected { DesktopSelection(palette: palette) } }
+            .animation(look.animatesControls && !reduced ? DesktopMotion.selection : nil, value: selected)
+        }.buttonStyle(DesktopPress(motion: look.animatesControls, palette: palette)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     func note(_ text: String, symbol: String = "lock") -> some View {
-        Label(text, systemImage: symbol).font(.glass(.caption)).foregroundStyle(secondary)
+        Label(text, systemImage: symbol).font(.desktop(.caption)).foregroundStyle(secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

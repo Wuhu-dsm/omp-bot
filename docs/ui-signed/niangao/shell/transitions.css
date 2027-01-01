@@ -1,0 +1,74 @@
+@keyframes dockIn{from{opacity:0;transform:translateX(-12px)}}
+@keyframes popIn{from{opacity:0;transform:scale(.95)}}
+@keyframes sendIn{from{opacity:0;transform:translateY(8px)}}
+@keyframes actionsIn{from{opacity:0;transform:translateY(-2px)}}
+@keyframes thinking{0%,100%{transform:translateY(-2px);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:translateY(0);animation-timing-function:cubic-bezier(0,0,.2,1)}}
+@keyframes dotLight{0%,22%{opacity:1}39%,83%{opacity:.25}100%{opacity:1}}
+@keyframes glint{0%,100%{opacity:1}50%{opacity:.3}}
+@keyframes reveal{from{opacity:0}}
+#workspace :is(.circle,.square,.actionButton,.thread,.follow,.popup button,#replay,#activity,#starters button){transition:none}
+#workspace :is(.circle,.square,.follow,.popup button,#starters button):enabled:active{filter:brightness(.9)}
+[data-mode=light] #workspace :is(.circle,.square,.follow,.popup button,#starters button):enabled:active{filter:brightness(.965)}
+@media(hover:hover){
+ #workspace :is(button.circle,button.square,.toolrow button,.thread,.popup button,.seg button:not([aria-pressed=true]),#identity,#starters button,#create,.stopped button):hover:not(:disabled){background:var(--selected);color:var(--ink)}
+ #workspace .thread:hover:not(:disabled):not([aria-current=true]){background:var(--hover)}
+ #workspace .thread[aria-current=true]:hover:not(:disabled){background:transparent}
+}
+#navigation,#side{transition:transform .26s var(--ease),opacity .18s}
+#veil{transition:opacity .18s}
+#cursor{transition:transform .28s var(--ease),opacity .12s}
+.searching #cursor{transition:none}
+#switchTheme .ic,#plus .ic{transition:opacity .16s,transform .21s var(--ease)}
+#workspace .bubble{transition:background-color .16s,color .14s,border-radius .18s var(--ease)}
+:root:not(.keyed) #settings[open],:root:not(.keyed) .popup,#latest{animation:popIn .18s var(--ease)}
+#settings::backdrop{animation:reveal .16s}
+.option input{transition:background-color .2s}
+.option input:after{transition:transform .2s var(--ease)}
+.intro #dock button{animation:dockIn .18s ease-out backwards}
+#dock .dockset button:first-child{animation-delay:30ms}
+#dock .dockset button:nth-child(2){animation-delay:60ms}
+#dock .dockset button:nth-child(3){animation-delay:90ms}
+#dock>button:last-child{animation-delay:120ms}
+.ask.new{animation:sendIn .21s var(--ease)}
+.typing{animation:sendIn .3s var(--ease)}
+.typing b{animation:thinking 1s infinite,dotLight 1.2s ease-in-out infinite}
+.typing b:nth-child(2){animation-delay:.15s,-.8s}
+.typing b:nth-child(3){animation-delay:.3s,-.4s}
+.busy i{animation:glint 1.2s ease-in-out infinite}
+.busy i:nth-child(2){animation-delay:.3s}
+.busy i:nth-child(3){animation-delay:.9s}
+.busy i:nth-child(4){animation-delay:.6s}
+.fresh{animation:reveal .18s ease-out}
+.fresh header button,.toolrow.fresh{animation:actionsIn .18s ease-out}
+:root:is(.keyed,.first) #workspace *{transition:none!important}
+:root.reduce #workspace *,:root.reduce #settings::backdrop{transition:none!important;animation:none!important}
+@media(prefers-reduced-motion:reduce){#workspace *,#settings::backdrop{transition:none!important;animation:none!important}}
+@media(prefers-contrast:more){:root{--muted:var(--sub);--line:var(--faint)}#tray,.bubble{outline:1px solid var(--line)}}
+.solid #reader,.solid #threads{mask:none}
+:root.reduce #workspace *::before,:root.reduce #workspace *::after{transition:none!important;animation:none!important}
+body:has(dialog[open]) #dock button::after{opacity:0;transition:none}
+#solidNote,#systemNote{color:var(--muted);font-size:12px}
+#workspace #settings .option input:focus-visible{outline-offset:3px}
+#workspace .bubble.code{background:var(--code-bg)}
+#room,#workspace .ask,#workspace .typing,#dock,#workspace #identity,#prefs,#ng-screen,.ng-stage-left{transition:background-color .16s,color .14s}
+#side{transition:background-color .16s,color .14s,transform .26s var(--ease),opacity .18s}
+#traySkin{transition:background-color .16s,box-shadow .18s}
+#workspace #tray:focus-within:has(button:focus-visible) #traySkin{box-shadow:var(--shade)}
+#notice{position:absolute;z-index:7;left:50%;bottom:100px;translate:-50% 0;background:var(--popup);color:var(--ink);box-shadow:var(--shade);padding:8px 14px;border-radius:20px;animation:sendIn .16s var(--ease)}
+
+.thread span{display:block}
+.thread:has(small) span{font-size:13px;line-height:18px}
+.thread small{display:block;font:400 12px/15px var(--ui);color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+::highlight(found){background:color-mix(in srgb,var(--focus) 30%,transparent);color:inherit}
+@keyframes locate{0%,35%{box-shadow:inset 0 0 0 900px color-mix(in srgb,var(--focus) 12%,transparent)}100%{box-shadow:inset 0 0 0 900px transparent}}
+.located{animation:locate 2s ease-out}
+.reduce .located{outline:2px solid var(--focus);outline-offset:2px}
+
+@keyframes riseIn{from{transform:translateY(8px);opacity:0}}
+#workspace #latest{animation:riseIn .15s ease-out}
+.home #starters button{animation:riseIn .26s var(--ease) backwards}
+.home #starters button:nth-child(2){animation-delay:30ms}
+.home #starters button:nth-child(3){animation-delay:60ms}
+#workspace #switchTheme [data-shape=sun],#workspace #switchTheme [data-shape=moon]{transition:transform .28s var(--ease),opacity .17s ease-out}
+[data-mode=dark] #switchTheme [data-shape=moon]{transform:rotate(-32deg) scale(.72)}
+[data-mode=light] #switchTheme [data-shape=sun]{transform:rotate(32deg) scale(.72)}

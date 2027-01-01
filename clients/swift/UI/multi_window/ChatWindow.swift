@@ -26,15 +26,12 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     private var titles = [String: String]()
     private var titleQueue = [String]()
     private var fetching = false
-    private var opening = false
-    private var firstConnection = true
-    private var reconnect: Task<Void, Never>?
-    private var poll: Task<Void, Never>?
-    private var closed = false
-    private var stopped = false
+    private(set) var starting = true
+    private var opening = false, firstConnection = true
+    private var reconnect, poll: Task<Void, Never>?
+    private var closed = false, stopped = false
     private var lastRunNotice: String?
-    var onClose: (() -> Void)?
-    var onStop: (() -> Void)?
+    var onClose, onStop: (() -> Void)?
 
     init(look: DesktopAppearance, root: URL, defaults: DesktopDefaults, workspace: URL,
          branch: String, project: Bool? = nil, prepare: @escaping () async throws -> Void) {
@@ -44,19 +41,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         self.defaults = defaults
         self.prepare = prepare
         body = Workspace(look, workspace: workspace, branch: branch)
-        window = AppWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 760),
-                           styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-                           backing: .buffered, defer: true)
+        window = AppWindow(launching: look)
         super.init()
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .none
-        window.minSize = NSSize(width: 640, height: 480)
-        window.contentView = body
-        window.contentView?.wantsLayer = true
         window.delegate = self
-        window.initialFirstResponder = body.editor.input
         window.center()
         bind()
     }
@@ -107,6 +94,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
         body.editor.onEdit = { [weak self] text in
             guard let self else { return }
+            body.updatePortrait()
             drafts[displayed] = text
         }
         body.editor.recall.prompts = { [weak session] in
@@ -171,7 +159,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     func open() async throws {
         guard !closed, !opening, !stopped else { return }
         opening = true
-        defer { opening = false }
+        defer { if opening { finishOpening() } }
         try await session.focus(inFront)
         try await prepare()
         guard !closed, !stopped else { return }
@@ -186,10 +174,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             session.disconnect()
             throw ClientError.unsafeProfile
         }
-        if session.selection == nil, let recent = defaults.string(forKey: Self.lastSessionKey),
-           session.conversations.contains(where: { $0.conversation == recent }) {
-            try await session.select(recent)
-        }
+        let recent = session.selection ?? defaults.string(forKey: Self.lastSessionKey)
+        let restoring = session.conversations.contains { $0.conversation == recent }
+        (window.contentView as? StartupHost)?.rootView.restoring = restoring
+        if session.selection == nil, let recent, restoring { try await session.select(recent) }
         guard !closed, !stopped, let connection = session.connection else { return }
         if connection.supportsPreferences {
             let defaults = try? await connection.desktopShortcuts()
@@ -202,8 +190,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         }
         await body.completions.modelsMenu.restore()
         guard !closed, !stopped, session.connection === connection else { return }
-        opening = false
-        render()
+        finishOpening()
         if firstConnection && session.service?.configured == false && session.conversations.isEmpty &&
             body.editor.input.string.isEmpty && body.settingsPanel == nil { present(.setup) }
         firstConnection = false
@@ -219,6 +206,17 @@ final class ChatWindow: NSObject, NSWindowDelegate {
                     } catch { problem(error) }
                 }
             }
+        }
+    }
+
+    private func finishOpening() {
+        opening = false
+        guard !closed else { return }
+        render()
+        revealWorkspace { [weak self] in
+            guard let self else { return }
+            starting = false
+            if inFront { focusChanged() }
         }
     }
 
@@ -463,11 +461,11 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     private var inFront: Bool {
-        window.isKeyWindow && window.occlusionState.contains(.visible) && !window.isMiniaturized
+        !starting && window.isKeyWindow && window.occlusionState.contains(.visible) && !window.isMiniaturized
     }
 
     private func focusChanged() {
-        guard !closed else { return }
+        guard !closed, !starting else { return }
         let focused = inFront
         if focused { body.look.refreshPreferences() }
         if !focused {
@@ -489,6 +487,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         closed = true
+        if window.contentView is StartupHost { window.contentView = nil }
         body.settingsPanel?.close(focus: false)
         sideQuestions.disconnect(close: true)
         body.reading.close(focus: false)

@@ -10,6 +10,7 @@ final class TranscriptDocument: NSTextView {
         let bubbleWidth: CGFloat
         var frame: NSRect = .zero
         var rich: RichControls?
+        var replyRects: [NSRect] = []
         var inlineCode: [NSRect] = []
         var control: NSView?
         var source: String?
@@ -69,7 +70,6 @@ final class TranscriptDocument: NSTextView {
         onLink?(url)
     }
 
-    var onBubbleMoved: (() -> Void)?
     var onToggle: ((String) -> Void)?
     var onEarlier: (() -> Void)?
 
@@ -101,7 +101,7 @@ final class TranscriptDocument: NSTextView {
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
     static func columnWidth(in area: CGFloat) -> CGFloat {
-        min(820, max(1, area - (area < 660 ? 24 : 48)))
+        min(DesktopMetrics.messageWidth - 2, max(1, area - 18))
     }
 
     func beginEntrance(_ request: String?) {
@@ -115,16 +115,16 @@ final class TranscriptDocument: NSTextView {
     func load(_ lines: [TranscriptLine], open: Set<String>, earlier: Bool, size: NSSize,
               keeping prefix: Int, streamingID: String?, awaiting: Bool) {
         guard let container = textContainer, let layout = layoutManager, let storage = textStorage else { return }
-        let narrow = size.width < 660
         let animate = theme.animatesControls
         let width = Self.columnWidth(in: size.width)
-        let pad: CGFloat = narrow ? 14 : 17
-        let vertical: CGFloat = narrow ? 11 : 12
-        let top: CGFloat = (narrow ? 14 : 20) + (!earlier && lines.first?.role == "user" ? vertical : 0)
+        let pad = DesktopMetrics.bubblePaddingX
+        let vertical = DesktopMetrics.bubblePaddingY
+        let top = prefix > 0 ? textContainerInset.height :
+            min(96, max(18, floor(size.height / 2) - 191)) + (earlier ? 0 : vertical)
         let p = theme.palette
         linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                               .cursor: NSCursor.pointingHand]
-        let font = theme.chatFont(.body)
+        let font = theme.chatFont(.readingBody)
         let doc = NSMutableAttributedString()
         let inset = floor((size.width - width) / 2)
         selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(theme.isDark ? 0.43 : 0.28)]
@@ -144,7 +144,9 @@ final class TranscriptDocument: NSTextView {
             if previous.id == streamingID { previousVisible = (string as NSString).substring(with: previous.range) }
         }
         var richBlocks: [Int: ReadingMarkup] = [:]
+        var replies: [Int: [NSRange]] = [:]
         for row in blocks[kept...] {
+            if row.frame.intersects(visibleRect) { setNeedsDisplay(row.frame) }
             row.control?.removeFromSuperview()
             row.rich?.remove()
         }
@@ -154,19 +156,20 @@ final class TranscriptDocument: NSTextView {
         func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false, chips: [PromptChip] = []) {
             let style = NSMutableParagraphStyle()
             let control = kind == .disclosure || kind == .earlier || kind == .tool
-            let lineHeight: CGFloat = control ? 34 : max(22, font.pointSize + 8)
+            let lineHeight: CGFloat = control ? 34 : max(DesktopTextRole.readingBody.lineHeight, font.pointSize + 6)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
             let body = control ? "\u{200b}" : item
             let span = PromptChips.presentation(PromptComposition(text: body, chips: chips))
             if user {
-                let limit = width * (narrow ? 0.92 : 0.8)
+                let limit = min(DesktopMetrics.bubbleMaxWidth, floor(width * 0.88))
                 let measured = (span.string as NSString).boundingRect(
                     with: NSSize(width: max(1, limit - pad * 2), height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-                let actual = chips.isEmpty ? measured.width : InlineBadges.width(of: span, font: font, theme: theme)
-                bubble = min(limit, max(44, ceil(actual) + pad * 2 + 2))
+                let actual = chips.isEmpty ? measured.width : InlineBadges.width(
+                    of: span, font: font, theme: theme, displayScale: window?.backingScaleFactor ?? 1)
+                bubble = min(limit, max(DesktopMetrics.bubbleHeight, ceil(actual) + pad * 2 + 1))
                 style.headIndent = max(0, width - bubble + pad)
                 style.tailIndent = -pad
             } else if kind == .summary {
@@ -223,7 +226,15 @@ final class TranscriptDocument: NSTextView {
                 let span = rich.text
                 if !rich.parts.isEmpty { richBlocks[blocks.count] = rich }
                 let range = NSRange(location: startAt + doc.length, length: span.length - 1)
-                blocks.append(Block(id: line.id, kind: user ? .media : .body, range: range, bubbleWidth: 0))
+                var block = Block(id: line.id, kind: user ? .media : .body, range: range, bubbleWidth: 0)
+                if line.role == "assistant", line.category == .markdownText, line.operation == nil {
+                    let runs = ReplyBubbles.prepare(rich, width: width)
+                    if !runs.isEmpty {
+                        replies[blocks.count] = runs
+                        block.source = line.text
+                    }
+                }
+                blocks.append(block)
                 doc.append(span)
             }
             if user && (!line.text.isEmpty || !line.chips.isEmpty) {
@@ -264,10 +275,17 @@ final class TranscriptDocument: NSTextView {
                 frame = button.frame
             } else if row.kind == .body {
                 blocks[i].inlineCode = InlineCode.frames(in: self, range: row.range)
+                if let runs = replies[i] {
+                    let rects = ReplyBubbles.frames(for: runs, start: row.range.location, in: self, layout: layout)
+                    blocks[i].replyRects = rects
+                    let bubbles = rects.reduce(NSRect.null) { $0.union($1) }
+                    if !bubbles.isNull { frame = richBlocks[i] == nil ? bubbles : frame.union(bubbles) }
+                }
             } else if row.kind == .earlier || row.kind == .disclosure {
                 let button: Action
                 if row.kind == .earlier {
-                    button = Action(theme, "加载更早消息", icon: "arrow.up", text: "加载更早消息", style: .line)
+                    button = Action(theme, "加载更早消息", text: "加载更早消息", style: .subtle)
+                    button.image = NianGaoIcon.arrow.image(theme, size: 16)
                     button.place(frame.midX - 78, y + 1, 156, 30)
                     button.perform = { [weak self] in self?.onEarlier?() }
                 } else {
@@ -302,6 +320,14 @@ final class TranscriptDocument: NSTextView {
                 blocks[i].rich = elements
                 blocks[i].frame = frame.union(elements.cardBounds)
             }
+            // A streamed line can widen the entire bubble outside TextKit's glyph invalidation.
+            if blocks[i].frame.intersects(visibleRect) { setNeedsDisplay(blocks[i].frame) }
+            if !blocks[i].replyRects.isEmpty, let source = row.source {
+                let actions = BubbleActions(theme, bubble: blocks[i].frame, source: source, board: clipboard,
+                                            replyColumn: width)
+                blocks[i].control = actions
+                addSubview(actions)
+            }
         }
         if !animate || moving == nil { entrance = nil }
         progress.show(awaiting, theme: theme)
@@ -325,17 +351,16 @@ final class TranscriptDocument: NSTextView {
     }
 
     func fit(_ size: NSSize) {
-        var bottom = blocks.last?.frame.maxY ?? 0
-        let hasBubble = (blocks.last?.bubbleWidth ?? 0) > 0
-        if hasBubble { bottom += BubbleActions.clearance }
+        let last = blocks.last
+        var bottom = last?.frame.maxY ?? 0
+        if let actions = last?.control as? BubbleActions { bottom = max(bottom, actions.frame.maxY) }
         if !progress.isHidden {
-            let line: CGFloat = 22
-            let top = blocks.isEmpty ? textContainerInset.height : bottom + (hasBubble ? 0 : 14)
-            let h = progress.frame.height
-            progress.place(textContainerInset.width, top + (line - h) / 2, progress.frame.width, h)
-            bottom = top + line
+            let gap: CGFloat = (last?.bubbleWidth ?? 0) > 0 ? 0 : DesktopMetrics.groupGap
+            let top = blocks.isEmpty ? textContainerInset.height : bottom + gap
+            progress.place(textContainerInset.width, top, progress.frame.width, progress.frame.height)
+            bottom = progress.frame.maxY
         }
-        let height = max(size.height, ceil(bottom + textContainerInset.height))
+        let height = max(size.height, ceil(bottom + 25))
         setFrameSize(NSSize(width: size.width, height: height))
     }
 
@@ -361,7 +386,7 @@ final class TranscriptDocument: NSTextView {
             if let interval {
                 let start = entry.start ?? (now - interval)
                 entry.start = start
-                entry.remaining = pow(max(0, 1 - (now - start) / 0.22), 3)
+                entry.remaining = pow(max(0, 1 - (now - start) / 0.21), 3)
                 entrance = entry.remaining == 0 ? nil : entry
             }
             if !row.chips.isEmpty {
@@ -370,7 +395,6 @@ final class TranscriptDocument: NSTextView {
             let dirty = row.frame.insetBy(dx: -8, dy: -18)
             if dirty.intersects(visibleRect) {
                 setNeedsDisplay(dirty)
-                onBubbleMoved?()
             }
         }
         if let layout = layoutManager { reveal.draw(at: now, storage: contents, layout: layout) }
@@ -385,7 +409,7 @@ final class TranscriptDocument: NSTextView {
 
     func bubbleFrame(_ row: Block) -> NSRect {
         guard let entrance, entrance.id == row.id else { return row.frame }
-        return row.frame.offsetBy(dx: 0, dy: 9 * entrance.remaining)
+        return row.frame.offsetBy(dx: 0, dy: 8 * entrance.remaining)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -414,28 +438,8 @@ final class TranscriptDocument: NSTextView {
 
     private func drawRows(_ dirtyRect: NSRect) {
         let p = theme.palette
-        if !theme.usesGlass {
-            let bubble = (theme.isDark ? p.control : p.popover).withAlphaComponent(1)
-            for row in blocks where row.bubbleWidth > 0 && row.frame.intersects(dirtyRect.insetBy(dx: -7, dy: -7)) {
-                let shape = NSBezierPath(roundedRect: row.frame.insetBy(dx: 0.5, dy: 0.5),
-                                         xRadius: GlassMetrics.bubbleRadius, yRadius: GlassMetrics.bubbleRadius)
-                NSGraphicsContext.saveGraphicsState()
-                let shadow = NSShadow()
-                shadow.shadowBlurRadius = 6
-                shadow.shadowOffset = NSSize(width: 0, height: -2)
-                shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.10 : 0.04)
-                shadow.set()
-                bubble.setFill()
-                shape.fill()
-                NSGraphicsContext.restoreGraphicsState()
-                if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-                    p.ink.setStroke()
-                    shape.lineWidth = GlassStroke.contrast
-                    shape.stroke()
-                }
-            }
-        }
         for row in blocks where row.frame.intersects(dirtyRect) {
+            ReplyBubbles.draw(row, in: dirtyRect, palette: p)
             row.rich?.draw(dirtyRect, theme: theme)
             InlineCode.draw(row.inlineCode, in: dirtyRect, theme: theme)
         }

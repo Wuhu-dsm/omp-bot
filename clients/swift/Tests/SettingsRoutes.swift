@@ -1,6 +1,32 @@
 import AppKit
 import SwiftUI
+import Combine
 import OmpClient
+
+// Drive the same mounted page. Replacing rootView in a test would conceal
+// a page that stopped observing external display preference changes.
+@MainActor
+func checkDisplayUpdates(_ host: NSView, _ changes: ObservableObjectPublisher,
+                         appearance: (() -> Void)? = nil, line: Int = #line) async throws {
+    guard let window = host.window, window.contentView === host else {
+        throw InspectionFailure("settings page not mounted", line: line)
+    }
+    var revisions = 0
+    let observation = changes.sink { revisions += 1 }
+    defer { observation.cancel() }
+    func expectUpdate(_ trigger: () -> Void) async throws {
+        let before = revisions
+        trigger()
+        try await wait(line) { revisions > before }
+        host.layoutSubtreeIfNeeded()
+        try check(window.contentView === host, "display change replaced the page", line: line)
+    }
+    if let appearance { try await expectUpdate(appearance) }
+    try await expectUpdate {
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                   object: nil)
+    }
+}
 
 // Offscreen NSScrollView omits SwiftUI buttons from its accessibility
 // children. Hit-test the viewport through the hosting view, never a copy.
@@ -55,7 +81,7 @@ private func pressSegment(in root: NSView, named label: String) -> Bool {
 private func checkSheetSurface(_ sheet: SettingsPanel) throws {
     let children = sheet.card.subviews
     try check(sheet.subviews.compactMap { $0 as? Panel } == [sheet.card], "duplicate settings frame")
-    try check(children.compactMap { $0 as? GlassHost }.count == 1 &&
+    try check(children.compactMap { $0 as? DesktopHost }.count == 1 &&
               children.compactMap { $0 as? NSHostingView<AnyView> }.count == 1,
               "missing or duplicated settings material or page")
 }
@@ -70,33 +96,32 @@ func checkPanelCoverage(_ body: Workspace, _ panels: [Panel], line: Int = #line)
     let tree = nodes(body.window!.accessibilityChildren() ?? [])
     let order = nodes(body.accessibilityChildrenInNavigationOrder() ?? [])
     try check(controls.count >= 2, "no composer and status accessibility controls", line: line)
-    if body.subviews.contains(where: { $0 is GlassOverlay }) {
+    if body.subviews.contains(where: { $0 is DesktopOverlay }) {
         try check(controls.isDisjoint(with: tree) && controls.isDisjoint(with: order),
                   "covered controls reachable through accessibility", line: line)
-        let overlay = nodes(NSAccessibility.unignoredChildren(from: body.subviews.filter { $0 is GlassOverlay }))
+        let overlay = nodes(NSAccessibility.unignoredChildren(from: body.subviews.filter { $0 is DesktopOverlay }))
         try check(!overlay.isDisjoint(with: tree) && !overlay.isDisjoint(with: order),
                   "modal controls missing from accessibility", line: line)
     } else {
         try check(controls.isSubset(of: tree) && controls.isSubset(of: order),
                   "composer or status missing when uncovered", line: line)
     }
-    guard body.look.usesGlass, !panels.isEmpty else {
-        try check(workspace.layer?.mask == nil, "stale cutout on solid or closed panel")
-        return
-    }
-    guard let mask = workspace.layer?.mask as? CAShapeLayer, let path = mask.path else {
-        throw InspectionFailure("workspace labels still visible under the glass sheet", line: line)
-    }
-    func shown(_ point: NSPoint) -> Bool {
-        path.contains(workspace.convertToLayer(point), using: mask.fillRule == .evenOdd ? .evenOdd : .winding)
-    }
-    try check(mask.fillRule == .evenOdd && shown(NSPoint(x: 3, y: 3)), "wrong workspace cutout")
+    try check(workspace.layer?.mask == nil, "stale cutout underneath modal content", line: line)
     for panel in panels where !panel.isHidden {
-        let area = workspace.convert(panel.bounds, from: panel)
-        try check(!shown(NSPoint(x: area.midX, y: area.midY)) &&
-                  !shown(NSPoint(x: area.midX, y: area.minY + 18)) &&
-                  !shown(NSPoint(x: area.midX, y: area.maxY - 20)) &&
-                  shown(NSPoint(x: area.minX - 3, y: area.midY)), "panel and workspace coverage do not align")
+        let surfaces = panel.subviews.compactMap { $0 as? DesktopHost }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        guard surfaces.count == 1, let host = surfaces.first else {
+            throw InspectionFailure("missing or stacked modal surface", line: line)
+        }
+        try check(host.frame == panel.bounds && host.alphaValue == 1 && panel.alphaValue == 1 && workspace.coveredByPanel,
+                  "detached or transparent panel", line: line)
+        let effects = host.subviews.compactMap { $0 as? NSVisualEffectView }
+        if host.role == .menu && body.look.palette.allowsMenuBlur {
+            try check(host.paintedColor == nil && effects.count == 1 && effects.first?.material == .menu &&
+                      effects.first?.frame == host.bounds, "missing or stacked menu backdrop", line: line)
+        } else {
+            try check(effects.isEmpty && host.paintedColor?.alphaComponent == 1,
+                      "workspace can show through a solid panel", line: line)
+        }
     }
 }
 
@@ -280,7 +305,7 @@ extension ProjectDriver {
             seen.append(name)
         }
         func actual() throws {
-            try check(input.font?.pointSize == 19 && input.font?.fontName == "Ioskeley-Mono",
+            try check(input.font?.pointSize == 19 && input.font?.fontName == NSFont.monospacedSystemFont(ofSize: 19, weight: .regular).fontName,
                       "custom text face not applied")
             try check(body.status.memory.isHidden && editor.bar.rootView.usage == nil, "status controls not applied")
             try check(!action(43, ",", .command), "previous binding still active")
@@ -357,17 +382,19 @@ extension ProjectDriver {
         input.keyDown(with: key(36, "\r", .command))
         try await wait { session.active?.state.isTerminal == true }
         try check(session.active?.state == .completed, "explicit send failed")
-        try checkTranscript(19, face: "Ioskeley-Mono")
+        try checkTranscript(19, face: NSFont.monospacedSystemFont(ofSize: 19, weight: .regular).fontName)
         var preview = draft.preview
         preview.controls.font = .geist
         preview.controls.size = 15
         look.previewOptions(preview, owner: owner)
-        try checkTranscript(15, face: "Geist-Regular")
+        guard let rounded = NSFont.systemFont(ofSize: 15).fontDescriptor.withDesign(.rounded),
+              let face = NSFont(descriptor: rounded, size: 15) else { throw InspectionFailure("no system rounded face") }
+        try checkTranscript(15, face: face.fontName)
         preview.controls.font = .system
         look.previewOptions(preview, owner: owner)
-        try checkTranscript(15, face: GlassTextRole.body.fontName)
+        try checkTranscript(15, face: NSFont.systemFont(ofSize: 15).fontName)
         look.endPreview(owner: owner)
-        try checkTranscript(19, face: "Ioskeley-Mono")
+        try checkTranscript(19, face: NSFont.monospacedSystemFont(ofSize: 19, weight: .regular).fontName)
         seen.append("send")
         return seen
     }
@@ -548,7 +575,7 @@ extension ProjectDriver {
             try check(session.selection != nil && session.access == .edit && session.active == nil &&
                       session.snapshot.items.isEmpty && session.conversations.isEmpty, "expected one unsent draft")
             try check(client.window.title == "catboy · 新建会话" && body.state.placeholder == "输入你的问题…" &&
-                      !editor.workspace.isHidden && body.transcript.isHidden, "setup moved the unsent draft to follow-up")
+                      !editor.location.isHidden && body.transcript.isHidden, "setup moved the unsent draft to follow-up")
             var readonly = body.state
             readonly.rights = .observe
             try check(!readonly.editable && readonly.card(expanded: false) == .observer(false),
@@ -580,7 +607,7 @@ extension ProjectDriver {
               let account = session.snapshot.usage?.account, let sent = run.model, let saved = models.sessionModel
         else { throw InspectionFailure("missing model or account readback") }
         try check(client.window.title != "catboy · 新建会话" && body.state.placeholder == "输入后续问题…" &&
-                  editor.workspace.isHidden && !body.transcript.isHidden, "sent message kept welcome layout")
+                  editor.location.isHidden && !body.transcript.isHidden, "sent message kept welcome layout")
         try check(body.handle(key(46, "m", .control)), "follow-up picker unavailable")
         body.layoutSubtreeIfNeeded()
         guard let followUp = body.quickPicker, followUp.card.frame.maxY < editor.frame.minY else {

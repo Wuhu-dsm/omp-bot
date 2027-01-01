@@ -1,121 +1,205 @@
-# catboy 的 macOS 界面组件
+# 年糕 B · macOS 组件手册
 
-[架构分工](architecture.md#macos-界面选型) · [原型与校对](ui-spec.md#macos-校对顺序) · [同版实拍](acceptance.md#macos-纯色外观治理)
+[试用组件](ui-signed/niangao/library.html) · [完整工作区](ui-signed/niangao/index.html?scene=send&accent=rose) · [签收范围](ui-spec.md#原型状态矩阵prototype-gate) · [真窗校对](ui-spec.md#macos-校对顺序) · [原生分工](architecture.md#macos-界面选型)
 
-[GlassKit.swift](../clients/swift/UI/shell/Appearance/GlassKit.swift) 是共享样式入口。颜色取自当前浅色或深色的 `Palette`。窗口背景使用一层不透明底色。Metal 仅绘制欢迎猫咪前景。
+界面分三层。**画布**给正文和阅读留出空间。**控件**用明度区分当前操作，提示、搜索、抽屉和弹窗按遮挡范围管理焦点。**角色和状态**用局部动作说明正在发生的事。烟粉只标记用户一侧的表达，蓝色区分确认与可操作的信息。输入、审批、错误和授权说明保留文字。
+
+新 UI 先用组件库拼出可操作版本，把需求编号、状态、预期动作和取消路径放在一起供用户确认。随后按下列角色和尺寸接入原生组件。样本只演示外观与交互，产品的命令、名称和状态取自实际业务。文中尺寸为逻辑点，颜色用 sRGB。
 
 ## 视觉令牌
 
-字体、边缘与动效先取 `GlassTextRole`、`GlassStroke` 和 `GlassMotion`，页面不得另起一套字号、字重或常态描边。Kami 排版在全窗使用同一套仓耳今楷02。AppKit 通过 `DesktopAppearance.font(_:)` 与 SwiftUI 的 `Font.glass(_:)` 共用文字角色。标题、选中和强调用 W05，常规文字用 W04。中英文和数字统一，正文保留 0.3 pt 字距。代码使用 Ioskeley Mono，中文回退今楷。系统菜单、SF Symbol 与数学符号沿用原生专用字形。TextKit 行内胶囊使用 12 pt 的 `captionStrong`，以原生基线和插入点为准。
+### 颜色与层次
 
-| 文字角色 | 字族、字号与字重 | 用途 |
+[试切明暗](ui-signed/niangao/library.html#colors)。[色板](../assets/desktop/theme-colors.json)供 [DesktopAppearance](../clients/swift/UI/shell/Appearance/DesktopAppearance.swift)读取，窗口传递当前 `Palette`。视图使用语义角色或 `p.fill(_:)`。表中为默认色，辅助功能可提高对比度。浮层下方不可透出另一套文字。仅 `.menu` 在 `allowsMenuBlur` 时可用系统模糊。
+
+| 角色 | 浅色 | 深色 | 用法 |
+| --- | --- | --- | --- |
+| `stock` | `#fcfcfc` | `#181819` | 阅读画布、主工作区 |
+| `chrome`、`statusBar` | `#f3f4f5` | `#181819` | 导航、底部读数，深色下以分隔线区分 |
+| `agentBubble`、`control` | `#e9eaeb` | `#1f1f20` | 助手气泡、低对比内嵌控件 |
+| `panel`、`code` | `#f3f4f5` | `#28292b` | 面板、代码和审批详情 |
+| `popover` | `#ffffff` | `#323435` | 浮层 |
+| `composer` | `#fefefe` | `#323232` | 托盘、审批外层。实底加强为 `#ffffff` 与 `#343435` |
+| `dialog`、`tile` | `#fcfcfc`、`#efefef` | `#28292b`、`#414244` | 设置窗及内部组 |
+| `userBubble`、`send` | `#d6cdcf` | `#5c4d50` | 接正文前景色 |
+| `primary` | `#0064d4` | `#0064d4` | 审批和主要确认，白色前景 |
+| `accent`、`statusBlue` | `#0064d4`、`#0064d4` | `#1793ff`、`#0088ff` | 链接与状态分别取色 |
+| `focus` | `#1277d2` | `#43a9ff` | 键盘焦点 |
+| `ink`、`secondary`、`muted` | `#111112`、`#4b4d4f`、`#626569` | `#ffffff`、`#c4c6c9`、`#a1a4a8` | 正文、次要信息、说明 |
+| `row`、`action` | 黑色 2.4%、5.1% | 白色 5.9%、12.2% | 行反馈与次级按钮，叠在各自实底上 |
+| `line`、`scrim` | 黑色 10.2%、10.2% | 白色 12.2%、黑色 40% | 细分隔和模态遮罩 |
+
+在实际合成底色上测主文字、辅助文字、非关键提示或图标，目标依次为 7∶1、4.5∶1、3∶1。`faint` 和 `tertiary` 只给弱读数或装饰。错误、警告、成功分别用 `error`、`warning`、`success` 加图标或文字。常态不描整圈边。`DesktopStroke` 分隔 0.5、选中 1、键盘焦点和增强对比 1.5。
+
+### 字体
+
+[文字样本](ui-signed/niangao/library.html#type) · [DesktopTypography](../clients/swift/UI/shell/Appearance/DesktopTypography.swift)
+
+`DesktopTextRole` 同时供 SwiftUI 的 `.font(.desktop(.body))` 和 AppKit 的 `look.font(.body)` 使用。普通文字 Regular，强调、标题和读数 Medium。全局使用系统字体和系统中文字形，代码用系统等宽。数学专用字形与原生符号沿用各自的渲染入口。
+
+| 角色 | 字号 / 行高 | 例子 |
 | --- | --- | --- |
-| `panelTitle` | 仓耳今楷02 20 pt / W05 500 | 弹层与抽屉主标题，一个面板一个，与阅读标题同族 |
-| `title` | 仓耳今楷02 17 pt / W05 500 | 窗口工作区名、分隔符、会话名、搜索标题和内容分区标题 |
-| `emphasis` | 仓耳今楷02 20 pt / W05 500 | 局部需要编辑感的重点标题，不用于普通按钮 |
-| `body`、`bodyStrong` | 仓耳今楷02 14 pt / W04、W05 | 侧栏与首问工作区名用 W05，侧栏会话与操作、用户正文与强调正文，固定 22 pt 行高 |
-| `input` | 仓耳今楷02 15 pt / W04 | 15 pt 输入角色，固定 23 pt 行高 |
-| `label`、`labelStrong` | 仓耳今楷02 13 pt / W04、W05 | 按钮、列表与选中态；选中态不得升到 Bold |
-| `caption`、`captionStrong` | 仓耳今楷02 12 pt / W04、W05 | 辅助说明、状态、徽标与分组标题 |
-| `micro` | 仓耳今楷02 11 pt / W04 | 仅限密集图表坐标和确无空间的读数，不用于普通说明或操作 |
-| `readingBody`、`readingStrong` | 仓耳今楷02 16 pt / W04 400、W05 500 | 助手正文、列表、引用与阅读抽屉，固定 25 pt 行高 |
-| `readingTitle1` 至 `readingTitle6` | 仓耳今楷02 28、24、21、19、17、16 pt / W05 500 | Markdown 六级标题，行高依次 34、30、27、25、22、25 pt，以书刻感与明确阶梯建立阅读节奏，不用合成粗体 |
-| `readingMetric`、`readingCompactMetric` | 仓耳今楷02 27、23 pt / W05 500 | 用量关键读数，配合等宽数字特性，不用于普通按钮 |
-| `code` | Ioskeley Mono 13 pt / Regular | 代码与等宽技术内容，固定 20 pt 行高；中文注释回退仓耳今楷02 |
+| `panelTitle`、`emphasis` | 20 / 26 | 面板主标题 |
+| `title` | 16 / 22 | 分区标题 |
+| `readingBody`、`readingStrong` | 16 / 22 | 对话正文、列表、引用、阅读 |
+| `input` | 15 / 24 | 输入与占位 |
+| `body`、`bodyStrong` | 14 / 20 | 导航、设置、确认按钮 |
+| `label`、`labelStrong` | 13 / 18 | 列表、审批详情 |
+| `caption`、`captionStrong`、`micro` | 12 / 16、11 / 14 | 辅助说明与行内标签，最小号限密集读数 |
+| `code` | 14 / 21 | 行内代码、代码块 |
+| `readingTitle1` 至 `readingTitle6` | 28 / 34、24 / 30、21 / 27、19 / 25、17 / 22、16 / 22 | Markdown 标题 |
+| `readingMetric`、`readingCompactMetric` | 27 / 32、23 / 28 | 用量和额度 |
 
-- 聊天字体与字号默认跟随外观。助手正文 16/25 pt，用户正文 14/22 pt，输入框 15/23 pt。在设置中可以单独选用 Geist 或 Ioskeley Mono，缺失中文字形回退到对应字重的仓耳今楷02。字体与 13–19 pt 手动字号仅作用于聊天输入、用户气泡和答复正文，逐项还原时恢复各自的角色值。单独指定 15 pt 仍是手动值。字号增大时同步扩展相应行高，标题、代码和操作控件保留原角色。预览即时重排已显示的段落，取消恢复原排版。普通说明与操作不得低于 12 pt。仓耳今楷02 正文使用 Kami 今楷基线的 0.3 pt 字距，标题与操作文字不添加编辑排版字距。衬线只用 400/500，禁止 100、900 和合成 700。Markdown 普通强调与强强调均使用 W05，再按字身的 1% 与 2.6% 加厚笔画，不改变字宽和行距。
-- 字体资源固定为仓耳官方 `TsangerJinKai02-W04.ttf` 与 `TsangerJinKai02-W05.ttf`，授权说明随正式包分发，文件摘要见 `assets/desktop/TsangerJinKai02.sha256`。官方允许个人非商业免费使用，本项目仅在该场景嵌入原始文件，不做子集或改名，商业使用另行取得授权，缺资源或静默回退均视为失败。
-- 侧栏、卡片、弹层和输入面板从同一调色板取薄底，选中态仅保留轻微强调。焦点光不填充面板内部。清透玻璃与实色面板不画深色实线外框。`GlassStroke.none` 为常态。旧系统材质和低透明度表面用 `GlassStroke.hairline` 的渐变亮边，选中用 `GlassStroke.selection`，焦点用 `GlassStroke.focus`，提高对比度用 `GlassStroke.contrast`。内嵌控件不重复描边。
-- 分隔线只用于表达信息分组，采用 `GlassStroke.separator`，不能拿通栏实线代替面板层次。按下、悬停、选中和面板转场继续共用 `GlassMotion`，新组件不得另写时长或弹簧。
-- 组件只显示当前决策所需的信息。重复运行与流转状态优先使用一致图形，不用文字占据常态空间；对象名称、必要错误、风险、权限与无障碍说明保留文字。图标已明确表达时，不在同一组件重复堆叠标题、副标题和快捷键，图形状态必须有悬停说明和 VoiceOver 名称。
+聊天文本通过 `look.chatFont(_:)` 读取本机偏好。系统字体、系统圆体与系统等宽保留旧偏好键。手选字号 13–19 仅改变聊天输入和双方正文，手选 15 仍为手动值。预览即时重排，不重建草稿。取消复原，重置回角色默认值。代码、标题和操作尺寸独立。
 
-### 浮层背衬与状态
+## 基础组件
 
-浮层用 `GlassOverlay` 在工作区内容中让出相同轮廓。保留原生焦点、草稿和选区，面板下不叠第二套文字。按下与悬停仅改变当前热区的亮度。常用操作采用同组同线重的原生符号，普通态用单色。焦点、选中及警示沿用语义色。
+[控件与状态](ui-signed/niangao/library.html#button) · [分段与开关](ui-signed/niangao/library.html#selection) · [菜单](ui-signed/niangao/library.html#menu) · [DesktopKit](../clients/swift/UI/shell/Appearance/DesktopKit.swift) · [DesktopSurface](../clients/swift/UI/shell/Appearance/DesktopSurface.swift) · [Panel](../clients/swift/UI/shell/Panel.swift) · [Controls](../clients/swift/UI/shell/Controls.swift)
 
-### 两套纯色色板
-
-两套外观共用相同的表面层级。浅色以雾白承托墨灰文字，深色以近墨承托浅灰文字。纯色画布上的导航、输入托盘和浮层用不同明度与柔光分层。
-
-| 角色 | 使用位置 |
-| --- | --- |
-| `stock` | 主阅读画布 |
-| `chrome` | 左侧导航与右侧抽屉 |
-| `popover` | 输入托盘、追问框、用户气泡与弹层 |
-| `control` | 内嵌控件与低对比代码底 |
-| `statusBar` | 全宽底栏，实色微渐变 |
-| `ink`、`secondary` | 正文与次要信息 |
-| `muted`、`faint` | 辅助说明与非关键读数，在画布上的对比度分别不低于 4.5:1、3:1 |
-
-- 导航、正文、编辑器和底栏的明度关系必须可辨。导航与底栏只在表面叠柔和亮边，编辑器、气泡和弹层复用清透材质，辅助功能回退使用实色。
-- 字体沿用统一角色，不为纯色主题另缩字号。主要按钮使用墨灰底和浅色文字，低彩强调色用于当前操作、焦点、选中与关键标识。
-- 普通面板保持无深色外框，依靠画布明度差、顶部微光和轻影分层。阴影使用中性色，普通控件不靠重影分区。
-
-## 组件索引
-
-| 组件 | 适用位置 | 用法 |
+| 组件 | 使用方法 | 约束 |
 | --- | --- | --- |
-| `GlassSurface`、`GlassHost` | [标题按钮组](../clients/swift/UI/shell/WindowHeading.swift)、[窗口工具](../clients/swift/UI/shell/Workspace.swift) | SwiftUI 直接使用表面。AppKit 通过不拦截点击的宿主复用相同形状。顶栏工具组和工作区路径分别使用清透玻璃。路径随内容收宽，收展不改文字起点，遮挡时同步隐藏 |
-| [NavigationGlass](../clients/swift/UI/shell/NavigationGlass.swift) | 字标、左侧会话、[底部状态栏](../clients/swift/UI/status_bar/StatusBar.swift) | 一块连续的清透异形玻璃。会话和设置选中态保留主题色，使用同款清透玻璃，普通会话行不采样。分组标题用 `captionStrong`，会话行高 32 pt、间隔 2 pt，保留 16 pt 状态槽。已载入标题重名时在状态槽前附会话标识前六位，使用次要字色，悬停与辅助功能同步区分。新建按钮使用 `GlassInset`。收起时整片平移。底部铺满窗口，用透明渐变、渐隐亮边和读数间的细分隔形成独立区域，不叠加第二层模糊。底栏正常连接仅显示「用量」，悬停与辅助功能保留模型名，内存用 12 pt 次要字色，停止和断连保持突出 |
-| [Panel](../clients/swift/UI/shell/Panel.swift) | `.right`、`.tray`、`.editor`、`.notice` | 首问和追问用清透玻璃与薄着色，常态不重复描边，键盘焦点保持柔光。候选列表、空态、右侧抽屉、通知与编辑器共用同一清透材质。新卡片和面板必须走 GlassKit，禁止独立引入模糊材质或用厚底色覆盖玻璃。欢迎和追问复用同一个 `Panel`、`GlassHost` 和着色层。切换时只更新几何、外观和内容。队列内的编辑器用 `embedded` 复用队列底板 |
-| `GlassPress`、`GlassInset` | [会话栏](../clients/swift/UI/shell/Sidebar.swift)、[会话与服务](../clients/swift/UI/shell/Inspector.swift)、[外观设置](../clients/swift/UI/shell/AppearanceDrawer.swift) | 前者提供按下与悬停反馈，后者承托按钮和内层卡片。选中态用 `GlassSelection`，未选中的行和同组图标共用父层。侧问与阅读共用标题工具玻璃，操作组、便笺与预览按组铺底。网页宿主仅处理装载和空白状态，不改网页本身。状态变化仍由使用方负责 |
-| `GlassBadge`、[ComposerBar](../clients/swift/UI/composer/ComposerBar.swift) | 模型名、权限说明、示例菜单、发送与中断 | SwiftUI 负责标识和横向排版。沿用原生按钮、菜单和输入法响应链，完整的长模型名保留在悬停提示中。模型胶囊高 25 pt，可操作热区高 30 pt，只读信息弱化。空稿发送按钮采用中性色，有效内容恢复强调色 |
-| `GlassMetrics`、`GlassMotion` | 两栏、编辑框、列表、标题与[原生按钮](../clients/swift/UI/shell/Appearance/MotionButton.swift) | 统一边距、弧度、回弹参数与动效时长。面板位置由[同一个窗口时钟](../clients/swift/UI/shell/WorkspaceMotion.swift)驱动 |
-| `RunStatusMark` | [会话行](../clients/swift/UI/shell/Sidebar.swift) | 16 pt 固定状态槽。排队为时钟，准备为原生活动指示，生成中为三点节奏，待审批为举手，中断为停止，失败为感叹号，已中断为斜线圆，待核对为问号；完成与已处理留白。颜色只辅助形状，减动时保留静态图形 |
+| `DesktopSurface`、`DesktopHost` | 前者供 SwiftUI，后者给 AppKit。按 `.canvas`、`.sidebar`、`.control`、`.popup`、`.tile`、`.code` 等角色选底 | 单个轮廓只铺一层。普通控件及代码半径 12，组卡 16，菜单 20，弹窗 24，设置与输入 32 |
+| `Panel`、`DesktopOverlay` | `.right` 放贴边资料栏，左侧保留 1 pt 分隔线。`.editor` 和 `.tray` 放输入，`.approval` 专用于审批，`.notice` 放通知，`.card` 放组卡。`.menu`、`.dialog`、`.settings` 分别承载菜单、确认和设置 | 模态阻断背后的鼠标、按键和辅助功能。内嵌编辑器共用已有底板。依次退出，焦点返回触发控件 |
+| `DesktopInset`、`DesktopSelection`、`DesktopSegments` | 内嵌底、当前选中行和分段。多项复用同一块移动的选中底色 | 悬停、键盘指向和已确认值分开。拖动或移出不提交 |
+| `Action`、`MotionButton`、`DesktopButtonStyle` | 发送用 `.send`。主要确认用 `.primary`。次要操作在 Action 用 `.subtle`，在 SwiftUI 用 `.secondary`。关闭用 `.close` | 确认区高 32、常规最小宽 100、相邻距 8，关闭圆钮 28。禁用降低明度，保留原因。危险确认初始聚焦取消 |
+| `DesktopPress`、`DesktopFeedback` | 热区内用亮度区分按下与悬停，保持原轮廓 | 普通按钮不整体缩放。失焦、移出、隐藏、禁用时清理瞬时反馈。隐藏按钮不拦截点击 |
+| `styleInsetField`、`DesktopBadge` | 输入使用原生光标。`.inline` 20，`.model` 和 `.information` 25，`.standard` 27 | 模型可点区域高 30，信息样式无可点暗示。长名中间省略，完整提示和辅助说明保留 |
+| `ProviderMark`、`NianGaoSymbol` | 前者按实际供应商标识取图，后者承载模板图标。其余图标用同组、同线重系统符号 | 供应商未知时用中性占位。原地切换明暗时单色图跟随前景，品牌色保留。按钮提供动作名称，避免重复朗读装饰图形 |
 
-### 会话与输入
+### 加一个面板内操作
 
-| 组件 | 复用方式 | 交互约束 |
-| --- | --- | --- |
-| [命令候选和引用](../clients/swift/UI/completion/Choices.swift)、[编辑历史](../clients/swift/UI/composer/Shortcuts.swift) | SwiftUI 绘制列表与选中态，由原生输入框处理选区和组合输入 | 鼠标与键盘指向同一候选。取消时还原草稿、选区和焦点，过期响应不得写到另一份草稿 |
-| [附件条](../clients/swift/UI/composer/ComposerBar.swift)、[附件状态](../clients/swift/UI/composer/AttachmentShelf.swift)、[图片预览](../clients/swift/UI/composer/ImageGallery.swift) | 胶囊与原生预览共用本次选择的顺序和编号。文档预览只能引用同批显式选取的同目录文本。大图在所在屏幕铺满主题画布，浮动控件沿用 GlassSurface、GlassPress、主题字色和标准图标，避开屏幕安全区 | 失败项可移除。预览、切换、取消不上传。展开与发送只替换对应附件，保留正文里的同名示例 |
-| [富文本](../clients/swift/UI/rich/ReadingMarkup.swift)、[阅读抽屉](../clients/swift/UI/reader/ReadingDrawer.swift) | TextKit 保持连续选区，图表和图片占独立行。抽屉复用右侧面板 | 流式更新保留阅读位置。正文保留可复制源码，网页仅在独立预览内加载 |
-| [用量](../clients/swift/UI/status_bar/UsagePanel.swift)、[队列](../clients/swift/UI/queue/QueueCard.swift)、[侧问](../clients/swift/UI/aside/AsidePanel.swift) | 用量和队列卡片复用 SwiftUI 视图，侧问复用原生编辑器与右侧面板 | 按会话切换读数。队列按消息 ID 操作。侧问概览、详情互斥，便笺留在本机，转交主线前必须确认 |
-
-### 模型与设置的表面
-
-[M5 签收稿](ui-signed/M5-models/index.html#strength) 沿用当前主题、`GlassSurface`、`GlassInset`、`GlassBadge`、`GlassPress` 与系统焦点。主面板只采样一次玻璃，内部用前景、分隔线与选中色区分层级。面板标题、搜索、可滚动内容与底部操作保持独立。窄窗将侧栏收进顶部选择器，保留详情与返回操作。按实际授权呈现供应商身份，原型中的品牌和目录样本不能成为模型判断条件。
-
-快选与设置打开时，工作区在面板的圆角范围内让出前景文字，保留纯色背景。按住设置预览或关闭面板后恢复。两行标题与快选搜索行互不重叠。快选列表、供应商栏、前沿图与强度条不使用悬停高亮或悬停换选。焦点行、当前勾和搜索光标分别验证。搜索文字、分组和模型名按实际表面明度保留对比。思考条约 22 pt 高，点击范围覆盖上下留白。最高档使用红金流动纹理、柔光、亮点、火焰图标与深色居中标签。标签包含当前档和候选选择串，不能截掉档位。关闭动效、系统减少动态效果或离开界面后停止动画。按[快选对照](ui-spec.md#模型与运行配置)复验首问、追问、窄窗、明暗、拖出、快速反向与取消。
-
-### 对话里的表面与热区
-
-- [编辑工具栏](../clients/swift/UI/composer/ComposerBar.swift)只为已连接的操作提供按钮、键盘入口与悬停反馈。只读的模型名称使用徽标，侧问不借用主会话的用量或队列操作。内嵌编辑器首次挂载和重新挂载后都须遵守空稿禁发、有效输入可发、生成可中断的约定。
-- [候选层](../clients/swift/UI/completion/Choices.swift)与编辑器一起布局，借用输入托盘的实际宽度与上边缘。玻璃沿用外观快照，图标、悬停和选中行都从当前主题取色。引用面板用一列等高行，辅助说明区分同名目标。模型名和标识靠左，SDK 返回的上下文与价格分列靠右。输入检索词后下方胶囊按 Tern 补图铺满宽度，显示搜索图标、SDK 查询词、选中行标题和可用价格。清空检索词恢复分类区。列表下方同宽的分类区复用 GlassSurface 和 GlassPress，保留独立液态玻璃胶囊与圆钮，不进入 GlassEffectContainer。当前项用弱化强调色细边与柔和高光，其他项用发丝级墨色细边，图标直接以完整主题色绘制，避免玻璃容器淡化前景。局部强调色用于当前分类图标和价格，其余分类图标使用完整 `palette.ink` 单色前景，玻璃不得降低其不透明度；实际合成背景上的图标对比目标至少 3:1，文字至少 4.5:1，高对比度模式保留清晰描边。其他六类为独立圆形控件。分类区下边缘锚定在托盘上方，切换候选数量时只改变上方列表高度。短窗欢迎页在计算空稿位置时为分类区、至少一行候选和可辨认的猫咪字标预留空间。选中底色沿用 GlassMotion.selection，减少动态效果时不平移。输入 `/btw` 只筛选，选择后才成标签。仅用量有二级列表，预测直接切换。禁止拿草稿存导航状态。
-- [行内标签](../clients/swift/UI/composer/PromptChips.swift)在输入区、待发列表、队列编辑和用户气泡复用 `GlassBadge`，占位标签、模型与附件胶囊共用清透玻璃，保留强调色图标和 12 pt 中等字重，按正文行高收紧内距。行内标签标题与同一行正文共用文字基线，图标在胶囊内居中。按实际排版逐行定位，换行、换肤、气泡入场中段和落定后均保持对齐。沿用明暗及辅助功能的材质切换规则。附件显示类型和序号，侧问显示 `/btw`，引用显示可读名称或安全别名。点击气泡标签打开对应本地预览，保护标签仅展示别名。TextKit 保留原文与选区，整块换行和删除。标签排版后的原生插入点必须对齐可见胶囊边缘。正文示例不套样式。
-- [内容抽屉](../clients/swift/UI/shell/ContentDrawer.swift)负责阅读和侧问的外框、缩放与关闭。窄窗与放大态保留窗口标题操作区。退场时正文与外框一起淡出，立即归还焦点并停止响应。切会话或撤销文件时立即清除旧内容。顶栏保留外观操作。
-- [公式](../clients/swift/UI/rich/MathText.swift)在正文、列表、表格与块级表达式里共用原生排版。核对中文下标、分数、幂和复合分母的分组。无法解析的表达式保留原文。金额和反引号内的示例保留字面值。
-- [代码与图形](../clients/swift/UI/rich/TranscriptMedia.swift)按 TextKit 的实际边界为可见代码块和表格铺 16 pt 圆角清透玻璃，裁掉滚出可视区的部分，保留可选文字与轻薄分层；[表格](../clients/swift/UI/rich/TranscriptTable.swift)以留白为主、细分隔线为辅，只有表头保留极轻底色，行高与阅读正文一致。保持复制、搜索、选择和重排一致。图形预览和源码互切时保留原文，未经认可的主动内容只显示源码。
-- [气泡操作](../clients/swift/UI/transcript/TranscriptActions.swift)在气泡下方常驻预留区，用透明度切换复制图标。移入、键盘焦点和辅助功能都能触发。不可见时不接收鼠标命中，代码和用户消息分别复制各自原文。阅读列右侧容不下回到底部按钮时，将它固定在复制热区左侧，与滚动条分开。悬停、聚焦和滚动不改变按钮横向位置。
-- [流式文字](../clients/swift/UI/transcript/StreamReveal.swift)沿用窗口刷新回调和 TextKit 临时前景色。同一回答的相邻增量接续渐显，密集到达时缩短间隔。排版和复制始终使用已收到的内容，语法颜色与选区不变。
-- [会话正文](../clients/swift/UI/multi_window/Conversation.swift)与编辑框共用 `Workspace` 的列宽和中心线。每个可见用户气泡用一片 21 pt 圆角的清透液态玻璃，边缘高光跟随系统材质。与正文同帧移动，不再绘制独立描边或叠加实底。旧系统用原生模糊材质，减少透明度与高对比度下回到实底。气泡内文字与标签按实际行高和字体升降部统一基线，排除段前距，单行、多行都垂直居中。助手正文保持通透，文字在纯色画布上保持对比。列表续行按首行标记实际宽度缩进，块级公式紧邻的空行高 5 pt。同轮预留 24 pt 供复制操作，跨轮留白 30 pt。[行内代码](../clients/swift/UI/rich/InlineCode.swift)按 TextKit 换行拆成 6 pt 圆角底，玻璃高光透明度为气泡的 60%，普通主题不再叠加边线。降低透明度下使用主题实底，阅读抽屉沿用共享面板。主答已保存时，插话下方只显示插话的增量。核对同文消息、同轮连续追加、切回后补图和真正损坏的记录，见 [M67](manual-acceptance/m67.md)。
-
-## 加一个面板内操作
-
-新建卡片、抽屉和浮层时，用 `Panel`、`GlassSurface` 或 `GlassHost` 承托内容。内层操作组用 `GlassInset`，选中行用 `GlassSelection`。同一轮廓只铺一层玻璃。所有状态使用窗口当前的 `DesktopAppearance.palette` 快照，避免减透明后仍有玻璃。下例中的 `palette`、`motion` 和 `retry` 来自外观快照和上层命令。
+复用当前窗口的外观对象和命令。`canRetry` 与 `retry` 由调用方按真实可重试状态传入。结果未知仍走人工核对。
 
 ```swift
 Button(action: retry) {
     Label("重新连接", systemImage: "arrow.clockwise")
-        .frame(maxWidth: .infinity, minHeight: 34)
-        .background(GlassInset(palette: palette))
+        .font(.desktop(.body))
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background(DesktopInset(palette: look.palette))
 }
-.buttonStyle(GlassPress(motion: motion))
+.buttonStyle(DesktopPress(motion: look.animatesControls, palette: look.palette))
+.disabled(!canRetry)
 ```
 
-## 布局与材质
+### 年糕和图标
 
-- 左上角给交通灯、字标和开合按钮留出 40 pt 高的操作区。导航底面从顶端向下延伸，沿 20 pt 的内弧转入 30 pt 高的状态栏。内容区与拖动区独立命中。底栏切换背景后立即按新字体重新量宽。
-- 导航和底栏共用连续弧面。编辑框和弹层使用同一主题的清透表面。右侧抽屉距上下和右侧各 10 pt，连续圆角 20 pt。内层操作常用 12 pt 圆角。
-- 普通边缘依靠浅高光、填色与柔投影。局部表面可以有轻微明暗过渡。高对比度与键盘焦点保留易辨认的边界。
-- 编辑框圆角 23 pt，欢迎页托盘 26 pt。项目、草稿、工具行共用一个外轮廓和焦点柔光。内嵌编辑区只负责排版，关闭内部采样、描边和投影。欢迎页字标不绘制镜像。猫咪与托盘按空草稿确定起点，未发送不因输入或候选开合下移。首问和追问候选都在托盘上方，给候选预留完整行，避免遮住标志和标题。缩略图内不叠标题条，名称留在预览与辅助说明。气泡按可见内容布局。纯图也用同款标签，正文留空。正文、选择区和代码不铺整层玻璃。行内代码不改变原文索引、选择、搜索或复制。
+[动作预览](ui-signed/niangao/library.html#avatar) · [图标](ui-signed/niangao/library.html#icons) · [资源清单](../assets/desktop/niangao/manifest.json) · [原生播放器](../clients/swift/UI/shell/Appearance/CatboyView.swift)
 
-## 交互细节
+- `CatboyView(look)` 由 AppKit 复用，SwiftUI 用 `NianGaoAvatar(look, pose: .idle, size: 56)`。`look.coat` 默认奶白，可换蓝灰、可可。选择跟随当前配置域，重启保留，不经 IPC。三套各十个 480 × 480 透明动画，挥手原片每秒 24 帧，其他原片每秒 30 帧。包内只存一份源资产。
+- [播放时钟](../clients/swift/UI/shell/Appearance/WindowFrameClock.swift)跟随窗口所在显示器的刷新节奏。macOS 14 及以上使用窗口显示链接，macOS 13 使用对应屏幕的显示回调。换屏与改变显示模式须重新绑定。素材时间轴保持原速，按目标时刻混合相邻画面。全幅透明原片保持一份，后台建立各帧的位置索引，每次只将目标帧交给 ImageIO。左轨和主头像共享相同帧，各自按当前进度预取四帧。单次动作结束前预取下一动作，结尾不混入另一姿态，切换动作或服装时拒绝过期帧。
+- 定时采样和像素检查覆盖 60 与 120 Hz，实机记录屏幕上限、有效显示回调和停顿。未连接的显示器不得作为已实测。减动、后台暂停和系统节能不保证以屏幕峰值播放。
+- 头像限定在圆形内。浅底 `#f2eee9`，深底 `#000000`。左轨 48、会话 56、欢迎和资料 128。短窗会话缩到 40–48，欢迎页优先保留 96–128，展开候选至少保留 44 与 8 间隙。占位和实际画面同框，不能挤扁头身或漏方角。
+- 首屏挥手后待机。倾听时可点头，休息时可伸懒腰。思考、工作、制作和完成不被悬停打断。失焦、遮挡、隐藏时暂停，恢复不追赶。相同动作和睡衣恢复时沿用已显示的相邻两帧与混合权重。减动取静帧，点击与辅助操作仍有效。
+- `NianGaoRailIcon` 由按钮宿主接收悬停和焦点。对话点点、搜索镜片等仅在进入时演一次，离开复原，快速反向不叠播。`NianGaoIcon.arrow.image(look, size: 18)` 与 `NianGaoSymbol(.arrow, look, size: 18)` 共用源路径。应用图标 256 像素，菜单栏图标为 48 像素模板、显示 18 pt，点击恢复主窗，退出撤下。
 
-- [标题布局](../clients/swift/UI/shell/Workspace.swift)由左侧可用空间决定。左栏展开时标题距栏边 18 pt，收起时距展开按钮 16 pt，开合时跟随同一进度。宽度不足 840 pt 时放到第二行，左距 12 pt。欢迎页与会话共用起点。切换明暗或打开右栏只改变可用宽度。
-- 控件使用共用的按压与悬停样式。悬停要在控件自身底色之上可见，指向相邻会话不移动选中底色。移出、失效和禁用时清除临时高亮。会话滚动条在用户滚动或拖动时显示，空闲淡出并退出鼠标命中，阅读锚点和可访问性操作保持原位。不可点击的模型名、项目说明和内存数字保留信息样式。
-- 原生文本系统立即更新文本、组合区和选区。macOS 14 及以上仅在同一行单字键入、退格时让系统插入点沿水平方向缓出 80 ms。macOS 13 或系统插入点不可用时即时定位。再次输入从屏幕上的位置继续。切换草稿、选区、跨行、组合输入、失焦或停用动效时交还原生插入点。
-- 控件按下缩至 96.5%，弹簧响应 0.22 s，阻尼比 0.76。列表共用同一个选中底色，在会话间以 0.32 s 响应、0.86 阻尼比移动。侧栏以 0.30 s 收敛，输入增高以 0.21 s 收敛。反向时从当前位置接续。工作区布局的显示回调晚到时，单次更新不能跳过展开中段。
-- macOS 26 起用系统液态玻璃，旧系统回退到薄材质。减少透明度与提高对比度时改为实底。无版本旧偏好在本轮升级时默认开启动效一次，已升级版本中的手动关闭持续保留；系统减少动态效果始终优先，位置和按压状态立即就位，输入焦点与操作结果仍可见。
+| 动作 | idle | wave | listen | think | work | make | done | rest | nod | stretch |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 帧数 | 156 | 96 | 96 | 90 | 126 | 120 | 65 | 165 | 66 | 100 |
+| 减动帧，从 0 计 | 34 | 30 | 40 | 42 | 51 | 51 | 26 | 61 | 11 | 45 |
 
-新增组件时复用所在区域的 `NSHostingView`。保持会话 ID 和焦点稳定，主题切换只更新外观快照。用[窗口规格](manual-acceptance/m57.md)检查 640 × 480、浅深外观、禁用状态和中途反向，再按[正式包复验](testing.md#macos-应用与真窗复验)更新同批截图。
+[逐帧查看](ui-signed/niangao/index.html?motion=work)只供本地复核。按下暂停应停留在眼前帧。拖动进度后换装，同一动作继续使用相同帧号。试 0.5、1 和 1.5 倍、重播、快速切换与键盘定位，迟到的帧不能覆盖当前选择。减动时默认静止，用户仍可主动逐帧查看。关闭后停止调度。进度控件与预览图集不进入应用包。
+
+### 交互细节
+
+[动效样本](ui-signed/niangao/library.html#motion) · [原生按钮](../clients/swift/UI/shell/Appearance/MotionButton.swift) · [布局时钟](../clients/swift/UI/shell/WorkspaceMotion.swift)
+
+| 对象 | 时序 | 取消和反向 |
+| --- | --- | --- |
+| 热区与选中 | 悬停 120 ms，选中 240 ms，曲线 `(0.15, 1, 0.4, 1)` | 指针离开恢复，选择从当前呈现位置继续 |
+| 折展与输入 | 面板 320 ms，聚焦和失焦 260 ms，多行输入 180 ms，候选 150 ms | 共用窗口刷新时钟。直接拖动跟手，松手后再收敛。反向不中断正文、编辑或选区 |
+| 发送与停止 | 槽位展开 160 ms。旧图标 90 ms 淡出到 0.6 倍，新图标延迟 35 ms，从 0.6 倍用 320 ms 弹簧进入，刚度 520、阻尼 42、质量 1 | 仅图标缩放。按下到松开之间切换动作、会话、运行或禁用时，旧点击失效，切回也不续按。交叠期间不响应新的鼠标按压。键盘与辅助按压读取当前动作，保持单次触发 |
+| 审批与详情 | B 原稿从下方 7 pt、35% 不透明度出现，380 ms。详情折展 320 ms | 仅调呈现。允许时点按真实窗口连续可见时长独立判断 |
+| 光标、流式与等待 | macOS 14 起，同一行单字键入或退格时插入点水平缓出 80 ms。消息入场上移 8 pt，等待三点错相 | 组合、换行、选区变化、失焦、旧系统或减动直接用系统插入点。首批正文、停止和失败终止等待 |
+
+使用 `DesktopMotion` 和 `look.animatesControls`。手动关闭或系统减动直接显示目标值，保留静态高亮、进度文字与焦点。只有装饰可延后，禁止延后文本写入、审批失效和读屏反馈。
+
+## 业务组件
+
+先在[工作区](ui-signed/niangao/library.html#overview)切换状态，再按下列入口和原编号核对原生实现。[点子列表](ui-signed/niangao/library.html#ideas)只演示分组、图文行和更多菜单，不增加点子业务。具体实测范围见[Muse 交互与业务差异](niangao-reference.md)。
+
+### 工作区和两侧导航
+
+左轨使用画布 `stock`，展开中的入口用 `panel` 圆底。浅色下会话列表为 `chrome`，与左轨区分。主对话用空心气泡，侧问用带两行文字的气泡，统一为 44 点热区。
+
+[左侧导航](ui-signed/niangao/library.html#sidebar) · [资料栏](ui-signed/niangao/library.html#profile) · [Workspace](../clients/swift/UI/shell/Workspace.swift) · [Sidebar](../clients/swift/UI/shell/Sidebar.swift) · [Inspector](../clients/swift/UI/shell/Inspector.swift)
+
+| 区域 | 尺寸与排列 | 交互和反例 |
+| --- | --- | --- |
+| 左轨 | 宽 78，交通灯下放圆形头像。图标热区 44，中心距 56，对话与搜索画布 32，其余 24 | 点头像打开资料，重复点对话收展会话栏。会话查找、侧问、新建和设置走实际命令。未读或审批只用真实状态。短窗所有操作可达 |
+| 会话列表 | 默认 240，最大 420。顶部高 60，边距 12，搜索胶囊高 36。行高 36、圆角 12、左右内距 12。双行结果高 48 | 按载入标题与标识筛选。重名附真实标识区分。选中底不跟随鼠标。`RunStatusMark` 固定 16 槽位，表现排队、准备、生成、待审批、中断、失败或待核对，完成留白 |
+| 分隔条 | 命中宽 16，避开顶部按钮和底栏。为中栏留 420。若被资料栏或小窗临时夹限，重开按用户宽度恢复 | 窗口未激活也能首按左键开始拖动，仅限未被遮挡且启用的分隔条。位移不超过 4 视作点击。收起时右拖达到 64 展开。展开时向左拖至剩余宽度不超过 20 收起。左右键每次 24，Shift 加速到 96，Home 回 240，空格或回车切换。Esc、失焦、覆盖或变窗取消 |
+| 紧凑窗 | 宽小于 840 初始隐藏左侧，顶栏展开 78 + 240。无拖条。常规窗收起仍留 78 | 点遮罩或 Esc 关闭，归还输入焦点。保留窗口拖动空区和交通灯。窄左侧、资料栏与内容抽屉避免重叠 |
+| 会话标题与底栏 | 圆形头像和「年糕」居中，短窗可横排。全宽状态栏高 30，工作区和抽屉留出底栏 | 系统标题区分新建和真实会话。审批提示取当前请求。用量与内存可辨，长模型名在帮助和辅助名称可读。宿主待机与停服分开 |
+| 资料 | 右侧宽 360，窗宽至少 1140 且中栏可留 420 时并排，否则覆盖。标题 22，四段高 36，内距 4，图标 20 | 活动显示项目、权限、服务和重连。审批仅指向实际待办。外观可换装与切主题。会话点选实际已载入项。无数据保留空态。遮挡时禁止背后审批 |
+
+宽窄切换保留用户偏好与选区。搜索按钮和 ⌘K 快开会话，⌘F 和 ⌥/ 用于正文，⌥O 用于链接，⌘R 保留历史入口。短窗、同名、无标题、取消拖动和审批遮挡分别按 [M57](manual-acceptance/m57.md) 复验。
+
+### 会话与输入
+
+[输入](ui-signed/niangao/library.html#composer) · [候选](ui-signed/niangao/library.html#completion) · [附件](ui-signed/niangao/library.html#attachment) · [Composer](../clients/swift/UI/composer/Composer.swift) · [候选层](../clients/swift/UI/completion/Choices.swift)
+
+- 普通编辑以系统插入点表示焦点。托盘保留中性底与阴影，聚焦前后不画蓝框。增强对比度下外层静止描边 1.5 点，聚焦加粗到 3 点。内嵌编辑器不重复描边。
+- 首问宽限 720，水平留白至少 24，紧凑时 16。[工作位置](../clients/swift/UI/composer/ComposerLocation.swift)独占 36 高的一行，胶囊高 28，居中，下方留 8。三个标识共享柔和胶囊底，按「本机 / 工作区 / 分支」的顺序用细分隔划开，图标 16，标题单行。追问、队列和审批同宽，上限 768，距中栏两侧至少 16。长稿增高后内部滚动。附件区按实际状态增高 37 或 59。
+- 编辑面单行收起 58，展开 112。首问展开含环境行共 148。浅色底 `#fefefe`、深色底 `#323232`，两层阴影沿用下表的第一级。默认及全键盘控制无彩色描边，增强对比度用墨色。聚焦转场 260 ms，从当前高度连续反向，保留输入实例、选区和光标。聊天底边不变，欢迎页保留托盘起点。已打开的输入辅助面板保持展开，退出后归还焦点。短窗口的多行稿将触及高度上限时，文字与工具之间的留白最多收紧 8 点，至少保留 10 点。
+- [编辑工具](../clients/swift/UI/composer/ComposerBar.swift)用 18 模板与 32 热区，左右距 13，图标间距 4。加号后为盾牌权限，右端从左至右为真实上下文环、层叠模型图标和名称、听写、发送或停止。按实际能力保留预设与插话。窄窗先缩短按钮文案，再仅保留图标、提示和辅助名称。撤销只对本会话真实授权开放。工具透明度与垂直偏移跟随托盘高度，前半程隐藏，后半程平滑进入。失焦收回辅助工具。系统听写不自动提交。
+- [候选](../clients/swift/UI/completion/Completions.swift)距托盘 8，内距 6，半径 16，命令双行高 56，左右内距 12，选行半径 12，面板不高于 256。其他紧凑行高 32，最多 10 行，20 项分页。键盘能抵达屏外与末项。分类条锚定底边，选中类为长胶囊，其余按 SDK 顺序显示六个圆钮。名称与标识左对齐，SDK 上下文和价格靠右。模型价格和当前类图标用强调色。切分类保留查询及焦点，Esc 还原草稿。异步刷新不得关闭刚打开的命令菜单。
+
+| 浮层 | 几何和内容 | 明暗与阴影 |
+| --- | --- | --- |
+| 托盘与命令候选 | 与输入列同宽，候选列表有独立滚动和截断，短标题在上，说明在下 | 一级。黑墨 `#111112` 下移 2，模糊 8 和 16，透明度分别 8% 与 4%。候选浅色白、深色 `#28292b` |
+| 工具说明卡 | 宽度上限 392，半径 32，内距 16，圆形关闭 28，次级通栏高 36 半径 16 | 一级。浅色 `#fcfcfc`，深色 `#28292b`。次级浅色底叠黑 5%，悬停时亮度乘 0.975，按下乘 0.965 |
+| 锚定菜单 | 紧凑工具保留圆角与留白。锚点和首行不随悬停漂移 | 三级。下移 6 和 8，模糊 16 和 32，透明度 16% 与 12%。减透和高对比走实色 |
+| 大图说明卡 | 对照补图的大封面变体，名义宽 393，半径 38，锚点间隔 14，底距 20。只在有真实大图说明时使用 | 浅色柔焦、顶部 1 点内高光，深色 `#28292b`。投影扩散到 60。示意邀请功能不进入产品 |
+
+[启动环](../clients/swift/UI/multi_window/StartupWindow.swift)外径 60、线宽 8，圆头双弧每 2.5 秒旋转两周并叠加变速位移，沿弧使用 `#0082fb`、`#0064e0`、`#0040dc` 三个蓝色色标。握手完成后若有内容需要恢复，[骨架](../clients/swift/UI/multi_window/StartupSkeleton.swift)沿用最终画布、侧栏、输入列和年糕圆框的几何。会话末段三行按可用宽度的 1/3、1/2、2/5 排列。欢迎页预留工作位置和展开后的托盘。深色骨架最亮约 `#212122`，以 2 秒为周期做轻微呼吸。减动时保持静帧。真实连接、历史、快捷键、待发核对和模型目录处理完再交接，普通交接为 190 ms。首次配置、真实错误、待审和减动直接进入对应界面。任何演示用延时只属于交互稿。
+
+[输入工具浮层](../clients/swift/UI/composer/ComposerPopover.swift)复用菜单和说明卡的外观。先交给浮层处理键盘和辅助功能。快捷键不会穿透到审批或发送。切换会话、失焦和失去编辑权都要关闭。恢复输入时保留原选区。系统听写只向当前前台窗口的可编辑文本框派发一次，命令未受理时提供系统路径。
+
+- [行内标签](../clients/swift/UI/composer/PromptChips.swift)在草稿、侧问、队列和气泡内保留插入位置。图标与短名称整体排版，正文与标题共享基线。退格整块删除，换行、换肤和入场不移动文本插入点。保护标签只显示别名。正文中同样的字面示例保留原样。附件失败保留编号、文件名和原因，按[附件规格](ui-spec.md#m23-粘贴拖放与附件)独立移除。
+
+| 编辑状态 | 右侧操作 | 可独立验证的反例 |
+| --- | --- | --- |
+| 空白且无图 | 收回发送槽 | 空白与未确认组合不误发，清空后仍有有效图片则保留发送 |
+| 有效输入 | 烟粉发送 | 禁用模型、权限不足、处理中与失败分别检查，保稿并说明原因 |
+| 生成或中断中 | 仅可中断时显示停止，正在停止禁重复 | 无法中断时不根据提示文本推断。按实际路由区分插话和续发 |
+| 只读 | 锁定与接管说明 | 不显示可发送暗示。外部占用禁止强抢 |
+| 队列编辑 | 保存该项 | 操作按原 ID 生效，附件位置和主线草稿不变 |
+
+### 对话里的表面与热区
+
+[对话](ui-signed/niangao/library.html#chat) · [代码](ui-signed/niangao/index.html?scene=code) · [会话](../clients/swift/UI/multi_window/Conversation.swift) · [正文](../clients/swift/UI/transcript/TranscriptDocument.swift)
+
+- 阅读列最大 720，与输入框共用中心线。右侧用户气泡上限取列宽 88% 与 520 较小值，左侧助手短文按字形收窄。内距横 15 纵 11，最小高 44，半径 22。同组相接侧半径 6，分段距 4。B 常规组距 16。原生用户消息下方为复制热区留 24，下一轮约 31。窄窗避免与回到底部及滚动条重合。
+- [工具行](../clients/swift/UI/transcript/ToolRow.swift)占 34 点，内收 1 点放置 32 点高的图文按钮。按调用独立展开，进度变更和重连沿用原有顺序。
+- [消息操作](../clients/swift/UI/transcript/TranscriptActions.swift)允许指针从气泡移到图标。聚焦和辅助操作可触发，移出且失焦后不可命中，复制反馈不挤动正文。已发图片在上方靠右，标签保留原文位置。滚动条仅滚动和拖动时出现，空闲淡出并让出命中区。
+- 等待胶囊 62 × 44，三个 8 点、间距 4，辅助名称「工作中」。[流式显字](../clients/swift/UI/transcript/StreamReveal.swift)只改变已接收字符的临时前景，按阅读顺序显现。原文、语法颜色、选区与滚动锚点稳定。相邻增量不重播，停用动效立即显示完整已收正文。切走后再回，核对历史补图、同文不同项和插话，见 [M67](manual-acceptance/m67.md)。
+- [富文本](../clients/swift/UI/rich/ReadingMarkup.swift)维持单一可选文本流。[行内代码](../clients/swift/UI/rich/InlineCode.swift)按行分段，圆角 6。代码块在正文内半径 12，保留高亮、复制和超长行。表头、间距与细分隔区分列。公式检查中文、分母与上下标，无法解析时保留原文。SVG 与源码互切保留源字符串，HTML 围栏只显示代码。
+
+### 审批、队列与接管
+
+[审批](ui-signed/niangao/library.html#approval) · [待发](ui-signed/niangao/library.html#queue) · [只读](ui-signed/niangao/library.html#readonly) · [DecisionCard](../clients/swift/UI/approval/DecisionCard.swift)
+
+- 审批使用 `Panel(look, .approval)`，与输入共用 `.composer` 底色，独立布局和反馈。卡片在输入上方 12，圆角 24、内距 16、分组距 12。请求标题 14/20，详情 13/18、半径和内距 12。长命令和范围可选择、滚动，保留完整风险说明。主次按钮并排，详情折展不移走批准与拒绝。短窗优先让详情内部滚动。
+- 普通回车保留草稿。Ctrl+Enter 仅允许一次，Esc 拒绝，Ctrl+O 仅切换当前可用范围。拒绝可立即执行。允许须同一次尝试与调用持续可见满 500 ms，重新可见重计。详情遮挡或改变焦点后复验边界，见 [M75](manual-acceptance/m75.md)。
+- [待发卡](../clients/swift/UI/queue/QueueCard.swift)按稳定编号折展、前移、编辑、撤回。清空与提交后按真实结果更新。失败保留再次处理入口。只读条保持在编辑区上方。断线、未知结果、外部占用、接管、恢复与撤销许可分别说明。重试必须由用户明确发起。
+
+### 搜索、抽屉和本地预览
+
+[搜索](ui-signed/niangao/library.html#search) · [预览](ui-signed/niangao/library.html#preview) · [侧问](ui-signed/niangao/library.html#aside) · [SearchHeader](../clients/swift/UI/shell/SearchHeader.swift) · [ContentDrawer](../clients/swift/UI/shell/ContentDrawer.swift)
+
+- 快开使用画布色浮层 `.finder`，最大宽 512、圆角 24，首行高 64，放大镜 16、间隔 12。会话搜索从窗高 1/4 起，按结果数收放至半窗，最多保留 352 点的结果区。零结果用放大镜、提示及新的搜索建议。翻查输入历史和阅读结果时，面板保持位置与高度。搜索光标与正文同色。结果高 48，圆形图标底 36，标题与摘要分行。首行和范围选择常驻，结果单独滚动。只定位最新结果一次。无匹配、无权限与失败分开。切主题不清查询，Esc 恢复原稿和选区。
+- [阅读](../clients/swift/UI/reader/ReadingDrawer.swift)与[侧问](../clients/swift/UI/aside/AsidePanel.swift)共用尺寸、放大和关闭工具。并排与覆盖按[抽屉规则](ui-spec.md#m24m25-富内容搜索与抽屉)。侧问独立编辑和取消，便笺与转交预览分开，转交前确认。网页限授权预览，不提供宿主桥、凭据与越界导航。换肤不重载网页，撤权立即清空。
+
+### 模型与设置的表面
+
+[引导](ui-signed/niangao/library.html#setup) · [模型](ui-signed/niangao/library.html#model) · [设置](ui-signed/niangao/library.html#settings) · [权限](ui-signed/niangao/library.html#permission) · [用量](ui-signed/niangao/library.html#usage)
+
+| 入口 | 排布 | 关键交互 |
+| --- | --- | --- |
+| [设置](../clients/swift/UI/settings/SettingsPanel.swift) | 常规与权限上限 800 × 600。标题区 60，导航宽 224，行高 32，图标 20，组内距 16–24，组半径 16 | 面板宽不超过 700 时分类改菜单。内容独立滚动，底部操作常驻。搜索中文或标识，按住预览、松开或失焦复原。修改可取消，读回来源和生效范围 |
+| [首次设置](../clients/swift/UI/onboarding/ProviderSheet.swift) | 跟随账号和登录方式行数，长名称可辨 | 先选中，再点一次或回车激活。稍后设置保稿。授权可取消，重新进入用真实身份和默认选项 |
+| [模型快选](../clients/swift/UI/settings/picker/QuickPicker.swift) | 距输入框 8 点，避开当前窗口实际标题区。首问向下，追问优先向上。搜索、候选和档位各自留位 | 当前勾、候选、光标独立。滑条保留一次按压，跨边界及反向不提交。高档窄光带，减动保留静态标签。见[键盘与作用域](ui-spec.md#模型与运行配置) |
+| [模型中心](../clients/swift/UI/settings/models/ModelHubView.swift) | 复杂三列上限 1120 × 700，窄窗保留两列和详情返回 | 区分当前会话与设置。轮换、预设差异、备用顺序和账号各自确认，工作区只读 |
+| [会话用量](../clients/swift/UI/status_bar/UsagePanel.swift)及[账号额度](../clients/swift/UI/settings/billing/BillingPanel.swift) | 会话用量上限 960 × 648，分段和更新时间常驻。图例、单位和周期独立可见 | 分开会话、账号与项目归属。缺报保留未知，查看不重置额度。窄窗可读长单位与多账号结果 |
+
+同一状态打开面板后再切外观、缩放和快速返回。按 [M79](manual-acceptance/m79.md) 至 [M84](manual-acceptance/m84.md) 逐项复验。交互示例与历史回执均不能代替本轮签收。

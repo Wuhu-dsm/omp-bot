@@ -23,7 +23,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
         body.layoutSubtreeIfNeeded()
         var opened: AttachmentPreview?
         input.badges.present = { panel, _ in opened = panel }
-        let badge = input.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }.first
+        let badge = input.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }.first
         try check(badge?.accessibilityPerformPress() == true, "text capsule has no themed editor action")
         guard let panel = opened else { throw InspectionFailure("missing text preview") }
         try check(panel.contentView is Panel && panel.field.isEditable && panel.field.string == samples[1] &&
@@ -31,7 +31,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
                   panel.field.enclosingScrollView?.scrollerStyle == .overlay, "unthemed paste editor")
         for (label, editable) in [("〔粘贴 #6〕", true), ("〔文档 #12〕", false)] {
             let preview = AttachmentPreview(body.look, text: "样例", label: label, apply: editable ? { _, _ in } : nil)
-            guard let header = preview.contentView?.subviews.compactMap({ $0 as? NSHostingView<GlassBadge> }).first else {
+            guard let header = preview.contentView?.subviews.compactMap({ $0 as? NSHostingView<DesktopBadge> }).first else {
                 throw InspectionFailure("missing preview badge")
             }
             preview.contentView?.layoutSubtreeIfNeeded()
@@ -113,7 +113,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
         await editor.pendingAlias?.value
         let named = input.string
         body.layoutSubtreeIfNeeded()
-        let protected = input.subviews.compactMap { ($0 as? NSHostingView<GlassBadge>)?.rootView }
+        let protected = input.subviews.compactMap { ($0 as? NSHostingView<DesktopBadge>)?.rootView }
         try check(input.chipRanges() == [.init(location: 1, length: 9)] && protected.map(\.symbol) == ["key"] &&
                   protected.map(\.title) == ["sample"] && shelf.height == 0, "protected alias is plain text")
         input.deleteBackward(nil)
@@ -142,17 +142,25 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
         return [cancelled, named, editor.secretNames.first ?? "", probes, blocked]
     }
     let png = testPNG
+    editor.replace("")
+    try check(!editor.sendVisible && !editor.send.isEnabled, "empty attachment shelf retained send")
     shelf.add("1.png", bytes: png)
+    try check(input.string.isEmpty && editor.sendVisible && editor.send.isEnabled && editor.sendPresentation == .send,
+              "a valid image-only draft cannot send")
     shelf.add("坏图.png", bytes: png.prefix(8))
     shelf.add("大图.png", bytes: Data(count: 20 * 1024 * 1024 + 1))
     shelf.add("二.png", bytes: png)
     try check(shelf.items.map { $0.failure != nil } == [false,true,true,false], "invalid image accepted")
     shelf.vision = false
     shelf.add("3.png", bytes: png)
-    try check(!editor.send.isEnabled && shelf.images.count == 2, "model switch sent or lost media")
+    try check(!editor.send.isEnabled && editor.sendVisible && editor.sendPresentation == .send &&
+              shelf.images.count == 2, "model switch sent or lost media")
     shelf.vision = true
     shelf.removeFailed()
-    try check(editor.send.isEnabled && shelf.images.count == 2, "lost media after switch")
+    try check(editor.send.isEnabled && editor.sendVisible && editor.sendPresentation == .send &&
+              shelf.images.count == 2, "lost media or cannot submit image-only draft after switch")
+    editor.replace("前后")
+    input.setSelectedRange(NSRange(location: 1, length: 0))
     let gallery = ImageGallery([png, png], index: 0)
     gallery.zoom = 1.5
     gallery.step(-1)
@@ -209,7 +217,7 @@ func aliasPage(_ title: String, raw: String) throws -> MentionPage {
 }
 
 @MainActor
-func checkBadgeBaseline(_ badge: NSHostingView<GlassBadge>, at index: Int, dy: CGFloat = 0) throws {
+func checkBadgeBaseline(_ badge: NSHostingView<DesktopBadge>, at index: Int, dy: CGFloat = 0) throws {
     guard let input = badge.superview as? NSTextView, let layout = input.layoutManager else {
         throw InspectionFailure("badge not hosted by its text view")
     }
@@ -247,6 +255,9 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
     editor.pasteText(pasted)
     let text = input.string, cursor = input.selectedRange()
     try check(editor.attachments.composed(text) == prefix + "内容" + pasted + literal, "changed composed contents")
+    func containsBlur(_ view: NSView) -> Bool {
+        view is NSVisualEffectView || view.subviews.contains { containsBlur($0) }
+    }
     var labels = [String]()
     for (mode, width) in [(DesktopTheme.Mode.dark, 640), (.light, 1100), (.light, 640)] {
         if mode == .light && width == 640 { body.look.toggleTransparency() }
@@ -254,7 +265,7 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
         ShellChecks.resize(body, width, 600)
         guard let layout = input.layoutManager, let container = input.textContainer else { throw InspectionFailure("no layout") }
         layout.ensureLayout(for: container)
-        let badges = input.subviews.compactMap { $0 as? NSHostingView<GlassBadge> }
+        let badges = input.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }
         try check(badges.count == 3 && badges.map { $0.rootView.symbol } == ["photo", "doc.text", "doc.on.clipboard"],
                   "missing native photo, document or paste badge")
         try ShellChecks.checkBadgeCaret(input, after: badges[2])
@@ -272,8 +283,11 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
             try check(badge.frame.maxX <= input.bounds.maxX && badge.frame.minX >= 0 &&
                       badge.hitTest(badge.frame.origin) == nil && rect.width >= badge.frame.width,
                       "badge overlapped or intercepted the editor: \(badge.frame) / \(rect)")
-            try check(badge.rootView.inline && badge.rootView.glass == body.look.usesGlass,
-                      "inline badge did not follow the glass setting")
+            let style = badge.rootView.palette
+            try check(badge.rootView.inline && !containsBlur(badge) &&
+                      style.fill(.badge).matches(body.look.palette.action) &&
+                      style.highContrast == body.look.palette.highContrast,
+                      "inline badge lost its neutral background, contrast or no-blur behavior")
             try check(badge.rootView.palette.ink.rgba == body.look.palette.ink.rgba &&
                       badge.rootView.palette.accent.rgba == body.look.palette.accent.rgba, "stale badge theme")
         }

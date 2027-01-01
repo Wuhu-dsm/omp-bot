@@ -6,6 +6,7 @@ struct RuntimeSettingsView: View {
     @StateObject private var form: RuntimeSettings
     @Namespace private var selection
     @FocusState private var searching: Bool
+    @Environment(\.controlActiveState) private var windowState
 
     init(context: SettingsContext, access: Bool) {
         _form = StateObject(wrappedValue: RuntimeSettings(context: context, access: access))
@@ -20,16 +21,16 @@ struct RuntimeSettingsView: View {
     var body: some View {
         GeometryReader { bounds in
             let width = bounds.size.width
-            let compact = width < 770
+            let collapsed = width <= 700
+            let compact = collapsed || width - 224 < 520
             ZStack {
                 HStack(spacing: 0) {
-                    if width > 700 {
-                        sidebar(width < 930, scroll: bounds.size.height < 670)
-                            .frame(width: width >= 1070 ? 227 : width >= 930 ? 207 : compact ? 154 : 181)
-                        Color(nsColor: p.line).frame(width: GlassStroke.separator)
+                    if !collapsed {
+                        sidebar(scroll: bounds.size.height < 582).frame(width: 224)
+                        Color(nsColor: p.line).frame(width: DesktopStroke.separator)
                     }
                     VStack(spacing: 0) {
-                        title(compact: compact, collapsed: width <= 700)
+                        title(compact: compact, collapsed: collapsed)
                         pages(compact)
                         footer(compact)
                     }
@@ -38,106 +39,106 @@ struct RuntimeSettingsView: View {
                 .accessibilityHidden(form.decision != nil)
                 if let decision = form.decision {
                     PreferenceDialog(form: form, decision: decision)
+                        .transition(.opacity)
                 }
             }
+            .animation(animates ? DesktopMotion.hover : nil, value: form.decision != nil)
         }
-        .foregroundStyle(Color(nsColor: p.ink))
-        .font(.glass(.label))
-        .tint(Color(nsColor: p.accent))
-        .environment(\.colorScheme, form.look.isDark ? .dark : .light)
+        .font(.desktop(.label))
+        .settingsAppearance(form.look, refresh: form.objectWillChange)
         .onAppear { form.start() }
         .onDisappear { form.dispose() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             form.peek(false)
         }
+        .preferenceChange(of: windowState) { state in if state == .inactive { form.peek(false) } }
         .preferenceChange(of: form.focusSearch) { _ in searching = true }
         .preferenceChange(of: form.query) { _ in form.runSearch() }
         .preferenceChange(of: form.busy) { busy in if !busy && showingResults { form.runSearch() } }
         .preferenceChange(of: form.section) { _ in searching = false }
     }
 
-    private func search(_ compact: Bool) -> some View {
+    private var search: some View {
         HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass")
+            NianGaoSymbol(.fieldSearch, form.look, size: 17)
             TextField("搜索设置", text: $form.query)
-                .textFieldStyle(.plain).font(.glass(.body)).focused($searching)
+                .textFieldStyle(.plain).font(.desktop(.body)).focused($searching)
                 .foregroundStyle(Color(nsColor: p.ink))
             if !form.query.isEmpty {
-                Button { form.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button { form.query = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).accessibilityLabel("清除搜索").help("清除搜索")
-            } else if !compact { Text("⌘F").font(.glass(.caption)) }
+            } else { Text("⌘F").font(.desktop(.caption)) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.search")
         .foregroundStyle(Color(nsColor: p.secondary))
-        .padding(.horizontal, 9).frame(height: 32)
-        .background(GlassInset(palette: p))
-        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-            .strokeBorder(Color(nsColor: p.glassFocus).opacity(searching ? 1 : 0), lineWidth: GlassStroke.focus))
+        .padding(.horizontal, 12).frame(height: 34)
+        .background(DesktopSurface(palette: p, role: .tile, radius: 17))
+        .overlay(Capsule()
+            .strokeBorder(Color(nsColor: p.focus).opacity(searching ? 1 : 0), lineWidth: DesktopStroke.focus))
     }
 
-    private func categories(_ compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private var categories: some View {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(["应用", "智能体", "工作区"], id: \.self) { group in
-                Text(group).font(.glass(.captionStrong))
+                Text(group).font(.desktop(.captionStrong))
                     .foregroundStyle(Color(nsColor: p.secondary))
-                    .padding(.horizontal, 10).padding(.top, group == "应用" ? 0 : 13).padding(.bottom, 4)
+                    .padding(.horizontal, 8).padding(.top, group == "应用" ? 0 : 8)
                 ForEach(PreferenceSection.allCases.filter { $0.group == group && $0 != .config }) { entry in
-                    category(entry, compact: compact)
+                    category(entry).id(entry)
                 }
             }
         }
-        .padding(2)
-        .animation(animates ? GlassMotion.selection : nil, value: form.section)
+        .animation(animates ? DesktopMotion.selection : nil, value: form.section)
     }
 
-    private func sidebar(_ compact: Bool, scroll: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 9) {
-                Image(nsImage: form.look.trayIcon).resizable().scaledToFit().frame(width: 23, height: 23)
-                Text("设置").font(.glass(.panelTitle))
-            }
-            .padding(.horizontal, 6).padding(.top, 17)
-            search(compact)
+    private func sidebar(scroll: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("设置").font(.desktop(.title))
+                .padding(.leading, 8).frame(height: 60)
+            search.padding(.bottom, 14)
             if scroll {
-                ScrollView { categories(compact) }.scrollIndicators(.hidden)
+                ScrollViewReader { reader in
+                    ScrollView { categories }
+                        .onAppear { reader.scrollTo(form.section) }
+                        .preferenceChange(of: form.section) { section in
+                            if section != .config { reader.scrollTo(section) }
+                        }
+                }
             } else {
-                categories(compact).frame(maxHeight: .infinity, alignment: .top)
+                categories.frame(maxHeight: .infinity, alignment: .top)
             }
-            Rectangle().fill(Color(nsColor: p.line)).frame(height: GlassStroke.separator)
-            category(.config, compact: compact)
-            Text("catboy　5.0").font(.glass(.caption)).foregroundStyle(Color(nsColor: p.secondary))
-                .padding(.horizontal, 9).padding(.bottom, 14)
+            Rectangle().fill(Color(nsColor: p.line)).frame(height: DesktopStroke.separator)
+            category(.config).padding(.top, 8).padding(.bottom, 16)
         }
-        .padding(.horizontal, compact ? 9 : 13)
-        .background(Color(nsColor: p.chrome).opacity(form.look.usesGlass ? 0.25 : 0.65))
+        .padding(.horizontal, 16)
     }
 
-    private func category(_ section: PreferenceSection, compact: Bool) -> some View {
+    private func category(_ section: PreferenceSection) -> some View {
         let active = section == form.section && !showingResults
         let item = section.heading
         let disabled = section.route != nil && !form.canOpen(section.route)
         return Button { form.navigate(section) } label: {
-            HStack(spacing: compact ? 7 : 10) {
+            HStack(spacing: 10) {
                 Image(systemName: item.icon).settingsSymbol()
                     .accessibilityHidden(true)
                 Text(section == .config ? "查看配置" : item.title)
-                    .font(.glass(active ? .labelStrong : .label))
+                    .font(.desktop(active ? .bodyStrong : .body))
                     .lineLimit(1).allowsTightening(true)
                 Spacer(minLength: 0)
-                if section.route != nil && !compact {
+                if section.route != nil {
                     Image(systemName: "arrow.up.right").font(.system(size: 10))
                 }
             }
-            .foregroundStyle(Color(nsColor: active ? p.ink : p.secondary))
-            .padding(.horizontal, compact ? 8 : 10).frame(height: 36)
+            .foregroundStyle(Color(nsColor: disabled ? p.muted : p.ink))
+            .padding(.horizontal, 8).frame(height: 32)
             .background {
                 if active {
-                    GlassSelection(palette: p).matchedGeometryEffect(id: "category", in: selection)
+                    DesktopSurface(palette: p, role: .tile, radius: 12).matchedGeometryEffect(id: "category", in: selection)
                 }
             }
         }
-        .buttonStyle(GlassPress(motion: animates, radius: 10))
+        .buttonStyle(DesktopPress(motion: animates, palette: p))
         .disabled(disabled)
         .accessibilityLabel(section == .config ? "查看配置" : item.title)
         .accessibilityIdentifier("settings.category." + section.id)
@@ -177,29 +178,29 @@ struct RuntimeSettingsView: View {
                         } label: {
                             Image(systemName: "chevron.backward").frame(width: 23, height: 28)
                         }
-                        .buttonStyle(GlassPress(motion: animates))
+                        .buttonStyle(DesktopPress(motion: animates, palette: p))
                         .accessibilityLabel("返回").accessibilityIdentifier("settings.back")
                     }
                     collapsedCategories
-                    search(false)
+                    search
                     windowControls
                 }
             }
-            HStack(alignment: .top, spacing: 10) {
+            HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(showingResults ? "搜索结果" : heading.title)
-                        .font(.glass(collapsed ? .panelTitle : .title))
+                        .font(.desktop(.title))
                         .accessibilityIdentifier("settings.title")
                     Text(showingResults ? "在当前可见的设置和分类中查找" : heading.hint)
-                        .font(.glass(.caption))
+                        .font(.desktop(.caption))
                         .foregroundStyle(Color(nsColor: p.secondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if !collapsed { windowControls }
             }
         }
-        .padding(.leading, compact ? 16 : 32).padding(.trailing, compact ? 14 : 17)
-        .padding(.top, compact ? 12 : 22).padding(.bottom, compact ? 10 : 16)
+        .padding(.leading, compact ? 16 : 24).padding(.trailing, compact ? 14 : 17)
+        .padding(.vertical, 10).frame(minHeight: 60)
     }
 
     private func pages(_ compact: Bool) -> some View {
@@ -210,7 +211,7 @@ struct RuntimeSettingsView: View {
                     SettingsContent(form: form, compact: compact, showingResults: showingResults)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, compact ? 16 : 32).padding(.bottom, 27)
+                .padding(.horizontal, compact ? 16 : 24).padding(.bottom, 27)
             }
             .preferenceChange(of: "\(form.section.id)/\(form.access.id)/\(form.tab)/\(showingResults)") { _ in
                 reader.scrollTo(form.expanded ?? "settings.top", anchor: .top)
@@ -224,27 +225,27 @@ struct RuntimeSettingsView: View {
             if form.context.peek != nil {
                 Image(systemName: "eye").frame(width: 28, height: 28)
                     .contentShape(Rectangle())
+                    .modifier(DesktopFeedback(motion: animates, radius: 14, palette: p))
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { _ in form.peek(true) }.onEnded { _ in form.peek(false) })
                     .onDisappear { form.peek(false) }
                     .accessibilityLabel("按住预览后方")
                     .help("按住预览后方")
             }
-            Button { form.leave() } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                .buttonStyle(GlassPress(motion: animates))
+            Button { form.leave() } label: { NianGaoSymbol(.close, form.look, size: 14) }
+                .buttonStyle(DesktopButtonStyle(palette: p, motion: animates, kind: .close))
                 .accessibilityLabel("关闭设置").help("关闭设置").accessibilityIdentifier("settings.close")
         }
         .foregroundStyle(Color(nsColor: p.secondary))
-        .padding(2).background(GlassInset(palette: p))
     }
 
     private func footer(_ compact: Bool) -> some View {
         VStack(spacing: 0) {
-            Color(nsColor: p.line).frame(height: GlassStroke.separator)
+            Color(nsColor: p.line).frame(height: DesktopStroke.separator)
             HStack(spacing: 8) {
                 if form.busy { ProgressView().controlSize(.small) }
                 Text(form.footer)
-                    .font(.glass(.caption))
+                    .font(.desktop(.caption))
                     .foregroundStyle(Color(nsColor: form.notice == nil ? p.secondary : p.warning))
                     .lineLimit(2).help(form.footer)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,33 +254,21 @@ struct RuntimeSettingsView: View {
                     Button("重新读取") { form.reload() }.disabled(form.busy)
                 }
                 if form.dirty {
-                    Button("取消") { form.leave() }.disabled(form.busy).accessibilityIdentifier("settings.cancel")
+                    Button("取消") { form.leave() }
+                        .buttonStyle(DesktopButtonStyle(palette: p, motion: animates, kind: .secondary))
+                        .disabled(form.busy).accessibilityIdentifier("settings.cancel")
                     Button("应用更改") { form.apply() }
-                        .buttonStyle(PreferenceSubmit(palette: p, motion: animates))
+                        .buttonStyle(DesktopButtonStyle(palette: p, motion: animates, kind: .primary))
                         .disabled(!form.canApply).accessibilityIdentifier("settings.apply")
                 } else {
                     Button("完成") { form.leave() }
-                        .buttonStyle(PreferenceSubmit(palette: p, motion: animates)).disabled(form.busy)
+                        .buttonStyle(DesktopButtonStyle(palette: p, motion: animates, kind: .primary))
+                        .disabled(form.busy).accessibilityIdentifier("settings.finish")
                 }
             }
             .buttonStyle(.borderless)
-            .padding(.horizontal, compact ? 15 : 26).frame(minHeight: 52)
+            .padding(.horizontal, compact ? 16 : 24).frame(minHeight: 60)
         }
-    }
-}
-
-private struct PreferenceSubmit: ButtonStyle {
-    let palette: Palette
-    let motion: Bool
-    @Environment(\.isEnabled) var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.glass(.labelStrong))
-            .padding(.horizontal, 16).frame(height: 31)
-            .foregroundStyle(Color(nsColor: palette.sendForeground))
-            .background(Color(nsColor: palette.primary), in: Capsule())
-            .modifier(GlassFeedback(motion: motion, radius: 16, pressed: configuration.isPressed))
-            .opacity(enabled ? 1 : 0.43)
     }
 }
 
@@ -310,10 +299,10 @@ private struct PreferenceDialog: View {
         ZStack {
             Color(nsColor: p.scrim).contentShape(Rectangle())
             VStack(alignment: .leading, spacing: 15) {
-                Text(message.0).font(.glass(.panelTitle))
-                Text(message.1).font(.glass(.body)).foregroundStyle(Color(nsColor: p.secondary)).fixedSize(horizontal: false, vertical: true)
+                Text(message.0).font(.desktop(.panelTitle))
+                Text(message.1).font(.desktop(.body)).foregroundStyle(Color(nsColor: p.secondary)).fixedSize(horizontal: false, vertical: true)
                 if case .secret = decision, let title = form.secretTicket?.title {
-                    Text(title).font(.glass(.code)).lineLimit(2)
+                    Text(title).font(.desktop(.code)).lineLimit(2)
                 }
                 if decision == .policy {
                     ScrollView {
@@ -334,14 +323,14 @@ private struct PreferenceDialog: View {
                         case .secret: form.confirmSecret()
                         }
                     }
-                    .buttonStyle(PreferenceSubmit(palette: p, motion: form.look.animatesControls))
+                    .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .primary))
                     .disabled(!isDiscard && !form.canApply)
                     .accessibilityIdentifier("settings.confirm")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .secondary))
             }
-            .padding(22).frame(maxWidth: 428)
-            .background(Color(nsColor: p.popover), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .padding(24).frame(maxWidth: 428)
+            .background(DesktopSurface(palette: p, role: .dialog))
             .shadow(color: Color(nsColor: p.shadow), radius: 14, y: 6)
         }
     }

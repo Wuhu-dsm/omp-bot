@@ -95,7 +95,7 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.look.setTheme(.dark)
     body.layoutSubtreeIfNeeded()
     previous.layoutSubtreeIfNeeded()
-    try check(body.look.usesGlass, "missing glass usage fixture")
+    try check(body.look.isDark && body.look.palette.panel.alphaComponent == 1, "missing dark usage fixture")
     try checkPanelCoverage(body, [previous.surface])
     meter.section = .model
     meter.refresh()
@@ -104,6 +104,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(fetched == [false, true] && refreshes == 1 && meter.section == .model, "model detail lost on refresh")
     guard let current = meter.report else { throw InspectionFailure("missing usage") }
     let map = ContextMap(current)
+    let gauge = ContextGauge(report: current, palette: body.look.palette)
+    try check(gauge.fraction == 0.25 && !gauge.atLimit, "context gauge used the threshold as capacity")
     try check(ContextMap.labels.count == 12 && map.amounts.count == 12,
               "context compressed ten SDK categories and room into a six-group list")
     try check(map.cells.first?.covered == [0, 5] && map.cells.first?.owner == 5, "small category unreachable")
@@ -130,6 +132,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     previous.host.rootView.dismiss()
     guard let chart = status.overlay else { throw InspectionFailure("missing context overlay") }
     try checkPanelCoverage(body, [chart.surface])
+    try check(chart.surface.radius == 32 && chart.surface.layer?.cornerRadius == 32,
+              "context report lost the information card corners")
     try check(meter.isPresented && meter.section == .context && meter.report == report &&
               chart.host.rootView.title == "上下文" && chart.host.rootView.footer == "自动压缩阈值 75% · 缓存读取已计入输入",
               "old usage callback dismissed new context or threshold was omitted")
@@ -172,10 +176,15 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(meter.report == nil && !meter.isPresented, "previous report visible")
     meter.onContext?()
     guard let empty = status.overlay else { throw InspectionFailure("missing context empty state") }
+    let unknown = ContextGauge(report: meter.report, palette: body.look.palette)
+    try check(unknown.fraction == nil && !unknown.atLimit, "empty context fabricated a usage segment")
     for width: CGFloat in [440, 920] {
         empty.setFrameSize(NSSize(width: width, height: 480))
         empty.layoutSubtreeIfNeeded()
         let host = empty.host
+        try check(empty.surface.frame.width == 392 && empty.surface.radius == 32 &&
+                  host.frame == empty.surface.bounds && empty.bounds.contains(empty.surface.frame),
+                  "empty context must use the compact information card at \(width)")
         let content = host.bounds.insetBy(dx: 0, dy: 52)
         let ink = try ShellChecks.inkBounds(host, in: content)
         try check(ink.width > 40 && ink.width < 150 && ink.height > 7 &&
@@ -197,7 +206,7 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     try check(chrome.layer?.mask == nil, "context cutout on solid surface")
     body.look.toggleTransparency()
     empty.layoutSubtreeIfNeeded()
-    try check(chrome.layer?.mask != nil, "missing restored context glass")
+    try checkPanelCoverage(body, [empty.surface])
     status.closeUsage()
     try check(chrome.layer?.mask == nil && body.window?.firstResponder === body.editor.input, "stale context mask or focus")
     return [map.free, map.reserve, map.cells.count, current.cacheRate ?? -1, current.model, meter.notice ?? ""]

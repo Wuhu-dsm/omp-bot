@@ -1,11 +1,30 @@
 import SwiftUI
+import Combine
 import OmpClient
+
+extension View {
+    /// The page and its children observe their existing form. Forward display
+    /// changes there without replacing the hosted view or restarting its tasks.
+    @MainActor
+    func settingsAppearance(_ look: DesktopAppearance, refresh: ObservableObjectPublisher) -> some View {
+        let accessibility = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .map { _ in () }
+        // DesktopAppearance publishes before committing the new options.
+        let updates = look.objectWillChange.merge(with: accessibility).receive(on: DispatchQueue.main)
+        return self
+            .foregroundStyle(Color(nsColor: look.palette.ink))
+            .tint(Color(nsColor: look.palette.accent))
+            .environment(\.colorScheme, look.isDark ? .dark : .light)
+            .onReceive(updates) { _ in refresh.send() }
+    }
+}
 
 extension Image {
     func settingsSymbol() -> some View {
         symbolRenderingMode(.monochrome)
             .font(.system(size: 15, weight: .medium))
-            .frame(width: 18)
+            .frame(width: 20, height: 20)
     }
 }
 
@@ -26,7 +45,9 @@ extension SettingsRoute {
         case .setup: NSSize(width: 680, height: 638)
         case .login: NSSize(width: 682, height: 546)
         case .presets: NSSize(width: 810, height: 380)
-        default: NSSize(width: 1120, height: 700)
+        case .settings, .access, .accounts: NSSize(width: 800, height: 600)
+        case .usage: NSSize(width: 910, height: 648)
+        case .models, .roles: NSSize(width: 1120, height: 700)
         }
     }
 }
@@ -37,12 +58,12 @@ extension Plane {
     func anchored(_ size: NSSize, minimum: CGFloat, in workspace: Workspace) -> NSRect {
         let box = workspace.editor.convert(workspace.editor.bounds, to: self)
         let above = box.minY - workspace.titleHeight - 10
-        let below = bounds.height - box.maxY - GlassMetrics.footer - 18
+        let below = bounds.height - box.maxY - DesktopMetrics.footer - 18
         let down = workspace.state.welcome ? below >= minimum || below >= above : above < minimum && below > above
         let width = min(size.width, bounds.width - 24)
         let height = min(size.height, max(minimum - 16, down ? below : above), bounds.height - 24)
         let x = max(12, min(box.minX, bounds.width - 12 - width))
-        let y = max(10, min(bounds.height - height - 8, down ? box.maxY + 7 : box.minY - height - 7))
+        let y = max(10, min(bounds.height - height - 8, down ? box.maxY + 8 : box.minY - height - 8))
         return NSRect(x: x, y: y, width: width, height: height)
     }
 }
@@ -50,7 +71,7 @@ extension Plane {
 /// The active window owns the sheet and its key handler. Page state stays in
 /// SwiftUI for its entire lifetime, including appearance previews and resizing.
 @MainActor
-final class SettingsPanel: GlassOverlay {
+final class SettingsPanel: DesktopOverlay {
     private weak var client: ChatWindow?
     private let selection: NSRange
     private let epoch: Int?
@@ -80,7 +101,12 @@ final class SettingsPanel: GlassOverlay {
         epoch = window.session.connectedEpoch
         let body = window.body
         selection = body.editor.input.selectedRange()
-        card = Panel(body.look, .notice)
+        let kind: Panel.Kind = switch route {
+        case .settings, .access: .settings
+        case .presets: .menu
+        default: .dialog
+        }
+        card = Panel(body.look, kind)
         super.init(frame: body.bounds)
         body.settingsPanel = self
         wantsLayer = true
@@ -112,10 +138,22 @@ final class SettingsPanel: GlassOverlay {
         }
         page = NSHostingView(rootView: content(context))
         page.matchContainer()
+        page.wantsLayer = true
+        page.layer?.cornerCurve = .continuous
+        page.layer?.cornerRadius = card.radius
+        page.layer?.masksToBounds = true
         card.install(page)
         apply()
         needsLayout = true
         layoutSubtreeIfNeeded()
+        if body.look.animatesControls {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = DesktopMotion.enterDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer?.add(fade, forKey: "settings.open")
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -143,7 +181,8 @@ final class SettingsPanel: GlassOverlay {
     func apply() {
         card.apply()
         guard let look = client?.body.look else { return }
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(route == .presets ? 0 : look.isDark ? 0.2 : 0.08).cgColor
+        layer?.backgroundColor = (route == .presets ? NSColor.clear : look.palette.scrim).cgColor
+        if !look.animatesControls { layer?.removeAnimation(forKey: "settings.open") }
         page.appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
         needsLayout = true
     }
@@ -151,7 +190,6 @@ final class SettingsPanel: GlassOverlay {
     func peek(_ active: Bool) {
         // Keep the same hit target until the user releases the preview control.
         alphaValue = active ? 0.08 : 1
-        revealWorkspaceBackground(behind: card)
     }
 
     override func layout() {
@@ -162,11 +200,12 @@ final class SettingsPanel: GlassOverlay {
             let rect = anchored(size, minimum: 300, in: body)
             card.place(rect.minX, rect.minY, rect.width, rect.height)
         } else {
-            let w = min(bounds.width - 24, size.width), h = min(bounds.height - 42, size.height)
-            card.place((bounds.width - w) / 2, max(32, (bounds.height - h) / 2), w, h)
+            let inset: CGFloat = bounds.width < 760 ? 16 : 32
+            let w = min(bounds.width - inset * 2, size.width)
+            let h = min(bounds.height - 64, size.height)
+            card.place((bounds.width - w) / 2, (bounds.height - h) / 2, w, h)
         }
         page.frame = card.bounds.insetBy(dx: 1, dy: 1)
-        revealWorkspaceBackground(behind: card)
     }
 
     func handle(_ event: NSEvent) -> Bool {

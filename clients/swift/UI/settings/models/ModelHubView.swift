@@ -32,15 +32,15 @@ private struct ModelSurface: View {
                 VStack(spacing: 0) {
                     if desk.loading || desk.page == nil {
                         HStack {
-                            Text(desk.presetMode == nil ? "模型中心" : "模型预设").font(.glass(.panelTitle))
+                            Text(desk.presetMode == nil ? "模型中心" : "模型预设").font(.desktop(.panelTitle))
                             Spacer()
-                            HubAction("关闭", icon: "xmark", iconOnly: true) { desk.context.close() }
+                            HubClose(title: "关闭") { desk.context.close() }
                         }.padding(14)
                         Spacer()
                         if desk.loading { ProgressView("正在读取模型目录…").controlSize(.small) }
                         Spacer()
                     } else if desk.presetMode != nil {
-                        PresetPanel(compact: compact, short: area.size.height < 275)
+                        PresetEditor(compact: compact, short: area.size.height < 275)
                     } else {
                         HubPanel(rail: area.size.width >= 990, compact: compact, width: area.size.width)
                     }
@@ -50,7 +50,7 @@ private struct ModelSurface: View {
                             Text(message).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             if desk.stale { HubAction("刷新", icon: "arrow.clockwise") { desk.reload() } }
-                            else { HubAction("关闭提示", icon: "xmark", iconOnly: true) { desk.message = nil } }
+                            else { HubClose(title: "关闭提示") { desk.message = nil } }
                         }
                         .padding(.horizontal, 15).padding(.vertical, 4)
                         .foregroundStyle(Color(nsColor: p.warning))
@@ -64,15 +64,16 @@ private struct ModelSurface: View {
                     Color(nsColor: p.scrim).onTapGesture { desk.cancelOverlay() }
                     HubOverlay(strip: strip, height: area.size.height)
                         .padding(area.size.height < 270 ? 8 : 14)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(desk.look.animatesControls ? .move(edge: .bottom).combined(with: .opacity) : .identity)
                 }
                 if desk.saving {
                     Color(nsColor: p.scrim)
                     ProgressView("正在应用…").controlSize(.small)
-                        .padding(16).background(GlassInset(palette: p))
+                        .padding(16).background(DesktopSurface(palette: p, role: .dialog))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: desk.strip != nil)
             .onAppear { desk.narrow = compact; desk.begin() }
             .hubObserve(compact) { smaller in
                 desk.narrow = smaller
@@ -80,9 +81,8 @@ private struct ModelSurface: View {
             }
             .onDisappear { desk.end() }
         }
-        .font(.glass(.label))
-        .foregroundStyle(Color(nsColor: p.ink))
-        .tint(Color(nsColor: p.accent))
+        .font(.desktop(.label))
+        .settingsAppearance(desk.look, refresh: desk.objectWillChange)
         .environmentObject(desk)
         .clipped()
     }
@@ -100,13 +100,12 @@ private struct HubPanel: View {
             Divider()
             HStack(spacing: 0) {
                 if rail {
-                    sidebar.frame(width: min(200, width * 0.18))
+                    sidebar.frame(width: min(224, width * 0.20))
                     Divider()
                 }
                 if !compact || !desk.info {
                     HubBrowserView(compact: compact)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(nsColor: desk.look.palette.control).opacity(0.24))
                 }
                 if !compact { Divider() }
                 if !compact || desk.info {
@@ -126,10 +125,9 @@ private struct HubPanel: View {
             if desk.target != nil {
                 HubAction("返回上一步", icon: "chevron.left", iconOnly: true) { desk.finishPicking() }
             } else {
-                Image(systemName: "cpu").settingsSymbol().foregroundStyle(Color(nsColor: p.secondary))
-                    .accessibilityHidden(true)
+                NianGaoSymbol(.chip, desk.look, size: 20)
             }
-            Text("模型中心").font(.glass(.panelTitle)).fixedSize()
+            Text("模型中心").font(.desktop(.title)).fixedSize()
             if !rail {
                 Menu {
                     ForEach(desk.scopeList.indices, id: \.self) { index in
@@ -147,12 +145,12 @@ private struct HubPanel: View {
                         Text(desk.scopeTitle(desk.scope)).lineLimit(1)
                         Text(String(desk.scopeCount(desk.scope))).monospacedDigit()
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.down").font(.system(size: 10))
+                        NianGaoSymbol(.down, desk.look, size: 14)
                     }
-                    .padding(.horizontal, 10).frame(height: 29)
-                    .background(GlassInset(palette: p))
-                    .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-                        .strokeBorder(Color(nsColor: p.accent).opacity(desk.rail ? 1 : 0), lineWidth: GlassStroke.focus))
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .background(DesktopSurface(palette: p, role: .tile, radius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
+                        .strokeBorder(Color(nsColor: p.accent).opacity(desk.rail ? 1 : 0), lineWidth: DesktopStroke.focus))
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
                 .frame(width: width < 535 ? 110 : 142).accessibilityLabel("选择模型范围")
@@ -161,7 +159,7 @@ private struct HubPanel: View {
                 HubInput(field: .search, title: "搜索模型或供应商").frame(maxWidth: 420)
                     .padding(.leading, rail ? 10 : 0)
             } else if !compact {
-                Text("角色指派仅限本会话，轮换与备用链由工作区共用").font(.glass(.caption)).foregroundStyle(Color(nsColor: p.muted)).lineLimit(1)
+                Text("角色指派仅限本会话，轮换与备用链由工作区共用").font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted)).lineLimit(1)
             }
             Spacer(minLength: 0)
             if !desk.editable && !desk.saving { HubToken(title: "只读") }
@@ -173,10 +171,10 @@ private struct HubPanel: View {
                     desk.field = nil
                 }
             }
-            HubAction("关闭模型中心", icon: "xmark", iconOnly: true) { desk.leave() }
+            HubClose(title: "关闭模型中心") { desk.leave() }
         }
         .padding(.horizontal, compact ? 13 : 20)
-        .frame(height: compact ? 52 : 58)
+        .frame(height: compact ? 52 : 60)
     }
 
     private var sidebar: some View {
@@ -186,13 +184,13 @@ private struct HubPanel: View {
         let others = all.compactMap(\.provider).filter { !desk.scopeAuthorized($0) }
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     sideRow(.roles).id(0)
                     sideRow(.all).id(1)
                     ForEach([true, false], id: \.self) { available in
                         let ids = available ? enabled : others
                         if !ids.isEmpty {
-                            Text(available ? "供应商" : "未登录").font(.glass(.captionStrong))
+                            Text(available ? "供应商" : "未登录").font(.desktop(.captionStrong))
                                 .foregroundStyle(Color(nsColor: p.muted))
                                 .padding(.leading, 12).padding(.top, 16).padding(.bottom, 6)
                             ForEach(ids, id: \.self) { id in
@@ -200,8 +198,8 @@ private struct HubPanel: View {
                             }
                         }
                     }
-                }.padding(12)
-                .animation(desk.look.animatesControls ? GlassMotion.selection : nil, value: desk.scope)
+                }.padding(16)
+                .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: desk.scope)
             }
             .hubObserve(desk.scope) { scope in
                 if let index = all.firstIndex(of: scope) { proxy.scrollTo(index) }
@@ -217,22 +215,22 @@ private struct HubPanel: View {
             desk.chooseScope(scope)
         } label: {
             HStack(spacing: 6) {
-                if let id = scope.provider { ProviderMark(id: id, size: 17, look: desk.look) }
+                if let id = scope.provider { ProviderMark(id: id, size: 20, look: desk.look) }
                 else { Image(systemName: scope == .roles ? "sparkles" : "list.bullet").settingsSymbol() }
-                Text(desk.scopeTitle(scope)).font(.glass(selected ? .labelStrong : .label))
-                    .lineLimit(1).minimumScaleFactor(GlassTextRole.caption.size / GlassTextRole.labelStrong.size).allowsTightening(true)
+                Text(desk.scopeTitle(scope)).font(.desktop(selected ? .bodyStrong : .body))
+                    .lineLimit(1).minimumScaleFactor(DesktopTextRole.caption.size / DesktopTextRole.labelStrong.size).allowsTightening(true)
                 Spacer(minLength: 3)
                 if scope.provider != nil {
                     Circle().fill(Color(nsColor: permitted ? p.success : p.line)).frame(width: 6, height: 6)
                 }
-                if permitted { Text(String(desk.scopeCount(scope))).font(.glass(.caption)).monospacedDigit().foregroundStyle(Color(nsColor: p.muted)) }
+                if permitted { Text(String(desk.scopeCount(scope))).font(.desktop(.caption)).monospacedDigit().foregroundStyle(Color(nsColor: p.muted)) }
             }
-            .foregroundStyle(Color(nsColor: selected ? p.ink : p.secondary))
-            .padding(.horizontal, 10).frame(height: 36)
+            .foregroundStyle(Color(nsColor: permitted ? p.ink : p.secondary))
+            .padding(.horizontal, 8).frame(height: 32)
             .background(HubHighlight(active: selected, namespace: cursor, focused: desk.rail))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(desk.scopeTitle(scope))
     }

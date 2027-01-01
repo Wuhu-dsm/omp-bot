@@ -114,7 +114,7 @@ private final class SettingsProbe {
             options.controls.size = 19
             options.theme.reduceTransparency = true
         }
-        try check(!look.isDark && !look.usesGlass && look.options.controls.size == 19 &&
+        try check(!look.isDark && look.reduceTransparency && !look.allowsMenuBlur && look.options.controls.size == 19 &&
                   look.options.controls.font == .geist && look.savedOptions == DesktopOptions(), "preview leaked")
         first.change { $0.reset(.transparency) }
         try check(!look.options.theme.reduceTransparency && !look.isDark &&
@@ -564,6 +564,11 @@ extension SettingsProbe {
         try check(!look.isDark && light.1["深色"]?.accessibilityPerformPress?() == true, "inactive dark mode")
         try await wait { self.look.isDark }
         let dark = try await render(608, 448, locating: "浅色")
+        guard let mounted = self.host else { throw InspectionFailure("unmounted appearance preview") }
+        let pending = form.options, wasDirty = form.dirty
+        try await checkDisplayUpdates(mounted, form.objectWillChange)
+        try check(form.section == .appearance && form.options == pending && form.dirty == wasDirty,
+                  "accessibility update discarded the current preview")
         try check(light.0 != dark.0 && dark.1["浅色"] != nil, "unchanged appearance or missing light mode")
         let narrow = try await render(616, 438, locating: "settings.reset.外观模式")
         let present = ["settings.categories", "settings.title", "settings.search", "settings.apply",
@@ -585,8 +590,16 @@ extension SettingsProbe {
         try check(reset.isAccessibilityEnabled?() == true && reset.accessibilityPerformPress?() == true,
                   "explicit size cannot reset")
         try await wait { form.options.controls.customSize == nil }
-        try check(look.composerFont.pointSize == GlassTextRole.body.size &&
-                  look.chatFont(.readingBody).pointSize == GlassTextRole.readingBody.size, "lost type roles after reset")
+        try check(look.composerFont.pointSize == DesktopTextRole.input.size &&
+                  look.chatFont(.readingBody).pointSize == DesktopTextRole.readingBody.size, "lost type roles after reset")
+        // Both the colour and the size are back at their saved values.
+        let clean = try await render(800, 600)
+        try check(!form.dirty && clean.1["settings.finish"]?.isAccessibilityEnabled?() == true,
+                  "reset did not restore Done: \(clean.1.keys)")
+        try check(clean.1["settings.apply"] == nil && clean.1["settings.cancel"] == nil,
+                  "clean preferences still offer Apply or Cancel")
+        form.change { $0.controls.showMemory.toggle() }
+        try check(form.changedLocal && form.canApply, "missing pending preference for navigation")
         form.navigate(.keys)
         form.navigate(.general)
         form.navigate(.keys)
@@ -600,8 +613,11 @@ extension SettingsProbe {
         for destination in [PreferenceSection.agent, .config, .omp] {
             form.navigate(destination)
             let next = try await render(608, 448)
-            try check(next.0 != keys.0 && next.1["settings.title"] != nil && next.1["settings.apply"] != nil,
-                      "page \(destination) lost controls")
+            try check(form.section == destination && next.0 != keys.0, "did not render \(destination)")
+            try check(next.1["settings.title"] != nil, "missing title for \(destination)")
+            try check(form.changedLocal && next.1["settings.apply"]?.isAccessibilityEnabled?() == true &&
+                      next.1["settings.cancel"]?.isAccessibilityEnabled?() == true &&
+                      next.1["settings.finish"] == nil, "lost edits on \(destination): \(next.1.keys)")
         }
         var frames = Set<Int>()
         for tab in tabs {

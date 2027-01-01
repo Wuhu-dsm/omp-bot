@@ -7,6 +7,16 @@ final class InputText: NSTextView {
     var chipRanges: () -> [NSRange] = { [] }
     let badges = InlineBadges()
 
+    // Replacing the string alone carries the previous first glyph's fallback
+    // font and badge spacing into the next conversation or history entry.
+    func replaceDraft(_ value: String) {
+        let defaults = typingAttributes
+        string = value
+        if let storage = textStorage, storage.length > 0 {
+            storage.setAttributes(defaults, range: NSRange(location: 0, length: storage.length))
+        }
+    }
+
     override func paste(_ sender: Any?) {
         if receivePaste == nil { super.paste(sender) }
         else { _ = receivePaste?(.general, false) }
@@ -321,10 +331,10 @@ final class Recall {
         if target < 0 {
             shelf?.items = parked ?? []
             parked = nil
-            input.string = draft
+            input.replaceDraft(draft)
         } else {
             let source = history[target].draft()
-            input.string = source.text
+            input.replaceDraft(source.text)
             shelf?.items = source.items
         }
         cursor = target

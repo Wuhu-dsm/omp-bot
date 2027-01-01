@@ -1,0 +1,24 @@
+#dock{--rail-ink:var(--ink);--rail-hover:var(--panel);background:var(--bg);padding:18px 0;gap:4px}
+#dock button:focus-visible{outline-offset:1px}
+#workspace #dock .circle{width:44px;height:44px;position:relative;color:var(--rail-ink);transition:none}
+#dock .dockset{gap:12px}
+#workspace #dock button:is([aria-pressed=true],:focus-visible){background-color:var(--rail-hover);color:var(--ink)}
+#dock .ic,#dock .create-pen{width:24px;height:24px;pointer-events:none}
+#dock .rail-glyph,#dock .create-pen{display:block;pointer-events:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;fill:none;overflow:visible}
+#dock .rail-glyph{width:32px;height:32px}
+#dock .create-pen{stroke-width:1.75}
+#dock .ink{stroke-dasharray:8;stroke-dashoffset:8;opacity:0}
+#dock .pencil,#dock [data-shape=paw] path{transform-box:fill-box;transform-origin:center}
+#dock button::after{
+ position:absolute;content:attr(aria-label);display:block;font:400 13px/18px var(--ui);white-space:nowrap;
+ background:var(--popup);color:var(--ink);border-radius:8px;padding:5px 8px;box-shadow:0 3px 12px #0002;
+ left:calc(100% + 12px);top:50%;opacity:0;pointer-events:none;transform:translate(-3px,-50%) scale(.97);transform-origin:left center;transition:opacity 100ms,transform 140ms var(--ease)
+}
+#dock button:focus-visible::after{opacity:1;transform:translate(0,-50%)}
+@media(hover:hover){
+ #workspace #dock button.circle:hover{background-color:var(--rail-hover);color:var(--ink)}
+ #dock button:hover::after{opacity:1;transform:translate(0,-50%)}
+ #dock:has(button:hover) button:focus-visible:not(:hover)::after{opacity:0}
+}
+@media(max-height:610px){#dock{padding:7px 0}#dock .dockset{gap:6px}}
+@media(max-height:350px){#dock .dockset{gap:0}#workspace #dock .circle{width:38px;height:38px}}

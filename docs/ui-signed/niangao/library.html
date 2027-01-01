@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-accent="rose">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file:; script-src 'self' file:; frame-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>年糕组件库</title>
+<link rel="stylesheet" href="shell/appearance.css">
+<link rel="stylesheet" href="shell/components.css">
+<link rel="stylesheet" href="catalog/library.css">
+<script defer src="catalog/items.js"></script>
+<script defer src="catalog/library.js"></script>
+</head>
+<body>
+<aside id="catalog" aria-label="组件导航">
+ <a class="brand" href="#overview"><span><img src="portraits/idle.webp" alt=""></span>年糕组件库</a>
+ <label class="lookup"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+  <input type="search" id="query" placeholder="搜索组件或用途" autocomplete="off" aria-label="搜索组件或用途"><kbd>/</kbd>
+ </label>
+ <nav id="index" aria-label="组件列表"></nav>
+ <p id="noHits" hidden>没有相关组件<button id="clear">清空搜索</button></p>
+</aside>
+<button id="dimmer" aria-label="收起导航" hidden></button>
+<main>
+ <header>
+  <button id="nav" aria-label="展开导航" aria-controls="catalog" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9 4v16"/></svg></button>
+  <div class="path"><span id="group"></span><i>/</i><span id="status"></span></div>
+  <a id="full" href="index.html" target="_blank" rel="noopener">独立打开<svg viewBox="0 0 24 24"><path d="m5 19 14-14M6 5h13v13"/></svg></a>
+ </header>
+ <section id="body">
+  <h1 id="name" tabindex="-1"></h1>
+  <p id="hint"></p>
+  <div class="toolbar">
+   <div id="states" role="group" aria-label="初始状态"></div>
+   <div class="switches" role="group" aria-label="展示选项">
+    <button id="width" aria-pressed="false" title="切换 390 像素窄窗"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M11 18h2"/></svg>窄窗</button>
+    <button id="reduce" aria-pressed="false" title="切换减少动态效果"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>减动</button>
+    <button id="theme" aria-pressed="false" title="切换深浅主题"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>浅色</button>
+    <button id="reset" title="重置当前示例" aria-label="重置当前示例"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.2 5.5M4 5v7h7"/></svg></button>
+   </div>
+  </div>
+  <div id="stage"><iframe id="live" title="交互预览"></iframe></div>
+  <footer>
+   <p id="note">仅限本地体验。发送、审批和登录不会发起请求，重置会清除示例改动。</p>
+   <dl>
+    <dt>组件组合</dt><dd id="parts"></dd>
+    <dt id="demoTitle">复用写法</dt><dd id="demo"><code></code></dd>
+    <dt>交互稿源</dt><dd><a id="source" target="_blank" rel="noopener"></a></dd>
+    <dt>原生实现</dt><dd><a id="swift" target="_blank" rel="noopener"></a><span id="referenceOnly" hidden>仅供交互参考，应用中没有此页面。</span></dd>
+   </dl>
+  </footer>
+ </section>
+</main>
+</body>
+</html>

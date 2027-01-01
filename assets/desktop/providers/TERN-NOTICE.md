@@ -108,3 +108,10 @@ SOFTWARE.
 
 Every `provider-*` logo, from LobeHub or drawn from the provider's own site or docs, and the
 `github` and `gitlab` marks are trademarks of their owners, shown only to name them.
+
+## macOS rendering
+
+This distribution adds spaces between adjacent elliptical arc parameters in twelve Tern v1.0.8
+provider SVGs so AppKit reads the original path coordinates. In the Poolside alpha mask, the
+gradient stops explicitly use white to preserve opacity in renderers that apply luminance masks.
+The visible colors, path geometry and opacity values are unchanged.

@@ -1,0 +1,66 @@
+:root {
+ color-scheme:dark;
+ --ui:-apple-system,BlinkMacSystemFont,system-ui,'PingFang SC',sans-serif;
+ --rounded:ui-rounded,'SF Pro Rounded',var(--ui);
+ --text:var(--ui);--label:var(--ui);
+ --code:ui-monospace,SFMono-Regular,Menlo,monospace;
+ --bg:#181819;--sidebar:#181819;--surface:#1f1f20;
+ --dialog:#28292b;--tile:#414244;--primary:#0064d4;--panel:#28292b;--popup:#323435;--code-bg:#28292b;--profile:#383b3d;
+ --ink:#fff;--sub:#c4c6c9;--muted:#a1a4a8;--faint:#818487;
+ --tertiary:#f1f6ff61;--line:#ffffff1f;--highlight:#ffffff0f;
+ --hover:#ffffff10;--selected:#343435;--active:#ffffff1f;
+ --tray:#323232;--menu:#383838cc;--veil:#0006;--thumb:#525456;
+ --accent:#0074e8;--on:var(--ink);--focus:#43a9ff;--link:#1793ff;--switch:#ffffff52;
+ --shade:0 2px 8px #11111214,0 2px 16px #1111120a;
+ --elevated:0 4px 12px #1111121f,0 6px 24px #11111214,inset 0 1px var(--highlight);
+ --modal:0 6px 16px #11111229,0 8px 32px #1111121f,inset 0 1px var(--highlight);
+ --hover-light:1.12;--ease:cubic-bezier(.15,1,.4,1);--press:cubic-bezier(.19,.9,.3,1);
+ --menu-blur:blur(60px);--overlap:42px;
+ background:var(--bg);color:var(--ink);
+ font:400 14px/1.5 var(--ui);font-synthesis:none;-webkit-font-smoothing:antialiased;
+}
+:root[data-mode=light]{
+ color-scheme:light;
+ --bg:#fcfcfc;--sidebar:#f3f4f5;--surface:#e9eaeb;--dialog:#fcfcfc;--tile:#efefef;--panel:#f3f4f5;
+ --popup:#fff;--code-bg:#f3f4f5;--profile:#fff;--thumb:white;
+ --ink:#111112;--sub:#4b4d4f;--muted:#626569;--faint:#818487;
+ --tertiary:#0007115e;--line:#0000001a;--highlight:#ffffffa3;
+ --hover:#0000000d;--selected:#00000013;--active:#00000013;
+ --tray:#fefefe;--menu:#ffffffc2;--veil:#0000001a;
+ --accent:#cbe5ff;--focus:#1277d2;--link:#0064d4;--switch:#0008144a;--hover-light:.94;
+}
+:root[data-type=round]{--text:var(--rounded);--label:var(--rounded)}
+:root[data-type=mono]{--text:var(--code);--label:var(--code)}
+:root.solid{--menu:var(--tray);--menu-blur:none;--overlap:0px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ :root:not(.solid){--menu:var(--tray);--overlap:0px}
+}
+:is(nav,header,button,label,.seg,#presence,#threads h3){user-select:none;-webkit-user-select:none}
+#workspace .seg,#ng-stage #ng-suits{isolation:isolate;position:relative}
+.seg .slider,#ng-suits .slider{
+ position:absolute;z-index:-1;inset:3px auto 3px 0;border-radius:9px;background:var(--thumb);
+ box-shadow:0 1px 3px #0002,0 0 0 .5px #0000000d;pointer-events:none;
+}
+#ng-suits .slider{border-radius:14px}
+#workspace .seg button[aria-pressed=true],#ng-stage #ng-suits button[aria-pressed=true]{
+ color:var(--ink);background:none;box-shadow:none
+}
+#workspace .seg button{color:var(--sub);font-weight:500}
+#workspace .seg button[aria-pressed=true]{color:var(--ink)}
+#workspace .seg button[aria-pressed=true]:hover{background:none}
+.seg.ready .slider,#ng-suits.ready .slider{transition:transform .24s var(--ease),width .24s var(--ease),background-color .16s}
+:root.reduce .slider{transition:none!important}
+@supports (corner-shape:superellipse(1.39)){
+ :is(#settings,.popup,#ng-stage,#cursor,#workspace .thread){
+  corner-shape:superellipse(1.39)
+ }
+ #cursor,#workspace .thread{border-radius:12px}
+ #settings{border-radius:30px}
+ .popup{border-radius:24px}
+}
+@media (max-width:420px){#workspace .seg button{padding-inline:7px}#settings{padding:14px 17px 18px}}
+@media (prefers-contrast:more){
+ :root,:root[data-mode=light]{--sub:var(--ink);--muted:var(--ink);--line:var(--faint);--menu:var(--tray);--menu-blur:none;--overlap:0px}
+}
+
+@supports (animation-timing-function:linear(0,1)){:root{--send-ease:linear(0,0.02262,0.0788,0.15466,0.24024,0.32859,0.41503,0.49656,0.57141,0.63871,0.6982,0.75005,0.79468,0.83269,0.86474,0.89151,0.91369,0.93191,0.94676,0.95877,0.96841,0.97607,0.98212,0.98685,0.99051,0.99332,0.99545,0.99704,0.99821,0.99905,0.99965,1.00005,1);--slide-ease:linear(0,0.02189,0.0767,0.15133,0.23619,0.32441,0.41128,0.49367,0.56967,0.63828,0.69912,0.75224,0.79802,0.837,0.86981,0.89715,0.9197,0.93811,0.95299,0.96489,0.97431,0.98168,0.98737,0.99171,0.99495,0.99733,0.99904,1.00022,1.00101,1.00149,1.00175,1.00186,1);--pane-ease:linear(0,0.02163,0.07506,0.14685,0.22761,0.31091,0.39248,0.46964,0.54085,0.60535,0.6629,0.71366,0.75798,0.79635,0.82934,0.85753,0.88147,0.90171,0.91874,0.93301,0.94493,0.95484,0.96307,0.96986,0.97547,0.98008,0.98386,0.98695,0.98947,0.99152,0.99319,0.99454,1);--disclose:linear(0,0.0398,0.12805,0.23407,0.34134,0.44159,0.5312,0.60914,0.67572,0.73191,0.77893,0.81805,0.85046,0.87721,0.89926,0.91739,0.93229,0.94451,0.95454,0.96277,0.9695,0.97503,0.97955,0.98325,0.98629,0.98877,0.99081,0.99247,0.99384,0.99495,0.99587,0.99662,1)}}

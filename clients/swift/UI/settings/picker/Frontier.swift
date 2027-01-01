@@ -5,7 +5,7 @@ import OmpClient
 struct ModelFrontier: View {
     let page: ModelCenter
     let selected: String?
-    let look: DesktopAppearance
+    let palette: Palette
 
     private var current: ModelCenter.Point? {
         page.points.first { $0.selector == selected || $0.routes.contains(selected ?? "") }
@@ -20,10 +20,9 @@ struct ModelFrontier: View {
     }
 
     var body: some View {
-        let palette = look.palette
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("模型前沿").font(.glass(.panelTitle))
+                Text("模型前沿").font(.desktop(.panelTitle))
                 Spacer(minLength: 6)
                 if let current {
                     Text("智能 \(number(current.intelligence)) · $\(number(current.price))")
@@ -53,7 +52,7 @@ struct ModelFrontier: View {
                 }
             }
         }
-        .font(.glass(.caption))
+        .font(.desktop(.caption))
         .foregroundStyle(Color(nsColor: palette.ink))
         .padding(16)
         .allowsHitTesting(false)
@@ -63,7 +62,7 @@ struct ModelFrontier: View {
         guard size.width > 90, size.height > 75,
               let minPrice = page.points.map(\.price).min(), let maxPrice = page.points.map(\.price).max(),
               let low = page.points.map(\.intelligence).min(), let high = page.points.map(\.intelligence).max() else { return }
-        let palette = look.palette, secondary = Color(nsColor: palette.secondary)
+        let secondary = Color(nsColor: palette.secondary)
         let accent = Color(nsColor: palette.accent)
         let ink = Color(nsColor: palette.ink)
         let grid = CGRect(x: 32, y: 16, width: size.width - 41, height: size.height - 40)
@@ -82,10 +81,10 @@ struct ModelFrontier: View {
             line.move(to: start)
             line.addLine(to: end)
             context.stroke(line, with: .color(secondary.opacity(axis ? 0.4 : 0.22)),
-                           style: StrokeStyle(lineWidth: GlassStroke.separator, dash: axis ? [] : [3, 3]))
+                           style: StrokeStyle(lineWidth: DesktopStroke.separator, dash: axis ? [] : [3, 3]))
         }
         func caption(_ title: String, _ pt: CGPoint, _ anchor: UnitPoint) {
-            context.draw(Text(title).font(.glass(.micro)).foregroundColor(palette.usesGlass ? ink : secondary),
+            context.draw(Text(title).font(.desktop(.micro)).foregroundColor(palette.highContrast ? ink : secondary),
                          at: pt, anchor: anchor)
         }
         let strideX = max(1, ceil((maxX - minX) * 44 / grid.width))
@@ -109,11 +108,11 @@ struct ModelFrontier: View {
             let dot = CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)
             if on {
                 context.fill(Path(ellipseIn: dot.insetBy(dx: -9, dy: -9)), with: .color(accent.opacity(0.16)))
-                context.stroke(Path(ellipseIn: dot.insetBy(dx: -4, dy: -4)), with: .color(accent), lineWidth: GlassStroke.focus)
+                context.stroke(Path(ellipseIn: dot.insetBy(dx: -4, dy: -4)), with: .color(accent), lineWidth: DesktopStroke.focus)
             }
             context.fill(Path(ellipseIn: dot), with: .color(accent.opacity(on ? 1 : 0.82)))
-            context.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: palette.stock)), lineWidth: GlassStroke.hairline)
-            let text = context.resolve(Text(label(point)).font(.glass(.micro))
+            context.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: palette.stock)), lineWidth: DesktopStroke.hairline)
+            let text = context.resolve(Text(label(point)).font(.desktop(.micro))
                 .foregroundColor(ink))
             let width = min(grid.width, text.measure(in: CGSize(width: grid.width, height: 16)).width + 8)
             let box = CGRect(x: min(grid.maxX - width, max(grid.minX, center.x - width / 2)),

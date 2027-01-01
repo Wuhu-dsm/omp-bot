@@ -26,11 +26,11 @@
 
 ## macOS 界面选型
 
-新增界面优先用 SwiftUI。现有窗口由 AppKit 承载，[标题区](../clients/swift/UI/shell/WindowHeading.swift)通过一个常驻的 `NSHostingView` 接入，字标、按钮、交互和辅助功能作为同一组件更新。[Apple · NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview)
+现有 AppKit 窗口通过常驻 `NSHostingView` 接入 SwiftUI。[年糕 B 交互稿](ui-signed/niangao/index.html?scene=send&accent=rose)规定外观与动作。[矩阵](ui-spec.md#原型状态矩阵prototype-gate)限定可复用范围。新需求先确认可交互稿。原型和模拟数据不进入原生运行时。[Apple · NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview)
 
-- [Workspace](../clients/swift/UI/shell/Workspace.swift)传入外观和侧栏状态，SwiftUI 只保留悬停等局部状态，操作通过闭包回到原有命令。按窗口刷新回调同步侧栏、标题和内容的几何变化。左栏、字标和底栏共用一片随侧栏移动的玻璃，收起后保留底部材质。macOS 26 起导航、工具组、右抽屉、编辑器与提示卡使用系统液态玻璃，低版本使用系统材质，减少透明度或提高对比度时使用实色。[Apple · Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)
-- [SwiftUI 组件](macos-components.md)包含侧栏、会话列表、右侧详情与外观、标题工具组和编辑工具行。每个区域常驻一个内容宿主，配合独立材质底面。可见会话按 ID 请求缺失的标题。编辑工具行通过 `NSViewRepresentable` 沿用示例菜单和发送按钮，保留原生目标动作与焦点。
-- AppKit 继续管理窗口与菜单、输入法组合、富文本选择和滚动锚点。欢迎页的猫咪前景由 Metal 绘制，窗口背景采用当前明暗底色。需要从 SwiftUI 承载这些视图时，沿用现有原生实例和生命周期。[Apple · AppKit integration](https://developer.apple.com/documentation/swiftui/appkit-integration)
+- [Workspace](../clients/swift/UI/shell/Workspace.swift)控制左轨、列表、会话和资料栏的几何、焦点与遮挡，直接拖动实时重排，折展通过窗口刷新时钟同步。SwiftUI 只保留悬停等局部状态，选择、会话和审批继续调用原有命令。
+- [共享组件](macos-components.md)从 `DesktopAppearance` 读取色板、系统字体、减动、透明度和对比度。普通面层实底，系统模糊仅用于菜单。SwiftUI 与 AppKit 共用文字角色、组件尺寸与时序。可见会话按 ID 请求缺失标题，编辑工具保留原生目标动作与焦点。
+- AppKit 管理窗口、菜单、中文组合输入、富文本选区和滚动锚点。年糕的动画由 ImageIO 解码透明 WebP，通过原生视图限制圆形范围，失焦和遮挡暂停。服装选择只保存在当前本机配置域。切换外观继续使用原视图和选区。[Apple · AppKit integration](https://developer.apple.com/documentation/swiftui/appkit-integration)
 
 ## 窗口与会话
 

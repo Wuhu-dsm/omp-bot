@@ -18,15 +18,13 @@ func projectWindow(_ action: String, root: URL, assets: URL) async throws -> Any
     func tap(_ code: UInt16, _ mods: NSEvent.ModifierFlags = []) throws {
         try check(body.handle(key(code, "", mods)), "ignored project shortcut \(code)")
     }
-    if action != "project-usage-details" || client.session.service?.project == true {
-        try await wait { menu.modelsMenu.options.count == 3 }
-    }
-    if action == "project-usage-details" {
+    try await wait { menu.modelsMenu.options.count == 3 }
+    if action == "project-usage-details" || action == "personal-usage-details" {
         let status = body.status, meter = status.usage
         status.usageButton.performClick(nil)
         try await wait { meter.dashboard != nil }
         guard let report = meter.dashboard, let first = report.details else { throw InspectionFailure("missing details") }
-        if client.session.service?.project == true {
+        if action == "project-usage-details" {
             guard first.quota == nil, let priority = first.policy?.accounts.first?.priority,
                   let paused = first.budgets?.first?.paused else { throw InspectionFailure("missing project policy") }
             status.closeUsage()
@@ -103,11 +101,13 @@ func projectWindow(_ action: String, root: URL, assets: URL) async throws -> Any
         try await client.session.select("late")
         try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("late-request").path) }
         try await client.session.select("main")
-        try await Task.sleep(for: .milliseconds(200))
-        try check(body.state.selected == "main" && body.editor.bar.rootView.model.contains("清风"),
-                  "late model response changed another conversation")
+        try await wait { !body.state.loading && menu.modelsMenu.sessionModel != nil }
         guard let link = client.session.connection else { throw InspectionFailure("lost selection") }
+        // The peer writes main, then the held stale response, before serving this read.
         let chosen = try await link.models("main")
+        try check(body.state.selected == "main" && body.editor.bar.rootView.model.contains("清风")
+                  && menu.modelsMenu.sessionModel == chosen.model,
+                  "late model response changed another conversation")
         try check(input.string == draft, "switch did not restore the original draft")
         input.setSelectedRange(NSRange(location: 0, length: input.string.utf16.count))
         type("切换前草稿")

@@ -325,7 +325,6 @@ final class ModelMenu {
             modified: directory?.modified != nil, selectable: !saving && !options.isEmpty)
         let requiresCatalog = project
         editor.modelReady = !saving && (!requiresCatalog || current != nil)
-        editor.attachments.project = project
         editor.attachments.visionUnknown = requiresCatalog && current?.vision == nil
         if requiresCatalog { editor.attachments.vision = current?.vision == true }
 

@@ -65,7 +65,8 @@ final class RichControls {
     }
     private var controls: [NSView] = []
     private var cards: [Card] = []
-    static let radius = GlassMetrics.controlRadius + 4
+    static let radius = DesktopMetrics.controlRadius
+    static let headerHeight: CGFloat = 32
     var cardFrames: [NSRect] { cards.map(\.rect) }
     var cardBounds: NSRect { cards.reduce(.null) { $0.union($1.rect) } }
 
@@ -82,48 +83,23 @@ final class RichControls {
 
     func draw(_ dirty: NSRect, theme: DesktopAppearance) {
         let p = theme.palette
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let radius = Self.radius
         for card in cards where card.rect.intersects(dirty) {
             let rect = card.rect
-            let body = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            let body = NSBezierPath(roundedRect: rect, xRadius: Self.radius, yRadius: Self.radius)
+            p.code.setFill()
+            body.fill()
             NSGraphicsContext.saveGraphicsState()
-            if theme.usesGlass {
-                body.addClip()
-                p.control.withAlphaComponent(0.17).setFill()
-                body.fill()
-            } else {
-                NSGraphicsContext.saveGraphicsState()
-                let shadow = NSShadow()
-                shadow.shadowColor = p.shadow.withAlphaComponent(theme.isDark ? 0.16 : 0.08)
-                shadow.shadowOffset = .init(width: 0, height: -2)
-                shadow.shadowBlurRadius = 7
-                shadow.set()
-                p.control.setFill()
-                body.fill()
-                NSGraphicsContext.restoreGraphicsState()
-                body.addClip()
-                NSGradient(starting: p.shine.withAlphaComponent(theme.isDark ? 0.06 : 0.46),
-                           ending: p.ink.withAlphaComponent(0.025))?
-                    .draw(from: rect.origin, to: NSPoint(x: rect.maxX, y: rect.maxY), options: [])
-            }
-            p.ink.withAlphaComponent(theme.isDark ? 0.075 : 0.05).setFill()
+            body.addClip()
+            p.agentBubble.setFill()
             NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: card.header).fill()
-            p.ink.withAlphaComponent(contrast ? 0.1 : 0.045).setFill()
+            p.ink.withAlphaComponent(p.highContrast ? 0.1 : 0.045).setFill()
             for band in card.stripes where band.intersects(dirty) { band.fill() }
-            if contrast {
-                p.ink.setStroke()
-                body.lineWidth = GlassStroke.contrast
-                body.stroke()
-            } else if !theme.usesGlass {
-                let edge = NSBezierPath()
-                edge.move(to: NSPoint(x: rect.minX + radius, y: rect.minY + GlassStroke.hairline))
-                edge.line(to: NSPoint(x: rect.maxX - radius, y: rect.minY + GlassStroke.hairline))
-                p.shine.withAlphaComponent(theme.isDark ? 0.13 : 0.48).setStroke()
-                edge.lineWidth = GlassStroke.hairline
-                edge.stroke()
-            }
             NSGraphicsContext.restoreGraphicsState()
+            if p.highContrast {
+                p.ink.setStroke()
+                body.lineWidth = DesktopStroke.contrast
+                body.stroke()
+            }
         }
     }
 
@@ -185,26 +161,37 @@ final class RichControls {
                 }
             case let .code(language, source, preview, key):
                 let height = last.maxY - first.minY
-                cards.append(Card(rect: NSRect(x: x, y: y, width: width, height: height), header: 35, stripes: []))
+                var cardWidth = width
+                if preview == nil, width > 512 {
+                    var widest: CGFloat = 512
+                    layout.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, stop in
+                        widest = max(widest, ceil(used.maxX) + 20)
+                        if widest >= width { stop.pointee = true }
+                    }
+                    cardWidth = min(widest, width)
+                }
+                let header = Self.headerHeight
+                cards.append(Card(rect: NSRect(x: x, y: y, width: cardWidth, height: height), header: header, stripes: []))
                 let title = language == "chart" ? "图表" : language == "svg" ? "SVG" : language == "mermaid" ? "Mermaid" : language.isEmpty ? "代码" : language
                 let label = caption(title)
                 label.font = theme.font(.captionStrong)
                 label.textColor = theme.palette.secondary
                 label.lineBreakMode = .byTruncatingTail
-                add(label, NSRect(x: x + 14, y: y + 10, width: max(0, width - (key == nil ? 96 : 154)), height: 18))
-                let copy = TranscriptCopy(theme, "复制代码", text: "复制", source: source, board: board)
-                add(copy, NSRect(x: x + max(0, width - 74), y: y + 4, width: min(67, width), height: 26))
+                add(label, NSRect(x: x + 16, y: y + 7, width: max(0, cardWidth - (key == nil ? 60 : 110)), height: 18))
+                let copy = TranscriptCopy(theme, "复制代码", source: source, board: board)
+                copy.radius = 14
+                add(copy, NSRect(x: x + max(0, cardWidth - 36), y: y + 2, width: min(28, cardWidth), height: 28))
                 if let key {
                     let label = preview == nil ? "预览 \(title)" : "查看 \(title) 代码"
                     let toggle = Action(theme, label, text: preview == nil ? "预览" : "代码", role: .caption)
                     toggle.perform = { [weak doc] in doc?.toggleSource(key) }
-                    add(toggle, NSRect(x: x + max(0, width - 126), y: y + 4, width: 50, height: 26))
+                    add(toggle, NSRect(x: x + max(0, cardWidth - 88), y: y + 2, width: 50, height: 28))
                 }
                 if let preview {
                     let picture = NSImageView(image: preview)
                     picture.setAccessibilityLabel(title)
                     picture.imageScaling = .scaleProportionallyUpOrDown
-                    add(picture, NSRect(x: x + 12, y: y + 40, width: max(1, width - 24), height: max(1, height - 52)))
+                    add(picture, NSRect(x: x + 12, y: y + header + 6, width: max(1, cardWidth - 24), height: max(1, height - header - 12)))
                 }
             }
         }

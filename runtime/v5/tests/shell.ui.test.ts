@@ -159,7 +159,7 @@ test("distinguish external locks and uncertain recovery", async () => {
 });
 
 test("reverse moving panels and block approval behind the narrow overlay", async () => {
-  expect(await windowCase("panels")).toEqual([252, 1028, 0]);
+  expect(await windowCase("panels")).toEqual([318, 920, 0]);
 });
 
 test("render symbolic run states without status copy", async () => {
@@ -174,7 +174,7 @@ test("restore the editor after reversing welcome transitions", async () => {
   expect(await windowCase("stage")).toEqual(["首行\n次行", "欢迎", "会话"]);
 });
 
-test("keep both rails translucent in light and dark and solid on request", async () => {
+test("resize the session list and keep both rails opaque in light and dark", async () => {
   expect(await windowCase("rails")).toEqual(["light", "dark"]);
 });
 
@@ -277,7 +277,7 @@ test("anchor slash and reference lists without displacing the welcome tray", asy
   expect(await windowCase("completion-placement")).toEqual([18, 0]);
 });
 
-test("update open completion surfaces across glass and solid themes", async () => {
+test("update open completion surfaces across themes and transparency preferences", async () => {
   expect(await windowCase("completion-theme")).toEqual([8, 0]);
 });
 

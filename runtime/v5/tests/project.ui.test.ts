@@ -9,8 +9,9 @@ import { compileShell, windowCase } from "./shell.ts";
 
 beforeAll(compileShell, 360000);
 
-async function modelWindow(mode: "project-panels" | "project-quick" | "project-choice" | "project-vision" | "project-reply" | "project-usage" | "project-usage-details",
-  domain: "project" | "personal" = "project") {
+async function modelWindow(mode: "project-panels" | "project-quick" | "project-choice" | "project-vision" | "project-reply" | "project-usage" | "project-usage-details" | "personal-usage-details") {
+  const personal = mode === "personal-usage-details";
+  const details = personal || mode === "project-usage-details";
   const choices: string[] = [], submitted: string[] = [];
   const provider = "local", context = 32768;
   const items = [
@@ -19,6 +20,7 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
     { id: "opaque", title: "星河", provider: "external", selector: "external/opaque", context, levels: [] },
   ];
   let model = "first", effort = "high";
+  let answerLate: (() => void) | undefined;
   const run = { id: "moving", conversation: "main", seq: 1, state: "running", model, effort };
   const previous = { id: "past", role: "assistant", text: "第一段答案", thinking: "公开摘要甲" };
   const answer = { id: "answer", role: "assistant", text: "修订🐾", thinking: "公开摘要乙" };
@@ -33,13 +35,13 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
     switch (query.method) {
       case "sessions.page": return reply({ items: [], revision: 0, next: null });
       case "service.info": return reply({ configured: true, model: "星河", vision: true,
-        ...(domain === "project" ? { project: true, workspace } : { project: true }),
+        project: true, workspace,
         active: 0, running: false, stopping: false });
       case "sessions.edit": return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus": return reply({ conversation });
       case "runs.list": return reply(started ? [run] : []);
       case "usage.dashboard":
-        if (mode === "project-usage-details") {
+        if (details) {
           const refresh = Boolean(query.params.refresh);
           submitted.push(JSON.stringify(query.params.details) + ":" + refresh);
           if (submitted.length === 2)
@@ -49,12 +51,12 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
             const day = new Date(generatedAt - (370 - i) * 86400000).toISOString().slice(0, 10);
             return i === 370 ? { day, level: 4, requests: 4, cost: 0.25 } : { day, level: 0, requests: 0, cost: 0 };
           });
-          const available = domain === "personal" && !refresh;
+          const available = personal && !refresh;
           const quota = { provider, fetchedAt: generatedAt, limits: [
             { label: "monthly", unit: "credits", remaining: 17, durationMs: 18000000, resetAt },
           ] };
           return reply(dashboard.parse({ generatedAt, partial: true, priced: true, days,
-            quotaStatus: domain === "project" ? "unsupported" : refresh ? "unavailable" : "available",
+            quotaStatus: !personal ? "unsupported" : refresh ? "unavailable" : "available",
             providers: available ? [{ provider, name: provider, windows: [{ label: "monthly", resetAt }] }] : [],
             activeDays: 1, longestStreak: 1, totalRequests: 4, monthRequests: 4, totalCost: 0.25, monthCost: 0.25,
             models: [
@@ -63,7 +65,7 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
               { provider, model: "unknown", requests: 1, missing: 1,
                 input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 },
             ], details: { timeZone: "Asia/Shanghai", quota: available ? quota : undefined,
-              ...(domain === "project" && {
+              ...(!personal && {
                 policy: { defaultReservePct: 11, accounts: [{ provider, id: "synthetic", priority: 12 }] },
                 budgets: [{ model, limit: 1, remaining: 0, unit: "turns", paused: true }],
               }) },
@@ -143,11 +145,17 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
       case "models.list":
         if (conversation === "missing") return reply({ items, model: "second", effort: "auto" });
         if (conversation === "late") {
+          answerLate = () => reply({ items, model: "opaque" });
           writeFileSync(join(workspace, "../late-request"), "received");
-          setTimeout(() => reply({ items, model: "opaque" }), 120);
           return;
         }
-        return reply({ items, model, effort, source: model === "second" ? "session" : "project" });
+        reply({ items, model, effort, source: model === "second" ? "session" : "project" });
+        // Serialize the stale reply behind the new selection, regardless of window layout cost.
+        if (conversation === "main" && answerLate) {
+          answerLate();
+          answerLate = undefined;
+        }
+        return;
       default:
         submitted.push(query.method);
         return reply({});
@@ -156,7 +164,8 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
     workspace = join(root, "workspace");
     writeFileSync(join(root, "draft.png"), photo(32));
     return windowCase(action, root);
-  }, ["models", "richReply", "usageDashboard", ...(mode === "project-quick" || mode === "project-panels" ? ["modelCenter"] : []), ...(mode === "project-usage-details" ? ["usageDetails"] : [])]);
+  }, ["models", "richReply", "usageDashboard", ...(mode === "project-quick" || mode === "project-panels" ? ["modelCenter"] : []), ...(details ? ["usageDetails"] : [])]);
+  expect(answerLate).toBeUndefined();
   return { ui, choices, submitted };
 }
 
@@ -164,7 +173,7 @@ test("M5.5 refresh negotiated usage details without carrying missing balances fo
   expect(await modelWindow("project-usage-details")).toEqual({
     ui: ["Asia/Shanghai", 12, true, "unsupported"], choices: [], submitted: ["true:false"],
   });
-  expect(await modelWindow("project-usage-details", "personal")).toEqual({
+  expect(await modelWindow("personal-usage-details")).toEqual({
     ui: ["Asia/Shanghai", "credits", 17, 18000000, Date.parse("2025-01-04T05:00:00Z"), "unavailable",
       true, [["200", "0", "50", "1"], ["—", "—", "—", "2"], ["—", "—", "—", "1"]], "—"],
     choices: [], submitted: ["true:false", "true:true", "true:false", "true:true"],

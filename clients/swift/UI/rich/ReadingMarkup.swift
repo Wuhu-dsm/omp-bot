@@ -32,10 +32,10 @@ final class ReadingMarkup {
     private let relativeTo: URL?
     private var palette: Palette { theme.palette }
     private var lineHeight: CGFloat {
-        max(GlassTextRole.readingBody.lineHeight, theme.chatFont(.readingBody).pointSize + 9)
+        max(DesktopTextRole.readingBody.lineHeight, theme.chatFont(.readingBody).pointSize + 6)
     }
 
-    private func textFont(_ role: GlassTextRole) -> NSFont {
+    private func textFont(_ role: DesktopTextRole) -> NSFont {
         role == .readingBody || role == .readingStrong ? theme.chatFont(role) : theme.font(role)
     }
 
@@ -64,7 +64,7 @@ final class ReadingMarkup {
         if let style = text.attribute(.paragraphStyle, at: last, effectiveRange: nil) as? NSParagraphStyle,
            style.textBlocks.isEmpty, let copy = style.mutableCopy() as? NSMutableParagraphStyle {
             // Rich blocks already reserve a trailing gap. Keep one interval between turns.
-            if line.role == "assistant", relativeTo == nil { copy.paragraphSpacing = 30 }
+            if line.role == "assistant", relativeTo == nil { copy.paragraphSpacing = ReplyBubbles.turnGap }
             else { copy.paragraphSpacing += 14 }
             text.addAttribute(.paragraphStyle, value: copy, range: end)
         }
@@ -121,14 +121,14 @@ final class ReadingMarkup {
             }
             return
         }
-        reserved(40)
+        reserved(RichControls.headerHeight)
         if let preview {
             let scale = min((max(1, width - 24)) / preview.size.width, 350 / preview.size.height)
             reserved(max(54, ceil(preview.size.height * scale) + 12), gap: 10)
         } else {
             let code = CodeStyle.attributed(source, language: language, theme: theme)
-            append(code, height: 21, indent: 15)
-            reserved(12, gap: 10)
+            append(code, height: DesktopTextRole.code.lineHeight, indent: 20)
+            reserved(16, gap: DesktopMetrics.bubbleGap)
         }
         parts.append((NSRange(location: start, length: text.length - start - 1),
                       .code(language: language, source: source, preview: preview, key: graphic == nil ? nil : key)))
@@ -253,7 +253,7 @@ final class ReadingMarkup {
             let heading = raw.prefix(while: { $0 == "#" }).count
             if (1...6).contains(heading), raw.dropFirst(heading).first == " " {
                 flushProse()
-                let roles: [GlassTextRole] = [.readingTitle1, .readingTitle2, .readingTitle3,
+                let roles: [DesktopTextRole] = [.readingTitle1, .readingTitle2, .readingTitle3,
                                               .readingTitle4, .readingTitle5, .readingTitle6]
                 let role = roles[heading - 1]
                 let title = inline(String(raw.dropFirst(heading + 1)), role: role)
@@ -309,8 +309,8 @@ final class ReadingMarkup {
         return result as String
     }
 
-    private func inline(_ source: String, role: GlassTextRole = .readingBody) -> NSAttributedString {
-        MathText.inline(source, size: textFont(role).pointSize, ink: palette.ink, code: theme.font(.code)) { markdown($0, role: role) }
+    private func inline(_ source: String, role: DesktopTextRole = .readingBody) -> NSAttributedString {
+        MathText.inline(source, size: textFont(role).pointSize, theme: theme) { markdown($0, role: role) }
     }
 
     // Foundation treats punctuation against a word as a delimiter boundary. A temporary
@@ -349,10 +349,9 @@ final class ReadingMarkup {
         return (corrected, true)
     }
 
-    private func markdown(_ source: String, role: GlassTextRole) -> NSAttributedString {
+    private func markdown(_ source: String, role: DesktopTextRole) -> NSAttributedString {
         let normal: [NSAttributedString.Key: Any] = [
-            .font: textFont(role), .foregroundColor: palette.ink,
-            .kern: role == .readingBody || role == .readingStrong ? 0.3 : 0,
+            .font: textFont(role), .foregroundColor: palette.ink
         ]
         let input = explicitLinks(source)
         guard input.contains(where: { "*_[~`<\\&".contains($0) }) else {
@@ -366,14 +365,14 @@ final class ReadingMarkup {
             var attrs = normal
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
-                let size = role == .readingBody || role == .readingStrong ? GlassTextRole.code.size : max(12, role.size - 2)
+                let size = role == .readingBody || role == .readingStrong ? DesktopTextRole.code.size : max(12, role.size - 2)
                 attrs[.font] = theme.font(.code, size: size)
                 attrs[.kern] = 0
                 attrs[InlineCode.attribute] = size
             } else if intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
                 attrs[.font] = textFont(role == .readingBody ? .readingStrong : role)
-                // Negative percentages stroke and fill the bundled W05 face without changing advances.
-                attrs[.strokeWidth] = intent.contains(.stronglyEmphasized) ? -2.6 : -1.0
+                // Preserve the emphasis hierarchy without changing line advances.
+                attrs[.strokeWidth] = intent.contains(.stronglyEmphasized) ? -1.25 : -0.5
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             var visible = String(markup[run.range].characters)
@@ -393,7 +392,7 @@ final class ReadingMarkup {
     }
 
     private func formula(_ source: String) -> NSAttributedString {
-        MathText.render(source, size: 19, ink: palette.ink)
+        MathText.render(source, size: 19, theme: theme)
             ?? NSAttributedString(string: source, attributes: [.font: theme.font(.code), .foregroundColor: palette.ink])
     }
 }

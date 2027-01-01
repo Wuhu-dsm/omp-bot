@@ -171,25 +171,46 @@ struct ContextMap {
     }
 }
 
+struct ContextGauge: View {
+    let report: UsageReport?
+    let palette: Palette
+
+    var fraction: Double? {
+        guard let report, report.capacity > 0 else { return nil }
+        return min(1, Double(report.used) / Double(report.capacity))
+    }
+    var atLimit: Bool {
+        guard let report, let threshold = report.threshold else { return false }
+        return report.used >= threshold
+    }
+    var body: some View {
+        let ink = Color(nsColor: atLimit ? palette.warning : palette.secondary)
+        ZStack {
+            Circle().strokeBorder(ink, lineWidth: 1.6)
+            if let fraction, fraction > 0 {
+                // Stroke to the centre, leaving a 1.6 pt inset from the outer ring.
+                Circle().trim(from: 0, to: fraction).stroke(ink, lineWidth: 4.8)
+                    .frame(width: 4.8, height: 4.8).rotationEffect(.degrees(-90))
+            }
+        }.frame(width: 16, height: 16)
+    }
+}
+
 struct UsageRing: View {
     @ObservedObject var meter: UsageState
     let palette: Palette
-    @Environment(\.accessibilityReduceMotion) var reduced
+    var motion = true
     var body: some View {
-        let usage = meter.report.map { min(1, Double($0.used) / Double(max(1, $0.capacity))) }
-        let value = usage?.formatted(.percent.precision(.fractionLength(1))) ?? "暂无报告"
+        let gauge = ContextGauge(report: meter.report, palette: palette)
+        let value = gauge.fraction.map(ContextMap.percent) ?? "暂无报告"
         Button { meter.onContext?() } label: {
-            ZStack {
-                Circle().stroke(Color(nsColor: palette.secondary).opacity(0.30), lineWidth: 1.5)
-                Circle().trim(from: 0, to: usage ?? 0).stroke(Color(nsColor: palette.accent),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-            }.frame(width: 14, height: 14).frame(width: 26, height: 26)
-        }.buttonStyle(GlassPress(motion: !reduced))
+            gauge.frame(maxWidth: 32, maxHeight: 32)
+        }.buttonStyle(DesktopPress(motion: motion, radius: 16, palette: palette))
             .accessibilityLabel("查看上下文").accessibilityValue(value).help("上下文 · " + value)
     }
 }
 
-final class UsageOverlay: GlassOverlay {
+final class UsageOverlay: DesktopOverlay {
     let surface: Panel
     private(set) lazy var host = NSHostingView(rootView: content())
     private weak var anchor: NSView?
@@ -202,16 +223,16 @@ final class UsageOverlay: GlassOverlay {
         self.theme = theme
         self.meter = meter
         self.anchor = anchor
-        surface = Panel(theme, .notice)
+        surface = Panel(theme, meter.section == .context ? .info : .dialog)
         super.init(frame: .zero)
         wantsLayer = true
         host.matchContainer()
         surface.install(host)
         install(surface)
         apply()
-        if theme.animatesControls {
+        if theme.animatesControls && meter.section != .context {
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.duration = GlassMotion.hoverDuration
+            fade.duration = DesktopMotion.enterDuration
             fade.fromValue = 0
             fade.toValue = 1
             layer?.add(fade, forKey: "entry")
@@ -220,8 +241,8 @@ final class UsageOverlay: GlassOverlay {
 
     required init?(coder: NSCoder) { nil }
 
-    private func content() -> UsagePanel {
-        UsagePanel(meter: meter, palette: theme.palette, dark: theme.isDark, motion: theme.animatesControls) {
+    private func content() -> UsageReportView {
+        UsageReportView(meter: meter, look: theme, palette: theme.palette, dark: theme.isDark, motion: theme.animatesControls) {
             [weak self] in self?.onDismiss?()
         }
     }
@@ -235,24 +256,28 @@ final class UsageOverlay: GlassOverlay {
     override func layout() {
         super.layout()
         let context = meter.section == .context
-        let width = min(context ? 606 : 960, max(0, bounds.width - 32))
-        let idealHeight: CGFloat = context ? (meter.report == nil ? 230 : 620) : 648
+        let contextWidth = meter.report == nil ? DesktopMetrics.infoWidth : 606
+        let width = min(context ? contextWidth : 960, max(0, bounds.width - 32))
+        let idealHeight: CGFloat = context ? (meter.report == nil ? 164 : 620) : 648
         let height = min(idealHeight, max(0, bounds.height - 88))
         var x = bounds.midX - width / 2, y = bounds.midY - height / 2
         anchored = false
         if context, let anchor, !anchor.isHiddenOrHasHiddenAncestor {
             let toolbar = anchor.convert(anchor.bounds, to: self)
-            let top = toolbar.minY - height - 6
-            if top >= 44 && toolbar.maxY <= bounds.maxY {
+            let top = toolbar.minY - height - 8
+            let below = toolbar.maxY + 8
+            let roomBelow = below + height <= bounds.height - DesktopMetrics.footer - 8
+            if roomBelow || (top >= 44 && toolbar.maxY <= bounds.maxY) {
                 x = min(bounds.width - width - 16, max(16, toolbar.maxX - width))
-                y = top
+                y = roomBelow ? below : top
                 anchored = true
             }
         }
         layer?.backgroundColor = anchored ? nil : theme.palette.scrim.cgColor
+        let entering = context && surface.frame.isEmpty
         surface.place(x, y, width, height)
-        revealWorkspaceBackground(behind: surface)
         host.frame = surface.bounds
+        if entering { surface.reveal(fromBelow: !anchored || y < bounds.midY) }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -260,15 +285,16 @@ final class UsageOverlay: GlassOverlay {
     }
 }
 
-struct UsagePanel: View {
+struct UsageReportView: View {
     @ObservedObject var meter: UsageState
+    let look: DesktopAppearance
     let palette: Palette
     let dark, motion: Bool
     let dismiss: () -> Void
     private var context: Bool { meter.section == .context }
     var title: String { context ? "上下文" : "模型用量" }
     private var secondary: Color { Color(nsColor: palette.secondary) }
-    private var rule: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: GlassStroke.separator) }
+    private var rule: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: DesktopStroke.separator) }
 
     var footer: String {
         if context, let report = meter.report {
@@ -285,17 +311,20 @@ struct UsagePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: context ? "square.3.layers.3d" : "gauge.with.dots.needle.50percent")
-                Text(title).font(.glass(.panelTitle)).fixedSize()
+                if context { ContextGauge(report: meter.report, palette: palette).accessibilityHidden(true) }
+                else { NianGaoSymbol(.gauge, look, size: 20) }
+                Text(title).font(.desktop(context ? .title : .panelTitle)).fixedSize()
                 if context, let model = meter.report?.model {
                     Text("· " + model).foregroundStyle(secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                Button(action: dismiss) { Image(systemName: "xmark").font(.body).frame(width: 30, height: 30) }
+                Button(action: dismiss) { NianGaoSymbol(.close, look, size: 18) }
+                    .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .close))
                     .help("关闭").accessibilityLabel("关闭" + title)
             }
-            .font(.glass(.panelTitle)).padding(.horizontal, 16).frame(height: 49)
-            rule
+            .font(.desktop(context ? .title : .panelTitle)).padding(.horizontal, DesktopMetrics.infoInset)
+            .padding(.top, context ? 8 : 0).frame(height: context ? 52 : 49)
+            if !context { rule }
             GeometryReader { geometry in
                 ScrollView {
                     if context {
@@ -303,9 +332,12 @@ struct UsagePanel: View {
                             ContextChart(report: report, map: ContextMap(report), palette: palette,
                                          motion: motion, compact: geometry.size.width < 560,
                                          short: geometry.size.height < 350)
-                                .padding(.horizontal, 16).padding(.vertical, 12)
+                                .padding(.horizontal, DesktopMetrics.infoInset).padding(.vertical, 12)
+                            Text(footer).font(.desktop(.caption)).foregroundStyle(secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, DesktopMetrics.infoInset).padding(.bottom, 12)
                         } else {
-                            Text("暂无用量报告").font(.glass(.body))
+                            Text("暂无用量报告").font(.desktop(.body))
                                 .multilineTextAlignment(.center)
                                 .frame(width: geometry.size.width, height: geometry.size.height)
                         }
@@ -315,19 +347,23 @@ struct UsagePanel: View {
                     }
                 }
             }
-            rule
-            HStack {
-                if !footer.isEmpty { Text(footer).font(.glass(.caption)).foregroundStyle(secondary).lineLimit(2) }
-                Spacer(minLength: 6)
-                Button(action: dismiss) {
-                    Text("关闭").font(.glass(.captionStrong)).padding(.horizontal, 13).frame(height: 29)
-                        .background(GlassInset(palette: palette))
-                }.fixedSize()
-            }.padding(.horizontal, 16).frame(height: 50)
+            if context {
+                Button("关闭", action: dismiss)
+                    .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .secondary, fullWidth: true))
+                    .padding([.horizontal, .bottom], DesktopMetrics.infoInset)
+            } else {
+                rule
+                HStack {
+                    if !footer.isEmpty { Text(footer).font(.desktop(.caption)).foregroundStyle(secondary).lineLimit(2) }
+                    Spacer(minLength: 6)
+                    Button("关闭", action: dismiss)
+                        .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .secondary))
+                }.padding(.horizontal, 16).frame(height: 50)
+            }
         }
-        .font(.glass(.label)).monospacedDigit()
+        .font(.desktop(.label)).monospacedDigit()
         .foregroundStyle(Color(nsColor: palette.ink))
-        .buttonStyle(GlassPress(motion: motion))
+        .buttonStyle(DesktopPress(motion: motion, palette: palette))
         .environment(\.colorScheme, dark ? .dark : .light)
     }
 

@@ -25,32 +25,53 @@ struct HubAction: View {
     }
 
     var body: some View {
-        let p = desk.look.palette
-        Button(action: run) {
-            HStack(spacing: 5) {
-                if let keyHint {
-                    Text(keyHint).font(.glass(.captionStrong)).padding(.horizontal, 4)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(Color(nsColor: p.control).opacity(0.66), in: RoundedRectangle(cornerRadius: 4))
+        let look = desk.look
+        let p = look.palette
+        Group {
+            if primary {
+                Button(action: run) {
+                    if destructive { Text(title).foregroundStyle(Color(nsColor: p.error)) }
+                    else { Text(title) }
                 }
-                if let icon { Image(systemName: icon).font(.system(size: iconOnly ? 14 : 12, weight: .medium)) }
-                if !iconOnly { Text(title).font(.glass(.labelStrong)) }
-            }
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, iconOnly ? 0 : primary ? 15 : 6)
-            .frame(minWidth: iconOnly ? 28 : 0, minHeight: primary ? 32 : 28)
-            .foregroundStyle(Color(nsColor: primary ? p.sendForeground : destructive ? p.error : p.ink))
-            .background {
-                if primary {
-                    Capsule().fill(Color(nsColor: destructive ? p.error : p.primary))
-                        .shadow(color: Color(nsColor: p.shadow).opacity(0.12), radius: 2, y: 1)
+                .buttonStyle(DesktopButtonStyle(palette: p, motion: look.animatesControls,
+                                                kind: destructive ? .secondary : .primary))
+                .fixedSize()
+            } else {
+                Button(action: run) {
+                    HStack(spacing: 5) {
+                        if let keyHint {
+                            Text(keyHint).font(.desktop(.captionStrong)).padding(.horizontal, 4)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(DesktopSurface(palette: p, role: .tile, radius: 5))
+                        }
+                        if let icon { Image(systemName: icon).font(.system(size: iconOnly ? 14 : 12, weight: .medium)) }
+                        if !iconOnly { Text(title).font(.desktop(.labelStrong)) }
+                    }
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, iconOnly ? 0 : 6)
+                    .frame(minWidth: iconOnly ? 28 : 0, minHeight: 28)
+                    .foregroundStyle(Color(nsColor: destructive ? p.error : p.ink))
                 }
+                .buttonStyle(DesktopPress(motion: look.animatesControls, radius: iconOnly ? 14 : 10, palette: p))
+                .opacity(disabled ? 0.5 : 1)
             }
         }
-        .buttonStyle(GlassPress(motion: desk.look.animatesControls, radius: primary ? 16 : 9))
         .accessibilityLabel(title)
         .help(keyHint.map { title + " · " + $0 } ?? title)
-        .disabled(disabled).opacity(disabled ? 0.42 : 1)
+        .disabled(disabled)
+    }
+}
+
+struct HubClose: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let title: String
+    let run: () -> Void
+
+    var body: some View {
+        let look = desk.look
+        Button(action: run) { NianGaoSymbol(.close, look, size: 14) }
+            .buttonStyle(DesktopButtonStyle(palette: look.palette, motion: look.animatesControls, kind: .close))
+            .accessibilityLabel(title).help(title)
     }
 }
 
@@ -61,10 +82,10 @@ struct HubToken: View {
 
     var body: some View {
         let p = desk.look.palette
-        Text(title).font(.glass(.captionStrong)).lineLimit(1)
-            .foregroundStyle(Color(nsColor: active ? p.accent : p.muted))
+        Text(title).font(.desktop(.captionStrong)).lineLimit(1)
+            .foregroundStyle(Color(nsColor: active ? p.ink : p.secondary))
             .padding(.horizontal, 6).frame(height: 19)
-            .background(Color(nsColor: active ? p.picked : p.hover), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color(nsColor: active ? p.picked : p.control), in: Capsule())
     }
 }
 
@@ -80,10 +101,10 @@ struct HubInput: View {
         let binding = field == .search ? Binding(get: { desk.query }, set: { desk.search($0) }) :
             Binding(get: { desk.name }, set: { desk.name = String($0.prefix(65)); desk.message = nil })
         HStack(spacing: 8) {
-            if field == .search { Image(systemName: "magnifyingglass").foregroundStyle(Color(nsColor: p.muted)) }
+            if field == .search { NianGaoSymbol(.fieldSearch, look, size: 16).foregroundStyle(Color(nsColor: p.secondary)) }
             TextField(title, text: binding)
                 .textFieldStyle(.plain)
-                .font(.glass(.body))
+                .font(.desktop(.body))
                 .focused($focused)
                 .accessibilityLabel(title)
                 .onAppear { focused = desk.field == field }
@@ -100,10 +121,10 @@ struct HubInput: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(GlassInset(palette: p))
-        .overlay(RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-            .strokeBorder(Color(nsColor: p.glassFocus).opacity(focused ? 0.86 : 0), lineWidth: GlassStroke.focus))
+        .frame(height: 34)
+        .background(DesktopSurface(palette: p, role: .tile, radius: 17))
+        .overlay(Capsule()
+            .strokeBorder(Color(nsColor: p.focus).opacity(focused ? 1 : 0), lineWidth: DesktopStroke.focus))
     }
 }
 
@@ -116,8 +137,8 @@ struct HubEmpty: View {
     var body: some View {
         VStack(spacing: 9) {
             Image(systemName: symbol).font(.system(size: 21))
-            Text(title).font(.glass(.title))
-            if !detail.isEmpty { Text(detail).font(.glass(.caption)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+            Text(title).font(.desktop(.title))
+            if !detail.isEmpty { Text(detail).font(.desktop(.caption)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
         }
         .foregroundStyle(Color(nsColor: desk.look.palette.muted))
         .frame(maxWidth: .infinity).padding(.vertical, 15)
@@ -135,12 +156,12 @@ struct HubHighlight: View {
     var body: some View {
         if active {
             let p = desk.look.palette
-            let shape = RoundedRectangle(cornerRadius: GlassMetrics.controlRadius, style: .continuous)
-            GlassSelection(palette: p)
+            let shape = RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
+            DesktopSelection(palette: p)
                 .overlay {
                     if focused {
                         shape.strokeBorder(Color(nsColor: contrast == .increased ? p.ink : p.accent),
-                                           lineWidth: contrast == .increased ? GlassStroke.contrast : GlassStroke.focus)
+                                           lineWidth: contrast == .increased ? DesktopStroke.contrast : DesktopStroke.focus)
                     }
                 }
                 .matchedGeometryEffect(id: "cursor", in: namespace)

@@ -1,27 +1,20 @@
 import AppKit
 
 final class ReplyProgress: Plane {
-    private let title = caption("工作中")
-    private let sweep = CAGradientLayer()
     private let dots = [CALayer(), CALayer(), CALayer()]
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 74, height: 34))
+        super.init(frame: NSRect(x: 0, y: 0, width: 62, height: DesktopMetrics.bubbleHeight))
         isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel(title.stringValue)
-        title.setAccessibilityElement(false)
-        title.wantsLayer = true
-        title.place(-2, 7, 50, 20)
-        addSubview(title)
-        sweep.frame = title.bounds
-        sweep.startPoint = CGPoint(x: -0.8, y: 0.8)
-        sweep.endPoint = CGPoint(x: 1.8, y: 0.2)
+        setAccessibilityLabel("工作中")
         wantsLayer = true
+        layer?.cornerRadius = DesktopMetrics.bubbleRadius
         for (index, dot) in dots.enumerated() {
-            dot.frame = CGRect(x: 49 + 8 * index, y: 16, width: 4, height: 4)
-            dot.cornerRadius = 2
+            dot.frame = CGRect(x: DesktopMetrics.bubblePaddingX + CGFloat(index) * 12, y: bounds.midY - 4,
+                               width: 8, height: 8)
+            dot.cornerRadius = 4
             layer?.addSublayer(dot)
         }
     }
@@ -32,32 +25,50 @@ final class ReplyProgress: Plane {
 
     func show(_ visible: Bool, theme: DesktopAppearance) {
         guard visible || !isHidden else { return }
+        let entering = isHidden
         isHidden = !visible
-        let animate = visible && theme.animatesControls && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let muted = NSColor.black.withAlphaComponent(0.64).cgColor
-        let strong = NSColor.black.cgColor
-        sweep.colors = theme.isDark ? [muted, strong, muted] : [strong, muted, strong]
-        title.font = theme.font(.bodyStrong)
-        title.textColor = theme.isDark ? theme.palette.ink : theme.palette.secondary
-        title.layer?.mask = animate ? sweep : nil
-        if animate, sweep.animation(forKey: "shine") == nil {
-            let shine = CABasicAnimation(keyPath: "locations")
-            shine.fromValue = [0, 0.14, 0.28]
-            shine.toValue = [0.72, 0.86, 1]
-            shine.duration = 2.1
-            shine.repeatCount = .infinity
-            sweep.add(shine, forKey: "shine")
+        let p = theme.palette
+        let animate = visible && theme.animatesControls && !p.highContrast
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        layer?.backgroundColor = p.agentBubble.cgColor
+        layer?.borderColor = p.ink.cgColor
+        layer?.borderWidth = p.highContrast ? DesktopStroke.contrast : 0
+        if !animate {
+            layer?.removeAnimation(forKey: "enter")
+        } else if entering {
+            let move = CABasicAnimation(keyPath: "transform.translation.y")
+            move.fromValue = 8
+            move.toValue = 0
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            let group = CAAnimationGroup()
+            group.duration = 0.3
+            move.duration = group.duration
+            fade.duration = group.duration
+            group.animations = [move, fade]
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer?.add(group, forKey: "enter")
         }
-        if !animate { sweep.removeAllAnimations() }
         for (index, dot) in dots.enumerated() {
-            dot.backgroundColor = theme.palette.accent.cgColor
+            dot.backgroundColor = (p.highContrast ? p.ink : p.tertiary).cgColor
             guard animate else { dot.removeAllAnimations(); continue }
             guard dot.animation(forKey: "pulse") == nil else { continue }
+            let rise = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            rise.values = [-2, 0, -2]
+            rise.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.8, 0, 1, 1),
+                                    CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1)]
+            rise.duration = 1
+            rise.beginTime = dot.convertTime(CACurrentMediaTime(), from: nil) + 0.15 * Double(index)
+            rise.repeatCount = .infinity
+            dot.add(rise, forKey: "rise")
             let pulse = CAKeyframeAnimation(keyPath: "opacity")
-            pulse.values = [0.32, 1, 0.32, 0.32]
-            pulse.keyTimes = [0, 0.24, 0.48, 1]
-            pulse.duration = 1.15
-            pulse.timeOffset = 1.15 - 0.13 * Double(index)
+            pulse.values = [1, 1, 0.25, 0.25, 1]
+            pulse.keyTimes = [0, 0.22, 0.39, 0.83, 1]
+            pulse.duration = 1.2
+            pulse.timeOffset = [0, 0.8, 0.4][index]
             pulse.repeatCount = .infinity
             dot.add(pulse, forKey: "pulse")
         }

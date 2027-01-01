@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-accent="rose">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>年糕组件示例</title>
+<link rel="stylesheet" href="../shell/layout.css">
+<link rel="stylesheet" href="../shell/transitions.css">
+<link rel="stylesheet" href="../shell/appearance.css">
+<link rel="stylesheet" href="../shell/components.css">
+<link rel="stylesheet" href="../shell/approval.css">
+<link rel="stylesheet" href="examples.css">
+<script defer src="../shell/segment.js"></script>
+<script defer src="items.js"></script>
+<script defer src="examples.js"></script>
+<script defer src="business.js"></script>
+</head>
+<body>
+<main id="workspace">
+ <section id="sample" aria-label="示例">
+  <div id="content"></div>
+  <p id="message" role="status" aria-live="polite"></p>
+ </section>
+ <small id="local">本地交互示例，刷新后重置。</small>
+</main>
+</body>
+</html>

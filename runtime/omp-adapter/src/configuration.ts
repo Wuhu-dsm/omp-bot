@@ -87,6 +87,7 @@ export type Domain = {
   workspace: string; agent: string; project?: boolean; grant?: Permission;
   port?: number; personal?: string | true; oauthDatabase?: string; modelConfig?: string; providers: ProviderGrant[];
 };
+export const sessionApprovalMode = "always-ask";
 export const advisorOptions = { reviewMode: "agent-end", syncBacklog: "strict" } as const;
 
 export const modelControlsKeys = new Set(["modelRoles", "modelPresets", "modelPreset", "cycleOrder"]);
@@ -159,7 +160,7 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
   const boundary: Record<string, unknown> = project ? {} : {
     ...(domain.personal && { "retry.enabled": false }),
     "images.noAutoResize": true,
-    "tools.approvalMode": "always-ask",
+    "tools.approvalMode": sessionApprovalMode,
     "tools.approval": { read: "prompt", bash: "prompt" },
   };
   const preset = project || domain.personal ? api.defaultSessionModelPreset(source) : undefined;
@@ -184,6 +185,8 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
     external.set("advisor.syncBacklog", advisorOptions.syncBacklog);
   }
   if (project) {
+    // The session overlay wins over the configured value, which remains visible as its source.
+    external.set("tools.approvalMode", sessionApprovalMode);
     external.set("auth.accountPolicies", undefined);
     external.set("retry.usageReservePct", keys.get("retry.usageReservePct")?.get(operator));
     if (grant?.protectedInput) external.set("secrets.enabled", get("secrets.enabled"));
