@@ -454,7 +454,6 @@ const results = {
     stopping: z.boolean(),
     active: count,
     model: z.string().optional(),
-    chatOnly: z.literal(true).optional(),
     project: z.literal(true).optional(),
     workspace: z.string().max(4096).optional(),
     vision: z.boolean().optional(),

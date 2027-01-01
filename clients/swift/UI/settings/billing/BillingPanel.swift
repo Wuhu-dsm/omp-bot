@@ -70,7 +70,7 @@ struct BillingContent: View {
     private var toolbar: some View {
         let tabs = BillingFlow.Tab.allCases.filter { flow.project || $0 != .limits }
         return HStack(spacing: 12) {
-            GlassBadge(title: flow.project ? "当前项目" : context.session.service?.chatOnly == true ? "个人授权" : "本机记录",
+            GlassBadge(title: flow.project ? "当前项目" : "本机记录",
                        symbol: flow.project ? "folder" : "person", palette: palette, glass: context.look.usesGlass)
             PanelTabs(names: tabs.map(\.title), selected: flow.tab.rawValue, palette: palette,
                       motion: context.look.motion && !reduced) { flow.tab = tabs[$0] }

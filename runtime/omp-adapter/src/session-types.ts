@@ -46,7 +46,7 @@ type Agent = import("./accounts.ts").AccountSession & import("./project-mcp.ts")
     includeReasoning: false; reviewMode: "agent-end"; syncBacklog: "strict" }[], shared?: string): number;
   setAdvisorEnabled(enabled: boolean): boolean;
   getAdvisorAgent(): ProtectedSession["agent"] | undefined;
-  setActiveToolsByName(names: string[]): Promise<void>;
+  setActiveToolsByName(names: string[], options?: { modeSwitch: boolean }): Promise<void>;
   waitForRunEnd(): Promise<void>;
   settings: Settings;
   readonly serviceTierByFamily: Readonly<Record<string, string | undefined>>;

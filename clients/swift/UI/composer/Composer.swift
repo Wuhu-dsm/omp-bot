@@ -145,7 +145,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     private var stopping = false
     private(set) var interruptible = false
     private var welcome = true
-    private var chatOnly = false
     var welcomeInset: CGFloat { 47 }
     private(set) var preferredHeight: CGFloat = 133
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
@@ -238,7 +237,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             self?.onRevokeTools?(revokeGeneration)
         }
         return ComposerBar(usage: usage.onContext == nil || !theme.options.controls.showContext ? nil : usage, examples: examples, send: send,
-                    model: modelOverride ?? model, chatOnly: chatOnly, project: attachments.project, choose: input.isEditable ? onModel : nil,
+                    model: modelOverride ?? model, project: attachments.project, choose: input.isEditable ? onModel : nil,
                     canChoose: (modelReady || badge.selectable) && editable && !covered && !interruptible && ready, motion: theme.animatesControls,
                     enqueue: { [weak self] in self?.onFollowUp?() }, steer: interruptible ? onSteer : nil,
                     palette: theme.palette, dark: theme.isDark, glass: theme.usesGlass, revoke: revoke, automatic: automatic,
@@ -280,18 +279,15 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func update(welcome: Bool, editable: Bool, ready: Bool, active: Bool, stopping: Bool,
-                chatOnly: Bool, model: String?, placeholder: String) {
+                model: String?, placeholder: String) {
         self.welcome = welcome
         let readinessChanged = self.ready != ready
         self.ready = ready
         examples.isEnabled = editable && !covered
         self.stopping = stopping
         let caption = model ?? "未配置模型"
-        if self.chatOnly != chatOnly || self.model != caption {
-            self.chatOnly = chatOnly
-            self.model = caption
-            bar.rootView = controls()
-        }
+        self.model = caption
+        bar.rootView = controls()
         prompt.stringValue = placeholder
         if readinessChanged || self.editable != editable || input.isEditable != (editable && !covered) || interruptible != active {
             self.editable = editable

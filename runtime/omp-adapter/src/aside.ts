@@ -2,7 +2,6 @@ import type { Agent, Store } from "./session-types.ts";
 import type { PromptImage, projectTransport } from "./model.ts";
 import type { DeliveryTask } from "./delivery.ts";
 import type { ReplyDelta } from "./replies.ts";
-import type { guardProjectTools } from "./project-tools.ts";
 import { scan, type Binding } from "./journal.ts";
 import { composeTurn, type RichSDK } from "./rich-input.ts";
 import { verifySelections } from "./references.ts";
@@ -19,13 +18,8 @@ type Start = { record: Topic; history?: Turn[]; conversationKey: string };
 type Result = { replyText: string; assistantMessage: { stopReason: string }; messages?: object[] };
 type Query = { readTools: { names: string[] } };
 type Ephemeral = { model: unknown; runEphemeralTurn(args: Query): Promise<Result> };
-type Runner = {
-  runToolCallPreflightBefore(id: string, tool: { name: string }, args: Record<string, unknown>, ctx?: unknown):
-    Promise<{ block?: boolean; reason?: string } | undefined>;
-};
 export type AsideAgent = {
   agent: { state: { messages: object[]; streamMessage: unknown }; replaceMessages(messages: object[]): void };
-  extensionRunner?: Runner;
   runEphemeralTurn(args: Query): Promise<Result>;
 };
 export type AsideAPI = {
@@ -42,7 +36,7 @@ export type AsideAPI = {
 export type Side = { answer: string; branch: boolean; mode: "answer" | "blocked" | "suggestion"; text?: string };
 export type SideState = {
   inject?: boolean; transport?: ReturnType<typeof projectTransport>; controller?: AbortController;
-  replay?: object[]; scope?: Scope; project?: ReturnType<typeof guardProjectTools>; busy: boolean;
+  replay?: object[]; scope?: Scope; busy: boolean;
   invalid: boolean; session: Agent; store: Store; binding: Binding; rich: RichSDK;
 };
 
@@ -74,22 +68,12 @@ async function prefix(api: RichSDK, dir: string, binding: Binding | null, parent
 }
 
 // Side reads run through a separate SDK tool slate, outside the primary
-// agent loop. Keep its own preflight and approval, and cap at the authorized
-// intersection. With no guard available, grant no runnable tools.
-function sideAccess(item: SideState, signal: AbortSignal) {
-  const { session, project } = item;
-  const runner = session.extensionRunner, before = runner?.runToolCallPreflightBefore;
-  if (!project || !runner || !before) return { names: [] as string[], release() {} };
-  const names = session.getEnabledToolNames().filter(name =>
+// agent loop. Keep the SDK preflight and limit the slate to enabled read tools.
+function sideTools(item: SideState) {
+  const { session } = item;
+  if (!item.scope) return [] as string[];
+  return session.getEnabledToolNames().filter(name =>
     ["read", "grep", "glob"].includes(name) && session.getActiveToolNames().includes(name));
-  runner.runToolCallPreflightBefore = async (id, tool, args, ctx) => {
-    const check = await before.call(runner, id, tool, args, ctx);
-    if (check?.block) return check;
-    if (!names.includes(tool.name) || !await project.sideTool(id, tool, args, signal))
-      return { block: true, reason: "此侧问无权读取该项目资源。" };
-    return check;
-  };
-  return { names, release() { runner.runToolCallPreflightBefore = before; } };
 }
 
 function render(item: SideState, task: DeliveryTask, text: string): Prompt {
@@ -125,7 +109,7 @@ export async function ask(item: SideState, dir: string, task: DeliveryTask, delt
   const { agent } = session;
   const own = agent.state.messages, stream = agent.state.streamMessage;
   const prepare = session.prepareConversationRequest;
-  const access = sideAccess(item, signal);
+  const allowed = sideTools(item);
   let status: Turn["status"] = "error", answer = "";
   try {
     // The SDK owns ephemeral snapshot construction, including the in-flight
@@ -140,7 +124,7 @@ export async function ask(item: SideState, dir: string, task: DeliveryTask, delt
     const result = await rich.runBtwTurn({
       model: session.model,
       runEphemeralTurn(query) {
-        const names = query.readTools.names.filter(name => access.names.includes(name));
+        const names = query.readTools.names.filter(name => allowed.includes(name));
         return session.runEphemeralTurn({ ...query, readTools: { names } });
       },
     }, { ...prompt, history: start.history, replay: item.replay,
@@ -165,7 +149,6 @@ export async function ask(item: SideState, dir: string, task: DeliveryTask, delt
     agent.replaceMessages(own);
     agent.state.streamMessage = stream;
     session.prepareConversationRequest = prepare;
-    access.release();
     item.controller = undefined;
     if (status !== "complete") item.replay = undefined;
     await history.upsert(rich.patchLatestBtwTurn(start.record, { status, answer, updatedAt: Date.now() }));

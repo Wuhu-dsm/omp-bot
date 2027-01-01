@@ -6,7 +6,6 @@ import type { bindPrediction } from "./model.ts";
 import type { LocalMcp } from "./project-mcp.ts";
 import { recallDuring } from "./project-memory.ts";
 import { classify, summaryPermit } from "./project-network.ts";
-import type { guardProjectTools } from "./project-tools.ts";
 import { bindProtected } from "./protected-input.ts";
 import { publicReplies, type ReplyDelta } from "./replies.ts";
 import { composeTurn, mainContext, type AsideView, type RichSDK as InputSDK } from "./rich-input.ts";
@@ -44,7 +43,6 @@ export type Opened = SideState & {
   store: Store;
   binding: Binding;
   approve?: Approval;
-  project?: ReturnType<typeof guardProjectTools>;
   mcp?: LocalMcp;
   invalid: boolean;
   busy: boolean;
@@ -98,7 +96,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
       ...(task.model && { admitted: { model: task.model, effort: task.effort } }),
       ...(task.edit && { edit: task.edit.model ?
         { model: task.edit.model, effort: task.edit.effort, account: task.edit.account, role: task.edit.role } : null }),
-      usage: measure(item.session, item.meter, !!item.project && type === completeType, item.serving?.()),
+      usage: measure(item.session, item.meter, !!item.scope && type === completeType, item.serving?.()),
       ...(reason && { reason }),
       ...(tip && tip !== answer && (type === completeType || task.checkout?.summarize) ? { tip } : {}),
       ...(task.action && { operation: task.action.operation, before }),
@@ -132,7 +130,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
   item.approve = events.approve;
   let ended = false, overflow = false;
   const protectedTurn = !!item.scope && !!task.chips?.some(chip => chip.reference?.kind === "s");
-  const progress = item.project && events.progress ? toolEvents(events.progress, item.mcp?.has) : undefined;
+  const progress = item.scope && events.progress ? toolEvents(events.progress, item.mcp?.has) : undefined;
   const permit = summaryPermit(item.summary, !!task.checkout?.summarize, events.cancelled, session.sessionId);
   const forward = publicReplies(events.delta);
   item.transport?.begin();
@@ -141,8 +139,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     permit.receive(event);
     if (event.type === "auto_compaction_start" && event.reason === "overflow") overflow = true;
     progress?.(event);
-    if (event.type === "tool_execution_end" && event.toolCallId) item.project?.finished(event.toolCallId, !event.isError);
-    if (item.project && ["agent_start", "agent_end", "agent_pause", "auto_retry_start", "auto_retry_end"].includes(event.type))
+    if (item.scope && ["agent_start", "agent_end", "agent_pause", "auto_retry_start", "auto_retry_end"].includes(event.type))
       events.pause?.(event.type);
     if (event.type === "agent_end") ended = true;
     if (event.type === "message_start" && event.message) item.steering?.started(event.message);
@@ -174,7 +171,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     if (task.action) {
       const action = task.action;
       const summarize = ["compact", "handoff"].includes(action.operation);
-      if (!before || !item.project || !host.maintenance || action.version !== item.version ||
+      if (!before || !item.scope || !host.maintenance || action.version !== item.version ||
           (summarize && !item.summary))
         throw new InputRefused("local_command");
       const api = await host.maintenance();
@@ -222,7 +219,6 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
       ? classify({ ...item.classification, session: session.sessionId }, send) : send());
     if (state) return { state };
     await session.waitForRunEnd();
-    await item.project?.clear();
     await steering.close();
     await store.flush();
     if (!ended || session.isRunActive || item.invalid) throw Error("unconfirmed_turn");
@@ -232,7 +228,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     const answer = branch
       .slice(from)
       .findLast((e) => e.type === "message" && e.message?.role === "assistant");
-    if (answer?.message?.stopReason === "aborted" && (events.cancelled() || !item.project)) {
+    if (answer?.message?.stopReason === "aborted" && (events.cancelled() || !item.scope)) {
       item.version = current(sessionPath(host.sessions, binding));
       return { state: "cancelled" } as const;
     }
@@ -260,7 +256,6 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     item.approve = undefined;
     try {
       item.scope?.restoreFallbacks();
-      await item.project?.clear();
     } finally {
       remove();
       if (item.invalid || protectedTurn || item.controls?.borrowed) await host.retire();

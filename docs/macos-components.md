@@ -1,6 +1,6 @@
 # catboy 的 macOS 界面组件
 
-[架构分工](architecture.md#macos-界面选型) · [原型与校对](ui-spec.md#macos-校对顺序) · [同版实拍](acceptance/m1.md#macos-界面校对)
+[架构分工](architecture.md#macos-界面选型) · [原型与校对](ui-spec.md#macos-校对顺序) · [同版实拍](acceptance.md#macos-纯色外观治理)
 
 [GlassKit.swift](../clients/swift/UI/shell/Appearance/GlassKit.swift) 是共享样式入口。颜色取自当前浅色或深色的 `Palette`。窗口背景使用一层不透明底色。Metal 仅绘制欢迎猫咪前景。
 

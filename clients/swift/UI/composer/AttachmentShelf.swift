@@ -275,8 +275,6 @@ final class AttachmentShelf: ObservableObject {
 
     func removeFailed() { items.removeAll { $0.failure != nil } }
 
-    func reserveNumbers(through number: Int) { next = max(next, number + 1) }
-
     func composed(_ text: String) -> String { composition(text).text }
 
     func composition(_ text: String, kept: [Int] = []) -> PromptComposition {

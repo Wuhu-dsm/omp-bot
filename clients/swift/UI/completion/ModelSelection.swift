@@ -323,7 +323,7 @@ final class ModelMenu {
         editor.badge = ModelBadge(provider: current?.provider,
             preset: hub ? directory?.modified ?? directory?.active ?? "预设" : nil,
             modified: directory?.modified != nil, selectable: !saving && !options.isEmpty)
-        let requiresCatalog = project || state.service?.chatOnly == true
+        let requiresCatalog = project
         editor.modelReady = !saving && (!requiresCatalog || current != nil)
         editor.attachments.project = project
         editor.attachments.visionUnknown = requiresCatalog && current?.vision == nil

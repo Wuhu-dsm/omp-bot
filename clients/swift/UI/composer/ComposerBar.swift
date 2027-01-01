@@ -27,7 +27,7 @@ struct ComposerBar: View {
     let examples: Action
     let send: Action
     let model: String
-    let chatOnly, project: Bool
+    let project: Bool
     let choose: (() -> Void)?
     let canChoose, motion: Bool
     let enqueue: () -> Void
@@ -41,7 +41,7 @@ struct ComposerBar: View {
     var pickPreset: (() -> Void)?
     var canPickPreset = false
 
-    var permission: String { project ? "本地项目" : chatOnly ? "纯对话" : "需确认" }
+    var permission: String { project ? "本地项目" : "需确认" }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -73,7 +73,7 @@ struct ComposerBar: View {
             }
             Spacer(minLength: 0)
             let shield = HStack(spacing: 5) {
-                Image(systemName: chatOnly ? "bubble.left" : "checkmark.shield")
+                Image(systemName: "checkmark.shield")
                     .symbolRenderingMode(.monochrome).font(.system(size: 13, weight: .medium))
                 ViewThatFits(in: .horizontal) {
                     Text(permission).fixedSize()
@@ -84,7 +84,7 @@ struct ComposerBar: View {
             .font(.glass(.caption))
             .padding(.horizontal, 6)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(project ? "本地回环项目，写入前需确认" : chatOnly ? "纯对话，工具已关闭" : "工具执行前需确认")
+            .accessibilityLabel(project ? "本地回环项目，写入前需确认" : "工具执行前需确认")
             if let revoke {
                 Menu {
                     Button("撤销本会话命令许可", action: revoke)

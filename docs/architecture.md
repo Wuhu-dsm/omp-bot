@@ -16,7 +16,7 @@
 | 设置和用量 | [设置服务](../runtime/v5/server/preferences.ts)分开预览与确认，[用量看板](../runtime/v5/server/dashboard.ts)按授权展示活动、归属和各 SDK 账号的额度。设置来源、权限、未知值和限额由实际消费者核对。 |
 | 图文输入 | 原生编辑器保留标签样式和位置。Server 验证范围与附件索引。[适配器](../runtime/omp-adapter/src/rich-input.ts)把原子交给 SDK 绑定引用、生成用户原文和模型提示。侧问复用上游问题包装。界面位置、来源路径和工作区提醒不进入请求。 |
 | 双工 IPC | [Connection](../clients/swift/Sources/OmpClient/Connection.swift) 让响应、推送与反向请求共用一个读循环。[Server](../runtime/v5/server/main.ts) 用 Bun 的 `node:net`、[分帧](../runtime/v5/channel.ts)和 [Zod 校验](../runtime/v5/protocol.ts)处理请求。执行消息与验证方法不属于[桌面契约](proposals/5.0/contracts.md)。产品服务没有 HTTP 端口。 |
-| 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。日常启动与项目启动都把工具注册、系统提示和设置交给锁定 SDK 默认组装，不再用项目许可表改写首轮上下文。完整审阅体验归 M3.1–M3.5。 |
+| 受理与执行 | [任务库](../runtime/v5/server/ledger.ts)按意图号去重，先提交再返回。单会话串行。[调度器](../runtime/v5/server/coordinator.ts)按需启动独立 [Runner](../runtime/v5/runner/main.ts)，按代次隔离回执。Runner 经[执行入口](../runtime/omp-adapter/src/index.ts)调用锁定 SDK。日常启动与项目启动都把工具注册、系统提示和设置交给锁定 SDK 默认组装。完整审阅体验归 M3.1–M3.5。 |
 | 故障恢复 | 关窗不撤单。已获执行许可的 Runner 可在 Server 重启期间继续。双进程丢失后，按任务、尝试、操作和父链核对 SDK 完成证明。缺证则 `uncertain` 冻结同会话。[人工核对](../runtime/v5/server/review.ts)可确认、放弃或在条件允许时明确承担风险重试。禁止根据文本或旧审批自动重放。 |
 | 按需浏览 | [历史](../runtime/omp-adapter/src/history.ts)与[正文](../runtime/omp-adapter/src/transcript.ts)直接从 SDK 读取，首屏取有限尾页，再按需向前分页。会话列表按修订上界翻页。冷读不写业务状态、不唤醒 Runner，显式切换分支独立处理。 |
 | 服务寿命 | [生命周期](../runtime/v5/server/lifetime.ts)区分关闭窗口、无工作时回收、显式停止。停止前提示在途风险。系统休眠或关机时可离线。 |

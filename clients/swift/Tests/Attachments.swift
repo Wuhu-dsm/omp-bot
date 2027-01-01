@@ -8,7 +8,7 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
     let editor = body.editor, input = editor.input
     let shelf = editor.attachments
     editor.update(welcome: true, editable: true, ready: true, active: false, stopping: false,
-                  chatOnly: true, model: "loopback", placeholder: "")
+                  model: "loopback", placeholder: "")
     shelf.vision = true
     editor.replace("前后")
     input.setSelectedRange(NSRange(location: 1, length: 0))

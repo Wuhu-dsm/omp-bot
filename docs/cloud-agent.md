@@ -2,17 +2,7 @@
 
 本说明对应 `.cursor/environment.json`。目标是让 macOS Cloud Agent 准备打包所需工具，完成上游 `build:native`，并用现有的 `scripts/gate_lib/macos.py` 的 `build()` 和 `validate()` 生成并核对 `catboy.app`。输入没变时，重复执行会跳过未变化的编译和打包。配置里不写凭据和模型密钥，也不在启动时打开桌面应用。
 
-## 上次失败
-
-更早的 macOS 试跑没有生成 `catboy.app`：
-
-1. 启动时没有完成过的环境构建，预设没有自动执行。机器上原本没有 Bun。
-2. 补跑 `install` 时，`build:native` 编译 `opusic-sys v0.7.7` 失败。CMake 使用 Ninja，机器没有 ninja。错误是 `CMake was unable to find a build program corresponding to "Ninja"`。
-3. 安装中断后，仓库根目录依赖没装上。随后 `build()` 失败：找不到 `@omp-bot/omp-adapter` 和 `zod`。
-
-之后的 macOS 复验里，环境构建两次失败，错误是 `environment_json_not_found`，预设没有自动执行。之后手动执行 `install`，`build:native` 的优化编译用了 8 分 13 秒，然后生成了 `catboy.app`。这里不把自动执行写成已经成功。
-
-第一次成功 Build 之前，macOS agent 从空白镜像启动，并且每次启动运行 `install`。所以 Bun 1.5.0、Rust `nightly-2026-12-14`、Ninja，以及构建还需要的 CMake，不能只放在 `baseInstall`。`install` 自己会准备这些工具，不依赖 `baseInstall` 已经跑过。
+Bun 1.5.0、Rust `nightly-2026-12-14`、Ninja 和 CMake 由 `install` 自己准备，不依赖 `baseInstall` 已经跑过。每次启动都会运行 `install`。
 
 ## 各字段做什么
 
@@ -51,9 +41,4 @@ macOS 上的脚本按 bash 3.2 编写，不使用 bash 4 才有的语法。
 
 ## 默认分支
 
-构建默认读取环境默认分支上的配置。本仓库的默认分支现在是 `dev5.0`。`.cursor/environment.json` 和本文还没有合入 `dev5.0`，只在 `doubao/cloud-agent-macos-env` 上。因此：
-
-- 在包含 `.cursor/environment.json` 的分支上启动 agent，或
-- 把该环境的默认分支设为包含这个文件的分支。
-
-只把文件留在特性分支、却让环境继续从没有该文件的默认分支构建时，构建不会读到这份配置。第一次成功 Build 之前，即使构建没有跑过，每次启动仍会运行 `install`，所以工具准备和 `catboy.app` 构建都放在 `install` 里。
+构建默认读取环境默认分支上的配置。本仓库的默认分支是 `dev5.0`，其中已包含 `.cursor/environment.json` 和本文。环境的 **environment.json location** 仍须指向 `.cursor/environment.json`。

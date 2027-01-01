@@ -17,7 +17,7 @@ func inspectAside(_ view: Workspace) throws -> Any {
     let a = panel.create("side-a")
     // Service readiness may arrive before SwiftUI first hosts the native send button.
     a.editor.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
-                    chatOnly: true, model: "loopback", placeholder: "")
+                    model: "loopback", placeholder: "")
     var emptySent = false
     a.editor.onSubmit = { _ in emptySent = true }
     view.layoutSubtreeIfNeeded()

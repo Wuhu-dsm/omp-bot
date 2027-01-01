@@ -3,8 +3,7 @@ import type { McpAPI, McpCommand } from "./project-mcp.ts";
 import { namedSecrets, type Management, type SecretSDK } from "./named-secrets.ts";
 import { preferences, type PanelAPI, type PreferencesQuery } from "./preferences.ts";
 import { commandList, type CommandAPI } from "./command-list.ts";
-import type { LanguageAPI } from "./project-diagnostics.ts";
-import type { ReadSDK } from "./project-tools.ts";
+import { toolInventory } from "./project-tools.ts";
 import { resolveModels, settingsView, type ConfigurationAPI, type Domain } from "./configuration.ts";
 import type { MaintenanceAPI } from "./maintenance.ts";
 import { isolateProjectNetwork } from "./project-network.ts";
@@ -174,11 +173,6 @@ async function initialize(config: Config) {
     "session/session-context", "session/date-cwd-reminder",
   );
   const mcp = () => load<McpAPI>("mcp/manager", "mcp/tool-bridge", "mcp/prompt-args");
-  // No inherited MCP sources or automatic connections in a shell-only session.
-  const makeManager = async (cwd: string) => {
-    const { MCPManager } = await mcp();
-    return new MCPManager(cwd, async () => ({ configs: {}, exaApiKeys: [], sources: {} }));
-  };
   // Credential stores own SDK affinity and ranking state. Share one across
   // personal sessions while each session keeps its own registry and model.
   let pool: { path: string; auth: Promise<AccountStore> } | undefined;
@@ -198,12 +192,10 @@ async function initialize(config: Config) {
     return auth;
   };
   return {
-    sdk, init, meter, rich, makeManager, mcp, api: await configAPI(load), personalAuth,
+    sdk, init, meter, rich, mcp, api: await configAPI(load), personalAuth,
     async closePersonalAuth() { (await pool?.auth)?.close(); },
     maintenance: () => load<MaintenanceAPI>("session/compaction", "session/context-settings",
       "slash-commands/builtin-lifecycle", "slash-commands/builtin-modes"),
-    language: () => load<LanguageAPI>("lsp/config", "lsp/client"),
-    read: () => load<ReadSDK>("internal-urls/router", "tools/path-utils", "tools/read-selector"),
   };
 }
 
@@ -419,7 +411,7 @@ export class OmpAdapter {
     const selected = JSON.stringify([revision, selection.model, selection.effort, selection.taskModel, selection.account, selection.edit, selection.aside?.conversation, guarded]);
     let cached = this.sessions.get(conversation);
     const reload = !!cached && cached.revision !== revision;
-    if (cached && !cached.busy && (cached.project?.revoked || cached.transport?.switched || cached.selected !== selected)) {
+    if (cached && !cached.busy && (cached.transport?.switched || cached.selected !== selected)) {
       await this.retire(conversation, cached);
       cached = undefined;
     }
@@ -489,14 +481,15 @@ export class OmpAdapter {
   }
 
   tools(conversation: string) {
-    return this.sessions.get(conversation)?.project?.inventory();
+    const session = this.sessions.get(conversation)?.session;
+    return session ? toolInventory(session) : undefined;
   }
 
   async mcp(conversation: string, command: McpCommand) {
     const item = this.sessions.get(conversation);
-    if (!item?.mcp || item.invalid || item.project?.revoked) {
+    if (!item?.mcp || item.invalid) {
       if (command.action !== "catalog") throw Error("forbidden");
-      return { state: item?.project?.revoked ? "revoked" as const : "disabled" as const, servers: [] };
+      return { state: "disabled" as const, servers: [] };
     }
     if (item.busy && command.action !== "catalog") throw Error("busy");
     return item.mcp.request(command);
@@ -505,7 +498,8 @@ export class OmpAdapter {
   revoke(conversation: string, preparing = false) {
     const item = this.sessions.get(conversation);
     if (item?.scope) item.scope.read = false;
-    return Promise.all([item?.project?.revoke(preparing), item?.mcp?.retire()]);
+    const clear = preparing && item?.session ? item.session.setActiveToolsByName([], { modeSwitch: true }) : undefined;
+    return Promise.all([clear, item?.mcp?.retire()]);
   }
 
   async sentence(conversation: string, turn: string, signal: AbortSignal) {

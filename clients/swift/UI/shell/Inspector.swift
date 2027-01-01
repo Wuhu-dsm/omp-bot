@@ -65,7 +65,7 @@ struct InspectorDetails: Equatable {
         runID = state.active?.id
         progress = state.active.map { $0.state.label + " · " + String($0.id.prefix(8)) } ?? "新建会话"
         if state.welcome {
-            permission = info?.chatOnly == true ? "纯对话 · 工具已关闭" : "工具调用需确认"
+            permission = "工具调用需确认"
         } else {
             switch state.rights {
             case .edit: permission = "本窗口可编辑"

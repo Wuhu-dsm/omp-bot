@@ -349,7 +349,7 @@ extension ShellChecks {
             body.editor.replace("")
             var restricted = try state()
             restricted.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(
-                #"{"configured":false,"running":false,"active":0,"stopping":false,"chatOnly":true,"model":"test"}"#.utf8))
+                #"{"configured":false,"running":false,"active":0,"stopping":false,"project":true,"model":"test"}"#.utf8))
             body.update(restricted)
             type("/p")
             try tap(36)

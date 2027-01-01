@@ -134,7 +134,7 @@ final class Outbox: Plane {
         field.resolveAlias = body.editor.resolveAlias
         field.aliasError = body.editor.aliasError
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
-                     chatOnly: body.state.service?.chatOnly == true, model: "保存到待发消息", placeholder: "编辑消息…")
+                     model: "保存到待发消息", placeholder: "编辑消息…")
         field.useParentSurface()
         field.send.identify("保存修改")
         field.send.image = symbol("checkmark")

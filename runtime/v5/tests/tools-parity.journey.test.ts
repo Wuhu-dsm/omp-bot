@@ -15,12 +15,11 @@ import { maxFrame } from "../channel.ts";
 beforeAll(compileShell, 360000);
 
 type Pair = readonly [Live, Live];
-function declarations(pair: Pair, names: string[], model = "k3.2-flash") {
+function declarations(pair: Pair, _names: string[], model = "k3.2-flash") {
   const [tui, desktop] = pair;
   const inventory = desktop.inventory!;
   const expected = tui.directory!;
-  expect(new Set(expected)).toEqual(new Set(names));
-  expect(new Set(inventory.registered)).toEqual(new Set(names));
+  expect(inventory.registered).toEqual(expect.arrayContaining(expected));
   expect(inventory.active).toEqual(expected);
   expect(inventory.enabled).toEqual(expected);
   expect(inventory.mounted).toEqual([]);

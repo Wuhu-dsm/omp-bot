@@ -287,8 +287,7 @@ func inspectPrivatePicker(_ client: ChatWindow, reopen: Bool) async throws -> [S
     try await session.focus(true)
     try await session.select("a")
     try await wait { session.canSend && editor.modelReady && editor.input.isEditable }
-    try check(session.service?.project == true && session.service?.chatOnly != true &&
-              !client.window.isVisible, "wrong private scope")
+    try check(session.service?.project == true && !client.window.isVisible, "wrong private scope")
     editor.bar.rootView.choose?()
     guard let panel = body.quickPicker, let option = panel.highlighted?.option else {
         throw InspectionFailure("quick picker only received a display name")

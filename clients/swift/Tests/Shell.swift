@@ -626,7 +626,7 @@ struct ShellChecks {
         let editor = Composer(look, workspace: URL(fileURLWithPath: "/"), branch: "")
         host.contentView = editor
         editor.update(welcome: true, editable: true, ready: true, active: false, stopping: false,
-                      chatOnly: false, model: nil, placeholder: "")
+                      model: nil, placeholder: "")
         editor.layoutSubtreeIfNeeded()
         let input = editor.input
         try check(host.makeFirstResponder(input) && !host.isVisible, "offscreen editor focus")
@@ -1598,16 +1598,16 @@ extension ShellChecks {
         let loop = try ServiceLaunch(root: home, workspace: regular.workspace, mode: .loopback(12345))
         try check(loop.mode == .loopback(12345) && loop.root == home && loop.root != personal.root, "loopback changed profile")
         var live = try state()
-        let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","chatOnly":true}"#
+        let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","project":true}"#
         live.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(service.utf8))
-        for (status, label) in [(live, "纯对话"), (try state(), "需确认")] {
+        for (status, label) in [(live, "本地项目"), (try state(), "需确认")] {
             view.update(status)
             view.layoutSubtreeIfNeeded()
             let bar = view.editor.bar
             try check(!bar.isHiddenOrHasHiddenAncestor, "missing model bar")
             try check(bar.rootView.permission == label, "wrong capability, expected \(label)")
             try check(bar.rootView.model == status.service?.model, "service title replaced with \(bar.rootView.model)")
-            if status.service?.chatOnly == true {
+            if status.service?.project == true && status.service?.model == "测试模型" {
                 let menu = view.completions.modelsMenu
                 view.editor.input.insertText("保留草稿", replacementRange: NSRange(location: 0, length: 0))
                 try check(menu.selected == nil && menu.options.isEmpty && !bar.rootView.canChoose,

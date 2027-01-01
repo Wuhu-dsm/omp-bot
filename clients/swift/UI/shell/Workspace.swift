@@ -263,7 +263,6 @@ final class Workspace: Plane {
         editor.update(welcome: value.welcome, editable: value.editable,
                       ready: value.canSend && !value.waitingForReceipt, active: value.interruptible,
                       stopping: value.active?.state == .cancelling,
-                      chatOnly: value.service?.chatOnly == true,
                       model: value.connected ? value.service?.model : "未连接",
                       placeholder: value.placeholder)
         if finished, let turn = value.active?.id, value.focused && value.connected { completions.finished(turn) }

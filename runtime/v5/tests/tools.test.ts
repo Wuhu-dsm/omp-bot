@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { guardProjectTools, type ProjectSession } from "../../omp-adapter/src/project-tools.ts";
+import { toolInventory, type ProjectSession } from "../../omp-adapter/src/project-tools.ts";
 import { ApprovalQueue } from "../runner/approvals.ts";
 import { toolEvents, type Progress } from "../../omp-adapter/src/tool-events.ts";
 
@@ -80,44 +77,17 @@ test("reject expired approvals even before the timer runs", async () => {
   expect(await answer).toBe("deny");
 });
 
-test("invalidate an outstanding target check when its call closes", async () => {
-  const root = mkdtempSync(join(tmpdir(), "approval-"));
-  const tool = { name: "glob", execute: async () => {} }, names = () => [tool.name];
+test("read the live SDK tool inventory from the session", () => {
   const session: ProjectSession = {
-    agent: {}, getToolByName: () => undefined, getAllToolNames: names, getActiveToolNames: names,
-    getEnabledToolNames: names, getMountedToolCommandNames: () => [], setActiveToolsByName: async () => {},
-    clearPendingInvokers() {}, peekQueueInvoker() {}, peekPendingInvoker() {}, skills: [],
+    getAllToolNames: () => ["read", "grep", "glob", "edit"],
+    getActiveToolNames: () => ["read", "grep"],
+    getEnabledToolNames: () => ["read", "grep", "glob"],
+    getMountedToolCommandNames: () => ["review"],
   };
-  const guard = guardProjectTools(session, root, names(), {
-    get read(): never { throw Error("unexpected read"); },
-    agent: root, journal: "", current: () => true, artifact: () => false, shellRead: false, confirm: async () => false,
+  expect(toolInventory(session)).toEqual({
+    registered: ["read", "grep", "glob", "edit"],
+    active: ["read", "grep"],
+    enabled: ["read", "grep", "glob"],
+    mounted: ["review"],
   });
-  try {
-    const id = "live";
-    const controller = new AbortController();
-    const prepare = async (id: string) => {
-      expect(await session.agent.beforeToolCall!({ tool, args: {}, toolCall: { id } }, controller.signal)).toBeUndefined();
-      const check = guard.approval(id)!;
-      expect(await check.validate()).toBe(true);
-      return check;
-    };
-    const completed = await prepare(id);
-    const checking = completed.validate();
-    guard.finished(id, true);
-    const closed = await checking;
-    const cancelled = (await prepare("cancelled")).validate();
-    controller.abort();
-    const aborted = await cancelled;
-    const signal = new AbortController().signal;
-    expect(await guard.sideTool("side", tool, {}, signal)).toBe(true);
-    await session.agent.beforeToolCall!({ tool, args: {}, toolCall: { id: "next" } }, signal);
-    const revoked = guard.approval("next")!.validate();
-    const side = guard.sideTool("side-next", tool, {}, signal);
-    await guard.revoke();
-    expect({ closed, aborted, revoked: await revoked, side: await side })
-      .toEqual({ closed: false, aborted: false, revoked: false, side: false });
-    expect(await completed.validate()).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });

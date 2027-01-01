@@ -7,9 +7,7 @@ import { current, sessionPath, type Binding } from "./history.ts";
 import { configuredRoute, modelAccess, oauthAccountId, storedDispatchKey, selectAccount, type PersonalAuthPool } from "./accounts.ts";
 import { bindPrediction, bindProvider, privateChat, projectTransport, type ModelTarget } from "./model.ts";
 import { copilotLogin } from "./sign-in.ts";
-import type { LanguageAPI } from "./project-diagnostics.ts";
 import { localMcp, type McpAPI } from "./project-mcp.ts";
-import type { ReadSDK } from "./project-tools.ts";
 import review from "./review-hook.ts";
 import { providerProjection, type AsideView } from "./rich-input.ts";
 import type { Init, Store, UI, SDK } from "./session-types.ts";
@@ -18,9 +16,9 @@ import type { ContextMeter } from "./usage.ts";
 
 // Previews and sign-in sessions never load extensions, tools, or project prompts.
 // User sessions keep the SDK defaults for discovery, instructions and tools.
-export function isolatedSessionOptions(project = false) {
+export function isolatedSessionOptions() {
   return {
-    ...!project && { skills: [], contextFiles: [], promptTemplates: [], slashCommands: [] },
+    skills: [], contextFiles: [], promptTemplates: [], slashCommands: [],
     bindProcessState: false, cacheWarming: "off" as const, disableExtensionDiscovery: true,
     enableMCP: false, enableLsp: false, skipPythonPreflight: true, spawns: "",
     customTools: [], toolNames: [], restrictToolNames: true,
@@ -47,10 +45,7 @@ type Services = {
   api: ConfigurationAPI;
   rich: RichSDK;
   meter: ContextMeter;
-  makeManager(cwd: string): Promise<object>;
-  read(): Promise<ReadSDK>;
   mcp(): Promise<McpAPI>;
-  language(): Promise<LanguageAPI>;
   personalAuth: PersonalAuthPool;
 };
 export type SessionSelection = Selection & Pick<DeliveryTask, "aside" | "chips" | "edit">;
@@ -121,7 +116,10 @@ export async function planSession(runtime: Services, config: Config, attempt: At
     const recovery = project && !selection.aside ?
       turnFallbacks(api, modelRegistry, viewSettings, resolved, model, effort,
         selection.edit ? selection.edit.role : store.getLastModelChangeRole({ skipEphemeral: true })) : undefined;
-    const settings = recovery?.settings ?? viewSettings.settings;
+    const settings = (recovery?.settings ?? viewSettings.settings).overlay(project ? {
+      "tools.approvalMode": "always-ask",
+      "tools.approval": viewSettings.policy,
+    } : undefined);
     if (project) {
       settings.overrideModelRoles({
         default: api.formatModelSelectorValue(api.formatModelString(model)),
@@ -243,14 +241,10 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       store.onPersistenceError(invalidate);
       const ui: UI = {
         approve: async (prompt, options) => {
-          if (item.project) {
-            const id = options?.toolCallId;
-            const request = id && item.project.approval(id);
-            if (!id || !request || !item.approve || !await request.validate()) return "deny";
-            const session = !!prompt.session && request.name === "bash";
-            const response = await item.approve(prompt.full, id, options?.signal, session);
-            if (response === "deny" || response === "session" && !session ||
-                options?.signal?.aborted || !await request.validate()) return "deny";
+          if (item.scope) {
+            const session = !!prompt.session && prompt.shellCommand !== undefined;
+            const response = await item.approve?.(prompt.full, options?.toolCallId, options?.signal, session) ?? "deny";
+            if (response === "deny" || response === "session" && !session || options?.signal?.aborted) return "deny";
             return response;
           }
           if (prompt.shellCommand !== undefined && prompt.shellCommand !== approvedCommand) return "deny";

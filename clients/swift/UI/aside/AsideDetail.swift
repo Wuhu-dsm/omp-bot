@@ -140,7 +140,7 @@ final class AsideDetail: Plane {
         retryGlass.isHidden = retry.isHidden
         editor.update(welcome: false, editable: editing && (!session.connected || allowed),
                       ready: allowed && session.canSend && !sending, active: active, stopping: false,
-                      chatOnly: session.service?.chatOnly == true, model: session.service?.model,
+                      model: session.service?.model,
                       placeholder: promoted ? "已转为" + branchName + "，请打开后继续…" : "在侧问中追问…")
         if session.connected, session.selection == id { conversation.render(session, in: transcript) }
         needsLayout = true

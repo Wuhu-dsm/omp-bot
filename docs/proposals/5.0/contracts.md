@@ -13,7 +13,7 @@
 | 客户端请求 | 结果要点 | 写入与重试规则 |
 | --- | --- | --- |
 | `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
-| `commands.list` | `commands` 仅含规范名、别名、参数能力、SDK 预设子命令及其参数标记、来源类别和禁用原因，不含参数、原文或路径 | 需 `desktop` 和 `models`，从设置只读快照发现，不打开运行会话。纯聊返回空项目目录，既有本地动作由桌面保留。 |
+| `commands.list` | `commands` 仅含规范名、别名、参数能力、SDK 预设子命令及其参数标记、来源类别和禁用原因，不含参数、原文或路径 | 需 `desktop` 和 `models`，从设置只读快照发现，不打开运行会话。日常个人会话与项目会话按 SDK 目录返回可选项，既有本地动作由桌面保留。 |
 | `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。最新待发项在派发前撤回时，可带 `summaryState` 供侧栏显示该会话此前最近一项未撤回任务的状态。 |
 | `sessions.edit` | `conversation` 及 `access` 为 `edit`、`observe` 或 `locked` | 桌面端选中会话。每个连接只持有一项编辑权。传空释放，传 `takeover: true` 显式接管。锁定时不能接管。 |
 | `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列。任务状态和侧栏状态可更新。新增提交刷新后可见。 |
@@ -45,7 +45,7 @@
 | `models.configure` | `conversation`、`revision`、`change`、`confirm`，可选 `scope` | 需模型中心、编辑权与可写的项目偏好。确认前复核会话与配置版本。角色分配和预设启用或退出默认作用于会话。显式 `desktop` 才修改桌面默认项。轮换表、备用策略、有序备用链和保存或删除预设只接收桌面域，同名覆盖还要求 `overwrite=true` 且为桌面自建。未交付的会话编辑随首个成功投递清理，在当前 SDK 分支恢复。 |
 | `models.cycle` | `conversation`、`direction` | 需模型中心与编辑权。SDK 按获准角色前后轮换，返回新的会话选择。活动角色变更保留原预设与其他角色分配。无可选项时不改原值。 |
 | `models.list` | 可选 `conversation` | 协商 `models` 后只读注册表中的供应商、模型 ID、显示名、窗口、推理档位与选择。项目模型项含 SDK 提及选择串 `selector`。可选 `vision` 和 `tools` 分别表示图像输入与原生工具调用能力，缺省为未知。工具调用另受项目授权与审批限制。显示名只用于呈现和搜索。 |
-| `models.choose` | `conversation`、`model` 和可选 `effort`、`role`、`fromEffort` | 需 `desktop`、`models` 和当前会话编辑权，保存经验证的选择。项目内显式模型 ID 和本轮档位也需要协商 `models`。纯对话原有 v1 约束仍只允许当前配置。 可选 `role` 需协商 `modelCenter`，仅可选 SDK 此时已明确绑定的轮换成员，模型及指定档位不一致则拒绝，不覆盖预设。只调整强度时同时携带 `fromEffort` 和目标 `effort`，校验当前模型、原档位与 SDK 支持的档位，保留会话角色、预设与固定账号。首发前点选角色再调档，按该角色的 SDK 快选结果校验原值。 |
+| `models.choose` | `conversation`、`model` 和可选 `effort`、`role`、`fromEffort` | 需 `desktop`、`models` 和当前会话编辑权，保存经验证的选择。项目内显式模型 ID 和本轮档位也需要协商 `models`。旧的单模型诊断入口仍只允许当前配置。 可选 `role` 需协商 `modelCenter`，仅可选 SDK 此时已明确绑定的轮换成员，模型及指定档位不一致则拒绝，不覆盖预设。只调整强度时同时携带 `fromEffort` 和目标 `effort`，校验当前模型、原档位与 SDK 支持的档位，保留会话角色、预设与固定账号。首发前点选角色再调档，按该角色的 SDK 快选结果校验原值。 |
 | `models.reset` | `conversation` | 权限同上。清除会话覆盖，重新取项目或隔离配置的有效选择。 |
 | `asides.routing` | `automatic` 与允许的侧问文件命令名 `files` | 仅桌面连接。读取路由不创建侧问，不调用模型。 |
 | `attachments.read` | 记录内指定附件的字节块、媒体类型与摘要 | 只读。按同一记录和偏移续取，拒绝任意文件路径。 |
@@ -173,7 +173,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 旧隔离回环仅开放需要逐次批准的读取和受控 `bash`。受限 SDK 会话显式注册写入工具，只接受在当前工作区向 `approval-sentinel.txt` 追加一行 `OMP_APPROVED`。适配器校验原始参数，以追加和禁止跟随符号链接模式取得普通文件描述符，拒绝多硬链接。系统 Bash 仅执行固定输出，模型文本不进入解释器。拒绝、失效和交接都不自动重试。通用终端能力留给后续工具阶段。
 
-日常个人启动与 `--loopback --project` 都把工具注册交给锁定 SDK 默认集合，不再用六项内置工具名单或项目许可表改写首轮声明。审批、目录和执行代次仍由宿主核对。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
+日常个人启动与 `--loopback --project` 都把工具注册交给锁定 SDK 默认集合。审批、目录和执行代次仍由宿主核对。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
 
 ## 历史、搜索和附件
 

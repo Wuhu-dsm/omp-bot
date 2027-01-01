@@ -208,7 +208,7 @@ macOS arm64，当前开发基线 `62e6dfbee0d5`，OMP SDK 19.8.14。M5 已完成
 📎 Check @"中文 样例.md" ^validation/loopback session://01a2c336-6c9b-75b3-a4e6-f159a3115066 git://branch/topic/new git://tag/topic/new help://eval/browser ssh://demo-local/ @s:demo-key done git://branch/topic/new
 ~~~
 
-**Tern 模型实收** 主正文如下。另有文件内容块、日期和上下文提醒。客户端纯对话保留路径和别名，未上传文件、注册密钥、激活集成或创建子代理。不能据此把模型实收或富文本结构判为等同。
+**Tern 模型实收** 主正文如下。另有文件内容块、日期和上下文提醒。用户会话按 SDK 投影引用和保护别名，密钥原值不进入请求。不能据此把模型实收或富文本结构判为等同。
 
 ~~~text
 📎 Check @"中文 样例.md" <MDL id="1" agent="m1" name="loopback"/> session://01a2c336-6c9b-75b3-a4e6-f159a3115066 git://branch/topic/new git://tag/topic/new help://eval/browser ssh://demo-local/ $$SEC1$$ done git://branch/topic/new

@@ -140,7 +140,6 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
   // a separate Server reservation and cannot be borrowed by the SDK.
   const permitted = authorizedFallbacks(domain, !!retry && authorized("retry.modelFallback") === true);
   const fallbackEnabled = permitted.size > 0 && desktop.fallbackEnabled;
-  const baseDelay = Number(keys.get("retry.baseDelayMs")?.get(operator));
   const policy: Record<string, string> = {};
   const approvals = keys.get("tools.approval");
   if (project && approvals) {
@@ -203,7 +202,7 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
         consumer === "disabled" ? "not-authorized" : undefined,
       reload: consumed || limited ? "next" : "none" };
   });
-  return { settings, operator, get, effective, active, desktop, inventory, memory, advisor, fallbackEnabled, permitted, directories, preset, automatic: get("steeringTarget") === "aside" };
+  return { settings, operator, get, effective, active, desktop, inventory, memory, advisor, fallbackEnabled, permitted, directories, preset, policy, automatic: get("steeringTarget") === "aside" };
 }
 
 // The SDK owns the full preset and applies current entries by name. Null

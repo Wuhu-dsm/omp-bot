@@ -60,7 +60,7 @@ private func checkPastes(_ body: Workspace) throws -> Any {
     var rows: [[String]] = []
     for editor in [body.editor, aside.editor] {
         editor.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
-                      chatOnly: true, model: "loopback", placeholder: "")
+                      model: "loopback", placeholder: "")
         let input = editor.input, shelf = editor.attachments
         var sent = false
         editor.onSubmit = { _ in sent = true }
@@ -117,7 +117,7 @@ private func checkPastes(_ body: Workspace) throws -> Any {
 private func checkMixed(_ body: Workspace) async throws -> Any {
     let editor = body.editor, input = editor.input, shelf = editor.attachments
     editor.update(welcome: true, editable: true, ready: true, active: false, stopping: false,
-                  chatOnly: true, model: "loopback", placeholder: "")
+                  model: "loopback", placeholder: "")
     shelf.vision = true
     editor.replace("👩🏽‍💼末")
     let offset = "👩🏽‍💼".utf16.count

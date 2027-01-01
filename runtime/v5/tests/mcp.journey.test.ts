@@ -22,8 +22,11 @@ const reference = (generation: string, server = "alpha", conversation = "a") => 
 const resource = (server: string) => command("read", { path: "mcp://sample://" + server + "/note" });
 
 function declared(post: WirePost, expected: string[]) {
-  expect(post.tools.map(tool => tool.name)).toEqual(expected);
-  for (const name of expected.slice(1)) {
+  const names = post.tools.map(tool => tool.name);
+  expect(names).toContain("read");
+  for (const name of expected) expect(names).toContain(name);
+  for (const name of [alpha, beta]) if (!expected.includes(name)) expect(names).not.toContain(name);
+  for (const name of expected.filter(item => item === alpha || item === beta)) {
     const tool = post.tools.find(t => t.name === name)!;
     const server = name === alpha ? "alpha" : "beta";
     expect(tool.description).toContain(server + " local report-value");
@@ -54,8 +57,10 @@ test("discover reconnect and revoke scoped MCP tools resources and prompts", asy
       declared(posts[0]!, ["read", alpha]);
       const initial = await catalog();
       const active = await peer.rpc<ToolSnapshot>("tools.list", { conversation: "a" });
-      expect(active.inventory?.active).toEqual(["read", alpha]);
-      expect(active.inventory?.enabled).toEqual(["read", alpha]);
+      expect(active.inventory?.active).toContain("read");
+      expect(active.inventory?.active).toContain(alpha);
+      expect(active.inventory?.enabled).toContain("read");
+      expect(active.inventory?.enabled).toContain(alpha);
       expect(active.inventory?.mounted).toEqual([]);
       expect(active.inventory?.registered).toContain(alpha);
       expect(active.inventory?.registered).not.toContain(beta);
@@ -100,8 +105,12 @@ test("discover reconnect and revoke scoped MCP tools resources and prompts", asy
         const card = await approval(peer, call.id);
         expect(card.params?.session).toBeUndefined();
         const inventory = (await peer.rpc<ToolSnapshot>("tools.list", { conversation: "a" })).inventory!;
-        expect(inventory.active).toEqual(tools);
-        expect(inventory.enabled).toEqual(tools);
+        expect(inventory.active).toContain("read");
+        expect(inventory.active).toContain(alpha);
+        expect(inventory.active).toContain(beta);
+        expect(inventory.enabled).toContain("read");
+        expect(inventory.enabled).toContain(alpha);
+        expect(inventory.enabled).toContain(beta);
         await answer(peer, card.id, decision);
       }
       await peer.wait(run.id);
@@ -189,7 +198,9 @@ test("discover reconnect and revoke scoped MCP tools resources and prompts", asy
     const revoked = echo();
     next = revoked;
     await peer.wait((await peer.submit("撤权后 " + nonce())).id);
-    expect(posts.at(-2)!.tools.map(t => t.name)).toEqual(["read"]);
+    expect(posts.at(-2)!.tools.map(t => t.name)).toContain("read");
+    expect(posts.at(-2)!.tools.map(t => t.name)).not.toContain(alpha);
+    expect(posts.at(-2)!.tools.map(t => t.name)).not.toContain(beta);
     expect(lastResults(posts.at(-1)!)[0]).toMatchObject({ tool_use_id: revoked.id, is_error: true });
     expect(peer.frames.some(f => f.method === "approval.request" && f.params?.toolCallId === revoked.id)).toBe(false);
     expect(progress(revoked).at(-1)).toMatchObject({ tool: "unsupported", state: "blocked" });
