@@ -15,16 +15,16 @@ type Pending = { client: Client; conversation: string; account: string; controll
 // credential file, no write access to the profile, and no general egress.
 async function run(options: Options, job?: Job, abort?: AbortSignal) {
   const { p, sdkRoot, idleMs, approvalMs } = options;
-  const target = options.project ? options : { p, sdkRoot, idleMs, approvalMs, port: 0 };
+  const target = options.project || options.oauth ? options : { p, sdkRoot, idleMs, approvalMs, port: 0 };
   const scratch = mkdtempSync(join(p.temp, "login-"));
   try {
     const child = Bun.spawn([
-      ...isolatedCommand(options.oauth ? options : target, true, job?.action === "login"),
+      ...isolatedCommand(target, true, job?.action === "login"),
       "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
       join(import.meta.dir, "../runner/main.ts"), "--sign-in", ...modelArgs(target),
     ], {
       cwd: p.home, env: { ...childEnv(target), PI_CODING_AGENT_DIR: scratch },
-    stdin: Buffer.from(JSON.stringify(job ?? { browser: options.personal === true })), stdout: "pipe", stderr: "ignore",
+    stdin: Buffer.from(JSON.stringify(job ?? { browser: options.oauth === true })), stdout: "pipe", stderr: "ignore",
       timeout: 12000, killSignal: "SIGKILL", signal: abort,
     });
     const [status, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
@@ -42,9 +42,9 @@ export class SignIn {
     if (options.oauth) this.oauth = new OAuthSignIn(options);
   }
 
-  private revision() { return configurationKey(this.options.p, this.options.project, this.options.oauth); }
+  private revision() { return configurationKey(this.options.p, !!(this.options.project || this.options.personal), this.options.oauth); }
 
-  async methods(browser: boolean): Promise<{ revision: string; groups: ReturnType<typeof loginGroups.parse> }> {
+  async methods(browser: boolean, input = false): Promise<{ revision: string; groups: ReturnType<typeof loginGroups.parse> }> {
     const revision = this.revision();
     if (this.reading?.revision !== revision) {
       const groups = run(this.options).then(data => loginGroups.parse(data))
@@ -53,12 +53,14 @@ export class SignIn {
     }
     const groups = await this.reading.groups;
     if (revision !== this.revision()) throw Error("stale_version");
-    const visible = browser && this.oauth ? this.oauth.methods(groups) :
-      groups.map(group => ({ ...group, methods: group.methods.map(({ browser: _, ...method }) => method) }));
+    const visible = browser && this.oauth ? this.oauth.methods(groups, input) :
+      groups.map(group => ({ ...group, methods: group.methods.map(({ browser: _, interactive: __, ...method }) =>
+        this.oauth ? { ...method, accounts: [] } : method) }));
     return { revision, groups: visible };
   }
 
   get busy() { return !!this.pending || this.oauth?.busy === true; }
+  get publishing() { return this.oauth?.publishing === true; }
 
   stop() {
     this.pending?.controller.abort();
@@ -68,6 +70,11 @@ export class SignIn {
   deviceStatus(client: Client, attempt: string) {
     if (!this.oauth || !client.capabilities.includes("deviceAuthorization")) throw Error("capability_required");
     return this.oauth.status(client, attempt);
+  }
+
+  answer(client: Client, response: { attempt: string; prompt: string; value: string }) {
+    if (!this.oauth || !client.capabilities.includes("providerInput")) throw Error("capability_required");
+    return this.oauth.answer(client, response);
   }
 
   recheckOwner() {
@@ -96,10 +103,10 @@ export class SignIn {
         authorize();
         if (revision !== this.revision()) throw Error("stale_version");
       };
-      const { groups } = await this.methods(true);
+      const { groups } = await this.methods(true, client.capabilities.includes("providerInput"));
       const entry = groups.flatMap(group => group.methods).find(item => item.id === method);
-      if (!entry?.browser || action === "login" && !entry.available ||
-          !entry.accounts.some(row => row.id === account && row.state === (action === "login" ? "signedOut" : "signedIn")))
+      if ((!entry?.browser && !entry?.interactive) || action === "login" && !entry.available ||
+          !entry.accounts.some(row => row.id === account && (action === "login" ? row.state === "signedOut" : row.state !== "signedOut")))
         throw Error("forbidden");
       recheck();
       return this.oauth.change(client, params, action, recheck);

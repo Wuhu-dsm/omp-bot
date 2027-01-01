@@ -69,6 +69,7 @@ public struct ModelCenter: Decodable, Sendable, Equatable {
         public let input: [String]?
         public let speed, intelligence: Double?
         public let cost: Cost?
+        public let priceLabel, priceDetail: String?
     }
     public let chains: [Chain]
     public let fallbackEnabled: Bool?
@@ -175,7 +176,7 @@ private struct BrowserResult: Decodable {
         }
         try rows("points", ["selector", "price", "intelligence", "routes"])
         try rows("items", ["id", "title", "provider", "providerTitle", "providerPattern", "accepted", "selector", "kind", "input", "vision", "tools", "context",
-                           "levels", "clamped", "defaultLevel", "tier", "maximum", "compact", "speed", "intelligence", "cost", "fallbacks", "allowedFallbacks"]) { entry in
+                           "levels", "clamped", "defaultLevel", "tier", "maximum", "compact", "speed", "intelligence", "cost", "priceLabel", "priceDetail", "fallbacks", "allowedFallbacks"]) { entry in
             let item = try entry.container(keyedBy: WireKey.self)
             if item.contains(WireKey(stringValue: "fallbacks")!) {
                 try checkTargets("fallbacks", in: item)
@@ -188,13 +189,13 @@ private struct BrowserResult: Decodable {
         page = try ModelCenter(from: decoder)
         guard page.revision.wholeMatch(of: /[0-9a-f]{64}/) != nil, (0...page.items.count).contains(page.recent),
               page.chains.count <= 128, page.chains.allSatisfy({ !$0.owner.id.isEmpty && $0.targets.count <= 32 }),
-              page.roles.count <= 256, page.points.count <= 64, page.items.count <= 64,
+              page.roles.count <= 256,
               page.kinds.count <= 32, page.presets.count <= 128,
               Set(page.deletable).isSubset(of: Set(page.presets)), page.deletable.count <= page.presets.count,
               Set(page.roles.map(\.id)).count == page.roles.count,
               Set(page.items.map(\.selector)).count == page.items.count,
               page.roles.allSatisfy({ ($0.cycle ?? 1) > 0 }),
-              page.points.allSatisfy({ $0.price >= 0 && $0.intelligence >= 0 && $0.routes.count <= 64 }) else {
+              page.points.allSatisfy({ $0.price >= 0 && $0.intelligence >= 0 }) else {
             throw ClientError.invalidFrame
         }
         if let preset = page.detail {
@@ -203,8 +204,7 @@ private struct BrowserResult: Decodable {
                   preset.roles.allSatisfy({ ($0.cycle ?? 1) > 0 }) else { throw ClientError.invalidFrame }
         }
         for model in page.items {
-            let amounts = [model.intelligence, model.speed, model.cost?.input, model.cost?.output,
-                           model.cost?.cacheRead, model.cost?.cacheWrite]
+            let amounts = [model.intelligence, model.speed]
             guard (model.fallbacks?.count ?? 0) <= 32, (model.allowedFallbacks?.count ?? 0) <= 16,
                   !model.id.isEmpty, !model.selector.isEmpty, model.context > 0, (model.maximum ?? 1) > 0,
                   (model.compact ?? 1) > 0, model.levels.count <= 32, (model.input?.count ?? 0) <= 16,

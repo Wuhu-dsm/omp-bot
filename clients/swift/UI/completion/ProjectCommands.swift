@@ -82,7 +82,7 @@ final class ProjectCommands {
     func search(_ token: String, body: Workspace, bound: Bool,
                 show: @escaping ([CompletionItem], Bool) -> Void) {
         cancel()
-        guard body.state.service?.project == true, let read else { return }
+        guard body.state.service?.canConfigureModels == true, let read else { return }
         let version = body.editor.inputVersion, origin = body.editor.input.selectedRange()
         let selection = body.state.selected
         let first = name(token)

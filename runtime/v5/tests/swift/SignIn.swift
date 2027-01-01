@@ -72,7 +72,7 @@ func signInChecks(_ root: URL, _ action: String) async throws {
         let waiting = Task { try await setup.confirm(.login, account: "alpha", conversation: "A") }
         while !setup.busy { await Task.yield() }
         try await setup.cancel()
-        do { try await waiting.value; throw Failure.unexpected }
+        do { _ = try await waiting.value; throw Failure.unexpected }
         catch ClientError.staleSelection {}
         print(client.connected && !setup.busy && setup.directory == nil)
     default: throw Failure.unexpected

@@ -66,10 +66,9 @@ def validate(row: dict, key: str, lane: str, run: str, nonce: str):
 def positive_control(key: str, requests: list[dict], effects: list[str], events: list[str]):
     if key == 'M3.0.1-05':
         first = requests[0]
-        require(len(requests) == 1 and len(first['context']) == 1 and not effects
-                and not any(first[k] for k in BLOCKS if k != 'context')
-                and len(events) == 2 and events[0] != events[1],
-                f'{key}: expected one text-only first turn and separate partial and final output')
+        require(len(requests) == 1 and len(first['context']) == 2 and first['system'] and first['tools']
+                and not effects and len(events) == 2 and events[0] != events[1],
+                f'{key}: expected one aligned first turn with system, tools, reminder and separate partial and final output')
     if key == 'M3.0.2-04':
         levels = [r['effort'] for r in requests]
         require(len(levels) == 5 and len(set(levels)) == 3 and levels[0] == levels[2] == levels[4],

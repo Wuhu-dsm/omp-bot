@@ -5,11 +5,13 @@ import type { Server } from "node:net";
 import { acquire, isDesktopPersonalProfile, privateFile, type Options, type Profile, type Role, type Target } from "../profile.ts";
 
 const version = 1;
+export const accountServiceRevision = 5;
 const socketPath = (p: Profile, role: Role) => role === "server" ? p.api : p.internal;
 const recordPath = (p: Profile, role: Role) => join(p.bot, role + ".instance");
 
 type Owner = Target & {
   version: number;
+  revision?: number;
   pid: number;
   supervisor: number;
   socket: string;
@@ -142,7 +144,8 @@ export function ownEndpoint(options: Options, role: Role, mayUpgradeBrowse?: () 
   return (server: Server) => server.listen(temporary, () => {
     chmodSync(temporary, 0o600);
     identity = socketIdentity(temporary);
-    const row = { version, stage, pid: process.pid, supervisor: process.ppid, port, personal, project, oauth, socket: identity };
+    const row = { version, revision: oauth ? accountServiceRevision : undefined,
+      stage, pid: process.pid, supervisor: process.ppid, port, personal, project, oauth, socket: identity };
     writeFileSync(record, JSON.stringify(row), { flag: "wx", mode: 0o600 });
     renameSync(temporary, path);
   });

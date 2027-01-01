@@ -40,6 +40,11 @@ struct ProviderContent: View {
                             case .intro, .models, .review: wizardBody
                             case .accounts: accounts
                             case .desktop, .pin, .logout: confirmation
+                            case .customEdit:
+                                CustomProviderForm(draft: $flow.customDraft, apis: flow.customDirectory?.apis ?? [], palette: palette,
+                                                   motion: look.motion, enabled: flow.canEditCustom)
+                                if let error = flow.customError { note(error, symbol: "exclamationmark.triangle") }
+                            case .customDelete: customDeletion
                             }
                         }
                         .frame(maxWidth: login ? 680 : wizard ? 720 : 850, alignment: .leading)
@@ -75,8 +80,14 @@ struct ProviderContent: View {
         if wizard { steps }
         else {
             HStack(spacing: 12) {
-                Image(systemName: login ? "key" : "person.crop.circle").settingsSymbol()
-                    .foregroundStyle(secondary).accessibilityHidden(true)
+                let mark = flow.page == .methods ? flow.group?.methods.first : flow.method
+                if login, flow.page != .directory, let method = mark {
+                    ProviderMark(id: method.provider, size: 20, look: look, mark: method.mark)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: login ? "key" : "person.crop.circle").settingsSymbol()
+                        .foregroundStyle(secondary).accessibilityHidden(true)
+                }
                 switch flow.page {
                 case .directory:
                     Text("登录").font(.glass(.panelTitle))
@@ -100,6 +111,11 @@ struct ProviderContent: View {
                         .lineLimit(2).truncationMode(.middle)
                     Spacer()
                     Text(flow.method?.kindTitle ?? "").font(.glass(.caption)).foregroundStyle(secondary)
+                case .customEdit, .customDelete:
+                    Text(flow.page == .customDelete ? "删除自定义供应商" :
+                        flow.customDraft.adding ? "新增自定义供应商" : "编辑自定义供应商")
+                        .font(.glass(.panelTitle))
+                    Spacer()
                 default:
                     Text(flow.page == .desktop ? "桌面默认模型" : "供应商与账号").font(.glass(.panelTitle))
                     Spacer()
@@ -134,16 +150,18 @@ struct ProviderContent: View {
                 case .methods:
                     action("返回", flow.back)
                     let selection = flow.group?.methods.first { $0.id == flow.focus }
-                    next(selection?.loginRestriction != nil ? "查看详情" : selection?.browser == true ? "登录" : "继续")
+                    next(selection?.loginRestriction != nil ? "查看详情" : selection?.usesSDKLogin == true ? "登录" : "继续")
                 case .authorize:
                     action(flow.restriction == nil ? "取消" : "关闭", flow.close)
                     if flow.deviceAuthorization != nil { action("重新打开授权页", flow.openAuthorizationPage) }
-                    else if flow.method?.browser != true && flow.restriction == nil { next("连接示例账号") }
+                    else if flow.method?.usesSDKLogin != true && flow.restriction == nil { next("连接示例账号") }
                 case .intro, .models: next("下一步")
                 case .review: next("完成设置")
                 case .desktop: action("仅本次会话", flow.close); next("设为桌面默认")
                 case .logout: action("取消", flow.back); next("仅在本地退出", destructive: true)
                 case .pin: action("取消", flow.back); next(flow.restoring ? "恢复自动" : "固定此账号")
+                case .customEdit: action("取消", flow.back).disabled(flow.busy); next("保存")
+                case .customDelete: action("取消", flow.back).disabled(flow.busy); next("删除供应商", destructive: true)
                 case .connected: next("完成")
                 case .accounts: action("关闭", flow.close)
                 }
@@ -216,7 +234,7 @@ extension ProviderFlow {
             if !event.isARepeat { back() }
         case 36, 76:
             guard !event.isARepeat else { return true }
-            if page == .accounts || deviceAuthorization != nil { return false }
+            if page == .accounts || deviceAuthorization != nil || providerInput != nil { return false }
             proceed()
         case 125, 126:
             let delta = event.keyCode == 125 ? 1 : -1
@@ -229,7 +247,7 @@ extension ProviderFlow {
             case .directory: if let group = move(groups, focus) { focus = group.id }
             case .methods: if let method = move(group?.methods ?? [], focus) { focus = method.id }
             case .intro, .accounts:
-                let rows = page == .intro ? accounts.filter(\.available) : accounts
+                let rows = page == .intro ? accounts.filter(\.available) : connectedIdentities
                 if let row = move(rows, selected?.id) { select(row) }
             case .models: if let item = move(options, model?.id) { selectModel(item) }
             default: return false

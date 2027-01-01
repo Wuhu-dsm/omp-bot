@@ -29,16 +29,19 @@
 | `settings.stage` | 发回 `revision` 和一至 64 条 `edits`。每条指定 `key` 及标量 `value` 或 `reset: true`。收紧工具权限另带 `tool`。同一目标不得重复。原序返回整批变更、一次性确认号和到期时刻 | 同上。写入只能针对候选中可编辑的可见项。重置只能移除原先已存且可见的覆盖。新批次替换旧预览。策略、专用、文件和只读项禁用通用改写。工具只可限制已授权范围。 |
 | `settings.finish` | `token`、`confirm`。返回是否应用和当前版本。取消无写入 | 同上。核对原连接、编辑权、配置域、授权和版本。整批确认后才原子发布单个 SDK 偏好文件。账号、命名密钥和原生偏好独立确认。过期、重启或重放不沿用旧许可。 |
 | `providers.list` | 可选 `conversation` | 协商 `desktop` 和 `providers` 后返回获准供应商、HTTPS 源、认证方式、账号别名、有效期、可用状态和会话选择。`unavailable` 表示已授权身份仍有效，但无法满足当前 SDK 账号策略。不返回内部凭据编号、密钥、电子邮件、路径和令牌。 |
-| `providers.methods` | 空参数。返回 `revision` 和 SDK 分组的登录目录，含方法标识、名称、实际供应商、SDK 内置标识 `mark`（`icon` 为 `provider:` 命名空间内的图标键，`text` 为一至两位缩写）、种类、可用性和账号状态 | 需 `desktop` 与 `providers`。空配置也能浏览。仅 `signedOut` 的获准账号可登录，`signedIn` 可本地移除，`expired` 不可使用。个人 OAuth 验收域另外协商 `deviceAuthorization`，并在获准方式标记 `browser: true`。 |
-| `providers.login` | `conversation`、`method`、`account`、`revision` 和 `confirm: true`。项目回环返回 `signedIn`；个人 OAuth 验收域返回 `authorizing` 与 `attempt` | 另需当前编辑权、明确授权的方法和作用域。仅在 SDK 登录、重载确认和模型可用后发布账号状态。 |
-| `providers.deviceStatus` | `attempt`。返回等待、浏览器授权提示、已登录、失败或已取消 | 仅发起者且协商 `deviceAuthorization`。HTTPS 授权地址和单次设备提示仅保留到请求终态，供原生界面交给默认浏览器。令牌、供应商账号标识和路径不进入协议。 |
+| `providers.custom` | 空参数。返回 SDK 协议候选、私有配置版本、编辑权、供应商地址、模型及密钥保存状态 | 需 `desktop` 与 `providers`，使用普通个人入口。只读取本域 SDK 配置。 |
+| `providers.configureCustom` | `conversation`、`revision` 和新增、编辑或删除操作。新增或编辑填写供应商参数和模型。密钥可省略以保留，填值以替换，或用 `null` 关闭密钥认证 | 当前编辑窗口提交，服务校验版本后发布 SDK 配置。返回刷新目录，密钥值只用于写入和获准模型请求。 |
+| `providers.methods` | 空参数。返回 `revision` 和 SDK 分组的登录目录，含方法标识、名称、实际供应商、SDK 内置标识 `mark`（`icon` 为 `provider:` 命名空间内的图标键，`text` 为一至两位缩写）、种类、可用性和账号状态 | 需 `desktop` 与 `providers`。空配置也能浏览。仅 `signedOut` 的获准账号可登录，`signedIn` 可本地移除，`expired` 不可使用。个人启动协商 `deviceAuthorization` 和 `providerInput`，按照 SDK 声明标记 `browser: true` 或 `interactive: true`。 |
+| `providers.login` | `conversation`、`method`、`account`、`revision` 和 `confirm: true`。项目回环返回 `signedIn`；个人启动返回 `authorizing` 与 `attempt` | 另需当前编辑权、明确授权的方法和作用域。仅在 SDK 登录、重载确认和模型可用后发布账号状态。 |
+| `providers.deviceStatus` | `attempt`。返回等待、浏览器授权提示、SDK 输入提示、已登录、失败或已取消 | 仅发起者且协商 `deviceAuthorization`。HTTPS 授权地址和单次设备提示仅保留到请求终态，供原生界面交给默认浏览器。令牌、供应商账号标识和路径不进入协议。 |
+| `providers.answer` | `attempt`、输入提示 `prompt` 和 `value`。返回 `accepted`，由 SDK 继续验证输入。 | 需 `providerInput`。仅原窗口可以一次性回答当前尝试的提示。输入走本机 IPC 和授权 Worker，不写会话、日志或产品数据库。 |
 | `providers.logout` | 同登录，另需 `scope`。仅本地移除使用 `local`，另请求远端撤销使用 `remote` | 核对原账号、供应商和版本。本地退出返回 `signedOut` 与 `remote: notRequested`。当前无远端授权，`remote` 被拒，不能替换为本地退出。 |
 | `providers.cancel` | `conversation` 和 `account`。个人 OAuth 验收域可附本次 `attempt`。返回 `cancelled` | 只取消当前连接匹配的登录。断线、切换编辑或授权变化都不能激活未完成的身份。 |
 | `providers.choose` | `conversation`、`provider`、可选 `account` 与 `model` | 另需会话编辑权。固定同供应商获准身份，省略账号回到 SDK 自动分配。失权后禁止以其他账号代发。单独改模型须协商 `models`。 |
 | `secrets.list` | 仅限隔离项目显式协商 `desktop`、`namedSecrets` 的当前编辑会话，传 `conversation`。返回操作员允许的别名和可用操作、版本 | 与供应商凭据及保护粘贴授权分离。仅读取已批准的合成来源，不返回任何密钥或私有路径。 |
 | `secrets.stage` | `conversation`、`revision`、`title`、`action`。操作限 `add`、`remove` 和 `delegate`。返回原意图、一次性确认号和到期时刻 | 同上。管理许可不得代替委托许可。委托另需 `editor` 与本域的保护输入授权。 |
 | `secrets.finish` | `token`、`confirm`。返回是否应用和版本。确认委托后另给当前会话的保护句柄 | 原连接、编辑权、作用域、凭据版本和原许可均需有效。取消和重放无写入，不在普通请求中传原值。 |
-| `models.browse` | 可选 `conversation`、`provider`、`role`、`kind`、`query`、`preset` 和 `selector` | 另协商 `models` 和 `modelCenter`。只读查询 SDK 角色、模型目录、筛选、速度和价格图表。欢迎页 `writable` 需通过项目策略，允许起草但不获得会话租约。提交前再次检查目标会话写权、策略与修订。`selector` 将选模命令的参数交由 SDK 解析，`match` 仅返回获准候选的标识与可用档位，丢弃诊断原文。传预设名时可取该预设的角色、档位和是否可用。当前预设与尚未保存的编辑分别标为 `active` 和 `modified`。图像生成类型与图片输入能力分开，没有数据的数值省略。档位沿用 SDK 的思考条，跨模型预览只返回需调整的 `clamped` 映射，值限于当前行支持的档位。 |
+| `models.browse` | 可选 `conversation`、`provider`、`role`、`kind`、`query`、`preset` 和 `selector` | 另协商 `models` 和 `modelCenter`。只读查询 SDK 角色、模型目录、筛选、速度和价格图表。欢迎页 `writable` 需通过对应数据域的写入策略，允许起草但不获得会话租约。提交前再次检查目标会话写权、策略与修订。`selector` 将选模命令的参数交由 SDK 解析，`match` 仅返回获准候选的标识与可用档位，丢弃诊断原文。传预设名时可取该预设的角色、档位和是否可用。当前预设与尚未保存的编辑分别标为 `active` 和 `modified`。图像生成类型与图片输入能力分开，没有数据的数值省略。档位沿用 SDK 的思考条，跨模型预览只返回需调整的 `clamped` 映射，值限于当前行支持的档位。 |
 | `models.configure` | `conversation`、`revision`、`change`、`confirm`，可选 `scope` | 需模型中心、编辑权与可写的项目偏好。确认前复核会话与配置版本。角色分配和预设启用或退出默认作用于会话。显式 `desktop` 才修改桌面默认项。轮换表、备用策略、有序备用链和保存或删除预设只接收桌面域，同名覆盖还要求 `overwrite=true` 且为桌面自建。未交付的会话编辑随首个成功投递清理，在当前 SDK 分支恢复。 |
 | `models.cycle` | `conversation`、`direction` | 需模型中心与编辑权。SDK 按获准角色前后轮换，返回新的会话选择。活动角色变更保留原预设与其他角色分配。无可选项时不改原值。 |
 | `models.list` | 可选 `conversation` | 协商 `models` 后只读注册表中的供应商、模型 ID、显示名、窗口、推理档位与选择。项目模型项含 SDK 提及选择串 `selector`。可选 `vision` 和 `tools` 分别表示图像输入与原生工具调用能力，缺省为未知。工具调用另受项目授权与审批限制。显示名只用于呈现和搜索。 |
@@ -79,7 +82,7 @@
 | `editor.sentence` | `conversation`、`turn` 和 `allowCharge: true` | 仅在用户显式启用后对最新已完成轮次请求一次 OMP 临时预测。要求编辑权与驻留会话，不写主历史。当前仅支持隔离回环，Kimi 的凭据域禁用模型侧流。 |
 | `editor.feedback` | `ticket`、`accepted` | 只承认本连接最近一个预测的票据一次。切换会话、编辑授权或失去焦点即失效，迟到的预测不顶替新票。本机词预测反馈持久化，整句只确认本次采纳或拒绝。 |
 | `usage.dashboard` | `refresh` 布尔值，桌面协商 `usageDashboard` 后仅显式打开或刷新。另协商 `usageDetails` 才可传 `details: true` | 按绑定日志读 53 周活动，缺报记 `partial`。仅获准的供应商只读端点可查询。普通打开最久缓存 60 秒，跨配额周期、凭据变化或刷新时重读。无能力为 `unsupported`，失权或失败为 `unavailable`。明细见[用量与账号](#用量与账号)。 顾问请求按实收模型进入总量，`details.advisors` 单列子集，不能二次合计。 |
-| `service.info` | 配置、模型名、可选 `vision: true` 和 `chatOnly: true`、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。纯对话不显示工具授权提示。项目有获准候选时可以改选。默认角色不可用则省略模型名，在用户明确选择前禁止发送。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
+| `service.info` | 配置、模型名、可选 `vision: true` 和 `project: true`、工作区、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。日常个人启动与项目启动都公开 SDK 会话能力，工具调用需确认。有获准候选时可以改选。默认角色不可用则省略模型名，在用户明确选择前禁止发送。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
@@ -170,7 +173,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 旧隔离回环仅开放需要逐次批准的读取和受控 `bash`。受限 SDK 会话显式注册写入工具，只接受在当前工作区向 `approval-sentinel.txt` 追加一行 `OMP_APPROVED`。适配器校验原始参数，以追加和禁止跟随符号链接模式取得普通文件描述符，拒绝多硬链接。系统 Bash 仅执行固定输出，模型文本不进入解释器。拒绝、失效和交接都不自动重试。通用终端能力留给后续工具阶段。
 
-`--loopback --project` 使用项目根以外的私有许可和 SDK 策略的交集。默认启用真实 SDK 的 read、grep、glob、edit、write 和受限 bash。允许的系统命令仅为 `/bin/pwd`、`/usr/bin/cmp` 比较两个已授权文件和 `/bin/cat` 输出一个已授权文本文件，后两种要求已开放读取且无额外读取提示。语法预览、命令形式的预览处置和本地诊断另需明确许可。应用预览另取当前目标的授权。目录、配置、目标或执行代次失效时不能沿用审批。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
+日常个人启动与 `--loopback --project` 都把工具注册交给锁定 SDK 默认集合，不再用六项内置工具名单或项目许可表改写首轮声明。审批、目录和执行代次仍由宿主核对。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
 
 ## 历史、搜索和附件
 

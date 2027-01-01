@@ -3,8 +3,10 @@ import { preferenceAllowed, preferenceLayer } from "./preference-layer.ts";
 import { lstatSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { personalModelBase, type ChatTransports, type Model, type ModelSource, type ProviderGrant } from "./model.ts";
+import { type ChatTransports, type Model, type ModelSource, type ProviderGrant } from "./model.ts";
 import { projectMemory } from "./project-memory.ts";
+import { personalModels } from "./accounts.ts";
+import type { SignInAPI } from "./sign-in.ts";
 
 // The host supplies authorization only. Registry data, presets, thinking levels
 // and effective settings come from the same pinned SDK in source and in the app.
@@ -36,11 +38,17 @@ export type Settings = {
   getModelRoles(): Record<string, string>;
   grantAuthority(): Settings;
   overlay(overrides?: Record<string, unknown>): Settings;
+  overrideModelRoles(roles: Record<string, string | undefined>): void;
   setSessionModelPreset(preset: object | undefined): void;
   previewSessionModelPreset(preset: Preset | undefined): Settings;
 };
 export type AccountPolicyConfig = { accountPolicies: readonly unknown[]; defaultReservePct: number };
-export type ConfigurationAPI = FallbackAPI & ChatTransports & {
+export type ConfigurationAPI = FallbackAPI & ChatTransports & Pick<SignInAPI, "authPolicyFor"> & {
+  ModelsConfigFile: { invalidate(): void };
+  getBundledModelSlice(provider: string): readonly Model[];
+  resolveGitHubCopilotBaseUrl(base: string, key: string): string | undefined;
+  parseGitHubCopilotApiKey(key: string): { accessToken: string };
+  setCommandConfigValuesEnabled(enabled: boolean): void;
   cfgTaskAgentModelOverrides: {
     get(settings: Settings): Record<string, string | string[]>;
     override(settings: Settings, next: Record<string, string | string[]>): void;
@@ -77,13 +85,16 @@ export type ConfigurationAPI = FallbackAPI & ChatTransports & {
 export type Selection = { taskModel?: string; account?: string; model?: string; effort?: string; images?: readonly unknown[] };
 export type Domain = {
   workspace: string; agent: string; project?: boolean; grant?: Permission;
-  port?: number; personal?: string | true; oauthProvider?: string; providers: ProviderGrant[];
+  port?: number; personal?: string | true; oauthDatabase?: string; modelConfig?: string; providers: ProviderGrant[];
 };
 export const advisorOptions = { reviewMode: "agent-end", syncBacklog: "strict" } as const;
 
+export const modelControlsKeys = new Set(["modelRoles", "modelPresets", "modelPreset", "cycleOrder"]);
+const personalModelKeys = new Set([...modelControlsKeys, "disabledProviders", "enabledModels", "defaultThinkingLevel"]);
+
 // Read-only project inputs in addition to the controls that the desktop can edit.
 const projectKeys = new Set([
-  "modelRoles", "modelPresets", "modelPreset", "cycleOrder", "contextFiles.extra", "providers.anthropic.slowMode",
+  ...modelControlsKeys, "contextFiles.extra", "providers.anthropic.slowMode",
   "skills.enabled", "skills.ignoredSkills", "skills.manualSkills", "skills.includeSkills",
   "disabledExtensions", "disabledProviders", "enabledModels", "ttsr.disabledRules", "btw.inject",
   "compaction.keepRecentTokens", "compaction.methodOrder", "compaction.reserveTokens",
@@ -106,7 +117,7 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
   for (const [name, key] of keys) {
     const enabled = preferenceAllowed(api, domain, key) || (project
       ? projectKeys.has(name) || name.startsWith("magicKeywords.")
-      : domain.personal && name === "defaultThinkingLevel");
+      : !!domain.personal && personalModelKeys.has(name));
     if (enabled) {
       const origin = source.getProvenance(key);
       provenance.set(name, origin);
@@ -144,59 +155,25 @@ export async function settingsView(api: SettingsSource, domain: Domain, preview?
   }
   const advisor = project && grant?.advisor && authorized("advisor.enabled") === true ? grant.advisor : undefined;
   const memory = projectMemory(domain);
-  const boundary: Record<string, unknown> = !project ? {
+  // User sessions keep the loaded SDK settings. Isolated overlays stay on
+  // preview, sign-in and browse, where no model context is assembled.
+  const boundary: Record<string, unknown> = project ? {} : {
     ...(domain.personal && { "retry.enabled": false }),
     "images.noAutoResize": true,
     "tools.approvalMode": "always-ask",
     "tools.approval": { read: "prompt", bash: "prompt" },
-  } : {
-    "memory.backend": memory ? "hindsight" : "off", "autolearn.enabled": false,
-    ...(memory && {
-      "hindsight.apiUrl": memory.base, "hindsight.bankId": memory.bank, "hindsight.scoping": "per-project-tagged",
-      "hindsight.autoRecall": true, "hindsight.autoRetain": false, "hindsight.mentalModelsEnabled": false,
-      "hindsight.mentalModelAutoSeed": false, "hindsight.recallTimeoutMs": 3000,
-    }),
-    "workspace.additionalDirectories": directories,
-    "retry.enabled": !!retry, "retry.maxRetries": 1, "retry.baseDelayMs": Math.max(10, Math.min(baseDelay, 2000)),
-    "retry.modelFallback": fallbackEnabled, "retry.fallbackChains": {}, "retry.maxDelayMs": 2000,
-    "retry.waitForUsageReset": false,
-    "tools.approvalMode": "always-ask", "tools.approval": policy, "tools.commands": !!grant?.commands,
-    "mcp.enableProjectConfig": false, "mcp.acpServers": [], "mcp.shared": false, "mcp.notifications": false,
-    "mcp.evalNamespaces": false, "mcp.namespaceThreshold": 0, "mcp.builtinTransforms": false,
-    "mcp.allowedServers": grant?.mcp?.servers ?? [],
-    "astGrep.enabled": grant?.tools?.includes("ast_grep") === true,
-    "astEdit.enabled": grant?.tools?.includes("ast_edit") === true,
-    "dev.autoqa": false,
-    // Project files cannot raise service tiers. Ask each family setting for
-    // its operator value, including the SDK's own default.
-    ...Object.fromEntries(api.cfgTiers.sources.map(key => [key.id, key.get(operator)])),
-    // Require explicit calls, never warm servers or run diagnostics on writes.
-    // An explicit read-only lsp call is independently gated below the SDK.
-    "lsp.enabled": grant?.tools?.includes("lsp") === true && policy.lsp === "prompt",
-    "lsp.lazy": true, "lsp.shared": false, "lsp.projectConfig": false,
-    "lsp.localBinaries": false, "lsp.workspaceDiagnostics": false, "lsp.formatOnWrite": false,
-    "lsp.diagnosticsOnWrite": false, "lsp.diagnosticsOnEdit": false,
-    "edit.mode": keys.get("edit.mode")?.get(operator), "models.offline": true,
-    "models.noJudge": true, "models.noSpotlight": true, "prewalk.enabled": false,
-    "composer.predictions": false, "images.describeForTextModels": false,
-    "launch.enabled": false, "tools.intentTracing": authorized("tools.intentTracing") !== false,
-    "tui.renderMermaid": !!grant?.render, "tui.renderSvg": !!grant?.render,
-    "tui.autoGraph": "off", "tui.renderEmbeds": false,
-    "compaction.idleEnabled": false, "compaction.asyncEnabled": false,
-    "skills.enableClaudeProject": false, "skills.enablePiUser": true, "skills.enablePiProject": true,
-    "skills.enableAgentsUser": false, "skills.enableAgentsProject": false,
   };
-  const preset = project ? api.defaultSessionModelPreset(source) : undefined;
+  const preset = project || domain.personal ? api.defaultSessionModelPreset(source) : undefined;
   // SDK runtime overrides outrank a preset on the same layer. Bind on a
   // child so the saved roles apply above desktop defaults, below session edits.
   function bind(base: Settings) {
-    if (!project) return base;
+    if (!project && !domain.personal) return base;
     const scoped = base.overlay();
     if (preset) scoped.setSessionModelPreset(preset);
     return scoped;
   }
   const active = bind(source);
-  const settings = bind(api.Settings.isolated({ ...accepted, ...boundary }));
+  const settings = project ? active : bind(api.Settings.isolated({ ...accepted, ...boundary }));
   const get = (key: string) => keys.get(key)?.get(settings);
   // Some controls are applied by a separate SDK call, not by AgentSession
   // construction. Keep them out of the session overrides: setting advisor.enabled
@@ -241,13 +218,12 @@ export function bindSession(view: Awaited<ReturnType<typeof settingsView>>, valu
 type Registry = InstanceType<ModelSource["ModelRegistry"]>;
 export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: Registry,
   view: Awaited<ReturnType<typeof settingsView>>, selection: Selection = {}, directoryOnly = false) {
-  const { grant, project, providers, oauthProvider } = domain;
+  const { grant, project, providers, oauthDatabase } = domain;
   const modelId = (model: Model) => domain.personal === true ? api.formatModelString(model) : model.id;
   const authorizedModels: Model[] = [];
   const permissions = new Map<Model, ProviderGrant>();
-  if (oauthProvider) {
-    authorizedModels.push(...registry.getAvailableForProviders(new Set([oauthProvider]))
-      .filter(item => item.provider === oauthProvider && personalModelBase(api, item) && modelId(item).length <= 128));
+  if (oauthDatabase || domain.modelConfig) {
+    authorizedModels.push(...personalModels(api, domain, registry).filter(item => modelId(item).length <= 128));
   } else if (providers.length) {
     const authorized = registry.getAvailableForProviders(new Set(providers.map(provider => provider.id)));
     for (const provider of providers) {
@@ -269,8 +245,6 @@ export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: R
   // A scoped selector can also synthesize a route. Only the original registry
   // entries whose provider, model and transport were authorized may leave here.
   if (available.some(row => !authorizedModels.includes(row))) throw Error("not_configured");
-  // Read the authorized SDK overlay. Private profiles exclude configured
-  // roles but may carry an explicit, committed session effort.
   const pattern = view.settings.getModelRole("default");
   const role = api.resolveModelRoleValue(pattern, available, { settings: view.active });
   // The SDK can no longer resolve a saved role once its account is
@@ -288,7 +262,7 @@ export function resolveModels(api: ConfigurationAPI, domain: Domain, registry: R
     const levels = slider.disabled ? [] : slider.steps;
     const defaultLevel = slider.disabled ? undefined : slider.value;
     const label = permissions.get(model)?.label;
-    const title = !providers.length && !oauthProvider ? model.id : label ? label + " " + model.name : model.name;
+    const title = !providers.length && !oauthDatabase && !domain.modelConfig ? model.id : label ? label + " " + model.name : model.name;
     return { id: modelId(model), provider: model.provider, selector: api.formatModelString(model),
       title, levels, defaultLevel,
       vision: !imagesBlocked && api.sendsImageInputOnWire(model),

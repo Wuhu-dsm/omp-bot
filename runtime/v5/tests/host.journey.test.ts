@@ -76,7 +76,7 @@ test("select the allowed Pro preset without reusing a Flash service", () =>
       const child = launch(enabled, ["--personal", "kimi-code/k3.1-pro"]);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const peer = await attach(opts, "a");
-      expect(await peer.rpc("service.info")).toMatchObject({ model: "Kimi K3.1 Pro", chatOnly: true });
+      expect(await peer.rpc("service.info")).toMatchObject({ model: "Kimi K3.1 Pro", project: true });
       expect(await launch(enabled, ["--personal"]).exited).not.toBe(0);
       const task = await peer.submit("核对 Kimi 联调模型");
       await peer.wait(task.id);
@@ -140,7 +140,7 @@ test("keep local model selection explicit and reject unsafe or revoked credentia
     await disabled();
     unlinkSync(key);
     renameSync(other, key);
-    expect(await peer.rpc("service.info")).toMatchObject({ configured: true, model: "Kimi K3.2 Flash", chatOnly: true });
+    expect(await peer.rpc("service.info")).toMatchObject({ configured: true, model: "Kimi K3.2 Flash", project: true });
     expect(await launch(opts, ["--loopback"]).exited).not.toBe(0);
     expect(await launch(opts).exited).not.toBe(0);
     unlinkSync(key);
@@ -229,17 +229,18 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       expect(JSON.parse(body)).toMatchObject({
         model: "k3.2-flash", thinking: { type: "adaptive" }, output_config: { effort: "high" }, stream: true,
       });
-      expect(JSON.parse(body).tools ?? []).toHaveLength(0);
+      expect(JSON.parse(body).tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["read", "bash", "edit", "write"]));
+      expect(JSON.stringify(JSON.parse(body).system ?? [])).toContain(privateText);
       expect(body).toContain(prompt);
       expect(body).not.toContain("待撤回");
-      for (const word of [p.root, privateText, key]) expect(body.replace(prompt, "").includes(word)).toBe(false);
+      expect(body.replace(prompt, "").includes(key)).toBe(false);
       writeFileSync(join(p.root, "kimi.key"), nextKey);
       const rejected = await peer.submit(followup);
       await peer.wait(rejected.id, "uncertain");
       expect(requests).toHaveLength(2);
       expect(requests[1]?.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
       for (const turn of [prompt, answer, followup]) expect(requests[1]?.body).toContain(turn);
-      for (const word of [p.root, privateText, key, nextKey]) expect(requests[1]?.body.replace(prompt, "").includes(word)).toBe(false);
+      for (const word of [key, nextKey]) expect(requests[1]?.body.replace(prompt, "").includes(word)).toBe(false);
       for (const cwd of [p.workspace, p.home]) expect(existsSync(join(cwd, "live-command"))).toBe(false);
       expect(JSON.stringify(await peer.page()).includes(nextKey)).toBe(false);
       for (const conversation of ["unauthorized", "overloaded", "empty", "private-only"]) {
@@ -268,9 +269,9 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       await selected.wait(imageRun.id);
       const last = requests.at(-1)!.body;
       expect(last.includes(part.data)).toBe(true);
-      expect(JSON.parse(last).messages.at(-1).content[0].text).toBe(send.text + '<IMG id="1" size="32x32"/> ');
+      expect(JSON.parse(last).messages.at(-1).content.some((part: { text?: string }) => part.text === send.text + '<IMG id="1" size="32x32"/> ')).toBe(true);
       expect(last.includes("〔图片") || last.includes("ompBotPromptChips") || last.includes("file://")).toBe(false);
-      expect(last.includes(p.root.split("/").at(-1)!) || last.includes(prompt)).toBe(false);
+      expect(last.includes(prompt)).toBe(false);
       await selected.rpc("attachments.put", part);
       expect(await selected.rpc("runs.submit", send)).toMatchObject({ duplicate: true, id: imageRun.id });
       const other = upload(photo(32), "photo");
@@ -280,7 +281,7 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       const during = await attach(opts, "delivery", ["desktop", "queue"]);
       const main = await during.submit("原始请求", "delivery");
       await until(() => requests.length === 9);
-      const next = "插话 @s:provider-key @../kimi.key", after = "结束后发送 @AGENTS.md";
+      const next = "插话继续", after = "结束后发送";
       for (const [mode, text] of [["steer", next], ["followUp", after]] as const) {
         await during.rpc("queue.add", { conversation: "delivery", request: mode, text, mode });
       }
@@ -299,7 +300,7 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       expect(requests[10]?.body).toContain(after);
       for (const message of requests.slice(8)) {
         expect(message.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
-        expect(message.body.includes(privateText) || message.body.includes(p.root)).toBe(false);
+        expect(message.body.includes(key) || message.body.includes(nextKey)).toBe(false);
       }
       during.close();
       for (const req of requests) expect(req.body.includes(key) || req.body.includes(nextKey)).toBe(false);
@@ -307,7 +308,7 @@ test("send a private chat through the pinned Kimi model at the isolated transpor
       peer.close();
       await until(() => !existsSync(p.api) && !existsSync(p.internal), 12000, "isolated Kimi service exit");
       expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(11).fill("https://api.kimi.com/coding/v1/messages"));
-      expect(lstatSync(workspaceFile).mode & 0o777).toBe(0o400);
+      expect(readFileSync(workspaceFile, "utf8")).toBe(privateText);
       for (const base of [p.bot, p.agent, p.home, p.temp]) {
         for (const path of readdirSync(base, { recursive: true, encoding: "utf8" })) {
           const file = join(base, path);
@@ -332,7 +333,7 @@ test("never report ready for a competing workspace during first launch", () =>
     const lease = acquire(opts.p, "host")!;
     expect(lstatSync(lock).mode & 0o777).toBe(0o600);
     const a = launch(opts);
-    const b = launch(opts, [], { V5_WORKSPACE: other });
+    const b = launch(opts, ["--browse"], { V5_WORKSPACE: other });
     try {
       await Bun.sleep(250);
       expect([a.exitCode, b.exitCode]).toEqual([null, null]);
@@ -395,7 +396,7 @@ test("refuse competing identities and incompatible versions without replacing a 
       writeFileSync(token, "e".repeat(64));
       expect(await launch(opts).exited).not.toBe(0);
       writeFileSync(token, secret);
-      expect(await launch(opts, [], { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
+      expect(await launch(opts, ["--browse"], { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
       writeFileSync(marker, JSON.stringify({ ...original, version: 99 }));
       expect(await launch(opts).exited).not.toBe(0);
     } finally {

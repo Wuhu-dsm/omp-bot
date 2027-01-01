@@ -7,9 +7,10 @@ import {
 import {
   name, count, positive, uuid, effort, model, localServer, catalog, commands, settingList, providerList, providerHandle,
   scope, mention, chips, type PromptChip,
-  toolCallId, progress, tools, localCatalog, loginGroups, loginChoice, signedIn, signedOut, authorizing, deviceStatus,
+  toolCallId, progress, tools, localCatalog, loginGroups, loginChoice, signedIn, signedOut, authorizing, deviceStatus, signInAnswer,
 } from "./public-values.ts";
 import { dashboard } from "./usage-values.ts";
+import { customProviderDirectory, customProviderRequest } from "./provider-config.ts";
 export { dashboard };
 export { catalog, commands, settingList, type Catalog, type ToolSnapshot, type ToolProgress,
   type LocalCatalog, type PromptChip } from "./public-values.ts";
@@ -100,7 +101,10 @@ const methods = z.discriminatedUnion("method", [
   request("providers.logout", { ...loginChoice, scope: z.enum(["local", "remote"]) }),
   request("providers.cancel", { conversation: name, account: providerHandle, attempt: uuid.optional() }),
   request("providers.deviceStatus", { attempt: uuid }),
+  request("providers.answer", signInAnswer),
   request("providers.list", { conversation: name.optional() }),
+  request("providers.custom", {}),
+  request("providers.configureCustom", customProviderRequest),
   request("providers.choose", { conversation: name, provider: providerHandle, account: providerHandle.optional(),
     model: model.optional() }),
   request("models.browse", filter),
@@ -357,7 +361,7 @@ export const failure = z.strictObject({
 });
 const sessions = z.array(task.omit({ reason: true }).extend({ summaryState: state.optional() }));
 const access = z.strictObject({ conversation, access: z.enum(["edit", "observe", "locked"]) });
-export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "tools", "models", "richReply", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization"] as const;
+export const desktopCapabilities = ["desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "tools", "models", "richReply", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization", "providerInput"] as const;
 const queue = z.strictObject({
   items: z.array(z.strictObject({ ...choice, id: name, text: submitParams.text, images: count, mode: deliveryMode, chips })).max(32),
   active: task.optional(),
@@ -384,7 +388,10 @@ const results = {
   "providers.logout": signedOut,
   "providers.cancel": z.strictObject({ cancelled: z.boolean() }),
   "providers.deviceStatus": deviceStatus,
+  "providers.answer": z.strictObject({ accepted: z.literal(true) }),
   "providers.list": providerList,
+  "providers.custom": customProviderDirectory,
+  "providers.configureCustom": customProviderDirectory,
   "providers.choose": providerList,
   "models.browse": center,
   "models.configure": settingsChange,

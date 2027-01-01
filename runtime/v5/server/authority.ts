@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { projectGrant } from "../project.ts";
 import { current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
-import type { Options } from "../profile.ts";
+import { usesAgent, type Options } from "../profile.ts";
 import { event, notify, type Request } from "../protocol.ts";
 import type { Key, Pending } from "../execution.ts";
 import type { Ledger } from "./ledger.ts";
@@ -29,7 +29,7 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
     if (r.owner || r.prompt.expires <= Date.now()) return;
     const editor = ownerOf(r.conversation);
     const matches = (c: Client) =>
-      (!options.project || c.capabilities.includes("tools")) && (editor
+      (!usesAgent(options) || c.capabilities.includes("tools")) && (editor
         ? c === editor && c.focus === r.conversation
         : !c.desktop && (c.focus === undefined || c.focus === r.conversation));
     const initiator = initiators.get(r.key.id);

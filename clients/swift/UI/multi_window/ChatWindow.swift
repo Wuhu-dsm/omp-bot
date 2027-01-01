@@ -180,8 +180,9 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.shortcutsDefault = nil
         try await session.connect(root: root)
         let project = session.service?.project == true
-        guard expectedProject == nil || expectedProject == project,
-              !project || (session.service?.workspace == workspace.path && session.connection?.supportsModels == true) else {
+        guard expectedProject != true || project,
+              !project || session.connection?.supportsModels == true,
+              session.service?.workspace == nil || session.service?.workspace == workspace.path else {
             session.disconnect()
             throw ClientError.unsafeProfile
         }

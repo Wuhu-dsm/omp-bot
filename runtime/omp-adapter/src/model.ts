@@ -10,7 +10,7 @@ export type ProviderGrant = {
 };
 export type ModelTarget = { providers: ProviderGrant[] } & (
   { port: number; project?: boolean; personal?: never } |
-  { personal: string | true; key(model: Model): string | Promise<string>; oauthProvider?(): string | undefined;
+  { personal: string | true; key(model: Model): string | Promise<string>; oauthDatabase?(): string | undefined; modelConfig?(): string | undefined;
     port?: never; project?: never }
 );
 export type PromptImage = { type: "image"; data: string; mimeType: string };
@@ -19,6 +19,7 @@ export type Model = {
   maxTokens?: number; int?: number; tps?: number;
   cost?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   provider: string; id: string; baseUrl: string; api?: string;
+  thinking?: { unverified?: boolean; dialectUnverified?: boolean };
 };
 export type ChatTransports = { isResponsesFamilyApi(api?: string): boolean };
 type StreamOptions = {
@@ -26,6 +27,7 @@ type StreamOptions = {
   preferWebsockets?: boolean;
   apiKey?: string;
   signal?: AbortSignal;
+  onPayload?: (payload: unknown, model?: Model, signal?: AbortSignal) => unknown;
   onProviderRetry?: (retry: { reason?: string; status?: number; delayMs?: number }) => void;
   fetch?: (input: Request | URL | string, init?: RequestInit) => Promise<Response>;
 };
@@ -37,7 +39,15 @@ export type ModelSource = {
     options?: { ignoreLocalModelConfig: boolean; cacheDbPath: string; settings?: Settings },
   ) => {
     dispose(): void;
+    readonly authStorage: AccountStore;
+    getApiKeyWithCredentialForProvider(provider: string, sessionId: string,
+      options: { baseUrl: string; modelId: string; signal: AbortSignal }):
+      Promise<{ credentialId?: number; apiKey?: string } | undefined>;
+    getProviderBaseUrl(provider: string): string | undefined;
     getAvailableForProviders(providers: ReadonlySet<string>): Model[];
+    getAvailable(): Model[];
+    hasCommandBackedApiKey(provider: string): boolean;
+    hasConcreteAuth(provider: string): boolean;
     getAll(): Model[];
     find(provider: string, id: string): Model | undefined;
     refresh(strategy: "offline"): Promise<void>;
@@ -52,6 +62,8 @@ export type ProtectedSession = {
     context: unknown; options: StreamOptions;
   };
   registerNamedSecret(id: string, value: string, options: { ephemeral: true }): Promise<unknown>;
+  prompt?(text: string, options: { throwOnDrop: true; runCommands: boolean; expandPromptTemplates: boolean;
+    images?: PromptImage[] }): Promise<boolean>;
 };
 
 export function bindProvider(session: Pick<ProtectedSession, "agent">, project: (context: unknown) => unknown,
@@ -88,69 +100,105 @@ export function bindPrediction(session: ProtectedSession, project: (context: unk
   };
 }
 
-export function secureModelBase(model: Model) {
+export function secureModelBase(model: Pick<Model, "baseUrl">, configured = false) {
   const url = URL.parse(model.baseUrl);
-  if (url?.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && !url.port) return url;
+  if (!url || url.username || url.password || url.search || url.hash) return;
+  if (url.protocol === "https:" && (configured || !url.port) ||
+      configured && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return url;
 }
 
-// The personal Runner grants one guarded inference POST per dispatch. SDK
-// agent protocols such as Devin require separate authenticated handshake calls.
-export function personalModelBase(sdk: ChatTransports, model: Model) {
-  if (model.api === "openai-completions" || model.api === "anthropic-messages" || sdk.isResponsesFamilyApi(model.api))
-    return secureModelBase(model);
+export function personalChatApi(sdk: ChatTransports, api?: string) {
+  return api === "openai-completions" || api === "anthropic-messages" || sdk.isResponsesFamilyApi(api) ||
+    api === "openrouter" || api === "google-generative-ai" || api === "devin-agent";
 }
 
-export function privateChat(model: Model, endpoint: string | undefined, keyForDispatch: () => string | Promise<string>) {
-  const base = endpoint === undefined ? secureModelBase(model) : undefined;
-  if (endpoint === undefined && !base) throw Error("not_configured");
-  const path = base?.pathname.replace(/\/+$/, "");
-  const allowsRoute = (url: URL) => endpoint ? url.href === endpoint :
-    !!base && !url.username && !url.password && url.origin === base.origin &&
-      (url.pathname === path || url.pathname.startsWith(path + "/"));
+export function personalModelBase(sdk: ChatTransports, model: Model, configured = false) {
+  if (personalChatApi(sdk, model.api)) return secureModelBase(model, configured);
+}
+
+type DispatchCredential = { key: string; baseUrl?: string; redaction?: string };
+
+export function privateChat(model: Model, endpoint: string | undefined, keyForDispatch: () => Promise<DispatchCredential>,
+  configured = false) {
+  const registered = endpoint === undefined ? secureModelBase(model, configured) : undefined;
+  if (endpoint === undefined && !registered) throw Error("not_configured");
+  const handshake = model.api === "devin-agent";
+  const probing = configured && (model.thinking?.unverified || model.thinking?.dialectUnverified);
+  function allowsRoute(url: URL, base?: URL) {
+    if (endpoint) return url.href === endpoint;
+    if (!base || url.username || url.password || url.origin !== base.origin) return false;
+    const path = base.pathname.replace(/\/+$/, "");
+    return url.pathname === path || url.pathname.startsWith(path + "/");
+  }
 
   function assertDispatchModel(request: Model) {
     if (request.provider !== model.provider || request.id !== model.id || request.api !== model.api ||
         request.baseUrl !== model.baseUrl) throw Error("unexpected_model");
   }
 
-  // Provider transports may retry independently of session settings.
-  function guarded(options: StreamOptions | undefined, gate: AbortController, take: () => boolean): StreamOptions {
+  function guarded(options: StreamOptions | undefined, gate: AbortController, take: () => DispatchCredential | undefined): StreamOptions {
+    let access: DispatchCredential | undefined;
+    let base = registered;
+    let negotiated = false;
+    let inference = !probing;
+    let dispatched = false;
+    const steps = new Set<string>();
     return {
       ...options,
+      maxHttpAttempts: 1,
       preferWebsockets: false,
       signal: options?.signal ? AbortSignal.any([options.signal, gate.signal]) : gate.signal,
+      // SDK thinking probes provide their own onPayload callback. The regular
+      // request uses this callback and consumes the inference grant.
+      onPayload: probing ? (payload, request, signal) => {
+        inference = true;
+        return options?.onPayload?.(payload, request, signal);
+      } : options?.onPayload,
       onProviderRetry(retry) {
-        // SDK stores this raw error separately from the redacted transcript.
         delete retry.reason;
         gate.abort();
       },
       async fetch(input, init) {
         const url = new URL(input instanceof Request ? input.url : input);
         const method = init?.method ?? (input instanceof Request ? input.method : "");
-        if (gate.signal.aborted || !allowsRoute(url) || method !== "POST" || !take()) {
+        if (!access) {
+          access = take();
+          if (access?.baseUrl) base = secureModelBase({ baseUrl: access.baseUrl }, configured);
+        }
+        // The SDK may use an endpoint delegated by Devin's authenticated
+        // handshake. Only the SDK's own fetch within this dispatch can use it.
+        const permitted = allowsRoute(url, base) || handshake && negotiated && !configured &&
+          url.protocol === "https:" && !url.username && !url.password && !url.port;
+        const repeated = handshake ? steps.has(url.href) : inference && dispatched;
+        if (gate.signal.aborted || !access || !permitted || method.toUpperCase() !== "POST" ||
+            repeated) {
           gate.abort();
           throw Error("unexpected_dispatch");
         }
-        return (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
+        if (handshake) steps.add(url.href);
+        if (inference) dispatched = true;
+        const response = await (options?.fetch ?? fetch)(input, { ...init, redirect: "error" });
+        if (handshake && steps.size === 1 && response.ok) negotiated = true;
+        return response;
       },
     };
   }
 
-  let key: string | undefined;
-  let rearm: ((context?: unknown) => string | undefined) | undefined;
+  let key: DispatchCredential | undefined;
+  let rearm: (() => DispatchCredential | undefined) | undefined;
   return {
     async prediction(): Promise<PredictionAccess> {
-      const token = await keyForDispatch();
+      const credential = await keyForDispatch();
       const gate = new AbortController();
       let available = true;
       return {
-        key: token,
+        key: credential.redaction ?? credential.key,
         options(request, options) {
           assertDispatchModel(request);
-          return guarded({ ...options, apiKey: token }, gate, () => {
+          return guarded({ ...options, apiKey: credential.key }, gate, () => {
             const permitted = available;
             available = false;
-            return permitted;
+            return permitted ? credential : undefined;
           });
         },
       };
@@ -161,7 +209,7 @@ export function privateChat(model: Model, endpoint: string | undefined, keyForDi
       bindProvider(session, project, dispatch => (request, context, options) => {
         assertDispatchModel(request);
         return dispatch(request, context, guarded(options, gate, () => {
-          const granted = !!(key ?? rearm?.(context));
+          const granted = key ?? rearm?.(context);
           key = undefined;
           return granted;
         }));
@@ -170,13 +218,11 @@ export function privateChat(model: Model, endpoint: string | undefined, keyForDi
         chips?: PromptChip[]) => {
         if (images && !model.input?.includes("image")) throw Error("expected_vision_model");
         const token = await keyForDispatch();
-        await session.registerNamedSecret("provider-key", token, { ephemeral: true });
+        await session.registerNamedSecret("provider-key", token.redaction ?? token.key, { ephemeral: true });
         if (cancelled()) return "cancelled" as const;
         key = token;
-        rearm = context => !cancelled() && !gate.signal.aborted &&
-          (context ? steering.consume() : steering.authorized) ? token : undefined;
+        rearm = () => !cancelled() && !gate.signal.aborted ? token : undefined;
         try {
-          // AgentSession.prompt expands @files and @s: references even with all tools and commands off.
           await prompt(agent, steering, text, images, mode, chips);
           if (gate.signal.aborted) throw Error("unexpected_dispatch");
         } finally {
@@ -191,12 +237,11 @@ export function privateChat(model: Model, endpoint: string | undefined, keyForDi
         assertDispatchModel(request);
         const allowed = key ?? rearm?.();
         if (!allowed) throw Error("missing_credential");
-        return allowed;
+        return allowed.key;
       },
       deferInteractiveStartupWork: true,
       disableModelFallback: true,
       disableServerSideFallback: true,
-      systemPrompt: [],
     },
   };
 }

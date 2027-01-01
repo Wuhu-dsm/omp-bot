@@ -16,6 +16,7 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         action == "provider-panel-oauth-guide"
     if !guide && !action.hasSuffix("-empty") { try await session.select("main") }
     var keys: ((NSEvent) -> Bool)?
+    var shown: SettingsRoute?
     var closed = 0, edits = 0, refreshes = 0
     let context = SettingsContext(session: session, look: look, defaults: defaults, editing: {
         edits += 1
@@ -23,8 +24,10 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         guard let link = session.connection, let current = session.selection,
               session.access == .edit else { throw ClientError.readOnly }
         return (link, current)
-    }, show: { _ in }, close: { closed += 1 }, refresh: { refreshes += 1 }, settingsKeys: { keys = $0 })
-    let frame = NSRect(x: 0, y: 0, width: 608, height: 448)
+    }, show: { shown = $0 }, close: { closed += 1 }, refresh: { refreshes += 1 }, settingsKeys: { keys = $0 })
+    let accountBilling = action == "billing-panel-personal-accounts"
+    let customProvider = action == "provider-panel-oauth-custom-manage"
+    let frame = NSRect(x: 0, y: 0, width: 608, height: accountBilling ? 1200 : customProvider ? 690 : 448)
     let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
     defer { window.contentView = nil }
     func tap(_ code: UInt16) throws {
@@ -32,6 +35,43 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
     }
     if action.hasPrefix("billing-panel-") {
         let flow = BillingFlow(context: context)
+        if accountBilling {
+            let host = NSHostingView(rootView: BillingContent(flow: flow).environment(\.accessibilityEnabled, true))
+            host.matchContainer()
+            host.frame = frame
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try await wait { flow.report != nil && !flow.meter.loading }
+
+            func checkAccount(_ id: String, contains expected: [String], excludes old: String? = nil) throws {
+                host.layoutSubtreeIfNeeded()
+                guard let group = panelControl(in: host, named: "quota-account-local:" + id) else {
+                    throw InspectionFailure("missing visible quota group for account " + id)
+                }
+                var values = Set<String>()
+                var visited = Set<ObjectIdentifier>()
+                func collect(_ item: AnyObject) {
+                    guard visited.insert(ObjectIdentifier(item)).inserted else { return }
+                    if let label = item.accessibilityLabel?() { values.insert(label) }
+                    if let value: String = item.accessibilityValue?() { values.insert(value) }
+                    for child in item.accessibilityChildren?() ?? [] { collect(child as AnyObject) }
+                }
+                collect(group)
+                try check(expected.allSatisfy { values.contains($0) } && old.map { !values.contains($0) } != false,
+                          "quota shown under the wrong account " + id + ": " + values.sorted().joined(separator: ","))
+            }
+
+            try checkAccount("101", contains: ["个人一号额度", "17"], excludes: "个人二号额度")
+            try checkAccount("102", contains: ["个人二号额度", "0"], excludes: "个人一号额度")
+            try checkAccount("103", contains: ["供应商暂未返回额度。"])
+            flow.refresh()
+            try await wait { !flow.meter.loading }
+            try checkAccount("102", contains: ["供应商暂未返回额度。"], excludes: "个人二号额度")
+            try checkAccount("101", contains: ["个人一号额度", "17"])
+            try tap(53)
+            try check(closed == 1 && edits == 0 && refreshes == 0, "billing modified a conversation")
+            return [action]
+        }
         let host = NSHostingView(rootView: BillingContent(flow: flow))
         host.matchContainer()
         host.frame = frame
@@ -54,7 +94,7 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             return [row.model, identity.id] + row.counts
         }
         if action.hasSuffix("-personal") {
-            try check(!flow.project && flow.limits.count == 2 && flow.budgets.isEmpty, "wrong authorization domain")
+            try check(flow.limits.count == 2 && flow.budgets.isEmpty, "wrong authorization domain")
             let latest = flow.limits[1]
             try check(flow.limits.first?.remaining == 20 && latest.remaining == 0 && latest.unit == "credits" &&
                       latest.durationMs == 18_000_000 && latest.status == "exhausted", "lost raw quota window")
@@ -117,6 +157,47 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
     host.layoutSubtreeIfNeeded()
     try await wait { keys != nil && flow.loaded }
     try check(!window.isVisible && host.bounds.width == 608 && edits == 0, "browse changed the session or opened UI")
+    if customProvider {
+        func press(_ title: String) async throws {
+            var button: AnyObject?
+            try await wait {
+                host.layoutSubtreeIfNeeded()
+                button = panelControl(in: host) {
+                    $0.accessibilityRole?() == .button && $0.isAccessibilityEnabled?() == true &&
+                        $0.accessibilityLabel?()?.hasPrefix(title) == true
+                }
+                return button != nil
+            }
+            try check(button?.accessibilityPerformPress?() == true, "could not activate " + title)
+        }
+        try await press("新增供应商")
+        try check(flow.page == .customEdit && flow.customDraft.adding, "add did not open the form")
+        flow.customDraft.identifier = "custom-fixture"
+        flow.customDraft.address = "https://custom.invalid/v1"
+        flow.customDraft.key = "synthetic-panel-key"
+        flow.customDraft.models = [.init(identifier: "demo", name: "示例模型")]
+        try await press("保存")
+        try await wait { flow.page == .accounts && !flow.busy && flow.customDirectory?.items.count == 1 }
+        try await press("选择模型")
+        try check(shown == .models, "saved custom models could not open the model picker")
+        try await press("编辑 custom-fixture")
+        try check(flow.customDraft.key.isEmpty && flow.customDraft.hasKey, "saved key was visible in edit")
+        try await press("取消")
+        try await wait { flow.page == .accounts && flow.customError == nil }
+        try await press("编辑 custom-fixture")
+        flow.customDraft.address = "https://updated.invalid/v1"
+        try await press("保存")
+        try await wait { flow.page == .accounts && !flow.busy &&
+            flow.customDirectory?.items.first?.baseUrl == "https://updated.invalid/v1" }
+        try await press("删除 custom-fixture")
+        try check(flow.page == .customDelete && flow.customDirectory?.items.count == 1, "delete skipped confirmation")
+        try await press("取消")
+        try await press("删除 custom-fixture")
+        try await press("删除供应商")
+        try await wait { flow.page == .accounts && !flow.busy && flow.customDirectory?.items.isEmpty == true }
+        try check(edits == 3 && refreshes == 3, "provider changes did not refresh exactly once per confirmation")
+        return [action]
+    }
     if action == "provider-panel-manage" {
         let icons = try FileManager.default.contentsOfDirectory(at: assets.appendingPathComponent("providers"),
                                                                 includingPropertiesForKeys: nil)
@@ -150,7 +231,10 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             try check(button?.accessibilityPerformPress?() == true, "could not activate \(label)", line: line)
         }
         let sdkPage = URL(string: "https://demo.invalid/verify")!
-        try check(flow.accounts.isEmpty && flow.options.isEmpty, "personal mode appeared connected during browse")
+        let adding = action == "provider-panel-oauth-live-manage"
+        let previous = adding ? ["local:1"] : []
+        try check(flow.accounts.map(\.id) == previous && flow.options.isEmpty == !adding,
+                  "browse changed the existing personal accounts or model")
         flow.connect()
         try await press("Other")
         try check(flow.page == .directory && flow.focus == "disabled", "the first click should only select a group")
@@ -158,6 +242,27 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try check(flow.page == .directory && flow.focus == "password", "selecting another group entered it too early")
         try await press("本地授权")
         try check(flow.page == .methods && edits == 0, "pressing the selected group did not show its methods")
+        if action == "provider-panel-oauth-input" {
+            try await press("设备授权")
+            if flow.page == .methods { try await press("设备授权") }
+            try await wait { flow.providerInput != nil }
+            guard let input = flow.providerInput else { throw InspectionFailure("missing SDK input") }
+            try check(input.secret && input.message == "合成密钥输入", "SDK input metadata was lost")
+            host.layoutSubtreeIfNeeded()
+            try check(flow.page == .authorize && flow.authorizing && flow.restriction == nil && browserURLs == [sdkPage],
+                      "the native wizard did not stay in the authorized input step")
+            flow.answer(input, value: "sk-isolated-ui-fixture")
+            try await wait { !flow.busy }
+            try check(flow.page == .connected && flow.providerInput == nil && browserURLs == [sdkPage],
+                      "the answered SDK prompt did not finish")
+            let wizard = ProviderFlow(context: context, route: .setup)
+            await wizard.open()
+            guard let saved = wizard.selected, saved.account?.pinnable == false
+            else { throw InspectionFailure("missing saved key account") }
+            wizard.select(saved)
+            try check(wizard.wizardAccount.isEmpty && wizard.canContinue, "setup tried to pin an SDK-managed key")
+            return [action]
+        }
         try await press("独立密钥")
         try check(flow.page == .methods && edits == 0, "first click on a different method committed")
         try await press("独立密钥")
@@ -171,7 +276,8 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try await wait { flow.deviceAuthorization != nil || !flow.busy }
         try check(flow.deviceAuthorization?.instructions == "合成设备提示" && browserURLs == [sdkPage] && edits == 1,
                   "confirming the device method did not open the SDK page once")
-        try check(flow.authorizing && flow.accounts.isEmpty && flow.options.isEmpty, "pending grant published access")
+        try check(flow.authorizing && flow.accounts.map(\.id) == previous && flow.options.isEmpty == !adding,
+                  "pending grant modified the visible accounts or models")
         if browserFailsOnce {
             try check(flow.error != nil, "failed automatic browser launch was hidden")
             try await press("重新打开授权页")
@@ -190,8 +296,9 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             try check(closed == 1 && edits == 1 && flow.model != nil, "setup required extra steps for its one default model")
             return [action]
         }
-        try check(flow.page == .accounts && flow.selected?.logoutAccount == "local" && !flow.options.isEmpty,
-                  "personal account has no local sign-out")
+        try check(flow.page == .accounts && flow.accounts.map(\.id) == ["local:1", "local:2"] &&
+                  flow.selected?.logoutAccount == "2" && !flow.options.isEmpty,
+                  "the confirmed browser identity was not selected for local sign-out")
         flow.askToLogout()
         try tap(53)
         try check(flow.page == .accounts && flow.selected?.canLogout == true && edits == 1,
@@ -199,8 +306,8 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         flow.askToLogout()
         try tap(36)
         try await wait { !flow.busy }
-        try check(flow.error == nil && flow.accounts.isEmpty && flow.options.isEmpty,
-                  "local sign-out retained the account or model")
+        try check(flow.error == nil && flow.accounts.map(\.id) == previous && !flow.options.isEmpty,
+                  "local sign-out changed the other authorized identity or its models")
         return [action]
     }
     if action.hasPrefix("provider-panel-live-") {

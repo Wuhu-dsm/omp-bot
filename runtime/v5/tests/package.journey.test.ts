@@ -21,7 +21,7 @@ async function launch(options: Options, args = ["--loopback", "--project"]) {
   expect(sdkRoot).not.toBe(process.env.V5_SDK_ROOT);
   expect(JSON.stringify(env)).not.toContain(process.env.V5_SDK_ROOT!);
   const child = Bun.spawn([
-    ...(args.includes("--personal-oauth") ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
+    ...(args.length === 0 ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
     join(contents, "Helpers/bun"), "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
     join(contents, "Resources/service/host/main.ts"), ...args,
   ], { cwd: options.p.workspace, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -31,8 +31,8 @@ async function launch(options: Options, args = ["--loopback", "--project"]) {
 
 test("M5.1 open the signed OAuth login directory in an empty local profile", () => withPrivateProfile(async base => {
   const options = { ...base, port: 0 };
-  await launch(options, ["--personal-oauth"]);
-  const peer = await attach(options, "a", ["desktop", "providers", "deviceAuthorization", "models"]);
+  await launch(options, []);
+  const peer = await attach(options, "a", ["desktop", "providers", "deviceAuthorization", "providerInput", "models"]);
   try {
     const { groups } = await peer.rpc<{ groups: ReturnType<typeof loginGroups.parse> }>("providers.methods");
     const browser = groups.flatMap(group => group.methods).filter(method => method.browser);
@@ -40,9 +40,32 @@ test("M5.1 open the signed OAuth login directory in an empty local profile", () 
       expect.objectContaining({ id: authorization.personal.oauth.method, kind: "device-code", accounts: [{ id: "local", state: "signedOut" }] }),
       expect.objectContaining({ id: "openai-codex", kind: "oauth-code", accounts: [{ id: "local", state: "signedOut" }] }),
     ]));
+    expect(groups.flatMap(group => group.methods)).toContainEqual(expect.objectContaining({
+      id: "github-copilot", kind: "custom", interactive: true,
+    }));
     expect(await peer.rpc("models.list")).toEqual({ items: [], model: "" });
     await expect(peer.submit("包内空配置")).rejects.toThrow("not_configured");
     expect(existsSync(options.p.internal)).toBe(false);
+    const received: { request: string; auth: boolean }[] = [];
+    const supplier = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      received.push({ request: await request.text(), auth: request.headers.has("x-api-key") });
+      return streamReply("签名包通过 SDK 使用自定义供应商");
+    } });
+    try {
+      const { revision } = await peer.rpc<{ revision: string }>("providers.custom");
+      expect(await peer.rpc("providers.configureCustom", { conversation: "a", revision, change: {
+        action: "add", id: "signed-local", baseUrl: supplier.url.origin, apiKey: null, api: "anthropic-messages",
+        models: [{ id: "signed-config", name: "签名包配置模型" }],
+      } })).toMatchObject({ items: [{ id: "signed-local", hasKey: false }] });
+      const catalog = await peer.rpc<{ model: string }>("models.list");
+      expect(catalog.model).toBe("signed-local/signed-config");
+      await peer.wait((await peer.submit("普通入口读取模型配置")).id);
+      expect((await peer.page()).items.at(-1)?.text).toBe("签名包通过 SDK 使用自定义供应商");
+      expect(received.filter(row => row.request.includes("普通入口读取模型配置"))).toEqual([
+        { request: expect.stringContaining("普通入口读取模型配置"), auth: false },
+      ]);
+      expect(received.every(row => !row.auth)).toBe(true);
+    } finally { supplier.stop(true); }
   } finally { peer.close(); }
 }, { desktop: true }));
 

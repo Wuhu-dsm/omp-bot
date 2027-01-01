@@ -133,6 +133,7 @@ public struct ServiceInfo: Decodable, Sendable {
     public let active: Int
     public let model: String?
     public let chatOnly: Bool?
+    public var canConfigureModels: Bool { project == true || chatOnly == true }
     public let vision: Bool?
     public let project: Bool?
     public let workspace: String?

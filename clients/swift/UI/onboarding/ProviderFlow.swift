@@ -9,7 +9,9 @@ struct ProviderIdentity: Identifiable {
     var id: String { owner.id + ":" + (account?.id ?? "") }
     var available: Bool { account.map { $0.state == .available } ?? (owner.method != .accounts) }
     var logoutAccount: String? {
-        login?.accounts.first { $0.state == .signedIn && (login?.browser == true || $0.id == account?.id) }?.id
+        guard let login else { return nil }
+        if let account { return login.removableAccounts.first { $0.id == account.id }?.id }
+        return login.usesSDKLogin ? login.removableAccounts.first?.id : nil
     }
     var canLogout: Bool { logoutAccount != nil }
     var caption: String {
@@ -34,7 +36,7 @@ struct ProviderIdentity: Identifiable {
 @MainActor
 final class ProviderFlow: ObservableObject {
     enum Page {
-        case intro, models, review, desktop, directory, methods, authorize, connected, accounts, pin, logout
+        case intro, models, review, desktop, directory, methods, authorize, connected, accounts, pin, logout, customEdit, customDelete
     }
     let context: SettingsContext
     let route: SettingsRoute
@@ -45,6 +47,11 @@ final class ProviderFlow: ObservableObject {
     @Published private(set) var directory: ProviderDirectory?
     @Published private(set) var catalog: ModelCatalog?
     @Published private(set) var deviceAuthorization: DeviceAuthorization?
+    @Published private(set) var providerInput: ProviderInput?
+    @Published var customDirectory: CustomProviderDirectory?
+    @Published var customDraft = CustomProviderDraft()
+    @Published var customDelete: CustomProviderDirectory.Provider?
+    @Published var customError: String?
     @Published var query = "" { didSet { focusGroup() } }
     @Published var focus = ""
     @Published var alias = ""
@@ -75,7 +82,8 @@ final class ProviderFlow: ObservableObject {
         !closed && context.connection === link && conversation == context.conversation
     }
     var editable: Bool { current && context.editable }
-    var supportsDefaults: Bool { link?.supportsModelCenter == true && context.session.service?.project == true }
+    var canEditCustom: Bool { editable && !busy && customDirectory?.writable == true }
+    var supportsDefaults: Bool { link?.supportsModelCenter == true && context.session.service?.canConfigureModels == true }
     var group: LoginDirectory.Group? { setup?.group }
     var method: LoginDirectory.Method? { setup?.method }
     var allGroups: [LoginDirectory.Group] { setup?.directory?.groups ?? [] }
@@ -96,7 +104,7 @@ final class ProviderFlow: ObservableObject {
         let methods = allGroups.flatMap(\.methods)
         return (directory?.providers ?? []).flatMap { owner -> [ProviderIdentity] in
             if owner.method != .accounts {
-                let login = methods.first { $0.browser && $0.provider == owner.id && $0.accounts.contains { $0.state == .signedIn } }
+                let login = methods.first { $0.usesSDKLogin && $0.provider == owner.id && $0.accounts.contains { $0.state == .signedIn } }
                 return [.init(owner: owner, account: nil, login: login)]
             }
             return owner.accounts.map { account in
@@ -110,6 +118,10 @@ final class ProviderFlow: ObservableObject {
         }
     }
     var selected: ProviderIdentity? { accounts.first { $0.id == accountKey } }
+    var connectedIdentities: [ProviderIdentity] {
+        let custom = Set(customDirectory?.items.map(\.id) ?? [])
+        return accounts.filter { $0.account != nil || $0.login != nil || !custom.contains($0.owner.id) }
+    }
     var currentProvider: String? {
         if conversation == nil, let model = context.welcomeModel {
             return catalog?.items.first { $0.id == model }?.provider
@@ -139,9 +151,13 @@ final class ProviderFlow: ObservableObject {
         case .methods: return group?.methods.contains { $0.id == focus } == true
         case .authorize: return restriction == nil && allowed.contains { $0.id == alias }
         case .connected, .accounts: return true
+        case .customEdit: return canEditCustom && customDraft.ready
+        case .customDelete: return canEditCustom && customDelete != nil
         case .intro, .models, .review:
             guard editable, model != nil, let provider else { return false }
-            return wizardAccount.isEmpty || provider.accounts.contains { $0.id == wizardAccount && $0.state == .available }
+            return wizardAccount.isEmpty || provider.accounts.contains {
+                $0.id == wizardAccount && $0.state == .available && $0.pinnable
+            }
         case .desktop, .pin, .logout: return editable
         }
     }
@@ -158,6 +174,7 @@ final class ProviderFlow: ObservableObject {
             guard let setup else { throw ClientError.disconnected }
             try await setup.open()
             try await refresh()
+            await refreshCustomProviders()
             focusGroup()
             loaded = true
         } catch { if !closed { self.error = "暂时无法读取供应商，请检查连接后重试。" } }
@@ -179,6 +196,63 @@ final class ProviderFlow: ObservableObject {
         wizardAccount = currentProvider == model?.provider ? owners.account ?? "" : ""
     }
 
+    func refreshCustomProviders() async {
+        guard route == .accounts, page == .accounts, current, let link, link.supportsDeviceAuthorization else { return }
+        do {
+            let result = try await link.customProviders()
+            if current, page == .accounts { customDirectory = result; customError = nil }
+        } catch {
+            if current, page == .accounts { customError = "暂时无法读取自定义供应商。" }
+        }
+    }
+
+    func editCustom(_ provider: CustomProviderDirectory.Provider? = nil) {
+        guard page == .accounts, canEditCustom else { return }
+        customError = nil
+        customDraft = CustomProviderDraft(provider, defaultAPI: customDirectory?.apis.first)
+        page = .customEdit
+    }
+
+    func deleteCustom(_ provider: CustomProviderDirectory.Provider) {
+        guard page == .accounts, canEditCustom else { return }
+        customError = nil
+        customDelete = provider
+        page = .customDelete
+    }
+
+    private func commitCustom() async {
+        defer { busy = false }
+        guard current, let link, let revision = customDirectory?.revision else { return }
+        let change: CustomProviderChange?
+        if page == .customDelete { change = customDelete.map { .delete($0.id) } }
+        else { change = customDraft.change }
+        guard let change else { return }
+        do {
+            let (client, id) = try await context.editing()
+            guard !closed, link === client, context.connection === link, context.conversation == id,
+                  conversation == nil || conversation == id, context.editable else { throw ClientError.staleSelection }
+            conversation = id
+            let updated = try await link.configureCustomProvider(change, revision: revision, conversation: id)
+            guard current else { return }
+            customDirectory = updated
+            customDraft.key = ""
+            customDelete = nil
+            page = .accounts
+            context.refresh()
+            do { try await refresh() }
+            catch { customError = "配置已保存，暂时无法刷新模型目录。" }
+        } catch {
+            guard current else { return }
+            if error as? ClientError == .service("stale_version") {
+                customError = "供应商配置已变化，请返回列表后重新打开。"
+            } else if page == .customDelete {
+                customError = "未能删除供应商，请重新读取配置后重试。"
+            } else {
+                customError = "未能保存。请检查供应商标识、地址、协议、密钥和模型设置。"
+            }
+        }
+    }
+
     private func focusGroup() {
         let visible = groups
         focus = (visible.first { g in g.methods.contains { $0.loginRestriction == nil } } ?? visible.first)?.id ?? ""
@@ -189,7 +263,7 @@ final class ProviderFlow: ObservableObject {
         accountKey = row.id
         if page == .intro {
             if model?.provider != row.owner.id { modelID = options.first { $0.provider == row.owner.id }?.id ?? "" }
-            wizardAccount = row.account?.id ?? ""
+            wizardAccount = row.account?.pinnable == true ? row.account?.id ?? "" : ""
         }
     }
 
@@ -208,7 +282,7 @@ final class ProviderFlow: ObservableObject {
     }
 
     func askToPin() {
-        guard !busy, editable, let selected, selected.account != nil, selected.available,
+        guard !busy, editable, let selected, selected.account?.pinnable == true, selected.available,
               selected.owner.id == currentProvider else { return }
         restore = selected.account?.id == fixed
         page = .pin
@@ -234,6 +308,15 @@ final class ProviderFlow: ObservableObject {
         error = openBrowser(deviceAuthorization.url) ? nil : "无法打开默认浏览器，可重新打开授权页。"
     }
 
+    func answer(_ input: ProviderInput, value: String) {
+        guard current, authorizing, providerInput == input, let setup else { return }
+        providerInput = nil
+        Task {
+            do { try await setup.answer(input, value: value) }
+            catch { if current && authorizing { self.error = "授权输入已失效，请重新开始。" } }
+        }
+    }
+
     func pickLoginRow(_ id: String, on displayedPage: Page) {
         guard page == displayedPage, loaded, current, !busy else { return }
         if focus == id { proceed() }
@@ -256,9 +339,13 @@ final class ProviderFlow: ObservableObject {
             guard let setup, (try? setup.choose(method: focus)) != nil else { return }
             alias = allowed.first?.id ?? ""
             page = .authorize
-            if method?.browser == true && canContinue { startCommit() }
+            if method?.usesSDKLogin == true && canContinue { startCommit() }
         case .connected: leaveLogin()
         case .accounts: close()
+        case .customEdit, .customDelete:
+            busy = true
+            customError = nil
+            Task { await commitCustom() }
         default: startCommit()
         }
     }
@@ -270,14 +357,14 @@ final class ProviderFlow: ObservableObject {
     }
 
     private func leaveLogin() {
-        let personalSetupDone = route == .setup && page == .connected && method?.browser == true &&
+        let personalSetupDone = route == .setup && page == .connected && method?.usesSDKLogin == true &&
             options.count == 1 && model?.id == catalog?.model
         if route == .login || personalSetupDone { close() }
         else { page = route == .setup ? .intro : .accounts }
     }
 
     private func commit() async {
-        defer { busy = false; deviceAuthorization = nil }
+        defer { busy = false; deviceAuthorization = nil; providerInput = nil }
         let requested = page
         var appliedSession = false
         do {
@@ -331,23 +418,31 @@ final class ProviderFlow: ObservableObject {
                     try setup.choose(method: method.id)
                     account = name
                 } else { account = alias }
-                try await setup.confirm(requested == .authorize ? .login : .logout, account: account, conversation: id,
-                                        onBrowser: { [weak self] authorization in
+                let confirmed = try await setup.confirm(requested == .authorize ? .login : .logout,
+                                                        account: account, conversation: id,
+                                                        onBrowser: { [weak self] authorization in
                     guard let self, current, page == .authorize else { return }
                     let firstChallenge = deviceAuthorization == nil
                     deviceAuthorization = authorization
                     if firstChallenge { openAuthorizationPage() }
+                }, onInput: { [weak self] input in
+                    guard let self, current, page == .authorize else { return }
+                    providerInput = input
                 })
                 guard current else { return }
                 error = nil
                 context.refresh()
                 try await refresh()
                 if requested == .authorize {
-                    if let row = accounts.first(where: { $0.logoutAccount == account && $0.login?.id == method?.id }) {
+                    if let row = accounts.first(where: { $0.logoutAccount == confirmed && $0.owner.id == method?.provider }) {
                         accountKey = row.id
                         if route == .setup {
                             modelID = options.first { $0.provider == row.owner.id }?.id ?? ""
-                            wizardAccount = row.account?.id ?? ""
+                            if method?.usesSDKLogin == true {
+                                wizardAccount = row.owner.id == currentProvider ? fixed ?? "" : ""
+                            } else {
+                                wizardAccount = row.account?.pinnable == true ? row.account?.id ?? "" : ""
+                            }
                         }
                     }
                     page = .connected
@@ -379,6 +474,12 @@ final class ProviderFlow: ObservableObject {
         case .models: page = .intro
         case .review: page = .models
         case .logout, .pin: page = .accounts
+        case .customEdit, .customDelete:
+            customDraft.key = ""
+            customDelete = nil
+            customError = nil
+            page = .accounts
+            Task { await refreshCustomProviders() }
         }
     }
 
@@ -391,6 +492,7 @@ final class ProviderFlow: ObservableObject {
     func cancel() {
         guard !closed else { return }
         closed = true
+        customDraft.key = ""
         deviceAuthorization = nil
         if let setup { Task { try? await setup.cancel() } }
     }

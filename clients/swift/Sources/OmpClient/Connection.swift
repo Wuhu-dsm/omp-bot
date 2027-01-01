@@ -25,6 +25,7 @@ public final class Connection {
     public var supportsNamedSecrets: Bool { capabilities.contains("namedSecrets") }
     public var supportsPreferences: Bool { capabilities.contains("preferences") }
     public var supportsProviders: Bool { capabilities.contains("providers") }
+    public var supportsProviderInput: Bool { supportsDeviceAuthorization && capabilities.contains("providerInput") }
     public var supportsDeviceAuthorization: Bool { supportsProviders && capabilities.contains("deviceAuthorization") }
     public var supportsModelCenter: Bool { supportsModels && capabilities.contains("modelCenter") }
     public var supportsModels: Bool { capabilities.contains("models") }
@@ -54,7 +55,7 @@ public final class Connection {
         let client = Connection(link, desktop: desktop)
         let params = Hello(token: token, capabilities: desktop ? [
             "desktop", "serviceStop", "editor", "queue", "usageDashboard", "usageDetails", "models", "richReply",
-            "tools", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization"
+            "tools", "sessionActions", "preferences", "providers", "namedSecrets", "modelCenter", "deviceAuthorization", "providerInput"
         ] : nil)
         let hello: Welcome = try await client.call("hello", params)
         guard hello.version == 1, hello.epoch > 0, !desktop || hello.capabilities?.contains("desktop") == true

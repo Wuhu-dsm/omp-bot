@@ -18,9 +18,10 @@ import type { ContextMeter } from "./usage.ts";
 import { canSelect } from "./entry.ts";
 import { applyCurrent, modelCenter } from "./model-center.ts";
 import { modelEdit, preview, type Commands, type EditAPI } from "./model-edits.ts";
+import { editProviderConfiguration, providerConfiguration, type ProviderChange, type ProviderConfigAPI } from "./provider-config.ts";
 import { signIn, type LoginJob, type LoginScope, type SignInAPI } from "./sign-in.ts";
-import { changeOAuthAccount, oauthKeyResolver, type BrowserChallenge, type OAuthGrant } from "./personal-oauth.ts";
-import { modelAccess } from "./accounts.ts";
+import { changeOAuthAccount, guardedOAuthRefresh, type OAuthGrant } from "./personal-oauth.ts";
+import { modelAccess, personalAuthOptions, type AccountStore, type PersonalAuthPool } from "./accounts.ts";
 import type { PromptImage } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
@@ -134,14 +135,32 @@ function configAPI(load: ReturnType<typeof sdkModules>, menus = false) {
     "index", "config/all-settings", "thinking/levels", "modes/view-model/overlays/model-picker",
     "config/model-resolver", "config/model-presets", "config/model-selector", "task/settings",
     "../../ai/src/providers/vision-guard", "../../ai/src/providers/transform-messages", "session/auth-broker-config", "../../ai/src/auth/policy",
-    "session/retry-fallback-chains", "session/settings", "capability/index",
+    "session/retry-fallback-chains", "session/settings", "capability/index", "config/resolve-config-value", "config/models-config", "../../catalog/src/models",
+    "../../ai/src/providers/github-copilot-headers", "../../catalog/src/wire/github-copilot", "../../catalog/src/compat/auth",
     ...menus ? ["slash-commands/builtin-registry", "extensibility/slash-commands", "extensibility/skills",
       "extensibility/settings", "config/prompt-templates"] : [],
   );
 }
 
+async function loginSDK(root: string, session = false, quiet = false) {
+  const sdk = await sdkModules(root)<SignInAPI>(
+    "../../ai/src/registry/oauth/index", "../../catalog/src/compat/auth", "../../catalog/src/wire/github-copilot", "../../ai/src/registry/engine/common",
+    "../../catalog/src/models", "../../ai/src/providers/transform-messages",
+    "session/auth-storage", "config/settings", "config/model-settings", "config/model-resolver", "modes/view-model/overlays/model-browser",
+    ...session ? ["index", "slash-commands/helpers/logout"] : [],
+    ...quiet ? ["config/model-registry", "../../utils/src/logger",
+      "../../ai/src/auth/sqlite-credential-store", "session/auth-broker-config"] : [],
+  );
+  if (quiet) sdk.setTransports({ file: false, console: false });
+  return sdk;
+}
+
 async function initialize(config: Config) {
   const load = sdkModules(config.sdkRoot);
+  if (config.project || config.model.personal) {
+    const { setInteractiveHost } = await load<{ setInteractiveHost(interactive: boolean): boolean }>("../../utils/src/env");
+    setInteractiveHost(true);
+  }
   const sdk = await load<SDK>("index");
   const init = await load<Init>("modes/runtime-init");
   const meter = await load<ContextMeter>("session/context-usage-runtime", "session/context-view",
@@ -160,8 +179,27 @@ async function initialize(config: Config) {
     const { MCPManager } = await mcp();
     return new MCPManager(cwd, async () => ({ configs: {}, exaApiKeys: [], sources: {} }));
   };
+  // Credential stores own SDK affinity and ranking state. Share one across
+  // personal sessions while each session keeps its own registry and model.
+  let pool: { path: string; auth: Promise<AccountStore> } | undefined;
+  let oauthSdk: Promise<SignInAPI> | undefined;
+  const createPersonalAuth = async (database: string, policies: Parameters<PersonalAuthPool>[1]) =>
+    sdk.AuthStorage.create(database, { ...personalAuthOptions(policies), ...guardedOAuthRefresh(
+      await (oauthSdk ??= loginSDK(config.sdkRoot, false, true)), config.agent,
+    ) });
+  const personalAuth: PersonalAuthPool = async (database, policies) => {
+    if (pool && pool.path !== database) throw Error("incompatible_domain");
+    pool ??= { path: database, auth: createPersonalAuth(database, policies).catch(error => {
+      pool = undefined;
+      throw error;
+    }) };
+    const auth = await pool.auth;
+    auth.setAccountPolicies(policies);
+    return auth;
+  };
   return {
-    sdk, init, meter, rich, makeManager, mcp, api: await configAPI(load),
+    sdk, init, meter, rich, makeManager, mcp, api: await configAPI(load), personalAuth,
+    async closePersonalAuth() { (await pool?.auth)?.close(); },
     maintenance: () => load<MaintenanceAPI>("session/compaction", "session/context-settings",
       "slash-commands/builtin-lifecycle", "slash-commands/builtin-modes"),
     language: () => load<LanguageAPI>("lsp/config", "lsp/client"),
@@ -203,10 +241,15 @@ export class OmpAdapter {
     });
   }
 
-  static async catalog(root: string, domain: Domain, query?: Commands) {
+  static async catalog(root: string, domain: Domain, query?: Commands & { modelOwner?: string }) {
     const load = sdkModules(root);
+    if (query?.modelOwner) {
+      const { parseModelString } = await load<{ parseModelString(model: string): { provider: string } | undefined }>(
+        "config/model-selector");
+      return parseModelString(query.modelOwner)?.provider ?? null;
+    }
     const sdk = await load<SDK>("index");
-    const api = await configAPI(load, domain.project && !query);
+    const api = await configAPI(load, !!(domain.project || domain.personal) && !query);
     const view = await settingsView(api, domain);
     const { registry, providers, close } = await modelAccess(sdk, api, domain, view);
     try {
@@ -216,7 +259,7 @@ export class OmpAdapter {
         const browser = Object.assign({}, api, await load<EditAPI>(
           "modes/model-browser-source", "modes/view-model/overlays/model-browser",
           "modes/view-model/overlays/model-frontier", "../../catalog/src/types", "../../catalog/src/compat/auth",
-          "session/model-controls", "session/model-mention-syntax", "config/model-settings", "../../ai/src/types",
+          "session/model-controls", "session/model-mention-syntax", "config/model-settings", "../../ai/src/types", "ui/styles/panels/common",
         ));
         applyCurrent(browser, view, resolved, query.edit);
         if (query.selection) {
@@ -240,41 +283,53 @@ export class OmpAdapter {
     } finally { close(); }
   }
 
-  private static async loginSDK(root: string, session = false, quiet = false) {
-    const sdk = await sdkModules(root)<SignInAPI>(
-      "../../ai/src/registry/oauth/index", "../../catalog/src/compat/auth", "../../ai/src/registry/engine/common",
-      "../../catalog/src/models", "../../ai/src/providers/transform-messages",
-      "session/auth-storage", "config/settings", "config/model-settings", "config/model-resolver", "modes/view-model/overlays/model-browser",
-      ...session ? ["index", "slash-commands/helpers/logout"] : [],
-      ...quiet ? ["config/model-registry", "../../utils/src/logger"] : [],
-    );
-    if (quiet) sdk.setTransports({ file: false, console: false });
-    return sdk;
+  static async customProviders(root: string, domain: Domain, file: string, change?: ProviderChange, staged?: string) {
+    const load = sdkModules(root);
+    const api = await load<ProviderConfigAPI>("config/models-config", "config/provider-endpoint-type",
+      "utils/atomic-file", "config/model-resolver", "../../ai/src/providers/transform-messages", "../../utils/src/logger");
+    api.setTransports({ file: false, console: false });
+    if (!change || !staged) return providerConfiguration(api, file);
+    const parse = api.parseDocument ?? (await import(pathToFileURL(
+      Bun.resolveSync("yaml", join(root, "packages/coding-agent"))).href) as Required<Pick<ProviderConfigAPI, "parseDocument">>).parseDocument;
+    const selected = await editProviderConfiguration(api, parse, file, staged, change);
+    if (selected.length) {
+      const sdk = await load<SDK>("index");
+      const config = await configAPI(load);
+      const candidate = { ...domain, modelConfig: staged };
+      const view = await settingsView(config, candidate);
+      const { registry, close } = await modelAccess(sdk, config, candidate, view);
+      try {
+        const ids = new Set(resolveModels(config, candidate, registry, view, {}, true).choice.items.map(model => model.id));
+        if (selected.some(id => !ids.has(id))) throw Error("invalid_query");
+      } finally { close(); }
+    }
+    return providerConfiguration(api, staged);
   }
 
   static async signIn(root: string, scope: LoginScope, job?: LoginJob) {
-    return signIn(await OmpAdapter.loginSDK(root, !!job), scope, job);
+    return signIn(await loginSDK(root, !!job), scope, job);
   }
 
   static async changeOAuthAccount(root: string, grant: OAuthGrant,
-    store: { database: string; agent: string; workspace: string }, action: "login" | "logout",
-    signal: AbortSignal, show: (challenge: BrowserChallenge) => void) {
-    return changeOAuthAccount(await OmpAdapter.loginSDK(root, true, true), grant, store, action, signal, show);
-  }
-
-  static async oauthKey(root: string, grant: OAuthGrant, database: string) {
-    return oauthKeyResolver(await OmpAdapter.loginSDK(root, false, true), grant, database);
+    store: { database: string; agent: string; workspace: string },
+    operation: Parameters<typeof changeOAuthAccount>[3]) {
+    const sdk = await loginSDK(root, false, true);
+    return changeOAuthAccount(sdk, grant, { ...store, openCredentials: () => sdk.SqliteAuthCredentialStore.open(store.database) },
+      operation);
   }
 
   static async dashboard(root: string, directory: string, sources: Binding[],
-    access?: Parameters<typeof dashboard>[3], scope?: Parameters<typeof dashboard>[4]) {
+    access?: Parameters<typeof dashboard>[3], scope?: Parameters<typeof dashboard>[4],
+    oauth?: Parameters<typeof dashboard>[5]) {
     const sdk = await sdkModules(root)<DashboardSDK>(
       "ui/overlays/panels/usage-dashboard-model", "session/composer-prediction", "../../stats/src/parser",
       "advisor/transcript-names", "../../ai/src/usage/registry",
-      ...access || scope ? ["session/auth-storage"] : [],
-      ...scope ? ["config/settings", "session/auth-broker-config"] : [],
+      ...access || scope || oauth ? ["session/auth-storage"] : [],
+      ...scope || oauth ? ["config/settings", "session/auth-broker-config"] : [],
+      ...oauth ? ["config/model-registry"] : [],
     );
-    return dashboard(sdk, directory, sources, access, scope);
+    const authorization = oauth && guardedOAuthRefresh(await loginSDK(root, false, true), oauth.agent);
+    return dashboard(sdk, directory, sources, access, scope, oauth, authorization);
   }
 
   static async mentionProvider(root: string, scope: () => Domain) {
@@ -400,7 +455,7 @@ export class OmpAdapter {
     });
     let session: Agent | undefined, store: Store | undefined;
     try {
-      const parent = projectMode && selection.aside?.binding && !this.sessions.get(selection.aside.conversation)?.busy
+      const parent = (projectMode || this.config.model.personal) && selection.aside?.binding && !this.sessions.get(selection.aside.conversation)?.busy
         ? selection.aside.binding : undefined;
       const inherited = !prior && parent && (await project(dir, parent)).proof ? parent : undefined;
       store = prior
@@ -411,7 +466,7 @@ export class OmpAdapter {
         : inherited ? await sdk.SessionManager.forkFrom(sessionPath(dir, inherited), cwd, dir, undefined,
           { trigger: "btw", copyArtifacts: false, suppressBreadcrumb: true, resetInheritedCost: true })
           : sdk.SessionManager.create(cwd, dir);
-      if (projectMode) await store.setAdditionalDirectories(viewSettings.directories);
+      if (projectMode || this.config.model.personal) await store.setAdditionalDirectories(viewSettings.directories);
       await store.ensureOnDisk();
       await store.flush();
       const file = store.getSessionFile();
@@ -512,6 +567,7 @@ export class OmpAdapter {
   async dispose() {
     for (const [id, entry] of this.sessions) await this.retire(id, entry);
     await Promise.allSettled(this.retiring.values());
+    await (await this.ready)?.closePersonalAuth();
     this.releaseDiscovery?.();
     this.restoreNetwork?.();
   }

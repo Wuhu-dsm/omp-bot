@@ -4,20 +4,20 @@ import { modelControls } from "./selection.ts";
 import { bindSession, resolveModels, settingsView, type ConfigurationAPI, type Domain, type Permission, type Selection } from "./configuration.ts";
 import type { DeliveryTask } from "./delivery.ts";
 import { current, sessionPath, type Binding } from "./history.ts";
-import { modelAccess, selectAccount } from "./accounts.ts";
+import { configuredRoute, modelAccess, oauthAccountId, storedDispatchKey, selectAccount, type PersonalAuthPool } from "./accounts.ts";
 import { bindPrediction, bindProvider, privateChat, projectTransport, type ModelTarget } from "./model.ts";
-import { languageScope, type LanguageAPI } from "./project-diagnostics.ts";
+import { copilotLogin } from "./sign-in.ts";
+import type { LanguageAPI } from "./project-diagnostics.ts";
 import { localMcp, type McpAPI } from "./project-mcp.ts";
-import { finishProjectStartup, projectStartup } from "./project-startup.ts";
-import { guardProjectTools, projectToolOptions, type ReadSDK } from "./project-tools.ts";
+import type { ReadSDK } from "./project-tools.ts";
 import review from "./review-hook.ts";
 import { providerProjection, type AsideView } from "./rich-input.ts";
 import type { Init, Store, UI, SDK } from "./session-types.ts";
 import type { Opened, RichSDK } from "./turn.ts";
 import type { ContextMeter } from "./usage.ts";
 
-// New user sessions can discover project context only under an explicit grant.
 // Previews and sign-in sessions never load extensions, tools, or project prompts.
+// User sessions keep the SDK defaults for discovery, instructions and tools.
 export function isolatedSessionOptions(project = false) {
   return {
     ...!project && { skills: [], contextFiles: [], promptTemplates: [], slashCommands: [] },
@@ -51,6 +51,7 @@ type Services = {
   read(): Promise<ReadSDK>;
   mcp(): Promise<McpAPI>;
   language(): Promise<LanguageAPI>;
+  personalAuth: PersonalAuthPool;
 };
 export type SessionSelection = Selection & Pick<DeliveryTask, "aside" | "chips" | "edit">;
 type Attempt = {
@@ -70,33 +71,35 @@ type Attempt = {
 // Resolve one selection before opening a store. Return the created session
 // before initialization so the adapter can dispose it even if activation fails.
 export async function planSession(runtime: Services, config: Config, attempt: Attempt) {
-  const { sdk, init, rich, meter, api, makeManager, mcp, read, language } = runtime;
+  const { sdk, init, rich, meter, api, mcp } = runtime;
   const { sessions: dir, workspace: cwd, agent: agentDir } = config;
   const { conversation, selected, revision, selection, guarded, reload, approvedCommand, legacyTool } = attempt;
   const target = config.model;
   const policy = config.authorization?.();
   const grant = guarded || selection.aside ? { ...policy, memory: false, reviewHook: false, advisor: undefined } : policy;
+  const agent = !!(config.project || target.personal);
   const domain: Domain = {
-    workspace: cwd, agent: agentDir, project: config.project, grant,
-    port: target.port, personal: target.personal, providers: target.providers, oauthProvider: target.personal ? target.oauthProvider?.() : undefined,
+    workspace: cwd, agent: agentDir, project: agent, grant,
+    port: target.port, personal: target.personal, providers: target.providers, oauthDatabase: target.personal ? target.oauthDatabase?.() : undefined,
+    modelConfig: target.personal ? target.modelConfig?.() : undefined,
   };
   const viewSettings = await settingsView(api, domain);
-  if (config.project) {
+  if (agent) {
     // The Runner has a single workspace. Use the original provenance when
     // discovering context files so project names cannot select agent files.
     attempt.installDiscovery(api.initializeWithSettings(viewSettings.active));
   }
-  const { registry: modelRegistry, auth, close: release } = await modelAccess(sdk, api, domain, viewSettings);
+  const { registry: modelRegistry, auth, close: release } = await modelAccess(sdk, api, domain, viewSettings, runtime.personalAuth);
   let resolved: ReturnType<typeof resolveModels>;
   try {
     resolved = resolveModels(api, domain, modelRegistry, viewSettings, selection);
     if (!resolved.model || selection.account && !auth.oauth.accounts(resolved.model.provider)
-        .some(account => account.accountId === selection.account)) throw Error("not_configured");
+        .some(account => (domain.oauthDatabase ? oauthAccountId(account) : account.accountId) === selection.account)) throw Error("not_configured");
   } catch (error) {
     release();
     throw error;
   }
-  const project = !!(target.project && resolved.permission);
+  const project = !!(agent && (target.personal || resolved.permission));
   let serving: (() => string | undefined) | undefined;
   const authorized = () => config.revision?.() === revision &&
     (!selection.account || !serving || serving() === selection.account);
@@ -104,7 +107,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
   async function create(store: Store, binding: Binding) {
     // The live SDK store is authoritative for the selected branch. A pending
     // session edit supersedes it, while a one-turn model never changes roles.
-    if (project && !selection.aside && selection.edit?.model !== "") {
+    if ((project || domain.personal) && !selection.aside && selection.edit?.model !== "") {
       const edit = selection.edit?.session;
       const preset = edit !== undefined ? edit : store.getModelPreset();
       if (preset !== undefined) {
@@ -119,6 +122,11 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       turnFallbacks(api, modelRegistry, viewSettings, resolved, model, effort,
         selection.edit ? selection.edit.role : store.getLastModelChangeRole({ skipEphemeral: true })) : undefined;
     const settings = recovery?.settings ?? viewSettings.settings;
+    if (project) {
+      settings.overrideModelRoles({
+        default: api.formatModelSelectorValue(api.formatModelString(model)),
+      });
+    }
     if (selection.taskModel) {
       const item = resolved.choice.items.find(item => item.id === selection.taskModel);
       if (!project || selection.aside || !item?.selector) throw Error("not_configured");
@@ -129,14 +137,21 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       projectTransport(model, permission.endpoint, target.port, authorized,
         recovery?.targets.map(item => item.model),
         !selection.aside && viewSettings.get("retry.enabled") === true) : undefined;
-    const access = target.personal && (permission || domain.oauthProvider === model.provider) ?
-      privateChat(model, permission?.endpoint, () => target.key(model)) : undefined;
+    const configured = configuredRoute(domain, modelRegistry, model.provider);
+    const access = target.personal && (permission || domain.oauthDatabase || configured) ? privateChat(model, permission?.endpoint, async () => {
+      if (!domain.oauthDatabase && !configured) return { key: await target.key(model) };
+      if (config.revision?.() !== revision) throw Error("not_configured");
+      const chosen = await storedDispatchKey(modelRegistry, model, binding.sdk, selection.account, configured);
+      if (config.revision?.() !== revision) throw Error("not_configured");
+      serving = () => chosen.account;
+      return copilotLogin(api, model.provider) ? {
+        key: chosen.key, baseUrl: api.resolveGitHubCopilotBaseUrl(model.baseUrl, chosen.key),
+        redaction: api.parseGitHubCopilotApiKey(chosen.key).accessToken,
+      } : { key: chosen.key };
+    }, configured) : undefined;
     if (target.personal && !access) throw Error("not_configured");
-    const reviewHook = !!projectMode && grant?.reviewHook === true;
-    const accessTools = projectMode ? projectToolOptions(cwd, viewSettings, grant?.tools) : undefined;
-    const mcpManager = accessTools?.restrictToolNames === false && accessTools.toolNames.includes("bash") ?
-      await makeManager(cwd) : undefined;
-    const external = projectMode && !selection.aside && grant?.mcp?.servers.length && config.diagnosticRunner ?
+    const reviewHook = !!project && grant?.reviewHook === true;
+    const external = project && !selection.aside && grant?.mcp?.servers.length && config.diagnosticRunner ?
       localMcp(await mcp(), grant, viewSettings, cwd, config.sdkRoot, config.diagnosticRunner,
         () => config.revision?.() === revision, () => config.inventoryChanged?.(conversation)) : undefined;
     const result = await sdk.createAgentSession({
@@ -147,12 +162,16 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       model,
       ...access?.options,
       ...projectMode?.options,
-      ...projectMode && await projectStartup(sdk, modelRegistry, cwd),
       thinkingLevel: effort,
       agentRegistry: new sdk.AgentRegistry(),
       agentId: "v5-" + conversation,
-      ...(projectMode && selection.aside?.binding && { providerSessionId: selection.aside.binding.sdk }),
-      ...isolatedSessionOptions(!!accessTools),
+      ...(project && selection.aside?.binding && { providerSessionId: selection.aside.binding.sdk }),
+      ...project ? {
+        hasUI: true, allowSessionModelFallback: true, settingsApproval: true, tuiTranscript: true,
+        backgroundLifecycle: "interactive" as const, autoTitle: true, deferHintCompression: true,
+        ...(grant?.system && { customSystemPrompt: grant.system }),
+        ...(grant?.promptFiles && { promptFiles: grant.promptFiles }),
+      } : isolatedSessionOptions(),
       settings,
       hasUI: true,
       // The restricted SDK surface only accepts prepared extension factories.
@@ -160,31 +179,26 @@ export async function planSession(runtime: Services, config: Config, attempt: At
       ...(reviewHook && { preloadedPreparedExtensions: [{
         path: "<inline-0>", resolvedPath: "<inline-0>", factory: review, error: null,
       }] }),
-      ...(accessTools && {
-        tuiTranscript: true, settingsApproval: true,
-        ...(grant?.system && { customSystemPrompt: grant.system }),
-        promptFiles: grant?.promptFiles ?? {},
-      }),
-      enableMCP: !!mcpManager, mcpManager,
       ...(legacyTool && { allowRestrictedCustomTools: true, customTools: [legacyTool], toolNames: ["read", "bash"] }),
-      ...accessTools, ...external?.options,
+      ...external?.options,
     });
     const session = result.session;
 
     async function activate() {
-      if (grant?.accounts) {
+      if (domain.oauthDatabase) await selectAccount(session, model.provider, selection.account, oauthAccountId);
+      else if (grant?.accounts) {
         await selectAccount(session, model.provider, selection.account);
         serving = () => auth.oauth.identity(model.provider, session.sessionId)?.accountId;
       }
       const view: AsideView = {};
-      const projectRequest = providerProjection(rich, store, view, !!projectMode);
+      const projectRequest = providerProjection(rich, store, view, !!project);
       if (!access) bindProvider(session, projectRequest, projectMode?.secure);
       const fallbackChains = api.cfgRetryFallbackChains;
       let originalChains: Record<string, string[]> | undefined;
       const item: Opened = {
-        releaseModels: release, serving,
+        releaseModels: release, serving: () => serving?.(),
         pendingTiers: project ? api.cfgTiers.get(settings) : undefined,
-        controls: (projectMode || access) && !selection.aside ? modelControls(api, session, store, resolved, viewSettings, selection.edit) : undefined,
+        controls: (project || access) && !selection.aside ? modelControls(api, session, store, resolved, viewSettings, selection.edit) : undefined,
         recall: viewSettings.memory?.url,
         selected, revision, session, rich, meter, view, mcp: external, transport: projectMode, inject: viewSettings.get("btw.inject") === true,
         advisor: target.project && permission?.auxiliary && viewSettings.advisor ?
@@ -192,7 +206,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
         summary: projectMode && permission?.auxiliary ? { ...projectMode.route, model: model.id } : undefined,
         classification: projectMode && grant?.classification && effort === api.AUTO_THINKING && permission?.auxiliary
           ? { ...projectMode.route, model: model.id, session: binding.sdk } : undefined,
-        scope: projectMode && accessTools && { cwd, agent: agentDir, reviewHook, git: viewSettings.get("git.enabled") !== false,
+        scope: project ? { cwd, agent: agentDir, reviewHook, git: viewSettings.get("git.enabled") !== false,
           admitImages() {
             if (!acceptsImages(session.model?.id)) return false;
             if (!originalChains && recovery?.targets.some(target => !acceptsImages(target.model))) {
@@ -204,7 +218,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
                 filtered[key] = entries.filter(raw => acceptsImages(api.parseRetryFallbackSelector(raw, modelRegistry)?.id));
               }
               fallbackChains.override(session.settings, filtered);
-              projectMode.restrictFallbacks(acceptsImages);
+              projectMode?.restrictFallbacks(acceptsImages);
             }
             return true;
           },
@@ -213,20 +227,8 @@ export async function planSession(runtime: Services, config: Config, attempt: At
             originalChains = undefined;
           },
           permitsModel: selector => !!api.resolveModelRoleValue(selector, resolved.available, { settings: viewSettings.active }).model,
-          mcp: external, read: accessTools.toolNames.includes("read") &&
-          !(viewSettings.get("tools.approval") as Record<string, unknown> | undefined)?.read },
-        project: accessTools && guardProjectTools(session, cwd, accessTools.toolNames, {
-          mcp: external,
-          current: () => config.revision?.() === revision,
-          language: accessTools.enableLsp && config.diagnosticRunner ?
-            languageScope(await language(), cwd, config.diagnosticRunner, config.sdkRoot) : undefined,
-          agent: agentDir, journal: sessionPath(dir, binding), read: await read(),
-          shellRead: !(viewSettings.get("tools.approval") as Record<string, string> | undefined)?.read,
-          artifact: id => store.getBranch().some(row => row.type === "message" && row.message?.role === "toolResult" &&
-            row.message.details?.meta?.truncation?.artifactId === id),
-          confirm: async (description, id, signal) =>
-            await attempt.owner()?.approve?.(description, id, signal, false) === "once",
-        }),
+          mcp: external, read: session.getActiveToolNames().includes("read") &&
+          !(viewSettings.get("tools.approval") as Record<string, unknown> | undefined)?.read } : undefined,
         chat: access?.bind(session, projectRequest),
         predict: bindPrediction(session, projectRequest, access?.prediction),
         store,
@@ -267,10 +269,7 @@ export async function planSession(runtime: Services, config: Config, attempt: At
         reportRuntimeError: invalidate,
         uiContext: ui,
       });
-      if (projectMode) {
-        await finishProjectStartup(result);
-        if (reload) await session.reloadContext(false);
-      }
+      if (project && reload) await session.reloadContext(false);
       await store.flush();
       item.version = current(sessionPath(dir, binding));
       if (item.invalid) throw Error("unsafe_session");

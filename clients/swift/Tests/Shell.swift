@@ -1580,7 +1580,7 @@ extension ShellChecks {
         try FileManager.default.createDirectory(at: lab, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let isolated = try ServiceLaunch.current([], environment: ["HOME": lab.path])
-        try check(regular.mode == .oauth(nil) && isolated.mode == regular.mode &&
+        try check(regular.mode == .oauth && isolated.mode == regular.mode &&
                   isolated.root != regular.root && isolated.workspace != regular.workspace,
                   "a different home changed the personal login mode")
 

@@ -87,6 +87,15 @@ class GateChecksTest(unittest.TestCase):
         self.assertEqual((destination / 'AppIcon.icns').read_bytes()[:4], b'icns')
         actual = {p.relative_to(destination / 'desktop') for p in (destination / 'desktop').rglob('*') if p.is_file()}
         self.assertEqual(actual, assets)
+        codex = destination / 'desktop/providers/provider-openai-codex.svg'
+        self.assertIn(codex.relative_to(destination / 'desktop'), actual)
+        self.assertEqual(macos.file_hash(codex), 'b33b6c002ecdcad81cb70882732ba024926912185de2aa2bd3a5d50467010784')
+        upstream = source / codex.relative_to(destination / 'desktop')
+        original_svg = upstream.read_bytes()
+        upstream.write_bytes(original_svg + b' ')
+        with self.assertRaisesRegex(ValueError, 'changed Tern provider asset'):
+            macos.desktop(self.root, destination, isolated_environment(self.root))
+        upstream.write_bytes(original_svg)
         self.assertEqual(private.read_text(), 'private')
         catalog = source / 'theme-colors.json'
         original = catalog.read_bytes()
@@ -159,7 +168,7 @@ class GateChecksTest(unittest.TestCase):
             self.write(prefix + path, 'data').chmod(0o755)
         for asset in macos.DESKTOP:
             target = self.write(prefix + 'Resources/desktop/' + asset, 'asset')
-            if asset.endswith(('.wgsl', '.json')):
+            if asset.endswith(('.wgsl', '.json')) or asset.startswith('providers/'):
                 shutil.copyfile(gate.ROOT / 'assets/desktop' / asset, target)
         addon = self.write(prefix + 'Resources/sdk/packages/natives/native/' + macos.ADDON, 'addon')
         manifests = [

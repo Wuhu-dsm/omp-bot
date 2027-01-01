@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { quotas, policies, type QuotaAccess, type ProviderSDK, type AccountScope } from "./usage-provider.ts";
+import { quotas, policies, oauthQuotas, type QuotaAccess, type ProviderSDK, type AccountScope, type OAuthUsageScope } from "./usage-provider.ts";
+import type { guardedOAuthRefresh } from "./personal-oauth.ts";
 import { confirmedAnswer, completeType } from "./history.ts";
 import { publicUsage, advisorId } from "./usage.ts";
 import { advisorJournal, current, scan, sessionPath, stamp, type Binding } from "./journal.ts";
@@ -207,19 +208,24 @@ async function activity(sdk: DashboardSDK, directory: string, sources: Binding[]
 }
 
 export async function dashboard(sdk: DashboardSDK, directory: string, sources: Binding[],
-  access?: QuotaAccess, scope?: AccountScope) {
+  access?: QuotaAccess, scope?: AccountScope, oauth?: OAuthUsageScope, authorization?: ReturnType<typeof guardedOAuthRefresh>) {
   const generatedAt = Date.now();
-  const [local, remote, policy] = await Promise.all([
-    activity(sdk, directory, sources, generatedAt, !!scope?.accounts.length),
+  const [local, remote, policy, personal] = await Promise.all([
+    activity(sdk, directory, sources, generatedAt, !!(scope?.accounts.length || oauth)),
     access ? quotas(sdk, access).catch(() => null) : undefined,
     scope ? policies(sdk, scope) : undefined,
+    oauth ? oauthQuotas(sdk, oauth, authorization).catch(() => null) : undefined,
   ]);
   const { totals, advisors, ...summary } = local;
   if (policy) policy.accounts = policy.accounts.filter(a => a.expiresAt === undefined || a.expiresAt > Date.now());
-  const attribution = policy && [...totals.values()].filter(row =>
-    policy.accounts.some(a => a.id === row.account && a.provider === row.provider));
-  return { generatedAt, ...summary, providers: remote?.providers ?? [],
-    quotaStatus: remote === undefined ? "unsupported" : remote === null ? "unavailable" : "available",
-    details: { advisors, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, quota: remote?.quota, policy, attribution },
+  const attribution = policy ? [...totals.values()].filter(row =>
+    policy.accounts.some(a => a.id === row.account && a.provider === row.provider)) : personal?.accountQuotas &&
+    [...totals.values()].filter(row => personal.accountQuotas.some(a => a.account === row.account && a.provider === row.provider));
+  const quotaStatus = personal === null ? "unavailable" : personal
+    ? !personal.reportable ? "unsupported" : personal.accountQuotas.some(row => row.report) ? "available" : "unavailable"
+    : remote === undefined ? "unsupported" : remote === null ? "unavailable" : "available";
+  return { generatedAt, ...summary, providers: personal?.providers ?? remote?.providers ?? [], quotaStatus,
+    details: { advisors, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, quota: remote?.quota, policy,
+      attribution, accountQuotas: personal?.accountQuotas },
   };
 }

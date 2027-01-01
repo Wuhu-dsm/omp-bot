@@ -70,7 +70,7 @@ final class BillingFlow: ObservableObject {
               }) == true else { return nil }
         return owner
     }
-    var quota: UsageDashboard.Quota? { !project && report?.quotaStatus == "available" ? report?.details?.quota : nil }
+    var quota: UsageDashboard.Quota? { report?.quotaStatus == "available" ? report?.details?.quota : nil }
     var limits: [UsageDashboard.Limit] { quota?.limits ?? [] }
     var rows: [BillingRow] {
         guard let report else { return [] }

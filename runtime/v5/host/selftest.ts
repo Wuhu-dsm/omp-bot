@@ -30,7 +30,7 @@ async function selfTest() {
   const { V5_ROOT, V5_WORKSPACE } = process.env;
   if (!/^\/private\/tmp\/omp-self-[a-zA-Z0-9]+$/.test(V5_ROOT ?? "") || !V5_WORKSPACE)
     throw Error("invalid_self_test");
-  const { p } = loadOptions();
+  const { p } = loadOptions(["--browse"]);
   if (p.root !== V5_ROOT || p.workspace !== V5_WORKSPACE) throw Error("invalid_self_test");
   const challenge = crypto.randomUUID();
   const model = "local-" + crypto.randomUUID();

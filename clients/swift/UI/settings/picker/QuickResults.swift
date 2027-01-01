@@ -90,6 +90,7 @@ struct QuickMetrics: View {
     }
 
     private var price: String {
+        if let label = item?.priceLabel { return label }
         guard let cost = item?.cost else { return "—" }
         return "$\(number(cost.input)) · \(number(cost.output))"
     }

@@ -16,7 +16,7 @@ extension SettingsRoute {
         switch self {
         case .setup, .login, .accounts: return link.supportsProviders
         case .settings, .access: return link.supportsPreferences
-        case .models, .roles, .presets: return link.supportsModelCenter && session.service?.project == true
+        case .models, .roles, .presets: return link.supportsModelCenter && session.service?.canConfigureModels == true
         case .usage: return link.supportsUsageDetails
         }
     }

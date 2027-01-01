@@ -44,7 +44,6 @@ extension ProviderContent {
                 Text("添加账号").font(.glass(.title))
             }
             navigation("登录供应商", "\(flow.allGroups.count) 组供应商及登录方式", "key", flow.connect)
-            note("仅提供已获准的账号，无需输入凭据。")
         case .models:
             introduction("选择默认模型", "用于当前会话，也可另设为桌面默认。")
             VStack(spacing: 2) {
@@ -60,11 +59,11 @@ extension ProviderContent {
                                                  symbol: "cube", secondary: secondary)
                 }
             }.padding(4).background(GlassInset(palette: palette))
-            if let owner = flow.provider, owner.method == .accounts {
+            if let owner = flow.provider, owner.accounts.contains(where: \.pinnable) {
                 Text("当前会话账号").font(.glass(.title))
                 Picker("当前会话账号", selection: $flow.wizardAccount) {
                     Text("自动选择").tag("")
-                    ForEach(owner.accounts) { account in
+                    ForEach(owner.accounts.filter(\.pinnable)) { account in
                         Text(account.id + (account.state == .available ? "" : " · 暂不可用")).tag(account.id)
                             .disabled(account.state != .available)
                     }
@@ -98,6 +97,7 @@ extension ProviderContent {
     }
 
     @ViewBuilder var accounts: some View {
+        customProviderAccounts
         HStack {
             Text("已连接的账号").font(.glass(.title))
             Spacer()
@@ -112,11 +112,11 @@ extension ProviderContent {
                 action(flow.recoveryTitle, flow.askToRestore).disabled(!flow.editable)
             }.padding(12).background(GlassInset(palette: palette))
         }
-        if flow.accounts.isEmpty {
+        if flow.connectedIdentities.isEmpty {
             ProviderNotice(title: "还没有连接账号", detail: "可浏览所有供应商，只有获准的方式能添加账号。",
                                          symbol: "person.crop.circle", secondary: secondary)
         } else { identityList }
-        if let identity = flow.selected {
+        if let identity = flow.selected, flow.connectedIdentities.contains(where: { $0.id == identity.id }) {
             Text("账号详情").font(.glass(.title))
             HStack(spacing: 12) {
                 ProviderMark(id: identity.owner.id, size: 26, look: look, mark: identity.login?.mark)
@@ -137,8 +137,10 @@ extension ProviderContent {
                             let state = flow.blocked ? "已暂停" : flow.fixed.map { "固定账号 · " + $0 }
                                 ?? "自动选择，实际账号以本轮回执为准。"
                             providerCopy("当前会话", state)
-                            action(flow.fixed == identity.account?.id ? "恢复自动" : "固定此账号", flow.askToPin)
-                                .disabled(!identity.available || !flow.editable)
+                            if identity.account?.pinnable == true {
+                                action(flow.fixed == identity.account?.id ? "恢复自动" : "固定此账号", flow.askToPin)
+                                    .disabled(!identity.available || !flow.editable)
+                            }
                         } else {
                             providerCopy("当前会话", "请先在模型中心切换到此供应商。")
                             action("模型中心", { flow.context.show(.models) })
@@ -159,6 +161,7 @@ extension ProviderContent {
         }
         navigation("用量与额度", "查看轮次余额、请求归属和账号优先级。", "chart.bar", { flow.context.show(.usage) })
     }
+
 
     @ViewBuilder var confirmation: some View {
         if flow.page == .logout {
@@ -184,7 +187,7 @@ extension ProviderContent {
 
     private var identityList: some View {
         VStack(spacing: 2) {
-            ForEach(flow.accounts) { item in
+            ForEach(flow.page == .accounts ? flow.connectedIdentities : flow.accounts) { item in
                 let selected = flow.selected?.id == item.id
                 let fixed = flow.fixed != nil && item.owner.id == flow.currentProvider && flow.fixed == item.account?.id
                 let title = item.account.map { $0.id + " · " + item.owner.id } ?? item.owner.id

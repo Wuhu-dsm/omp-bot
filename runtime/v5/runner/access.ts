@@ -1,8 +1,8 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import { configurationKey, loginScope, projectGrant } from "../project.ts";
-import { constants, openSync, fstatSync, readSync, closeSync, realpathSync } from "node:fs";
+import { constants, openSync, fstatSync, readSync, closeSync } from "node:fs";
 import authorization from "../authorizations.json";
-import { activeOAuth, oauthDatabase, personalKeyPath, privateKeyFile, type Options, type Profile } from "../profile.ts";
+import { oauthStore, personalModelsFile, personalKeyPath, privateKeyFile, type Options, type Profile } from "../profile.ts";
 
 type Formatter = (model: { provider: string; id: string }) => string;
 export async function permittedProviders(options: Options, formatter: (root: string) => Promise<Formatter>) {
@@ -33,21 +33,12 @@ export function readPrivateKey(p: Profile) {
 
 type Providers = typeof authorization.providers;
 
-export function oauthWorkerStore(options: Options, scratch: string) {
-  const { p } = options;
-  if (!options.oauth || !process.connected || !process.send || process.env.PI_CODING_AGENT_DIR !== p.agent ||
-      typeof scratch !== "string" || dirname(scratch) !== p.temp || !/^oauth-[a-zA-Z0-9]+$/.test(basename(scratch)))
-    throw Error("invalid_login");
-  const store = join(scratch, "store");
-  if (realpathSync(store) !== store) throw Error("invalid_login");
-  return { database: oauthDatabase(store), agent: p.agent, workspace: p.workspace };
-}
-
-export function readDomain({ p, personal, port, project }: Options, providers: Providers, scratch?: string) {
+export function readDomain({ p, personal, port, project, oauth }: Options, providers: Providers, scratch?: string) {
   if (scratch && (dirname(scratch) !== p.temp || !/^prefs-[a-zA-Z0-9]+$/.test(basename(scratch))))
     throw Error("invalid_staging");
   return { workspace: p.workspace, agent: p.agent, personal, providers, project, port,
-    oauthProvider: personal === true ? activeOAuth(p)?.provider : undefined,
+    oauthDatabase: oauth ? oauthStore(p) : undefined,
+    modelConfig: personal === true ? personalModelsFile(p) : undefined,
     grant: project ? projectGrant(p) : undefined };
 }
 
@@ -79,10 +70,10 @@ export function readerChannel(p: Profile, prefix: "mentions-" | "usage-") {
   return new Promise<void>(resolve => process.once("disconnect", resolve));
 }
 
-export function loginAccess({ p, personal, project }: Options, providers: Providers,
+export function loginAccess({ p, personal, project, oauth }: Options, providers: Providers,
     input: { action?: string; revision?: string; browser?: boolean }) {
   const scratch = process.env.PI_CODING_AGENT_DIR;
-  if (!scratch || dirname(scratch) !== p.temp || !/^login-[a-zA-Z0-9]+$/.test(basename(scratch)) || personal)
+  if (!scratch || dirname(scratch) !== p.temp || !/^login-[a-zA-Z0-9]+$/.test(basename(scratch)) || personal && !oauth)
     throw Error("invalid_login");
   const scope = project && loginScope(p);
   const accounts = scope ? scope.accounts.map(row => {
@@ -93,6 +84,7 @@ export function loginAccess({ p, personal, project }: Options, providers: Provid
   const current = () => configurationKey(p, true) === input.revision;
   if (input.action && (!scope || !current())) throw Error("forbidden");
   return { current, scratch, access: {
-    accounts, agent: p.agent, workspace: project ? p.workspace : p.agent, browser: input.browser === true,
+    accounts, agent: p.agent, workspace: project || oauth ? p.workspace : p.agent, browser: oauth && input.browser === true,
+    oauthDatabase: oauth ? oauthStore(p) : undefined,
   } };
 }

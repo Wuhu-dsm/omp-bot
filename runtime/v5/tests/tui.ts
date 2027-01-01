@@ -19,16 +19,15 @@ export async function openTUI(options: Options, config: string, flags: string[] 
     process.execPath, "--no-env-file", "--no-install", "--config=" + join(config, "bunfig.toml"), cli,
     ...surface.roleModel ? [] : [...defaults("--provider", "kimi-code"), ...defaults("--model", "k3.2-flash"),
       "--api-key", "isolated-placeholder"],
-    ...surface.commands ? [] : ["--no-tools"], "--no-lsp", "--no-title", "--no-extensions",
-    "--no-prewalk", "--no-judge", "--offline", "--session-dir", p.sessions,
-    ...surface.none ? [] : project ? defaults("--tools", "read,grep,glob,edit,write,bash") :
-      ["--no-rules", "--no-skills", "--no-context-files", "--system-prompt-template", template],
+    ...withContext && !project ? ["--no-tools", "--no-lsp", "--no-extensions",
+      "--no-rules", "--no-skills", "--no-context-files", "--system-prompt-template", template] : [],
+    "--no-title", "--no-prewalk", "--no-judge", "--offline", "--session-dir", p.sessions,
     ...flags,
   ], {
     cwd: p.workspace,
-    env: { ...childEnv(options), ...(!project && !withContext && { NULL_PROMPT: "true" }),
+    env: { ...childEnv(options), ...(withContext && !project && { NULL_PROMPT: "true" }),
       ...(surface.roleModel && { KIMI_API_KEY: "isolated-placeholder" }),
-      TERM: "xterm-256color", OMP_SKIP_SETUP: "1", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+      TERM: "xterm-256color", OMP_SKIP_SETUP: "1" },
     terminal: {
       cols: 140, rows: 37,
       data(_, data) { output = (output + decoder.decode(data, { stream: true })).slice(-262144); },

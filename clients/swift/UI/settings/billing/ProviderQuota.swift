@@ -3,47 +3,78 @@ import OmpClient
 
 extension BillingContent {
     @ViewBuilder func providerQuota(_ report: UsageDashboard, width: CGFloat) -> some View {
-        if let quota = flow.quota {
-            HStack {
-                let name = report.providers.first { $0.provider == quota.provider }?.name
-                Text(name ?? quota.provider).font(.glass(.title))
-                Spacer()
-                Text("更新于 " + timestamp(quota.fetchedAt)).font(.glass(.caption)).foregroundStyle(secondary)
-            }
-            let columns = width < 580 ? 1 : 2
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
-                ForEach(flow.limits.indices, id: \.self) { index in
-                    window(flow.limits[index])
-                }
-            }
-            if flow.limits.contains(where: { $0.unit == "unknown" }) {
-                note("供应商未标明部分额度的单位，数值按原报告展示。")
-            }
-            Text("额度管理").font(.glass(.title))
-            VStack(spacing: 0) {
-                let currency = flow.limits.filter { $0.unit == "usd" }
-                if currency.isEmpty { detail("货币余额", "未报告货币单位或金额。", "—") }
-                else {
-                    ForEach(currency.indices, id: \.self) { i in
-                        detail("货币余额", currency[i].label, currency[i].remaining.map(UsageFigures.money) ?? "—")
+        if let accounts = report.details?.accountQuotas, !accounts.isEmpty {
+            ForEach(accounts) { account in
+                VStack(alignment: .leading, spacing: 12) {
+                    quotaHeading(providerTitle(account.provider, in: report) + " · 账号 " + account.account,
+                                 fetchedAt: account.report?.fetchedAt)
+                    if let quota = account.report {
+                        quotaReport(quota, width: width)
+                    } else {
+                        missingQuota("供应商暂未返回额度。")
                     }
                 }
-                if let credits = quota.resetCredits {
-                    Divider()
-                    detail("可用重置次数", credits.expiresAt.map { timestamp($0) + " 到期" } ?? "到期时间未上报",
-                           "\(credits.redeemableCount) 次可兑换 · 已存 \(credits.bankedCount) 次")
-                }
-                Divider()
-                detail("手动重置", "查看和刷新报告不会兑换额度。", "未授权")
-            }.background(GlassInset(palette: palette))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("quota-account-" + account.id)
+            }
+        } else if report.details?.accountQuotas == nil, let quota = flow.quota {
+            quotaHeading(providerTitle(quota.provider, in: report), fetchedAt: quota.fetchedAt)
+            quotaReport(quota, width: width)
         } else {
-            let reason = report.quotaStatus == "unsupported" ? "当前服务不提供账号额度。" : "供应商暂未返回额度。"
-            VStack(spacing: 0) {
-                detail("额度余额", reason, "—")
-                Divider()
-                detail("下次重置", "未收到可用报告。", "—")
-            }.background(GlassInset(palette: palette))
+            missingQuota(report.quotaStatus == "unsupported" ? "当前服务不提供账号额度。" : "供应商暂未返回额度。")
         }
+    }
+
+    private func providerTitle(_ provider: String, in report: UsageDashboard) -> String {
+        report.providers.first { $0.provider == provider }?.name ?? provider
+    }
+
+    private func quotaHeading(_ title: String, fetchedAt: Int?) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.glass(.title)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let fetchedAt {
+                Text("更新于 " + timestamp(fetchedAt)).font(.glass(.caption)).foregroundStyle(secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quotaReport(_ quota: UsageDashboard.Quota, width: CGFloat) -> some View {
+        let columns = width < 580 ? 1 : 2
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
+            ForEach(quota.limits.indices, id: \.self) { index in
+                window(quota.limits[index])
+            }
+        }
+        if quota.limits.contains(where: { $0.unit == "unknown" }) {
+            note("供应商未标明部分额度的单位，数值按原报告展示。")
+        }
+        Text("额度管理").font(.glass(.title))
+        VStack(spacing: 0) {
+            let currency = quota.limits.filter { $0.unit == "usd" }
+            if currency.isEmpty { detail("货币余额", "未报告货币单位或金额。", "—") }
+            else {
+                ForEach(currency.indices, id: \.self) { i in
+                    detail("货币余额", currency[i].label, currency[i].remaining.map(UsageFigures.money) ?? "—")
+                }
+            }
+            if let credits = quota.resetCredits {
+                Divider()
+                detail("可用重置次数", credits.expiresAt.map { timestamp($0) + " 到期" } ?? "到期时间未上报",
+                       "\(credits.redeemableCount) 次可兑换 · 已存 \(credits.bankedCount) 次")
+            }
+            Divider()
+            detail("手动重置", "查看和刷新报告不会兑换额度。", "未授权")
+        }.background(GlassInset(palette: palette))
+    }
+
+    private func missingQuota(_ reason: String) -> some View {
+        VStack(spacing: 0) {
+            detail("额度余额", reason, "—")
+            Divider()
+            detail("下次重置", "未收到可用报告。", "—")
+        }.background(GlassInset(palette: palette))
     }
 
     private func window(_ amount: UsageDashboard.Limit) -> some View {

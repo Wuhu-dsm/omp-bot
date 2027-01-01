@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { channel } from "../channel.ts";
 import { acquire, childEnv, credential, isDesktopPersonalProfile, loadOptions, modelArgs, type Options } from "../profile.ts";
 import { success } from "../protocol.ts";
-import { checkWorkspace, instance } from "./endpoint.ts";
+import { accountServiceRevision, checkWorkspace, instance } from "./endpoint.ts";
 
 type Ready = { version: 1; epoch: number };
 type Retiring = { retiring: string };
@@ -15,8 +15,11 @@ async function discover({ p, port, personal, project, oauth }: Options): Promise
   // Two first launches can race before the winning server binds its workspace.
   checkWorkspace(p);
   const token = credential(p, "server", false);
-  const upgrading = personal === true && isDesktopPersonalProfile(p) &&
+  const sameTarget = owner.port === port && owner.personal === personal &&
+    owner.project === project && owner.oauth === oauth;
+  const browse = personal === true && isDesktopPersonalProfile(p) &&
     owner.port === 0 && !owner.personal && !owner.project && !owner.oauth;
+  const upgrading = browse || oauth && sameTarget && (owner.revision ?? 0) < accountServiceRevision;
   return new Promise((resolve, reject) => {
     const socket = connect(p.api);
     let connected = false;
@@ -25,7 +28,7 @@ async function discover({ p, port, personal, project, oauth }: Options): Promise
     const send = channel(socket, (raw) => {
       if (stopping) {
         const frame = success("service.stop", raw);
-        if (frame.id === 2 && (frame.result as { active: number }).active === 0) resolve({ retiring: owner.socket });
+        if (frame.id === 2) resolve({ retiring: owner.socket });
         else reject(Error("incompatible_service"));
         socket.destroy();
         return;
@@ -34,14 +37,14 @@ async function discover({ p, port, personal, project, oauth }: Options): Promise
       const ready = frame.result as Ready;
       if (frame.id !== 1 || ready.version !== owner.version) reject(Error("incompatible_service"));
       else if (upgrading) {
-        // Retire only the authenticated browse instance at this desktop profile.
+        // Retire the authenticated previous service before opening the same data.
         if (instance(p, "server")?.socket === owner.socket) {
           stopping = true;
           send({ jsonrpc: "2.0", id: 2, method: "service.stop", params: {} });
           return;
         }
         resolve(undefined);
-      } else if (owner.port !== port || owner.personal !== personal || owner.project !== project || owner.oauth !== oauth)
+      } else if (!sameTarget || oauth && owner.revision !== accountServiceRevision)
         reject(Error("incompatible_service"));
       else resolve({ version: ready.version, epoch: ready.epoch });
       socket.destroy();

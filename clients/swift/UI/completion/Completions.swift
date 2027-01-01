@@ -356,7 +356,7 @@ final class Completions: Plane {
             }
             // A dismissed action or restored filter cannot bypass list selection and reach the model.
             guard DesktopCommand.isAction(input.string) ||
-                  body.state.service?.project == true && projectMenu.isUnavailable(input.string) else { return false }
+                  body.state.service?.canConfigureModels == true && projectMenu.isUnavailable(input.string) else { return false }
             changed()
             return true
         }

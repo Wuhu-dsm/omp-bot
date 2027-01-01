@@ -201,7 +201,7 @@ export class Coordinator {
           ],
           {
             env: { ...childEnv(this.options), ...this.options.project && { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
-            cwd: this.options.personal ? this.options.p.home : this.options.p.workspace,
+            cwd: this.options.p.workspace,
             detached: true,
             stdio: ["ignore", "ignore", log],
             windowsHide: true,

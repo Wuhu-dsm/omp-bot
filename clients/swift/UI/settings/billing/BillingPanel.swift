@@ -42,7 +42,9 @@ struct BillingContent: View {
                             }
                             switch flow.tab {
                             case .overview:
-                                if !flow.project { providerQuota(report, width: width) }
+                                if !flow.project || report.details?.quota != nil || report.details?.accountQuotas?.isEmpty == false {
+                                    providerQuota(report, width: width)
+                                }
                                 summary(report, width: width)
                                 UsageActivity(report: report, palette: palette, width: width,
                                               pinnedDay: flow.day, selectDay: { flow.day = $0 })

@@ -45,6 +45,12 @@ public struct UsageDashboard: Decodable, Equatable, Sendable {
         public let resetCredits: ResetCredits?
     }
 
+    public struct AccountQuota: Decodable, Equatable, Identifiable, Sendable {
+        public let provider, account: String
+        public let report: Quota?
+        public var id: String { provider + ":" + account }
+    }
+
     public struct Account: Decodable, Equatable, Sendable {
         public let provider, id: String
         public let priority, reservePct, reclaimAbovePct: Double?
@@ -73,6 +79,7 @@ public struct UsageDashboard: Decodable, Equatable, Sendable {
     public struct Details: Decodable, Equatable, Sendable {
         public let timeZone: String
         public let quota: Quota?
+        public let accountQuotas: [AccountQuota]?
         public let policy: Policy?
         public let budgets: [Budget]?
         public let attribution: [Attribution]?

@@ -50,18 +50,19 @@ export const center = z.strictObject({
   chains: z.array(chain).max(128), fallbackEnabled: z.boolean().optional(),
   recent: count, kinds: z.array(name).max(32), presets: z.array(label).max(128), deletable: z.array(name).max(128), active: label.optional(),
   points: z.array(z.strictObject({
-    selector: model, price: amount, intelligence: amount, routes: z.array(model).max(64),
-  })).max(64),
+    selector: model, price: amount, intelligence: amount, routes: z.array(model),
+  })),
   items: z.array(catalog.shape.items.element.extend({
     accepted: z.array(name).max(256).optional(), providerTitle: model.optional(), providerPattern: model.optional(),
     selector: model, kind: name, clamped: z.record(effort, effort).optional(), input: z.array(name).max(16).optional(), maximum: positive.optional(),
     compact: positive.optional(), speed: amount.optional(), intelligence: amount.optional(), tier: name.optional(),
+    priceLabel: z.string().optional(), priceDetail: z.string().optional(),
     cost: z.strictObject({
-      input: amount, output: amount, cacheRead: amount.optional(), cacheWrite: amount.optional(),
+      input: z.number(), output: z.number(), cacheRead: z.number().optional(), cacheWrite: z.number().optional(),
     }).optional(),
     fallbacks: z.array(target).max(32).optional(), allowedFallbacks: z.array(model).max(16).optional(),
   }).refine(({ levels, clamped }) => !clamped || (Object.keys(clamped).length <= 32 &&
-    Object.entries(clamped).every(([from, to]) => !levels.includes(from) && levels.includes(to))))).max(64),
+    Object.entries(clamped).every(([from, to]) => !levels.includes(from) && levels.includes(to))))),
 });
 export type Center = z.infer<typeof center>;
 export type Filter = z.infer<z.ZodObject<typeof filter>>;

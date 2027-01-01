@@ -1,15 +1,16 @@
 import { connect } from "node:net";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childEnv, credential, profile, type Options } from "../profile.ts";
+import { expect } from "bun:test";
+import { childEnv, credential, oauthStore, profile, type Options } from "../profile.ts";
 import { instance as endpoint } from "../host/endpoint.ts";
 import { Peer, run, until, alive, type Lab } from "./fixture.ts";
 
 export const localOnly = "(version 1)(allow default)(deny network-outbound (remote ip \"*:*\"))" +
   "(allow network-outbound (remote ip \"localhost:*\"))";
 
-export function launch(options: Options, args: string[] = [], env: Record<string, string> = {}) {
-  const personal = args.includes("--personal") || args.includes("--personal-oauth");
+export function launch(options: Options, args: string[] = ["--browse"], env: Record<string, string> = {}) {
+  const personal = args.length === 0 || args.includes("--personal");
   return Bun.spawn(
     [
       ...(personal ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
@@ -23,7 +24,7 @@ export function launch(options: Options, args: string[] = [], env: Record<string
 }
 
 export async function start(options: Options, loopback = false) {
-  const child = launch(options, loopback ? ["--loopback"] : []);
+  const child = launch(options, loopback ? ["--loopback"] : ["--browse"]);
   if ((await child.exited) !== 0) throw Error(await new Response(child.stderr).text());
   return JSON.parse(await new Response(child.stdout).text()) as { epoch: number; version: number };
 }
@@ -110,7 +111,7 @@ export function preloadSdk(opts: Options, script: string) {
   return sdkRoot;
 }
 
-export function redirectSdk(opts: Options, url: URL, pauseRegistration = true) {
+export function redirectSdk(opts: Options, url: URL, pauseRegistration = true, reads: readonly string[] = []) {
   return preloadSdk(opts, `
     import { promises, writeFileSync, existsSync } from "node:fs";
     const write = promises.writeFile;
@@ -128,9 +129,13 @@ export function redirectSdk(opts: Options, url: URL, pauseRegistration = true) {
       return write(path, ...rest);
     };
     const send = globalThis.fetch;
+    const readEndpoints = new Set(${JSON.stringify(reads)});
     globalThis.fetch = (input, init) => {
       const request = new Request(input, init);
-      const source = request.redirect === "error" && request.method === "POST" ? request.url : "unexpected_request";
+      const expected = request.method === "POST" || request.method === "GET" && readEndpoints.has(request.url);
+      const address = new URL(request.url);
+      const source = request.redirect === "error" && expected ? request.url :
+        request.method + " " + address.origin + address.pathname + " [" + request.redirect + "]";
       const headers = { source, auth: Bun.hash(request.headers.get("authorization") ?? "").toString() };
       const encoding = request.headers.get("content-encoding");
       if (encoding) headers["content-encoding"] = encoding;
@@ -182,4 +187,20 @@ export function errorReply(type: string, token: string, status?: number) {
   const data = { type: "error", error: { type, message: "Rejected token " + token } };
   return status ? Response.json(data, { status }) :
     new Response("event: error\ndata: " + JSON.stringify(data) + "\n\n", { headers: { "content-type": "text/event-stream" } });
+}
+
+export async function seedCredentials(options: Options,
+  credentials: ({ provider: string } & ({ access: string } | { key: string }))[]) {
+  const storage = join(options.sdkRoot, "packages/ai/src/auth/sqlite-credential-store.ts");
+  const child = Bun.spawn([process.execPath, "--no-env-file", "--no-install", "-e", `
+    import { SqliteAuthCredentialStore } from ${JSON.stringify(storage)};
+    const store = await SqliteAuthCredentialStore.open(${JSON.stringify(oauthStore(options.p, true))});
+    try {
+      for (const { provider, ...entry } of ${JSON.stringify(credentials)})
+        await store.upsertAuthCredential(provider, "key" in entry ? { type: "api_key", key: entry.key, source: "login" } : {
+          type: "oauth", access: entry.access, refresh: entry.access, expires: Date.now() + 3600000,
+        });
+    } finally { store.close(); }
+  `], { env: childEnv(options), cwd: options.p.home, stderr: "pipe" });
+  expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
 }

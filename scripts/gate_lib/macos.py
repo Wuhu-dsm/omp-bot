@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,14 +21,15 @@ ENTRIES = ('host/main.ts', 'host/selftest.ts', 'server/main.ts', 'runner/main.ts
 NATIVE = 'sdk/packages/natives/native'
 SDK_FILES = ('LICENSE', 'packages/coding-agent/package.json', 'packages/coding-agent/THIRD-PARTY-NOTICES.txt',
              'packages/natives/package.json', 'packages/natives/THIRD-PARTY-NOTICES.txt')
-PROVIDER_ART = (
-    'anthropic', 'cerebras', 'deepseek', 'fireworks', 'github-copilot', 'google', 'huggingface',
-    'kimi-code', 'meta', 'mistral', 'moonshot', 'nvidia', 'ollama', 'openai',
-    'openrouter', 'qwen-portal', 'stepfun', 'together', 'vllm', 'xai', 'zai',
-)
+PROVIDER_ART = load(Path(__file__).resolve().parents[2] / 'assets/desktop/providers/manifest.json')
+require(isinstance(PROVIDER_ART, dict) and len(PROVIDER_ART) > 0 and all(
+    re.fullmatch(r'provider-[a-z0-9-]+\.svg', name) and isinstance(checksum, str)
+    and re.fullmatch(r'[0-9a-f]{64}', checksum) for name, checksum in PROVIDER_ART.items()
+), 'invalid Tern provider asset manifest')
 DESKTOP = (
     'catboy-app.png', 'catboy-tray-48.png', 'catboy-light.svg', 'catboy-dark.svg',
-    *(f'providers/{name}.svg' for name in PROVIDER_ART),
+    'providers/manifest.json', 'providers/TERN-LICENSE.txt', 'providers/TERN-NOTICE.md',
+    *(f'providers/{name}' for name in PROVIDER_ART),
     'Geist.ttf', 'IoskeleyMono.ttf', 'TsangerJinKai02-W04.ttf', 'TsangerJinKai02-W05.ttf',
     'TsangerJinKai02-LICENSE.txt', 'TsangerJinKai02.sha256', 'theme-colors.json',
     'catboy.wgsl',
@@ -51,6 +53,10 @@ def validate_desktop(directory: Path):
     art = {p.relative_to(directory).as_posix() for p in directory.rglob('*')
            if p.suffix.lower() in ('.webp', '.wgsl', '.metal', '.metallib')}
     require(art == {'catboy.wgsl'}, 'unexpected desktop artwork')
+    providers = directory / 'providers'
+    require(load(providers / 'manifest.json') == PROVIDER_ART, 'unexpected Tern provider asset manifest')
+    for name, checksum in PROVIDER_ART.items():
+        require(file_hash(providers / name) == checksum, f'changed Tern provider asset: {name}')
 
 
 def desktop(root: Path, resources: Path, env: dict[str, str], *, invoke=run):
@@ -137,12 +143,19 @@ await Bun.build({
         "; export {cfgRetryFallbackChains,cfgRetryModelFallback,cfgSampling,cfgTiers} from " + JSON.stringify(source + "session/settings.ts") +
         "; export {formatRetryFallbackBaseSelector,formatRetryFallbackSelector,parseRetryFallbackWildcard,parseRetryFallbackSelector,isRetryFallbackModelKey,isRetryFallbackWildcardKey,getRetryFallbackChains,resolveRetryFallbackChainKey,findRetryFallbackCandidates} from " + JSON.stringify(source + "session/retry-fallback-chains.ts") +
         "; export {createModelBrowserSource} from " + JSON.stringify(source + "modes/model-browser-source.ts") +
-        "; export {MODEL_ROLE_IDS,defaultProviderMark,resolveRoleAssignments,buildBrowserItems,buildSearchAffinity,rankModelItems,sortModelItems,recentBlockLength} from " + JSON.stringify(source + "modes/view-model/overlays/model-browser.ts") +
+        "; export {MODEL_ROLE_IDS,defaultProviderMark,resolveRoleAssignments,buildBrowserItems,pickerPrice,previewPrice,buildSearchAffinity,rankModelItems,sortModelItems,recentBlockLength} from " + JSON.stringify(source + "modes/view-model/overlays/model-browser.ts") +
         "; export {frontierModels} from " + JSON.stringify(source + "modes/view-model/overlays/model-frontier.ts") +
         "; export {modelKind,MODEL_KINDS} from " + JSON.stringify(source + "../../catalog/src/types.ts") +
+        "; export {setCommandConfigValuesEnabled} from " + JSON.stringify(source + "config/resolve-config-value.ts") +
+        "; export {ModelsConfigFile} from " + JSON.stringify(source + "config/models-config.ts") +
+        "; export {resolveProviderApi} from " + JSON.stringify(source + "config/provider-endpoint-type.ts") +
+        "; export {writeFileAtomicallySync} from " + JSON.stringify(source + "utils/atomic-file.ts") +
+        "; export {parseDocument} from " + JSON.stringify(Bun.resolveSync("yaml", process.cwd())) +
+        "; export {resolveGitHubCopilotBaseUrl} from " + JSON.stringify(source + "../../ai/src/providers/github-copilot-headers.ts") +
+        "; export {getGitHubCopilotBaseUrl,isPublicGitHubHost,normalizeDomain,parseGitHubCopilotApiKey} from " + JSON.stringify(source + "../../catalog/src/wire/github-copilot.ts") +
         "; export {getBundledModelSlice} from " + JSON.stringify(source + "../../catalog/src/models.ts") +
-        "; export {providerDisplayName} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
-        "; export {formatModelSelectorValue} from " + JSON.stringify(source + "config/model-selector.ts") +
+        "; export {providerDisplayName,providerAccessOff} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
+        "; export {formatModelSelectorValue,parseModelString} from " + JSON.stringify(source + "config/model-selector.ts") +
         "; export {AUTO_THINKING, newSessionThinkingLevel} from " + JSON.stringify(source + "thinking/levels.ts") +
         "; export {thinkingSlider} from " + JSON.stringify(source + "modes/view-model/overlays/model-picker.ts") +
         "; export {resolveModelServiceTier} from " + JSON.stringify(source + "../../ai/src/types.ts") +
@@ -172,12 +185,14 @@ await Bun.build({
         "; export {advisorTranscriptFilename} from " + JSON.stringify(source + "advisor/transcript-names.ts") +
         "; export {parseAllSessionEntries, parseSessionFile, resolveUsageTotal} from " + JSON.stringify(source + "../../stats/src/parser.ts") +
         "; export {defaultUsageProvider} from " + JSON.stringify(source + "../../ai/src/usage/registry.ts") +
-        "; export {getOAuthProviders,getOAuthCredentialProvider,isLoginListed} from " + JSON.stringify(source + "../../ai/src/registry/oauth/index.ts") +
+        "; export {getOAuthProviders,getOAuthCredentialProvider,isLoginListed,refreshProviderOAuthToken} from " + JSON.stringify(source + "../../ai/src/registry/oauth/index.ts") +
         "; export {setTransports} from " + JSON.stringify(source + "../../utils/src/logger.ts") +
+        "; export {setInteractiveHost} from " + JSON.stringify(source + "../../utils/src/env.ts") +
         "; export {authPolicyFor} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
         "; export {resolveValue,template} from " + JSON.stringify(source + "../../ai/src/registry/engine/common.ts") +
         "; export {listLogoutAccounts,logoutCredential} from " + JSON.stringify(source + "slash-commands/helpers/logout.ts") +
         "; export {AccountPolicies} from " + JSON.stringify(source + "../../ai/src/auth/policy.ts") +
+        "; export {SqliteAuthCredentialStore,resolveCredentialIdentityKey} from " + JSON.stringify(source + "../../ai/src/auth/sqlite-credential-store.ts") +
         "; export {loadEffectiveAuthAccountPolicyConfig} from " + JSON.stringify(source + "session/auth-broker-config.ts") +
         "; export {wordCompletionQuery} from " + JSON.stringify(source + "modes/view-model/prompt/word-completion.ts") +
         "; export {buildSessionContext} from " + JSON.stringify(source + "session/session-context.ts") +

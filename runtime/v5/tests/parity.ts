@@ -35,7 +35,7 @@ const messages = z.strictObject({
   max_tokens: z.literal(131072), context_management: z.strictObject({
     edits: z.tuple([z.strictObject({ type: z.literal("clear_thinking_20251015"), keep: z.literal("all") })]),
   }),
-  system: z.array(textBlock).optional(), tools: z.array(z.never()).length(0),
+  system: z.array(textBlock).optional(), tools: z.array(z.object({ name: z.string() }).passthrough()),
   messages: z.array(z.strictObject({
     role: z.enum(["user", "assistant"]), content: z.array(z.union([textBlock, imageBlock])).nonempty(),
   })).nonempty(),
@@ -70,7 +70,7 @@ type Capture = {
 
 export async function withCapture<T>(fixture: Scenario, body: (value: Capture) => Promise<T>) {
   const received: Capture["received"] = [];
-  const secrets = [fixture.sentinel, "isolated-placeholder"];
+  const secrets = ["isolated-placeholder"];
   let count = 0, issue = "", displayed = "", done = false;
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
@@ -283,7 +283,7 @@ export async function drive(lane: Lane | "tui-context", fixture: Scenario) {
       replies = [tty.reply];
     } else {
       const key = crypto.randomUUID();
-      secrets.push(p.root, key);
+      secrets.push(key);
       writeFileSync(join(p.root, "kimi.key"), key, { mode: 0o600 });
       writeFileSync(join(p.root, "input.json"), JSON.stringify(fixture.inputs));
       if (fixture.image) writeFileSync(join(p.root, "selected.png"), fixture.image);
@@ -320,7 +320,7 @@ export async function drive(lane: Lane | "tui-context", fixture: Scenario) {
       .filter(k => before[k] !== after[k]).map(k => digest([k, before[k], after[k]]));
     expect(effects).toHaveLength(0);
     return { ...record, draft, replies, partial, posts, pid, fixture: config, port, lane, effects,
-      revision, provider: received[0]!.source };
+      revision, provider: received[0]!.source, workspace: p.workspace };
   });
 }
 
@@ -330,12 +330,20 @@ export function observeChat(sample: Awaited<ReturnType<typeof drive>>) {
   if (lane === "tui-context" || !sample.partial || !sample.revision) throw Error("expected a matched live entry");
   const { OMP_M30_DIR: directory, OMP_M30_NONCE: nonce, OMP_M30_RUN: run } = process.env;
   const { model, thinking, output_config, metadata, system, tools, messages: context, ...rest } = sample.posts[0]!;
+  // Isolated twins cannot share a workspace path. Compare the reminder after
+  // substituting this lane's own cwd, including the PTY spelling of /tmp.
+  const roots = [sample.workspace, sample.workspace.replace(/^\/private\/tmp\//, "/tmp/")];
+  const local = (value: unknown) => {
+    let text = JSON.stringify(value);
+    for (const root of roots) text = text.replaceAll(root, "$workspace");
+    return JSON.parse(text);
+  };
   const request = {
     provider: digest(sample.provider), model: digest(model), effort: digest([thinking, output_config]),
     // The provider-side ID was matched to this lane's single SDK session in journal().
     parameters: digest({ ...rest, metadata: { user_id: metadata.user_id.replace(sample.session, "$session") } }),
-    system: (system ?? []).map(digest), tools: tools.map(digest),
-    context: context.flatMap(m => m.content.map(block => digest([m.role, block]))),
+    system: (system ?? []).map(block => digest(local(block))), tools: tools.map(tool => digest(local(tool))),
+    context: context.flatMap(m => m.content.map(block => digest([m.role, local(block)]))),
     attachments: [], calls: [], results: [],
   };
   if (directory === undefined && nonce === undefined && run === undefined) return request;

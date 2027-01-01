@@ -14,11 +14,12 @@ func providerConversation(_ id: String) throws {
 // public HTTPS origin form, without user info, endpoint paths or query values.
 private func checkOrigin(_ text: String) throws {
     guard text.utf16.count <= 256, let parsed = URLComponents(string: text),
-          parsed.scheme == "https", let host = parsed.host, !host.isEmpty,
+          let scheme = parsed.scheme, let host = parsed.host, !host.isEmpty,
+          scheme == "https" || scheme == "http" && ["127.0.0.1", "localhost", "[::1]"].contains(host),
           !host.contains("%"), host == host.lowercased() else { throw ClientError.invalidFrame }
     let port = parsed.port
-    guard text == "https://" + host + (port.map { ":\($0)" } ?? ""),
-          port != 443, (port ?? 0) <= 65535 else { throw ClientError.invalidFrame }
+    guard text == scheme + "://" + host + (port.map { ":\($0)" } ?? ""),
+          port != (scheme == "https" ? 443 : 80), (port ?? 0) <= 65535 else { throw ClientError.invalidFrame }
 }
 
 public struct ProviderDirectory: Decodable, Equatable, Sendable {
@@ -27,14 +28,16 @@ public struct ProviderDirectory: Decodable, Equatable, Sendable {
         public let id: String
         public let state: State
         public let expiresAt: Int?
+        public let pinnable: Bool
 
-        private enum Key: String, CodingKey, CaseIterable { case id, state, expiresAt }
+        private enum Key: String, CodingKey, CaseIterable { case id, state, expiresAt, pinnable }
 
         public init(from decoder: Decoder) throws {
             try only(decoder, Set(Key.allCases.map(\.rawValue)))
             let row = try decoder.container(keyedBy: Key.self)
             id = try providerHandle(row.decode(String.self, forKey: .id))
             state = try row.decode(State.self, forKey: .state)
+            pinnable = try row.decodeIfPresent(Bool.self, forKey: .pinnable) ?? true
             expiresAt = row.contains(.expiresAt) ? try row.decode(Int.self, forKey: .expiresAt) : nil
             if let expiresAt, !(1...9_007_199_254_740_991).contains(expiresAt) { throw ClientError.invalidFrame }
         }
@@ -56,7 +59,6 @@ public struct ProviderDirectory: Decodable, Equatable, Sendable {
             try checkOrigin(origin)
             method = try row.decode(Method.self, forKey: .method)
             accounts = try row.decode([Account].self, forKey: .accounts)
-            guard accounts.count <= 32 else { throw ClientError.invalidFrame }
         }
     }
 
@@ -69,7 +71,6 @@ public struct ProviderDirectory: Decodable, Equatable, Sendable {
         try only(decoder, Set(Key.allCases.map(\.rawValue)))
         let row = try decoder.container(keyedBy: Key.self)
         providers = try row.decode([Provider].self, forKey: .providers)
-        guard providers.count <= 32 else { throw ClientError.invalidFrame }
         provider = row.contains(.provider) ? try providerHandle(row.decode(String.self, forKey: .provider)) : nil
         account = row.contains(.account) ? try providerHandle(row.decode(String.self, forKey: .account)) : nil
     }

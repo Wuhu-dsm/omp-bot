@@ -319,7 +319,7 @@ final class ModelMenu {
         let state = body.state, editor = body.editor
         let choice = once ?? selected
         let current = choice.flatMap { option($0.model) }
-        let hub = project && owner?.supportsModelCenter == true
+        let hub = state.service?.canConfigureModels == true && owner?.supportsModelCenter == true
         editor.badge = ModelBadge(provider: current?.provider,
             preset: hub ? directory?.modified ?? directory?.active ?? "预设" : nil,
             modified: directory?.modified != nil, selectable: !saving && !options.isEmpty)

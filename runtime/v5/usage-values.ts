@@ -22,13 +22,19 @@ const modelTotals = z.array(z.strictObject({
     provider: z.string().max(96), model: z.string().max(128), requests: count, input: count, output: count,
     cacheRead: count, cacheWrite: count, total: count, cost, missing: count,
   })).max(512);
+const quota = z.strictObject({
+  provider: name, fetchedAt: positive, limits: z.array(quotaLimit).max(64),
+  resetCredits: z.strictObject({ bankedCount: count, redeemableCount: count, expiresAt: positive.optional() }).optional(),
+});
+const accountQuota = z.strictObject({
+  provider: providerHandle, account: providerHandle, report: quota.optional(),
+}).refine(row => !row.report || row.report.provider === row.provider);
 const usageDetails = z.strictObject({
   advisors: modelTotals.optional(),
   timeZone: z.string().regex(/^[A-Za-z0-9_+./-]{1,96}$/),
-  quota: z.strictObject({
-    provider: name, fetchedAt: positive, limits: z.array(quotaLimit).max(64),
-    resetCredits: z.strictObject({ bankedCount: count, redeemableCount: count, expiresAt: positive.optional() }).optional(),
-  }).optional(),
+  quota: quota.optional(),
+  accountQuotas: z.array(accountQuota).refine(rows =>
+    new Set(rows.map(row => row.provider + ":" + row.account)).size === rows.length).optional(),
   policy: z.strictObject({
     defaultReservePct: percent,
     accounts: z.array(z.strictObject({
@@ -50,7 +56,7 @@ export const dashboard = z.strictObject({
   quotaStatus: z.enum(["available", "unsupported", "unavailable"]),
   providers: z.array(z.strictObject({
     provider: name, name: z.string().max(100), windows: z.array(quotaWindow).max(64),
-  })).max(16),
+  })),
   days: z.array(daily).min(365).max(371), busiest: daily.optional(),
   totalRequests: count, monthRequests: count, totalCost: cost, monthCost: cost, activeDays: count, longestStreak: count,
   models: modelTotals,

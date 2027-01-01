@@ -1,7 +1,7 @@
 import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Binding } from "@omp-bot/omp-adapter/history";
-import { childEnv, modelArgs, personalKeyPath, privateKeyFile, type Options } from "../profile.ts";
+import { childEnv, modelArgs, oauthStamp, oauthStore, personalKeyPath, privateKeyFile, type Options } from "../profile.ts";
 import { dashboard } from "../protocol.ts";
 import authorization from "../authorizations.json";
 import { configurationKey, projectGrant } from "../project.ts";
@@ -14,12 +14,13 @@ type Cache = { stamp: string; until: number; providers: Result["providers"];
 // No credential bytes in the Server. Rotation, revocation and permission
 // changes invalidate the short-lived provider cache, including during a read.
 function credentialStamp(options: Options) {
-  if (!options.personal || options.oauth) return;
+  if (options.oauth) return oauthStore(options.p) ? oauthStamp(options.p) ?? "initial" : undefined;
+  if (!options.personal) return;
   const st = lstatSync(personalKeyPath(options.p), { throwIfNoEntry: false });
   if (st && privateKeyFile(st)) return [st.dev, st.ino, st.mtimeMs, st.ctimeMs, st.size].join(":");
 }
 
-async function read(options: Options, sources: Binding[], authorized: boolean) {
+async function read(options: Options, sources: Binding[], authorized: boolean, refresh = false) {
   const { p, sdkRoot } = options;
   // The upstream provider may generate a device id while preparing headers.
   // This private throwaway directory never becomes the product agent profile.
@@ -28,13 +29,13 @@ async function read(options: Options, sources: Binding[], authorized: boolean) {
     let output: unknown;
     const child = Bun.spawn([
       process.execPath, "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
-      join(import.meta.dir, "../runner/main.ts"), "--dashboard", ...(authorized ? modelArgs(options) : []),
+      join(import.meta.dir, "../runner/main.ts"), "--dashboard", ...(authorized ? modelArgs(options) : ["--browse"]),
     ], {
       env: { ...childEnv(authorized && options.project ? options : { ...options, port: 0 }), PI_CODING_AGENT_DIR: temp },
       cwd: p.home, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 11_000, killSignal: "SIGKILL",
       ipc(data, worker) { output = data; worker.disconnect(); },
     });
-    child.send(sources.map(({ sdk, file }) => ({ sdk, file })));
+    child.send({ sources: sources.map(({ sdk, file }) => ({ sdk, file })), refresh });
     if (await child.exited !== 0) throw Error("unavailable");
     return dashboard.parse(output);
   } finally {
@@ -73,7 +74,7 @@ export class Dashboards {
       const hit = !refresh && this.cached?.stamp === stamp && this.cached && this.cached.until > Date.now()
         ? this.cached : undefined;
       if (!hit) this.cached = undefined;
-      const result = this.collect(sources, stamp, hit).finally(() => {
+      const result = this.collect(sources, stamp, hit, refresh).finally(() => {
         if (this.pending?.result === result) this.pending = undefined;
       });
       request = this.pending = { stamp, fresh: !hit, result };
@@ -84,8 +85,8 @@ export class Dashboards {
     return overview;
   }
 
-  private async collect(sources: Binding[], stamp?: string, hit?: Cache): Promise<Result> {
-    const result = await read(this.options, sources, !!stamp && !hit);
+  private async collect(sources: Binding[], stamp?: string, hit?: Cache, refresh = false): Promise<Result> {
+    const result = await read(this.options, sources, !!stamp && !hit, refresh);
     if (!this.options.personal || !result.details) return result;
     if (!stamp || credentialStamp(this.options) !== stamp) {
       return { ...result, quotaStatus: "unavailable", providers: [], details: { timeZone: result.details.timeZone } };

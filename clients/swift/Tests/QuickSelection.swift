@@ -287,8 +287,8 @@ func inspectPrivatePicker(_ client: ChatWindow, reopen: Bool) async throws -> [S
     try await session.focus(true)
     try await session.select("a")
     try await wait { session.canSend && editor.modelReady && editor.input.isEditable }
-    try check(session.service?.chatOnly == true && session.service?.project != true &&
-              !menu.canPickTask && !client.window.isVisible, "wrong private scope")
+    try check(session.service?.project == true && session.service?.chatOnly != true &&
+              !client.window.isVisible, "wrong private scope")
     editor.bar.rootView.choose?()
     guard let panel = body.quickPicker, let option = panel.highlighted?.option else {
         throw InspectionFailure("quick picker only received a display name")
@@ -297,7 +297,7 @@ func inspectPrivatePicker(_ client: ChatWindow, reopen: Bool) async throws -> [S
               menu.options == [option] && panel.focus == option.id, "offered an ungranted model or display alias")
     try await wait { panel.page != nil || !menu.loadingDirectory }
     try check(panel.page?.items.map(\.id) == [option.id] && panel.page?.items.first?.selector == option.selector &&
-              option.selector != nil && editor.bar.rootView.pickPreset == nil, "missing private browser or offered a project preset")
+              option.selector != nil, "missing private browser")
     guard let low = option.levels.first(where: { $0 == "low" }), panel.ribbon.value != nil else {
         throw InspectionFailure("no supported effort ladder")
     }
@@ -315,7 +315,7 @@ func inspectPrivatePicker(_ client: ChatWindow, reopen: Bool) async throws -> [S
         try await wait { session.canSend && session.active?.state == .completed }
     }
     guard let run = session.active else { throw InspectionFailure("missing private turn") }
-    try check(run.model == option.id && run.effort == low && !menu.canPickTask,
+    try check(run.model == option.id && run.effort == low,
               "private choice not used for the actual turn")
     return [run.id, option.id, low]
 }

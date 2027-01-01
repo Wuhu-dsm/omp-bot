@@ -14,7 +14,7 @@
 | [M3.0 OMP TUI 与 SDK 对齐](acceptance/m3.0.md) | ✅ macOS 工程验收通过。冻结候选 `20261231-185616-9bcc47c95b` 通过 123 处自动绑定、34 组 SDK 对照、同包真窗 38/38 与独立正式包 4/4。签收复核 `20261231-222944-0b4db97c2d`。七项人工 L4 单列待验。 |
 | [M3 工具与审批](acceptance/m3.md) | ❌ 该阶段待验。 |
 | [M4 会话与工作台](acceptance/m4.md) | ❌ 该阶段待验。 |
-| [M5 模型与运行配置](acceptance/m5.md) | ✅ 原 macOS 候选通过 112 项自动验证、两层独立复验与新 L3 挑战。M5.1 用户验收已收尾。国区登录、发送、重启、本地退出、再次点击已选项和自动打开浏览器均经用户确认。随后开放个人供应商，普通启动与隔离验收已统一为同一登录流程。[原生向导证据](acceptance/m5.md#catboy-kimi-code-国区原生向导) · [交互修订](acceptance/m5.md#m51-登录交互修订) · [个人供应商开放](acceptance/m5.md#m51-个人供应商开放) · [普通启动](acceptance/m5.md#m51-普通启动与隔离数据) |
+| [M5 模型与运行配置](acceptance/m5.md) | ✅ 原 macOS 候选通过 112 项自动验证、两层独立复验与新 L3 挑战。M5.1 用户验收已收尾。国区登录、发送、重启、本地退出、再次点击已选项和自动打开浏览器均经用户确认。随后开放个人供应商，普通启动与隔离验收已统一为同一登录流程。[原生向导证据](acceptance/m5.md#catboy-kimi-code-国区原生向导) · [交互修订](acceptance/m5.md#m51-登录交互修订) · [个人供应商开放](acceptance/m5.md#m51-个人供应商开放) · [普通启动](acceptance/m5.md#m51-普通启动与隔离数据) · [多账号与登录修订](acceptance/m5.md#m51-codex-登录与多账号) |
 | [M6 Agent 与工作流](acceptance/m6.md) | ❌ 该阶段待验。 |
 | [M7 命令与扩展](acceptance/m7.md) | ❌ 该阶段待验。 |
 | [M8 系统集成](acceptance/m8.md) | ❌ 该阶段待验。 |

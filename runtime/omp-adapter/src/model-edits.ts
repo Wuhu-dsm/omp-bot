@@ -78,7 +78,7 @@ export async function preview(sdk: SDK, api: EditAPI, domain: Domain, modelRegis
 export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry: InstanceType<SDK["ModelRegistry"]>,
   resolved: Resolved, view: View, request: Commands) {
   const { scratch, change } = request;
-  if (!domain.project) return;
+  if (!domain.project && !domain.personal) return;
   if (request.direction || request.pick) {
     const next = await preview(sdk, api, domain, registry, resolved, view, request);
     if (next && "role" in next) return { ...resolveModels(api, domain, registry, view, next).choice,
@@ -92,7 +92,7 @@ export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry
   if (change.action === "assign") {
     const { role, model, effort } = change;
     if (role.length > 64 || !api.isValidModelPresetName(role) || source.getRoleInfo(role).hidden) return;
-    const target = available.find(m => m.id === model);
+    const target = available.find(m => resolved.modelId(m) === model);
     if (model && (!target || !source.getRoleInfo(role).accepts(target))) return;
     if (!model && !source.knownRoleIds.includes(role)) return;
     if (effort && !choice.items.find(m => m.id === model)?.levels.includes(effort)) return;

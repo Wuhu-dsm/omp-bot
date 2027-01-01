@@ -277,7 +277,8 @@ struct HubDetails: View {
             fact("上下文", item.context.formatted())
             fact("压缩点", item.compact?.formatted())
             fact("最大输出", item.maximum?.formatted())
-            if let cost = item.cost {
+            if let detail = item.priceDetail { fact("价格 / 百万", detail) }
+            else if let cost = item.cost {
                 let normal = [price(cost.input).map { $0 + " 输入" }, price(cost.output).map { $0 + " 输出" }]
                 let cached = [price(cost.cacheRead).map { $0 + " 缓存读" }, price(cost.cacheWrite).map { $0 + " 缓存写" }]
                 let rows = [normal, cached].map { $0.compactMap { $0 }.joined(separator: " · ") }.filter { !$0.isEmpty }

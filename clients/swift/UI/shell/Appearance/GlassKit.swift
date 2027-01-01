@@ -313,23 +313,27 @@ struct ProviderMark: View {
     let size: CGFloat
     let look: DesktopAppearance
     var mark: LoginDirectory.Mark?
-    private static let cache = NSCache<NSURL, NSImage>()
+    private static let cache = NSCache<NSString, NSImage>()
 
-    private var image: NSImage? {
+    var image: NSImage? {
         let key = mark.map { String($0.icon.dropFirst("provider:".count)) } ?? id
         guard key.wholeMatch(of: /[a-z0-9][a-z0-9._-]{0,63}/) != nil else { return nil }
-        let url = look.directory.appendingPathComponent("providers").appendingPathComponent(key + ".svg")
-        if let icon = Self.cache.object(forKey: url as NSURL) { return icon }
-        guard let icon = NSImage(contentsOf: url), icon.isValid else { return nil }
-        icon.isTemplate = true
-        Self.cache.setObject(icon, forKey: url as NSURL)
+        let url = look.directory.appendingPathComponent("providers").appendingPathComponent("provider-" + key + ".svg")
+        let ink = look.palette.ink.rgba * 255
+        let color = String(format: "#%02x%02x%02x", Int(ink.x.rounded()), Int(ink.y.rounded()), Int(ink.z.rounded()))
+        let cacheKey = (url.absoluteString + color) as NSString
+        if let icon = Self.cache.object(forKey: cacheKey) { return icon }
+        guard let svg = try? String(contentsOf: url, encoding: .utf8),
+              let icon = NSImage(data: Data(svg.replacingOccurrences(of: "currentColor", with: color).utf8)),
+              icon.isValid else { return nil }
+        Self.cache.setObject(icon, forKey: cacheKey)
         return icon
     }
 
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+                Image(nsImage: image).renderingMode(.original).resizable().scaledToFit()
             } else if let mark {
                 Text(mark.text).lineLimit(1).minimumScaleFactor(0.65)
                     .font(.glass(.labelStrong, size: max(GlassTextRole.caption.size, size * 0.74)))

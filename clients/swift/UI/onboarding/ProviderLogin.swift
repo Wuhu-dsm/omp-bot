@@ -38,7 +38,7 @@ extension ProviderContent {
         let page = flow.page
         let aliases = methods.flatMap(\.accounts)
         let signed = aliases.filter { $0.state == .signedIn }
-        let local = methods.contains { $0.browser && $0.accounts.contains { $0.state == .signedIn } }
+        let local = methods.contains { $0.usesSDKLogin && $0.accounts.contains { $0.state == .signedIn } }
         let linked = signed.count > 1 ? "已登录 · \(signed.count) 个账号" : "已登录 · " + (local ? "本机账号" : signed.first?.id ?? "")
         let preset = flow.accounts.contains { row in row.login == nil && methods.contains { $0.provider == row.owner.id } }
         let state = !signed.isEmpty ? linked : aliases.contains { $0.state == .expired }
@@ -57,7 +57,7 @@ extension ProviderContent {
 
     @ViewBuilder var authorization: some View {
         if flow.page == .connected {
-            let real = flow.method?.browser == true
+            let real = flow.method?.usesSDKLogin == true
             ProviderNotice(title: real ? "已连接账号" : "已连接示例账号",
                            detail: real ? flow.method?.name ?? "" : flow.alias + " · " + (flow.method?.provider ?? ""),
                            symbol: "checkmark.circle", secondary: secondary)
@@ -83,8 +83,12 @@ extension ProviderContent {
                     }
                 }.padding(14).background(GlassInset(palette: palette))
                 note("没有打开网页、读取本机凭据或发起授权。")
-            } else if method.browser {
-                if let authorization = flow.deviceAuthorization {
+            } else if method.usesSDKLogin {
+                if let input = flow.providerInput {
+                    ProviderReply(input: input) { flow.answer(input, value: $0) }
+                        .id(input.id).padding(12).background(GlassInset(palette: palette))
+                    if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
+                } else if let authorization = flow.deviceAuthorization {
                     providerCopy("等待浏览器授权", "在供应商页面完成授权后，返回此窗口。", role: .title)
                     if let instructions = authorization.instructions {
                         Text(instructions).font(.glass(.code)).textSelection(.enabled)
@@ -130,5 +134,38 @@ struct ProviderNotice: View {
             Text(detail).font(.glass(.caption)).foregroundStyle(secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 40)
+    }
+}
+
+private struct ProviderReply: View {
+    let input: ProviderInput
+    let answer: (String) -> Void
+    private final class Draft: ObservableObject {
+        @Published var value = ""
+    }
+    @StateObject private var draft = Draft()
+    @FocusState private var focused: Bool
+
+    private var permitted: Bool { input.allowEmpty || !draft.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(input.message).fixedSize(horizontal: false, vertical: true)
+            Group {
+                if input.secret { SecureField(input.placeholder ?? "授权输入", text: $draft.value) }
+                else { TextField(input.placeholder ?? "授权输入", text: $draft.value) }
+            }
+            .focused($focused).accessibilityLabel("授权输入")
+            .onSubmit(submit)
+            Button("继续", action: submit).disabled(!permitted)
+        }
+        .task { focused = true }
+    }
+
+    private func submit() {
+        guard permitted else { return }
+        let response = draft.value
+        draft.value.removeAll()
+        answer(response)
     }
 }

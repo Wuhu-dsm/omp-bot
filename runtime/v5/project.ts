@@ -107,7 +107,7 @@ export function configurationKey(p: Profile, project?: boolean, oauth?: boolean)
   if (oauth) digest.update(oauthStamp(p) ?? "signed-out");
   for (const dir of [p.agent, ...project ? [join(p.workspace, ".omp")] : []]) {
     if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw Error("insecure_configuration");
-    for (const file of ["config.yml", "config.yaml", "settings.json", "models.yml"]) include(join(dir, file));
+    for (const file of ["config.yml", "config.yaml", "settings.json", "models.yml", "models.yaml", "models.json"]) include(join(dir, file));
     if (project) for (const folder of ["skills", "rules", "prompts", "commands"]) include(join(dir, folder), 0);
   }
   if (project) {

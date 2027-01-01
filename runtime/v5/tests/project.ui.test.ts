@@ -33,7 +33,7 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
     switch (query.method) {
       case "sessions.page": return reply({ items: [], revision: 0, next: null });
       case "service.info": return reply({ configured: true, model: "星河", vision: true,
-        ...(domain === "project" ? { project: true, workspace } : { chatOnly: true }),
+        ...(domain === "project" ? { project: true, workspace } : { project: true }),
         active: 0, running: false, stopping: false });
       case "sessions.edit": return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus": return reply({ conversation });

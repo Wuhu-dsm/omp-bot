@@ -43,7 +43,8 @@ public struct LoginDirectory: Decodable, Equatable, Sendable {
         public let kind: Kind
         public let mark: Mark
         public let available: Bool
-        public let browser: Bool
+        public let browser, interactive: Bool
+        public var usesSDKLogin: Bool { browser || interactive }
         public let accounts: [Account]
 
         // A listed SDK method alone grants no transport. Only the service can
@@ -61,10 +62,14 @@ public struct LoginDirectory: Decodable, Equatable, Sendable {
             }
         }
 
-        private enum Key: String, CodingKey { case id, name, provider, kind, mark, available, accounts, browser }
+        public var removableAccounts: [Account] {
+            accounts.filter { $0.state == .signedIn || usesSDKLogin && $0.state == .expired }
+        }
+
+        private enum Key: String, CodingKey { case id, name, provider, kind, mark, available, accounts, browser, interactive }
 
         public init(from decoder: Decoder) throws {
-            try only(decoder, ["id", "name", "provider", "kind", "mark", "available", "accounts", "browser"])
+            try only(decoder, ["id", "name", "provider", "kind", "mark", "available", "accounts", "browser", "interactive"])
             let row = try decoder.container(keyedBy: Key.self)
             id = try providerHandle(row.decode(String.self, forKey: .id))
             name = try loginText(row.decode(String.self, forKey: .name))
@@ -75,8 +80,11 @@ public struct LoginDirectory: Decodable, Equatable, Sendable {
             let value = try row.decodeIfPresent(Bool.self, forKey: .browser)
             guard value == nil || value == true && (kind == .deviceCode || kind == .oauthCode) else { throw ClientError.invalidFrame }
             browser = value == true
+            let prompt = try row.decodeIfPresent(Bool.self, forKey: .interactive)
+            guard prompt == nil || prompt == true && (kind == .apiKey || kind == .custom) else { throw ClientError.invalidFrame }
+            interactive = prompt == true
             accounts = try row.decode([Account].self, forKey: .accounts)
-            guard accounts.count <= 32, Set(accounts.map(\.id)).count == accounts.count
+            guard Set(accounts.map(\.id)).count == accounts.count
             else { throw ClientError.invalidFrame }
         }
     }
@@ -142,10 +150,16 @@ public struct DeviceAuthorization: Equatable, Sendable {
     public let instructions: String?
 }
 
+public struct ProviderInput: Equatable, Sendable, Identifiable {
+    public let id, message: String
+    public let placeholder: String?
+    public let secret, allowEmpty: Bool
+}
+
 private enum DeviceStatus: Decodable {
-    case waiting, cancelled, failed, signedIn(String), browser(DeviceAuthorization)
-    private enum Stage: String, Decodable { case waiting, cancelled, failed, signedIn, browser }
-    private enum Key: String, CodingKey { case state, account, url, instructions }
+    case waiting, cancelled, failed, signedIn(String), browser(DeviceAuthorization), input(ProviderInput)
+    private enum Stage: String, Decodable { case waiting, cancelled, failed, signedIn, browser, input }
+    private enum Key: String, CodingKey { case state, account, url, instructions, id, message, placeholder, secret, allowEmpty }
 
     init(from decoder: Decoder) throws {
         let row = try decoder.container(keyedBy: Key.self)
@@ -156,6 +170,14 @@ private enum DeviceStatus: Decodable {
         case .signedIn:
             try only(decoder, ["state", "account"])
             self = .signedIn(try providerHandle(row.decode(String.self, forKey: .account)))
+        case .input:
+            try only(decoder, ["state", "id", "message", "placeholder", "secret", "allowEmpty"])
+            let id = try row.decode(String.self, forKey: .id)
+            let message = try row.decode(String.self, forKey: .message)
+            guard UUID(uuidString: id) != nil, (1...8192).contains(message.utf16.count) else { throw ClientError.invalidFrame }
+            self = .input(.init(id: id, message: message, placeholder: try row.decodeIfPresent(String.self, forKey: .placeholder),
+                                secret: try row.decode(Bool.self, forKey: .secret),
+                                allowEmpty: try row.decodeIfPresent(Bool.self, forKey: .allowEmpty) == true))
         case .browser:
             try only(decoder, ["state", "url", "instructions"])
             let value = try row.decode(String.self, forKey: .url)
@@ -192,6 +214,8 @@ private enum DeviceStatus: Decodable {
         let reply: LoginDirectory = try await connection.call("providers.methods", List())
         guard key == generation else { throw ClientError.staleSelection }
         guard connection.supportsDeviceAuthorization || !reply.groups.flatMap(\.methods).contains(where: \.browser)
+        else { throw ClientError.invalidFrame }
+        guard connection.supportsProviderInput || !reply.groups.flatMap(\.methods).contains(where: \.interactive)
         else { throw ClientError.invalidFrame }
         directory = reply
     }
@@ -250,16 +274,18 @@ private enum DeviceStatus: Decodable {
         }
     }
 
+    @discardableResult
     public func confirm(_ action: Action, account: String, conversation: String,
-                        onBrowser: ((DeviceAuthorization) -> Void)? = nil) async throws {
+                        onBrowser: ((DeviceAuthorization) -> Void)? = nil,
+                        onInput: ((ProviderInput) -> Void)? = nil) async throws -> String {
         guard action != .revoke else { throw ClientError.incompatible }
         guard !busy else { throw ClientError.busy }
         try providerConversation(conversation)
-        guard let revision = directory?.revision, let selected = method, selected.available || action == .logout,
-              selected.accounts.contains(where: {
-                  $0.id == account && $0.state == (action == .login ? .signedOut : .signedIn)
-              }) else { throw ClientError.readOnly }
-        if action == .login && selected.browser && onBrowser == nil { throw ClientError.incompatible }
+        guard let revision = directory?.revision, let selected = method, selected.available || action == .logout
+        else { throw ClientError.readOnly }
+        let candidates = action == .login ? selected.accounts.filter { $0.state == .signedOut } : selected.removableAccounts
+        guard candidates.contains(where: { $0.id == account }) else { throw ClientError.readOnly }
+        if action == .login && selected.usesSDKLogin && onBrowser == nil { throw ClientError.incompatible }
         struct Change: Encodable {
             let conversation, method, account, revision: String
             let confirm = true
@@ -276,18 +302,26 @@ private enum DeviceStatus: Decodable {
                 action == .login ? "providers.login" : "providers.logout", request)
             guard key == generation else { throw ClientError.staleSelection }
             guard receipt.account == account else { throw ClientError.invalidFrame }
+            let confirmed: String
             if receipt.state == .authorizing {
-                guard action == .login, selected.browser, let attempt = receipt.attempt, let onBrowser
+                guard action == .login, selected.usesSDKLogin, let attempt = receipt.attempt, let onBrowser
                 else { throw ClientError.invalidFrame }
                 pending?.attempt = attempt
-                try await waitForAuthorization(attempt, account: account, generation: key, onBrowser: onBrowser)
-            } else if receipt.state != (action == .login ? .signedIn : .signedOut) || action == .login && selected.browser {
-                throw ClientError.invalidFrame
+                confirmed = try await waitForAuthorization(attempt, generation: key, onBrowser: onBrowser, onInput: onInput)
+            } else {
+                guard receipt.state == (action == .login ? .signedIn : .signedOut), action != .login || !selected.usesSDKLogin
+                else { throw ClientError.invalidFrame }
+                confirmed = receipt.account
             }
             pending = nil
             try await read(key)
             group = directory?.groups.first { group in group.methods.contains { $0.id == selected.id } }
             method = group?.methods.first { $0.id == selected.id }
+            if receipt.state == .authorizing,
+               method?.accounts.contains(where: { $0.id == confirmed && $0.state == .signedIn }) != true {
+                throw ClientError.staleSelection
+            }
+            return confirmed
         } catch {
             guard key == generation else { throw ClientError.staleSelection }
             clear()
@@ -295,10 +329,19 @@ private enum DeviceStatus: Decodable {
         }
     }
 
-    private func waitForAuthorization(_ attempt: String, account: String, generation key: Int,
-                                      onBrowser: (DeviceAuthorization) -> Void) async throws {
+    public func answer(_ prompt: ProviderInput, value: String) async throws {
+        guard connection.supportsProviderInput, let attempt = pending?.attempt else { throw ClientError.staleSelection }
+        struct Answer: Encodable { let attempt, prompt, value: String }
+        struct Receipt: Decodable { let accepted: Bool }
+        let result: Receipt = try await connection.call("providers.answer", Answer(attempt: attempt, prompt: prompt.id, value: value))
+        guard result.accepted else { throw ClientError.invalidFrame }
+    }
+
+    private func waitForAuthorization(_ attempt: String, generation key: Int,
+                                      onBrowser: (DeviceAuthorization) -> Void, onInput: ((ProviderInput) -> Void)?) async throws -> String {
         struct Query: Encodable { let attempt: String }
         var displayed: DeviceAuthorization?
+        var shownInput: ProviderInput?
         while key == generation {
             let status: DeviceStatus = try await connection.call("providers.deviceStatus", Query(attempt: attempt))
             guard key == generation else { break }
@@ -306,9 +349,10 @@ private enum DeviceStatus: Decodable {
             case .waiting: break
             case .browser(let challenge):
                 if displayed != challenge { onBrowser(challenge); displayed = challenge }
-            case .signedIn(let identity):
-                guard identity == account else { throw ClientError.invalidFrame }
-                return
+            case .input(let prompt):
+                guard connection.supportsProviderInput, let onInput else { throw ClientError.incompatible }
+                if shownInput != prompt { onInput(prompt); shownInput = prompt }
+            case .signedIn(let identity): return identity
             case .cancelled: throw ClientError.staleSelection
             case .failed: throw ClientError.service("not_configured")
             }

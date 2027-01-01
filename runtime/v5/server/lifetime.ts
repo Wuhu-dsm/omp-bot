@@ -26,6 +26,7 @@ export class Lifetime {
 
   ensureAccepting() {
     if (this.stopping) throw Error("stopping");
+    if (this.signIn.publishing) throw Error("busy");
     if (!hasModelSource(this.options)) throw Error("not_configured");
     if (!this.coordinator.installed) throw Error("runner_unavailable");
   }

@@ -31,7 +31,7 @@ test("M5.2 select a private session effort from the native catalog without submi
       let selection: string[];
       try {
         const status = await peer.rpc("service.info");
-        expect(status).toMatchObject({ model: "Kimi K3.1 Pro", chatOnly: true });
+        expect(status).toMatchObject({ model: "Kimi K3.1 Pro", project: true });
         selection = await windowCase<string[]>("private-picker", opts.p.root);
         expect(selection).toEqual([expect.any(String), "k3.1-pro", "low"]);
         expect(posts).toHaveLength(1);
@@ -101,9 +101,10 @@ test("complete a local word and suggest once in the Kimi desktop editor", () =>
         expect(source).toBe("https://api.kimi.com/coding/v1/messages");
         expect(auth === Bun.hash("Bearer " + key).toString()).toBe(true);
         expect(JSON.parse(body).model).toBe("k3.2-flash");
-        expect(JSON.parse(body).tools ?? []).toHaveLength(0);
+        const tools = JSON.parse(body).tools ?? [];
+        if (tools.length) expect(tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["read", "bash", "edit", "write"]));
         expect(body).toContain("桌面建议测试");
-        for (const privateText of [lab.p.root, key, "Thank y", "你好世界", draft]) expect(body.includes(privateText)).toBe(false);
+        for (const privateText of [key, "Thank y", "你好世界", draft]) expect(body.includes(privateText)).toBe(false);
       }
       expect(requests[0]?.body).not.toContain("NO_PREDICTION");
       expect(requests[1]?.body).toContain("NO_PREDICTION");

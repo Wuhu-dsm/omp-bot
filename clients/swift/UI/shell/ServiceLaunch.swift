@@ -8,7 +8,7 @@ struct ServiceLaunch: Sendable {
     let workspace: URL
     let branch: String
     let defaults: DesktopDefaults
-    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), project(UInt16), personal(String?), oauth(String?) }
+    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), project(UInt16), personal(String?), oauth }
     let mode: Mode
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
@@ -25,25 +25,24 @@ struct ServiceLaunch: Sendable {
         }
         guard let path = env["HOME"] else { throw ClientError.unsafeProfile }
         let home = try directory(path)
-        if (1...2).contains(args.count), let mode = args.first,
-           mode == "--personal-oauth" || mode == "--personal" && args.count == 2 {
+        if args.count == 2, args.first == "--personal" {
             guard home.path.hasPrefix("/private/tmp/") || home.path.hasPrefix("/private/var/folders/")
             else { throw ClientError.unsafeProfile }
-            return try local(home: home, project: nil, selection: args.dropFirst().first, oauth: mode == "--personal-oauth")
+            return try local(home: home, project: nil, selection: args.dropFirst().first)
         }
         if args.isEmpty { return try local(home: home, project: nil) }
         guard args.count == 2, args[0] == "--workspace" else { throw ClientError.unsafeProfile }
         return try local(home: home, project: directory(args[1]))
     }
 
-    static func local(home: URL, project: URL?, selection: String? = nil, oauth: Bool = false,
+    static func local(home: URL, project: URL?, selection: String? = nil,
                       profileName: String? = Bundle.main.object(forInfoDictionaryKey: "OmpPersonalProfile") as? String) throws -> ServiceLaunch {
         func location(_ name: String) -> URL {
             let support = home.appendingPathComponent("Library/Application Support/omp-bot")
             return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
         }
         // Explicit diagnostic launches still address their original private profiles.
-        if selection != nil || oauth {
+        if selection != nil {
             guard project == nil, let name = profileName,
                   name.range(of: "^[a-z][a-z0-9_-]{0,31}$", options: .regularExpression) != nil else {
                 throw ClientError.unsafeProfile
@@ -54,7 +53,7 @@ struct ServiceLaunch: Sendable {
             _ = try privateDirectory(base)
             let root = try privateDirectory(personal)
             let space = try privateDirectory(root.appendingPathComponent("workspace"))
-            return try ServiceLaunch(root: root, workspace: space, mode: oauth ? .oauth(selection) : .personal(selection))
+            return try ServiceLaunch(root: root, workspace: space, mode: .personal(selection))
         }
         let name = project.map {
             SHA256.hash(data: Data($0.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
@@ -62,7 +61,7 @@ struct ServiceLaunch: Sendable {
         let base = try privateDirectory(location(name))
         let root = try privateDirectory(base.appendingPathComponent(name))
         let workspace = try project ?? privateDirectory(root.appendingPathComponent("workspace"))
-        return try ServiceLaunch(root: root, workspace: workspace, mode: project == nil ? .oauth(nil) : .browse)
+        return try ServiceLaunch(root: root, workspace: workspace, mode: project == nil ? .oauth : .browse)
     }
 
     static func directory(_ path: String) throws -> URL {
@@ -127,8 +126,10 @@ struct ServiceLaunch: Sendable {
     }
 
     var isProject: Bool {
-        if case .project = mode { return true }
-        return false
+        switch mode {
+        case .project, .oauth, .personal: return true
+        default: return false
+        }
     }
 
     var projectPort: UInt16? {
@@ -204,7 +205,7 @@ struct ServiceLaunch: Sendable {
             "V5_ROOT": root.path, "V5_WORKSPACE": workspace.path, "V5_SDK_ROOT": sdk
         ]
         switch mode {
-        case .browse: break
+        case .browse: arguments.append("--browse")
         case .loopback(let port), .project(let port):
             arguments.append("--loopback")
             if case .project = mode {
@@ -218,10 +219,8 @@ struct ServiceLaunch: Sendable {
             guard entry == .main else { throw ClientError.unsafeProfile }
             arguments.append("--personal")
             if let selection { arguments.append(selection) }
-        case .oauth(let selection):
+        case .oauth:
             guard entry == .main else { throw ClientError.unsafeProfile }
-            arguments.append("--personal-oauth")
-            if let selection { arguments.append(selection) }
         }
         process.environment = env
         process.arguments = arguments

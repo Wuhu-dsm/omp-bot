@@ -9,19 +9,19 @@ export const effort = z.string().regex(/^[a-z][a-z_-]{0,31}$/);
 export const localServer = z.enum(["alpha", "beta"]);
 
 export const providerHandle = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
-export const oauthBinding = z.strictObject({ method: providerHandle, provider: providerHandle });
-export type OAuthBinding = z.infer<typeof oauthBinding>;
 export const providerList = z.strictObject({
   providers: z.array(z.strictObject({
     id: providerHandle, origin: z.string().max(256).url().refine(value => {
       const url = URL.parse(value);
-      return url?.protocol === "https:" && url.origin === value;
+      return url && url.origin === value && (url.protocol === "https:" ||
+        url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
     }),
     method: z.enum(["key", "isolated", "accounts"]),
     accounts: z.array(z.strictObject({
       id: providerHandle, state: z.enum(["available", "expired", "unavailable"]), expiresAt: positive.optional(),
-    })).max(32),
-  })).max(32),
+      pinnable: z.literal(false).optional(),
+    })),
+  })),
   provider: providerHandle.optional(), account: providerHandle.optional(),
 });
 
@@ -33,10 +33,10 @@ const loginMethod = z.strictObject({
     text: z.string().regex(/^[a-zA-Z0-9]{1,2}$/),
   }),
   kind: z.enum(["oauth-code", "device-code", "api-key", "custom"]),
-  browser: z.literal(true).optional(),
+  browser: z.literal(true).optional(), interactive: z.literal(true).optional(),
   accounts: z.array(z.strictObject({
     id: providerHandle, state: z.enum(["signedIn", "signedOut", "expired"]),
-  })).max(32),
+  })),
 });
 export const loginGroups = z.array(z.strictObject({
   title: loginText, label: loginText, methods: z.array(loginMethod).min(1).max(64),
@@ -55,7 +55,14 @@ export const deviceChallenge = z.strictObject({
   }),
   instructions: loginText.optional(),
 });
-export const deviceStatus = z.union([deviceChallenge, signedIn,
+export const signInInput = z.strictObject({
+  state: z.literal("input"), id: uuid, secret: z.boolean(),
+  message: z.string().min(1).max(8192).regex(/^[^\u0000-\u0008\u000b-\u001f\u007f]+$/u),
+  placeholder: z.string().max(240).optional(),
+  allowEmpty: z.literal(true).optional(),
+});
+export const signInAnswer = { attempt: uuid, prompt: uuid, value: z.string().max(16384) };
+export const deviceStatus = z.union([deviceChallenge, signedIn, signInInput,
   z.strictObject({ state: z.enum(["waiting", "cancelled", "failed"]) })]);
 export const signedOut = z.strictObject({
   account: providerHandle, state: z.literal("signedOut"), remote: z.literal("notRequested"),
@@ -67,7 +74,7 @@ export const catalog = z.strictObject({
     id: model, title: model, provider: model, selector: z.string().max(260).optional(), vision: z.boolean().optional(),
     tools: z.boolean().optional(),
     levels: z.array(effort).max(32), defaultLevel: effort.optional(), context: positive,
-  })).max(64),
+  })),
   model: z.string().max(128), effort: effort.optional(), source: origin.or(z.literal("session")).optional(),
 });
 const commandName = z.string().max(80).regex(

@@ -124,7 +124,7 @@ BUDGETS = (
      '', []),
     ('B04', r'思考 · 低|无其他档位', '', []),
     ('B05', r'\bvision\s*[:=]\s*(?:\w+\s*\?\s*)?true\b', '', []),
-    ('B07', r"""\bsystemPrompt\s*[:=]\s*(?:\[\s*\]|["'])""", ADAPTER + 'model.ts', ['systemPrompt:[]']),
+    ('B07', r"""\bsystemPrompt\s*[:=]\s*(?:\[\s*\]|["'])""", '', []),
     ('B07', r'\b(?:skills|contextFiles|promptTemplates|slashCommands)\s*:\s*\[\s*\]', ADAPTER + 'session-setup.ts',
      ['skills:[]', 'contextFiles:[]', 'promptTemplates:[]', 'slashCommands:[]']),
     ('B09', r'\bagent\s*!?\s*(?:\??\.\s*(?:prompt|steer|followUp|continue)'

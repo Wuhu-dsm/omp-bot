@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname, join } from "node:path";
-import { browserRule, type Literal, type SignInAPI } from "./sign-in.ts";
-import { personalModelBase, secureModelBase } from "./model.ts";
+import { join } from "node:path";
+import { browserRule, copilotLogin, type Literal, type SignInAPI, type SignInStore, type OAuthToken, type RefreshReason, type LoginPrompt } from "./sign-in.ts";
+import { secureModelBase } from "./model.ts";
 
-export type OAuthGrant = { method: string; provider?: string; model?: string };
-export type BrowserChallenge = { url: string; instructions?: string };
-type Store = { database: string; agent: string; workspace: string };
+export type OAuthGrant = { method: string; interactive?: boolean };
+type BrowserChallenge = { url: string; instructions?: string };
+type Store = { database: string; agent: string; workspace: string; openCredentials(): Promise<SignInStore> };
 
 const rejectUsage = async () => { throw Error("unauthorized_usage"); };
 const options = { copilotBillingProbe: false, usageProviderResolver: () => undefined, usageFetch: rejectUsage };
@@ -21,7 +21,7 @@ function https(value: string) {
 
 function registryFor(sdk: SignInAPI, auth: Awaited<ReturnType<SignInAPI["AuthStorage"]["create"]>>, agent: string) {
   const settings = sdk.Settings.isolated({ "models.offline": true, "models.noJudge": true, "models.noSpotlight": true });
-  return new sdk.ModelRegistry(auth, join(agent, "models.yml"), {
+  return new sdk.ModelRegistry(auth, join(agent, "models.json"), {
     ignoreLocalModelConfig: true, cacheDbPath: ":memory:", settings,
   });
 }
@@ -38,10 +38,50 @@ async function modelOrigins(sdk: SignInAPI, owner: string, agent: string) {
   } finally { registry.dispose(); auth.close(); }
 }
 
-async function route(sdk: SignInAPI, { method, provider }: OAuthGrant, phase: "login" | "refresh", agent: string) {
+// Copilot's SDK hook asks for the Enterprise host before it makes device
+// requests. Keep the hook in charge of discovery and request contents.
+function copilotRoute(sdk: SignInAPI, owner: string) {
+  const publicApi = new URL(sdk.getGitHubCopilotBaseUrl());
+  const publicSuffix = publicApi.hostname.slice(publicApi.hostname.indexOf("."));
+  let domain: string | undefined;
+  function approved(url: URL) {
+    return sdk.isPublicGitHubHost(url.hostname) || url.hostname === domain ||
+      url.origin === sdk.getGitHubCopilotBaseUrl(domain) || url.hostname.endsWith(publicSuffix);
+  }
+  return {
+    owner,
+    input(value: string) { domain = sdk.normalizeDomain(value) ?? undefined; },
+    permitsBrowser: approved,
+    transport: (send: typeof fetch) => Object.assign(async (input: Request | URL | string, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (!approved(https(request.url))) throw Error("forbidden");
+      return send(new Request(request, { redirect: "error" }));
+    }, { preconnect() {} }) as typeof fetch,
+  };
+}
+
+async function route(sdk: SignInAPI, { method, interactive }: OAuthGrant, agent: string, phase: "login" | "refresh") {
   const owner = sdk.getOAuthCredentialProvider(method);
-  const rule = browserRule(sdk, method);
-  if (!rule || provider !== undefined && owner !== provider) throw Error("forbidden");
+  const policy = sdk.authPolicyFor(method);
+  if (copilotLogin(sdk, method) && (interactive || phase === "refresh")) return copilotRoute(sdk, owner);
+  if (phase === "login" && interactive && policy?.login?.kind === "api-key") {
+    const { authUrl, validate } = policy.login;
+    const page = authUrl ? https(authUrl) : undefined;
+    const probe = validate?.url ? https(validate.url) : undefined;
+    const base = validate?.baseUrl ? https(validate.baseUrl) : undefined;
+    return {
+      owner,
+      permitsBrowser: (url: URL) => !!page && samePath(url, page),
+      transport: (send: typeof fetch) => Object.assign(async (input: Request | URL | string, init?: RequestInit) => {
+        const request = new Request(input, init), url = https(request.url);
+        if (!(probe && samePath(url, probe) || base && url.origin === base.origin &&
+              url.pathname.startsWith(base.pathname.replace(/\/$/u, "") + "/"))) throw Error("forbidden");
+        return send(new Request(request, { redirect: "error" }));
+      }, { preconnect() {} }) as typeof fetch,
+    };
+  }
+  const rule = phase === "login" ? browserRule(sdk, method) : policy?.login;
+  if (rule?.kind !== "device-code" && rule?.kind !== "oauth-code") throw Error("forbidden");
   const value = async (field?: Literal) => {
     if (!field) return;
     if (field.hook || !field.value) throw Error("forbidden");
@@ -53,10 +93,12 @@ async function route(sdk: SignInAPI, { method, provider }: OAuthGrant, phase: "l
   const fromRule = (text: string) => https(sdk.template(text, vars));
   const entry = fromRule((await value(rule.kind === "device-code" ? rule.device.url : rule.authorizeUrl))!);
   const token = rule.token.url.hook ? undefined : fromRule((await value(rule.token.url))!);
-  const refresh = sdk.authPolicyFor(method)?.refresh;
-  const renew = refresh?.kind === "request" && !refresh.token.url.hook ?
-    fromRule((await value(refresh.token.url))!) : undefined;
-  const identity = [rule.userinfo?.url, refresh?.kind === "request" ? refresh.userinfo?.url : undefined]
+  const refresh = policy?.refresh;
+  const renewal = refresh?.kind === "request" ? refresh : undefined;
+  const exchange = phase === "refresh" && renewal && !renewal.token.url.hook
+    ? fromRule((await value(renewal.token.url))!) : token;
+  const identity = [rule.userinfo?.url, phase === "refresh" ? renewal?.userinfo?.url : undefined,
+    phase === "login" && rule.kind === "oauth-code" ? rule.pasteKey?.validateUrl : undefined]
     .flatMap(text => text ? [fromRule(text)] : []);
   // The device response can name the same authority's web sign-in origin.
   // Allow its apex and www host without guessing a supplier-specific mapping.
@@ -66,9 +108,8 @@ async function route(sdk: SignInAPI, { method, provider }: OAuthGrant, phase: "l
     const apex = parent.join(".");
     return parent.length >= 2 && (url.hostname === apex || url.hostname === "www." + apex);
   };
-  const hook = phase === "login" ? rule.afterExchange : refresh?.kind === "request" && refresh.afterRefresh;
+  const hook = phase === "login" ? rule.afterExchange : renewal?.afterRefresh;
   const extraOrigins = hook ? await modelOrigins(sdk, owner, agent) : [];
-  const exchange = phase === "login" ? token : renew ?? token;
   const hookOrigins = new Set([entry.origin, token?.origin, exchange?.origin, ...extraOrigins]);
   return {
     owner,
@@ -98,27 +139,91 @@ async function route(sdk: SignInAPI, { method, provider }: OAuthGrant, phase: "l
   };
 }
 
-export async function changeOAuthAccount(sdk: SignInAPI, grant: OAuthGrant, store: Store, action: "login" | "logout",
-  signal: AbortSignal, show: (challenge: BrowserChallenge) => void) {
-  const { owner, permitsBrowser, transport } = await route(sdk, grant, "login", store.agent);
-  const auth = await sdk.AuthStorage.create(store.database, options);
+// Keep SDK-owned lease, account ranking and refresh semantics. The scoped
+// transport only constrains the SDK's provider request and blocks redirects.
+export function guardedOAuthRefresh(sdk: SignInAPI, agent: string) {
+  return {
+    refreshOAuthCredentialMints: true,
+    async refreshOAuthCredential(provider: string, _id: number, credential: OAuthToken, signal?: AbortSignal,
+      reason?: RefreshReason) {
+      const { transport } = await route(sdk, { method: provider }, agent, "refresh");
+      if (!unscopedFetch) {
+        const send = unscopedFetch = globalThis.fetch;
+        globalThis.fetch = Object.assign(async (input: Request | URL | string, init?: RequestInit) =>
+          (refreshScope.getStore() ?? send)(input, init), { preconnect() {} }) as typeof fetch;
+      }
+      return refreshScope.run(transport(unscopedFetch), () =>
+        sdk.refreshProviderOAuthToken(provider, credential, signal, reason));
+    },
+  };
+}
+
+type SignInOperation = {
+  action: "login" | "logout"; signal: AbortSignal; credentialId?: number;
+  show(challenge: BrowserChallenge): void;
+  permit(): Promise<void>;
+  ask?(prompt: LoginPrompt, signal: AbortSignal): Promise<string>;
+};
+
+export async function changeOAuthAccount(sdk: SignInAPI, grant: OAuthGrant, store: Store,
+  { action, signal, show, permit, credentialId, ask }: SignInOperation) {
+  const provider = sdk.getOAuthCredentialProvider(grant.method);
+  if (action === "logout") {
+    const auth = await sdk.AuthStorage.create(store.database, options);
+    try {
+      await auth.credentials.reload();
+      if (!credentialId || !auth.credentials.list(provider).some(row => row.id === credentialId))
+        throw Error("not_configured");
+      await permit();
+      signal.throwIfAborted();
+      if (!await auth.credentials.removeById(provider, credentialId)) throw Error("not_configured");
+      return { method: grant.method, provider, credentialId };
+    } finally { auth.close(); }
+  }
+
+  const settings = await sdk.Settings.loadReadOnly({ cwd: store.agent, agentDir: store.agent });
+  const disabled = sdk.cfgDisabledProviders.get(settings);
+  if (disabled.includes(grant.method) || disabled.includes(provider) ||
+      !sdk.getOAuthProviders().some(method => method.id === grant.method && method.available))
+    throw Error("forbidden");
+  const dispatch = await route(sdk, grant, store.agent, "login");
+  const { permitsBrowser, transport } = dispatch;
+  const config = await sdk.loadEffectiveAuthAccountPolicyConfig({ settings: settings.grantAuthority() });
+  const database = await store.openCredentials();
+  const policy = sdk.authPolicyFor(grant.method);
+  const keyLogin = policy?.login?.kind === "api-key" || policy?.result === "api-key";
+  let shown = false, responded = false, writing = false;
   let enrolled: number | undefined;
+  // Intercept only the SDK's store commit so window ownership is rechecked
+  // after the browser round-trip. The SDK handles insert, replacement and peers.
+  const upsert: SignInStore["upsertAuthCredential"] = async (owner, credential) => {
+    if (owner !== provider || !(shown || responded) || writing ||
+        credential.type === "oauth" && sdk.providerAccessOff(owner, credential.scope)) throw Error("forbidden");
+    writing = true;
+    await permit();
+    signal.throwIfAborted();
+    const stored = await database.upsertAuthCredential(owner, credential);
+    const key = sdk.resolveCredentialIdentityKey(owner, credential);
+    const matches = stored.filter(row => credential.type === "api_key"
+      ? row.credential.type === "api_key" && row.credential.key === credential.key
+      : row.credential.type === "oauth" && (key === null ? row.credential.access === credential.access :
+        sdk.resolveCredentialIdentityKey(owner, row.credential) === key));
+    if (matches.length === 1) enrolled = matches[0]!.id;
+    return stored;
+  };
+  const scopedStore = new Proxy(database, {
+    get(target, key) {
+      if (key === "upsertAuthCredential") return upsert;
+      if (key === "replaceAuthCredentials") return () => { throw Error("forbidden"); };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const auth = new sdk.AuthStorage(scopedStore, { ...config, ...options });
   try {
     await auth.credentials.reload();
-    const accounts = auth.oauth.accounts(owner);
-    if (action === "logout") {
-      if (accounts.length !== 1 || !await auth.credentials.removeById(owner, accounts[0]!.credentialId))
-        throw Error("not_configured");
-      return { method: grant.method, provider: owner };
-    }
-    const settings = await sdk.Settings.loadReadOnly({ cwd: store.agent, agentDir: store.agent });
-    const disabled = sdk.cfgDisabledProviders.get(settings);
-    if (accounts.length || disabled.includes(grant.method) || disabled.includes(owner) ||
-        !sdk.getOAuthProviders().some(method => method.id === grant.method && method.available))
-      throw Error("forbidden");
     const send = globalThis.fetch;
     const scoped = transport(send);
-    let shown = false;
     globalThis.fetch = scoped;
     try {
       const identity = await auth.oauth.login(grant.method, {
@@ -131,57 +236,28 @@ export async function changeOAuthAccount(sdk: SignInAPI, grant: OAuthGrant, stor
           shown = true;
           show({ url, instructions });
         },
-        async onPrompt() { throw Error("forbidden"); },
-        // SDK providers can offer paste input in parallel with their loopback listener.
-        // Leave that input pending until the SDK settles the browser-only flow.
-        onManualCodeInput: (pending = signal) => new Promise<never>((_, reject) => {
+        onPrompt: prompt => reply({ ...prompt, secret: keyLogin || prompt.secret === true }, signal),
+        onManualCodeInput: (pending = signal) => ask ? reply({
+          message: "若浏览器授权后未自动返回，请粘贴回调地址或授权码。",
+          secret: true,
+        }, pending) : new Promise<never>((_, reject) => {
           pending.throwIfAborted();
           pending.addEventListener("abort", () => reject(pending.reason), { once: true });
         }),
         fetch: scoped,
       });
-      const records = auth.oauth.accounts(owner);
-      if (!shown || identity?.type !== "oauth" || identity.accessOff || records.length !== 1)
+      if (!identity || identity.accessOff || enrolled === undefined)
         throw Error("not_configured");
-      enrolled = records[0]!.credentialId;
+      return { method: grant.method, provider, credentialId: enrolled };
+
+      async function reply(prompt: LoginPrompt, pending: AbortSignal) {
+        if (!ask) throw Error("forbidden");
+        const value = await ask(prompt, pending);
+        signal.throwIfAborted();
+        if ("input" in dispatch && typeof dispatch.input === "function") dispatch.input(value);
+        responded = true;
+        return value;
+      }
     } finally { globalThis.fetch = send; }
   } finally { auth.close(); }
-
-  // Reload in a new storage instance before making this identity routable.
-  signal.throwIfAborted();
-  const reopened = await sdk.AuthStorage.create(store.database, options);
-  const registry = registryFor(sdk, reopened, store.agent);
-  try {
-    await reopened.credentials.reload();
-    const recovered = reopened.oauth.accounts(owner);
-    await registry.refresh("offline");
-    if (recovered.length !== 1 || recovered[0]!.credentialId !== enrolled ||
-        !registry.getAvailableForProviders(new Set([owner])).some(model => model.provider === owner && personalModelBase(sdk, model) &&
-          (!grant.model || sdk.formatModelString(model) === grant.model)))
-      throw Error("not_configured");
-    signal.throwIfAborted();
-    return { method: grant.method, provider: owner };
-  } finally { registry.dispose(); reopened.close(); }
-}
-
-export async function oauthKeyResolver(sdk: SignInAPI, grant: OAuthGrant, database: string) {
-  const { owner, transport } = await route(sdk, grant, "refresh", dirname(database));
-  if (!unscopedFetch) {
-    const send = unscopedFetch = globalThis.fetch;
-    // SDK credential refresh uses global fetch in this private Runner.
-    globalThis.fetch = Object.assign(async (input: Request | URL | string, init?: RequestInit) =>
-      (refreshScope.getStore() ?? send)(input, init), { preconnect() {} }) as typeof fetch;
-  }
-  const send = unscopedFetch;
-  return () => refreshScope.run(transport(send), async () => {
-    const auth = await sdk.AuthStorage.create(database, options);
-    try {
-      await auth.credentials.reload();
-      const accounts = auth.oauth.accounts(owner);
-      if (accounts.length !== 1) throw Error("not_configured");
-      const access = await auth.oauth.accessById(owner, accounts[0]!.credentialId, { signal: AbortSignal.timeout(9000) });
-      if (!access?.ok || !access.apiKey) throw Error("not_configured");
-      return access.apiKey;
-    } finally { auth.close(); }
-  });
 }

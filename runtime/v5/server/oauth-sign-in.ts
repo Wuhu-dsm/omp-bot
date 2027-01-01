@@ -1,78 +1,108 @@
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import authorization from "../authorizations.json";
-import { activeOAuth, childEnv, modelArgs, oauthBindingPath, oauthDatabase, oauthDirectory, privateFile, type Options } from "../profile.ts";
-import { deviceChallenge, type deviceStatus, type loginGroups } from "../public-values.ts";
+import { childEnv, modelArgs, oauthRevision, type Options } from "../profile.ts";
+import { deviceChallenge, signInInput, type deviceStatus, type loginGroups } from "../public-values.ts";
 import type { Client } from "./review.ts";
 
-const localAccount = "local";
+const addAccount = "local";
 type Challenge = ReturnType<typeof deviceChallenge.parse>;
 type Status = ReturnType<typeof deviceStatus.parse>;
 type Groups = ReturnType<typeof loginGroups.parse>;
 type Choice = { method: string; account: string; conversation: string };
+type Input = ReturnType<typeof signInInput.parse>;
 type Pending = {
   attempt: string; client: Client; conversation: string; controller: AbortController;
-  challenge?: Challenge; result?: Status;
+  challenge?: Challenge; shown?: boolean; input?: Input; responded?: boolean; result?: Status;
+  sendAnswer?: (response: { prompt: string; value: string }) => void;
 };
 
-async function run(options: Options, scratch: string, method: string, action: "login" | "logout", pending?: Pending) {
+function updateRevision({ p }: Options) {
+  const revision = oauthRevision(p);
+  const stage = join(p.temp, "auth-revision-" + crypto.randomUUID());
+  try {
+    writeFileSync(stage, "", { flag: "wx", mode: 0o600 });
+    renameSync(stage, revision);
+  } finally { rmSync(stage, { force: true }); }
+}
+
+async function run(options: Options, choice: Choice, action: "login" | "logout",
+    controller: AbortController, publish: () => void, pending?: Pending) {
   const { p, sdkRoot } = options;
+  let account: string | undefined;
+  let failure: unknown;
+  let permitted = false;
   const child = Bun.spawn([
     process.execPath, "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
     join(import.meta.dir, "../runner/main.ts"), "--oauth-account", ...modelArgs(options),
   ], {
-    env: childEnv(options), cwd: p.home, stdin: Buffer.from(JSON.stringify({ action, scratch, method })),
-    stdout: "ignore", stderr: "ignore", signal: pending?.controller.signal,
+    env: childEnv(options), cwd: p.home,
+    stdin: Buffer.from(JSON.stringify({ action, method: choice.method, account: choice.account,
+      interactive: pending?.client.capabilities.includes("providerInput") === true })),
+    stdout: "ignore", stderr: "ignore", signal: controller.signal,
     timeout: action === "login" ? 9 * 60_000 : 12_000, killSignal: "SIGKILL",
-    ipc(value) {
-      if (!pending || pending.controller.signal.aborted) return;
-      const parsed = deviceChallenge.safeParse(value);
-      if (!parsed.success || pending.challenge) {
-        pending.controller.abort();
-        return;
+    ipc(value, worker) {
+      if (controller.signal.aborted) return;
+      try {
+        if (value === "ready" && !permitted && (!pending || pending.challenge || pending.responded)) {
+          publish();
+          permitted = true;
+          worker.send("commit");
+        } else if (permitted && !account && typeof value === "string" && /^[1-9][0-9]{0,15}$/.test(value)) {
+          if (action === "logout" && value !== choice.account) throw Error("not_configured");
+          account = value;
+        } else {
+          if (!pending || permitted) throw Error("not_configured");
+          const input = signInInput.safeParse(value);
+          if (input.success && !pending.input && pending.client.capabilities.includes("providerInput")) {
+            pending.input = input.data;
+            pending.sendAnswer = response => worker.send(response);
+          } else {
+            const challenge = deviceChallenge.safeParse(value);
+            if (!challenge.success || pending.challenge) throw Error("not_configured");
+            pending.challenge = challenge.data;
+          }
+        }
+      } catch (error) {
+        failure = error;
+        controller.abort();
       }
-      pending.challenge = parsed.data;
     },
   });
-  if (await child.exited !== 0) throw Error("not_configured");
+  if (await child.exited !== 0 || !account) throw failure ?? Error("not_configured");
+  return account;
 }
 
 export class OAuthSignIn {
   private pending?: Pending;
   private signingOut = false;
+  publishing = false;
 
-  constructor(private options: Options) {
-    // The server holds the endpoint lease. An interrupted staging directory
-    // from a previous server never becomes the current SDK store.
-    for (const name of readdirSync(options.p.temp)) {
-      if (/^oauth-[a-zA-Z0-9]{6}$/.test(name)) rmSync(join(options.p.temp, name), { recursive: true, force: true });
-    }
-  }
+  constructor(private options: Options) {}
 
   get busy() { return this.signingOut || !!this.pending && !this.pending.result; }
 
-  methods(groups: Groups): Groups {
-    const active = activeOAuth(this.options.p);
+  methods(groups: Groups, input: boolean): Groups {
     return groups.map(group => ({ ...group, methods: group.methods.map(method => {
-      const browser = this.options.personal === true ? method.browser :
-        method.id === authorization.personal.oauth.method && method.kind === "device-code";
-      if (!browser) return method;
-      const state = !active ? "signedOut" as const : active.method === method.id ? "signedIn" as const : undefined;
-      return { ...method, browser: true, accounts: state ? [{ id: localAccount, state }] : [] };
+      const browser = method.browser;
+      const interactive = input && method.interactive;
+      if (!browser && !interactive) return { ...method, browser: undefined, interactive: undefined, accounts: [] };
+      const accounts = method.accounts;
+      return { ...method, browser: browser || undefined, interactive: interactive || undefined, accounts: method.available ?
+        [...accounts, { id: addAccount, state: "signedOut" as const }] : accounts };
     }) }));
   }
 
   recheckOwner() {
     const active = this.pending;
-    if (active && active.client.editing !== active.conversation) active.controller.abort();
+    if (!this.publishing && active && active.client.editing !== active.conversation) active.controller.abort();
   }
 
-  stop() { this.pending?.controller.abort(); }
+  stop() { if (!this.publishing) this.pending?.controller.abort(); }
 
   cancel(client: Client, choice?: { conversation: string; account: string; attempt?: string }) {
     const active = this.pending;
-    if (!active || active.result || active.client !== client || choice && (
-      choice.conversation !== active.conversation || choice.account !== localAccount ||
+    if (this.publishing || !active || active.result || active.client !== client || choice && (
+      choice.conversation !== active.conversation || choice.account !== addAccount ||
       choice.attempt && choice.attempt !== active.attempt)) return { cancelled: false };
     active.challenge = undefined;
     active.controller.abort();
@@ -88,27 +118,36 @@ export class OAuthSignIn {
       return active.result;
     }
     if (active.controller.signal.aborted) return { state: "waiting" };
-    return active.challenge ?? { state: "waiting" };
+    if (active.challenge && !active.shown) {
+      active.shown = true;
+      return active.challenge;
+    }
+    return active.input ?? active.challenge ?? { state: "waiting" };
+  }
+
+  answer(client: Client, { attempt, prompt, value }: { attempt: string; prompt: string; value: string }) {
+    const active = this.pending;
+    this.recheckOwner();
+    if (!active || active.client !== client || active.attempt !== attempt || active.controller.signal.aborted ||
+        active.result || active.input?.id !== prompt || !active.sendAnswer)
+      throw Error("forbidden");
+    const send = active.sendAnswer;
+    active.input = undefined;
+    active.sendAnswer = undefined;
+    active.responded = true;
+    send({ prompt, value });
+    return { accepted: true as const };
   }
 
   async change(client: Client, choice: Choice, action: "login" | "logout", recheck: () => void) {
-    const { p } = this.options;
     if (this.busy) throw Error("busy");
-    const active = activeOAuth(p);
-    if (choice.account !== localAccount || (action === "login" ? !!active : active?.method !== choice.method))
+    if (action === "login" ? choice.account !== addAccount : !/^[1-9][0-9]{0,15}$/.test(choice.account))
       throw Error("forbidden");
     if (action === "logout") {
       this.signingOut = true;
       try {
-        // Remove routing authority in the same turn as the final check. The
-        // retired SDK store is private and is never restored after this point.
-        const scratch = mkdtempSync(join(p.temp, "oauth-"));
-        try {
-          recheck();
-          renameSync(oauthDirectory(p), join(scratch, "store"));
-          await run(this.options, scratch, choice.method, "logout");
-          return { account: localAccount, state: "signedOut", remote: "notRequested" };
-        } finally { rmSync(scratch, { recursive: true, force: true }); }
+        const account = await this.commit(choice, action, new AbortController(), recheck);
+        return { account, state: "signedOut", remote: "notRequested" };
       } finally { this.signingOut = false; }
     }
 
@@ -116,26 +155,28 @@ export class OAuthSignIn {
       attempt: crypto.randomUUID(), client, conversation: choice.conversation, controller: new AbortController(),
     };
     this.pending = pending;
-    void this.enroll(pending, choice.method, recheck).then(() => {
-      pending.result = { state: "signedIn", account: localAccount };
+    void this.commit(choice, action, pending.controller, recheck, pending).then(account => {
+      pending.result = { state: "signedIn", account };
     }, () => {
       pending.result = { state: pending.controller.signal.aborted ? "cancelled" : "failed" };
-    }).finally(() => { pending.challenge = undefined; });
-    return { account: localAccount, state: "authorizing", attempt: pending.attempt };
+    }).finally(() => { pending.challenge = undefined; pending.input = undefined; pending.sendAnswer = undefined; });
+    return { account: addAccount, state: "authorizing", attempt: pending.attempt };
   }
 
-  private async enroll(pending: Pending, method: string, recheck: () => void) {
-    const { p } = this.options;
-    const scratch = mkdtempSync(join(p.temp, "oauth-"));
-    const directory = join(scratch, "store");
+  private async commit(choice: Choice, action: "login" | "logout",
+      controller: AbortController, recheck: () => void, pending?: Pending) {
     try {
-      mkdirSync(directory, { mode: 0o700 });
-      await run(this.options, scratch, method, "login", pending);
-      pending.controller.signal.throwIfAborted();
-      recheck();
-      if (!pending.challenge || !privateFile(oauthDatabase(directory)) || !privateFile(oauthBindingPath(directory)))
-        throw Error("not_configured");
-      renameSync(directory, oauthDirectory(p));
-    } finally { rmSync(scratch, { recursive: true, force: true }); }
+      return await run(this.options, choice, action, controller, () => {
+        recheck();
+        // Fence old model selections even if the server exits during the SDK write.
+        updateRevision(this.options);
+        this.publishing = true;
+      }, pending);
+    } finally {
+      if (this.publishing) {
+        this.publishing = false;
+        updateRevision(this.options);
+      }
+    }
   }
 }

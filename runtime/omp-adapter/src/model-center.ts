@@ -41,6 +41,9 @@ export type BrowseAPI = {
   resolveRoleModelCycle(settings: Settings, models: Model[], current: Model, last: string | undefined,
     order: string[]): { models: Scoped[]; currentIndex: number } | undefined;
   buildBrowserItems(models: Model[]): Item[];
+  pickerPrice(model: Model): unknown;
+  previewPrice(model: Model): unknown;
+  plainText(text: unknown): string;
   buildSearchAffinity(providers: string[], roles: Assignments, recent: string[]): object;
   rankModelItems(query: string, models: Item[], options: Ranking & { affinity: object }): Item[];
   sortModelItems(items: Item[], options: Ranking): void;
@@ -191,7 +194,9 @@ export function modelCenter(api: ConfigurationAPI & BrowseAPI, resolved: ReturnT
         accepted: roles.filter(role => browser.getRoleInfo(role.id).accepts(model)).map(role => role.id),
         providerTitle: api.providerDisplayName(model.provider),
         providerPattern: recovery.allowedFallbacks.length ? chains.providerKey(model.provider) : undefined,
-        ...row, selector, clamped, kind: api.modelKind(model), input: model.input, maximum: model.maxTokens,
+        ...row, selector, clamped, kind: api.modelKind(model), input: model.input, maximum: model.maxTokens ?? undefined,
+        priceLabel: api.plainText(api.pickerPrice(model)),
+        priceDetail: api.plainText(api.previewPrice(model)),
         compact: browser.compactionPointFor(model)?.tokens, speed: model.tps ?? undefined,
         intelligence: model.int ?? undefined, tier: browser.serviceTierFor(model),
         cost: cost && { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite },

@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import { realpath, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { SettingsSource, Domain, Setting, Settings } from "./configuration.ts";
+import { modelControlsKeys, type SettingsSource, type Domain, type Setting, type Settings } from "./configuration.ts";
 
 // This is a privilege boundary, not a second schema. Only scalar controls
 // consumed by the existing desktop session can become runtime preferences.
@@ -61,7 +61,7 @@ export async function preferenceLayer(api: SettingsSource, domain: Domain, previ
     if (key.id === "tools.approval") {
       for (const [tool, rule] of Object.entries(key.get(disk) ?? {}))
         if (/^[a-z][a-z0-9_]{0,63}$/.test(tool) && (rule === "deny" || rule === "prompt")) policy[tool] = rule;
-    } else if (domain.project && ["modelRoles", "modelPreset", "modelPresets", "cycleOrder"].includes(key.id)) {
+    } else if ((domain.project || domain.personal) && modelControlsKeys.has(key.id)) {
       values[key.id] = key.get(disk);
     } else if (domain.project && key.id === "retry.modelFallback") {
       stored.fallbackEnabled = key.get(disk) === true;

@@ -1,5 +1,6 @@
 import { NamedSecrets } from "./named-secrets.ts";
 import { Preferences } from "./preferences.ts";
+import { customProviders } from "./provider-config.ts";
 import { Models } from "./models.ts";
 import { SignIn } from "./sign-in.ts";
 import { Dashboards } from "./dashboard.ts";
@@ -13,7 +14,7 @@ import { Uploads } from "./uploads.ts";
 import { Reviews, type Client } from "./review.ts";
 import { Pages, sessionReference } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
-import { hasModelSource, credential, loadOptions } from "../profile.ts";
+import { hasModelSource, credential, loadOptions, usesAgent } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { Predictions, Mentions } from "./completion.ts";
 import { Lifetime } from "./lifetime.ts";
@@ -100,7 +101,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       running: coordinator.pid !== null,
       stopping: lifetime.stopping,
       active: db.live().length,
-      chatOnly: options.personal ? true : undefined,
       memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
     };
   }
@@ -113,7 +113,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     )
       throw Error("forbidden");
     if ((q.method === "runs.submit" || q.method === "queue.add") && q.params.taskModel &&
-        (!options.project || !client.desktop || !client.capabilities.includes("modelCenter"))) throw Error("capability_required");
+        (!usesAgent(options) || !client.desktop || !client.capabilities.includes("modelCenter"))) throw Error("capability_required");
     if ((q.method === "runs.submit" || q.method === "queue.add" || q.method === "queue.edit") && q.params.chips) {
       requireEdit(client, q.params.conversation, true);
       if (q.method === "queue.edit" || !db.lookup(q.params.request)) {
@@ -143,16 +143,28 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       case "providers.login":
       case "providers.logout":
       case "providers.deviceStatus":
-      case "providers.cancel": {
+      case "providers.cancel":
+      case "providers.answer": {
         if (!client.desktop || !client.capabilities.includes("providers")) throw Error("capability_required");
-        if (q.method === "providers.methods") return signIn.methods(client.capabilities.includes("deviceAuthorization"));
+        if (q.method === "providers.methods") return signIn.methods(client.capabilities.includes("deviceAuthorization"), client.capabilities.includes("providerInput"));
         if (q.method === "providers.cancel") return signIn.cancel(client, q.params);
         if (q.method === "providers.deviceStatus") return signIn.deviceStatus(client, q.params.attempt);
+        if (q.method === "providers.answer") return signIn.answer(client, q.params);
         return signIn.change(client, q.params, () => {
           if (lifetime.stopping) throw Error("stopping");
           requireEdit(client, q.params.conversation, true);
           if (options.oauth && q.method === "providers.logout" && db.hasWork()) throw Error("busy");
         });
+      }
+      case "providers.custom":
+      case "providers.configureCustom": {
+        if (!client.desktop || !client.capabilities.includes("providers")) throw Error("capability_required");
+        if (q.method === "providers.custom") return customProviders(options, () => preferences.canConfigure(client));
+        return customProviders(options, () => {
+          if (!preferences.canConfigure(client)) return false;
+          requireEdit(client, q.params.conversation, true);
+          return true;
+        }, q.params);
       }
       case "providers.list":
       case "providers.choose":
@@ -214,7 +226,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         requireEdit(client, q.params.conversation, true);
         const operation = q.method === "sessions.manage" ? q.params.operation : undefined;
         const summarize = q.method === "sessions.checkout" && q.params.summarize;
-        if ((operation || summarize) && (!options.project || !client.desktop ||
+        if ((operation || summarize) && (!usesAgent(options) || !client.desktop ||
             !client.capabilities.includes("sessionActions"))) throw Error("capability_required");
         let resolved: Choice | undefined;
         if (q.method === "runs.submit" || operation || summarize) {
@@ -287,7 +299,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       case "tools.list":
         if (!client.desktop || !client.capabilities.includes("tools")) throw Error("capability_required");
         if (q.method === "tools.list") return coordinator.tools(q.params.conversation);
-        if (!options.project) throw Error("unavailable");
+        if (!usesAgent(options)) throw Error("unavailable");
         requireEdit(client, q.params.conversation);
         clearProtected(client);
         return coordinator.revoke(q.params.conversation);
@@ -335,7 +347,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       }
       case "editor.sentence": {
         if (!client.desktop) throw Error("forbidden");
-        if (options.oauth) return {};
+        if (!usesAgent(options) && options.oauth) return {};
         lifetime.ensureAccepting();
         const { conversation, turn } = q.params;
         requireEdit(client, conversation);
@@ -442,7 +454,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
               if (client.desktop) {
                 client.focus = null;
                 client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c) &&
-                  (c !== "deviceAuthorization" || options.oauth));
+                  (!["deviceAuthorization", "providerInput"].includes(c) || options.oauth));
               }
               clients.add(client);
               lifetime.activity();

@@ -796,7 +796,7 @@ private func baseline(_ client: ChatWindow, root: URL, browse: Bool) async throw
                   "browse submitted or lost draft")
         return labels
     }
-    try check(session.service?.chatOnly == true && session.service?.model == "Kimi K3.2 Flash", "wrong chat domain")
+    try check(session.service?.project == true && session.service?.model == "Kimi K3.2 Flash", "wrong chat domain")
     try check(editor.modelReady && client.body.completions.modelsMenu.sessionModel == "k3.2-flash",
               "open completed before restoring the private model")
     var runs: [String] = []

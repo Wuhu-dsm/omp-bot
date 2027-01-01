@@ -33,11 +33,11 @@ export class Preferences extends LocalWorker {
   }
 
   private revision() {
-    const { p, project } = this.options;
+    const { p, project, oauth } = this.options;
     if (!folder(p.agent)) throw Error("read_only");
     const root = join(p.agent, "desktop");
     if (folder(root) && readdirSync(root).some(name => name !== "config.yml")) throw Error("read_only");
-    return configurationKey(p, project);
+    return configurationKey(p, !!(project || this.options.personal), oauth);
   }
 
   private writable(client: Client) {
@@ -170,7 +170,7 @@ export class Preferences extends LocalWorker {
   }
 
   canConfigure(client: Client) {
-    return !!this.options.project && this.writable(client);
+    return !!(this.options.project || this.options.personal) && this.writable(client);
   }
 
   async configure(client: Client, { revision, confirm, change }: Params<"models.configure">, edit: unknown,

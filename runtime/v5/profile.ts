@@ -3,7 +3,6 @@ import { Database } from "bun:sqlite";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { oauthBinding, type OAuthBinding } from "./public-values.ts";
 
 function privateDir(dir: string) {
   mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -63,6 +62,12 @@ export function isDesktopPersonalProfile(p: Profile) {
   return basename(p.root) === "default" && (parent === "omp-bot" || parent === ".omp-bot");
 }
 
+// Daily personal, OAuth and authorized project launches share the same SDK
+// session capabilities. Directories only choose which data is read.
+export function usesAgent(options: { project?: boolean; personal?: unknown }) {
+  return !!(options.project || options.personal);
+}
+
 export function credential(p: Profile, role: Role, create = true) {
   const file = join(p.bot, role + ".token");
   if (!privateFile(file)) {
@@ -76,18 +81,13 @@ export function credential(p: Profile, role: Role, create = true) {
 
 export type Target =
   { port: number; project?: true; personal?: never; oauth?: never } |
-  { personal: string; oauth?: true; port?: never; project?: never } |
+  { personal: string; oauth?: never; port?: never; project?: never } |
   { personal: true; oauth: true; port?: never; project?: never };
 export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
 function target(args: string[], portValue?: string): Target {
-  if (!args.length) return { port: 0 };
-  if (args[0] === "--personal-oauth" && args.length <= 2 && portValue === undefined) {
-    const personal = args[1];
-    if (personal === undefined) return { personal: true, oauth: true };
-    if (!authorization.personal.targets.includes(personal)) throw Error("not_configured");
-    return { personal, oauth: true };
-  }
+  if (!args.length && portValue === undefined) return { personal: true, oauth: true };
+  if (args.length === 1 && args[0] === "--browse") return { port: 0 };
   if (args[0] === "--personal" && args.length <= 2 && portValue === undefined) {
     const personal = args[1] ?? authorization.personal.targets[0];
     if (!personal || !authorization.personal.targets.includes(personal)) throw Error("not_configured");
@@ -101,10 +101,10 @@ function target(args: string[], portValue?: string): Target {
   throw Error("invalid_options");
 }
 
-export function modelArgs({ port, personal, project, oauth }: Target) {
+export function modelArgs({ port, personal, project }: Target) {
   if (project) return ["--loopback", "--project"];
-  if (personal === true) return ["--personal-oauth"];
-  return personal ? [oauth ? "--personal-oauth" : "--personal", personal] : port ? ["--loopback"] : [];
+  if (personal === true) return [];
+  return personal ? ["--personal", personal] : port ? ["--loopback"] : ["--browse"];
 }
 
 export function privateKeyFile(st: Stats | undefined) {
@@ -117,35 +117,36 @@ export function personalKeyPath(p: Profile) {
 }
 
 export const oauthDirectory = (p: Profile) => join(p.root, "oauth");
-export const oauthDatabase = (directory: string) => join(directory, "agent.db");
-export const oauthBindingPath = (directory: string) => join(directory, "binding.json");
+export const oauthRevision = (p: Profile) => join(p.bot, "oauth.revision");
 
-export function oauthStamp(p: Profile) {
+export function oauthStore(p: Profile, create = false) {
   const directory = oauthDirectory(p);
-  const st = lstatSync(directory, { throwIfNoEntry: false, bigint: true });
+  if (create) privateDir(directory);
+  const st = lstatSync(directory, { throwIfNoEntry: false });
   if (!st) return;
-  if (!st.isDirectory() || st.mode & 0o077n || Number(st.uid) !== process.getuid?.()) throw Error("insecure_profile");
-  const file = oauthDatabase(directory);
-  if (!privateFile(file)) return;
+  if (!st.isDirectory() || st.mode & 0o077 || st.uid !== process.getuid?.()) throw Error("insecure_profile");
+  const file = join(directory, "agent.db");
+  const exists = privateFile(file);
   for (const suffix of ["-wal", "-shm", "-journal"]) privateFile(file + suffix);
-  const binding = oauthBindingPath(directory);
-  const version = privateFile(binding) ? lstatSync(binding, { bigint: true }) : undefined;
-  return [st.dev, st.ino, st.birthtimeNs, version?.ino, version?.ctimeNs].join(":");
+  if (create || exists) return file;
 }
 
-export function activeOAuth(p: Profile): OAuthBinding | undefined {
-  if (!oauthStamp(p)) return;
-  const file = oauthBindingPath(oauthDirectory(p));
-  if (privateFile(file)) return oauthBinding.parse(JSON.parse(readFileSync(file, "utf8")));
-  // Stores issued before provider selection could only contain this identity.
-  return { method: authorization.personal.oauth.method, provider: authorization.personal.oauth.method };
+export function oauthStamp(p: Profile) {
+  const revision = oauthRevision(p);
+  if (!privateFile(revision)) return;
+  const changed = lstatSync(revision, { bigint: true });
+  return [changed.dev, changed.ino, changed.ctimeNs].join(":");
+}
+
+export function personalModelsFile({ agent }: Pick<Profile, "agent">) {
+  // Resolve only files in the current App-owned SDK directory. The registry
+  // still owns parsing, validation, and the model/credential projection.
+  const paths = ["models.yml", "models.yaml", "models.json"].map(name => join(agent, name));
+  return paths.filter(path => privateFile(path))[0];
 }
 
 export function hasModelSource({ p, personal, port, oauth }: Options) {
-  if (oauth) {
-    const binding = activeOAuth(p);
-    return !!binding && (personal === true || binding.provider === authorization.personal.oauth.method);
-  }
+  if (oauth) return !!oauthStore(p) || personal === true && !!personalModelsFile(p);
   return personal ? privateKeyFile(lstatSync(personalKeyPath(p), { throwIfNoEntry: false })) : !!port;
 }
 
@@ -160,10 +161,10 @@ export function loadOptions(args: string[] = []): Options {
   if (![approvalMs, idleMs].every((v) => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647))
     throw Error("invalid_options");
   const selection = target(args, env.V5_MODEL_PORT);
-  if (selection.personal && p.workspace !== join(p.root, "workspace")) throw Error("invalid_workspace");
+  if (selection.personal && (!p.workspace || p.workspace === "/")) throw Error("invalid_workspace");
   const temporary = ["/private/tmp/", "/private/var/folders/"].some(root => p.root.startsWith(root));
   if (selection.oauth && (process.platform !== "darwin" ||
-      !temporary && (selection.personal !== true || !isDesktopPersonalProfile(p)))) throw Error("insecure_profile");
+      !temporary && !isDesktopPersonalProfile(p))) throw Error("insecure_profile");
   if (selection.project) {
     const directory = env.V5_WORKSPACE;
     if (!directory || resolve(directory) !== p.workspace || p.workspace === "/" ||

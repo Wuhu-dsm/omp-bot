@@ -1,5 +1,6 @@
 import AppKit
 import OmpClient
+import SwiftUI
 
 extension UserDefaults: AppearancePreferences {}
 
@@ -111,6 +112,25 @@ enum AppearanceTests {
         try require(files.filter { $0.hasSuffix(".wgsl") } == ["catboy.wgsl"], "unexpected shader inventory")
         try require(!files.contains { $0.hasSuffix(".webp") || $0 == "previews" || $0 == "scenery" },
                     "retired artwork in desktop resources")
+        let decoder = JSONDecoder()
+        let codexKey = try decoder.decode(LoginDirectory.Mark.self, from: Data(#"{"icon":"provider:openai-codex","text":"OC"}"#.utf8))
+        let codex = ProviderMark(id: "display-owner", size: 24, look: look, mark: codexKey)
+        let openAI = ProviderMark(id: "openai", size: 24, look: look)
+        let unknownKey = try decoder.decode(LoginDirectory.Mark.self, from: Data(#"{"icon":"provider:missing","text":"M"}"#.utf8))
+        let unknown = ProviderMark(id: "missing", size: 24, look: look, mark: unknownKey)
+        func providerPixels(_ mark: ProviderMark) throws -> Pixels {
+            let drawing = ImageRenderer(content: mark)
+            drawing.scale = 2
+            guard let image = drawing.nsImage else { throw Failure("provider badge did not render") }
+            return Pixels(try renderer.texture(image))
+        }
+        try require(codex.image != nil && openAI.image != nil && unknown.image == nil, "wrong provider asset lookup")
+        let lightCodex = try providerPixels(codex)
+        let lightOpenAI = try providerPixels(openAI)
+        let codexColor = lightCodex.count(CGRect(x: 0, y: 0, width: lightCodex.width, height: lightCodex.height)) { i in
+            lightCodex.bytes[i + 3] > 200 && abs(Int(lightCodex.bytes[i]) - Int(lightCodex.bytes[i + 2])) > 25
+        }
+        try require(codexColor > 100, "Codex provider art lost its color")
         let light = look.palette
         try require(luminance(light.popover) > luminance(light.chrome) &&
                     luminance(light.chrome) > luminance(light.stock) &&
@@ -119,6 +139,10 @@ enum AppearanceTests {
         try require(hex(light.shadow) == "#2e3338", "plain light shadow remains warm")
         look.toggleTheme()
         let dark = look.palette
+        let darkCodex = try providerPixels(codex)
+        let darkOpenAI = try providerPixels(openAI)
+        try require(lightCodex.bytes == darkCodex.bytes && lightOpenAI.bytes != darkOpenAI.bytes,
+                    "provider art ignored fixed or theme foreground colors")
         for palette in [light, dark] {
             try require(palette.stock.alphaComponent == 1 && palette.statusBar.alphaComponent == 1, "transparent base")
             try require(contrast(palette.ink, palette.stock) >= 7, "primary contrast on \(hex(palette.stock))")

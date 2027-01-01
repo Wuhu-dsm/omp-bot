@@ -1,8 +1,12 @@
+import { join } from "node:path";
+import { personalAuthOptions, type AccountStore } from "./accounts.ts";
 import type { AccountPolicyConfig as PolicyConfig, ConfigurationAPI, Permission } from "./configuration.ts";
+import type { ModelSource } from "./model.ts";
+import type { guardedOAuthRefresh } from "./personal-oauth.ts";
 
 type Window = { label: string; fraction?: number; windowTag?: string; status?: string; resetMs?: number; amount?: string };
 type Report = {
-  provider: string; fetchedAt: number;
+  provider: string; fetchedAt: number; metadata?: { credentialId?: unknown };
   limits: {
     label: string; status?: string;
     amount: { unit: string; used?: number; remaining?: number; limit?: number; usedFraction?: number; remainingFraction?: number };
@@ -12,21 +16,26 @@ type Report = {
 type Query = { provider: string; credential: { type: "api_key"; apiKey: string } };
 type Probe = { supports?(params: Query): boolean };
 type Policy = { priority?: number; reservePct?: number; reclaimAbovePct?: number };
-type Auth = {
-  keys: { setRuntime(provider: string, value: string): void };
-  usage: { reports(scope: { provider: string }): Promise<Report[] | null> };
+type Auth = AccountStore & {
+  usage: {
+    providerFor(provider: string): Probe | undefined;
+    invalidate(provider?: string, signal?: AbortSignal): Promise<void>;
+    reports(scope: { provider?: string; baseUrlResolver?: (provider: string) => string | undefined; signal?: AbortSignal }):
+      Promise<Report[] | null>;
+  };
   oauth: { policy(provider: string, account: { accountId: string }): Policy | undefined };
-  close(): void;
 };
 
 export type QuotaAccess = { provider: string; endpoint: string; key(): string };
+export type OAuthUsageScope = { database: string; agent: string; provider?: string; refresh?: boolean };
 export type AccountScope = { agent: string; workspace: string; accounts: NonNullable<Permission["accounts"]> };
 export type ProviderSDK = {
   Settings: ConfigurationAPI["Settings"];
+  ModelRegistry: ModelSource["ModelRegistry"];
   loadEffectiveAuthAccountPolicyConfig: ConfigurationAPI["loadEffectiveAuthAccountPolicyConfig"];
   AuthStorage: { create(path: string, options: Partial<PolicyConfig> & {
     usageFetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
-    usageProviderResolver(provider: string): Probe | undefined;
+    usageProviderResolver?(provider: string): Probe | undefined;
     usageRequestTimeoutMs?: number;
     copilotBillingProbe: false;
   }): Promise<Auth> };
@@ -88,23 +97,66 @@ export async function quotas(sdk: ProviderSDK, { provider, endpoint, key }: Quot
     const now = Date.now();
     const card = sdk.buildProviderCards([report], now)[0];
     if (!card || card.provider !== provider || (!report.limits.length && !card.resetCredits)) throw Error("missing_limits");
-    const credits = card.resetCredits;
-    const quota = {
-      provider, fetchedAt: report.fetchedAt,
-      limits: report.limits.map(({ label, amount, window, status }) => {
-        const { unit, used, remaining, limit, usedFraction, remainingFraction } = amount;
-        return { label: safeLabel(label), unit, used, remaining, limit, usedFraction, remainingFraction, status,
-          durationMs: window?.durationMs, resetAt: window?.resetsAt };
-      }),
-      resetCredits: credits && { bankedCount: credits.bankedCount, redeemableCount: credits.redeemableCount,
-        expiresAt: credits.soonestExpiryMs === undefined ? undefined : now + credits.soonestExpiryMs },
-    };
-    const windows = card.windows.map(({ label, windowTag, fraction, status, resetMs, amount }) => ({
-      label: safeLabel(label), windowTag, fraction, status, amount,
-      resetAt: resetMs === undefined ? undefined : now + resetMs,
-    }));
-    const result = { quota, providers: [{ provider, name: card.name, windows }] };
+    const result = { quota: quotaReport(report, card, now), providers: providerCards([card], now) };
     if (JSON.stringify(result).includes(apiKey)) throw Error("private_report");
     return result;
   } finally { auth.close(); }
+}
+
+type Card = ReturnType<ProviderSDK["buildProviderCards"]>[number];
+
+function quotaReport(report: Report, card: Card, now: number) {
+  const credits = card.resetCredits;
+  return {
+    provider: report.provider, fetchedAt: report.fetchedAt,
+    limits: report.limits.map(({ label, amount, window, status }) => {
+      const { unit, used, remaining, limit, usedFraction, remainingFraction } = amount;
+      return { label: safeLabel(label), unit, used, remaining, limit, usedFraction, remainingFraction, status,
+        durationMs: window?.durationMs, resetAt: window?.resetsAt };
+    }),
+    resetCredits: credits && { bankedCount: credits.bankedCount, redeemableCount: credits.redeemableCount,
+      expiresAt: credits.soonestExpiryMs === undefined ? undefined : now + credits.soonestExpiryMs },
+  };
+}
+
+function providerCards(cards: Card[], now: number) {
+  return cards.map(({ provider, name, windows }) => ({
+    provider, name, windows: windows.map(({ label, windowTag, fraction, status, resetMs, amount }) => ({
+      label: safeLabel(label), windowTag, fraction, status, amount,
+      resetAt: resetMs === undefined ? undefined : now + resetMs,
+    })),
+  }));
+}
+
+export async function oauthQuotas(sdk: ProviderSDK, { database, agent, provider, refresh }: OAuthUsageScope,
+  authorization?: ReturnType<typeof guardedOAuthRefresh>) {
+  const auth = await sdk.AuthStorage.create(database, { ...personalAuthOptions(), ...authorization });
+  const registry = new sdk.ModelRegistry(auth, join(agent, "models.yml"), {
+    ignoreLocalModelConfig: true, cacheDbPath: ":memory:",
+    settings: sdk.Settings.isolated({ "models.offline": true, "models.noJudge": true, "models.noSpotlight": true }),
+  });
+  try {
+    await auth.credentials.reload();
+    const owners = provider ? [provider] : Object.keys(auth.credentials.all());
+    const accounts = owners.flatMap(owner =>
+      auth.credentials.list(owner).map(({ id }) => ({ provider: owner, credentialId: id })));
+    const reportable = accounts.some(({ provider }) => !!auth.usage.providerFor(provider));
+    await registry.refresh("offline");
+    const signal = AbortSignal.timeout(6500);
+    if (refresh && reportable) await auth.usage.invalidate(provider, signal);
+    const reports = reportable ? await auth.usage.reports({
+      provider, baseUrlResolver: id => registry.getProviderBaseUrl(id), signal,
+    }) : [];
+    const now = Date.now();
+    const scoped = reports?.filter(report => accounts.some(row =>
+      row.provider === report.provider && row.credentialId === report.metadata?.credentialId)) ?? [];
+    const accountQuotas = accounts.map(({ provider, credentialId }) => {
+      const account = String(credentialId);
+      const report = scoped.find(entry => entry.provider === provider && entry.metadata?.credentialId === credentialId);
+      const card = report ? sdk.buildProviderCards([report], now)[0] : undefined;
+      return { provider, account, report: report && card && (report.limits.length || card.resetCredits)
+        ? quotaReport(report, card, now) : undefined };
+    });
+    return { reportable, accountQuotas, providers: providerCards(sdk.buildProviderCards(scoped, now), now) };
+  } finally { registry.dispose(); auth.close(); }
 }
