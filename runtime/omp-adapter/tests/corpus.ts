@@ -66,7 +66,9 @@ if (process.argv.includes("soft") || shaking) {
   const authStorage = await sdk.AuthStorage.create(join(agent, "validation-auth.db"));
   const modelRegistry = new sdk.ModelRegistry(authStorage, join(agent, "models.yml"));
   const model = modelRegistry.find("validation", "loopback");
-  if (model?.baseUrl !== "http://127.0.0.1:" + env.V5_MODEL_PORT + "/v1") throw Error("expected_loopback");
+  const endpoint = model && URL.parse(model.baseUrl);
+  if (endpoint?.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" || !endpoint.port ||
+      endpoint.pathname !== "/v1" || endpoint.username || endpoint.password) throw Error("expected_loopback");
   const manager = create();
   const ids: string[] = [];
   const media = readFileSync(join(sdkRoot, "packages/collab-web/public/og-image.png"));

@@ -60,40 +60,6 @@ const business={
   if(state==='empty')field.value='海底邮局'
   update()
  },
- attachment(){
-  section('<h2>待发送的图片</h2><div id="files"></div><button id="add" class="actionButton">添加示例图片</button>'+
-    '<dialog id="photo"><img alt=""><button class="circle" aria-label="关闭预览">×</button></dialog>')
-  const files=[['wave','奶白折耳挥手欢迎'],['blue-work','蓝灰睡衣专注工作'],['cocoa-think','可可托腮']]
-  const list=$('files'),dialog=$('photo')
-  dialog.lastChild.onclick=()=>dialog.close()
-  function fill(){
-   list.replaceChildren()
-   for(const [image,name] of files){
-    const file=document.createElement('div')
-    file.innerHTML='<button class="thumb" aria-label="预览'+name+'"><img src="../portraits/'+image+'.webp" alt=""></button>'+
-      '<button class="remove" aria-label="移除'+name+'">×</button><small><span>'+name+'</span>.webp</small>'
-    const thumb=file.firstChild
-    thumb.onclick=()=>{
-     dialog.firstChild.src=thumb.firstChild.src
-     dialog.firstChild.alt=name
-     dialog.showModal()
-    }
-    file.children[1].onclick=()=>{file.remove();refresh()}
-    list.append(file)
-   }
-   refresh()
-  }
-  function refresh(){
-   const count=list.children.length
-   list.hidden=!count
-   $('add').hidden=count===files.length
-   $('add').textContent=count?'恢复全部':'添加示例图片'
-   message(count?count+' 张图片':'还没有图片')
-  }
-  $('add').onclick=fill
-  if(state==='empty')refresh()
-  else fill()
- },
  preview(){
   const title='傍晚的西湖'
   const source='从断桥出发，沿着白堤向西。临近黄昏，湖上的小船慢慢靠岸。'

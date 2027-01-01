@@ -136,12 +136,12 @@ Button(action: retry) {
 
 ### 会话与输入
 
-[输入](ui-signed/niangao/library.html#composer) · [候选](ui-signed/niangao/library.html#completion) · [附件](ui-signed/niangao/library.html#attachment) · [Composer](../clients/swift/UI/composer/Composer.swift) · [候选层](../clients/swift/UI/completion/Choices.swift)
+[输入](ui-signed/niangao/library.html#composer) · [候选](ui-signed/niangao/library.html#completion) · [附件](ui-signed/niangao/library.html#tags) · [Composer](../clients/swift/UI/composer/Composer.swift) · [候选层](../clients/swift/UI/completion/Choices.swift)
 
 - 普通编辑以系统插入点表示焦点。托盘保留中性底与阴影，聚焦前后不画蓝框。增强对比度下外层静止描边 1.5 点，聚焦加粗到 3 点。内嵌编辑器不重复描边。
 - 首问宽限 720，水平留白至少 24，紧凑时 16。[工作位置](../clients/swift/UI/composer/ComposerLocation.swift)独占 36 高的一行，胶囊高 28，居中，下方留 8。三个标识共享柔和胶囊底，按「本机 / 工作区 / 分支」的顺序用细分隔划开，图标 16，标题单行。追问、队列和审批同宽，上限 768，距中栏两侧至少 16。长稿增高后内部滚动。附件区按实际状态增高 37 或 59。
 - 编辑面单行收起 58，展开 112。首问展开含环境行共 148。浅色底 `#fefefe`、深色底 `#323232`，两层阴影沿用下表的第一级。默认及全键盘控制无彩色描边，增强对比度用墨色。聚焦转场 260 ms，从当前高度连续反向，保留输入实例、选区和光标。聊天底边不变，欢迎页保留托盘起点。已打开的输入辅助面板保持展开，退出后归还焦点。短窗口的多行稿将触及高度上限时，文字与工具之间的留白最多收紧 8 点，至少保留 10 点。
-- [编辑工具](../clients/swift/UI/composer/ComposerBar.swift)用 18 模板与 32 热区，左右距 13，图标间距 4。加号后为盾牌权限，右端从左至右为真实上下文环、层叠模型图标和名称、听写、发送或停止。按实际能力保留预设与插话。窄窗先缩短按钮文案，再仅保留图标、提示和辅助名称。撤销只对本会话真实授权开放。工具透明度与垂直偏移跟随托盘高度，前半程隐藏，后半程平滑进入。失焦收回辅助工具。系统听写不自动提交。
+- [编辑工具](../clients/swift/UI/composer/ComposerBar.swift)用 18 模板与 32 热区，左右距 13，图标间距 4。左端为加号，右端从左至右为真实上下文环、层叠模型图标和名称、听写、发送或停止。按实际能力保留预设与插话。窄窗先缩短按钮文案，再仅保留图标、提示和辅助名称。工具透明度与垂直偏移跟随托盘高度，前半程隐藏，后半程平滑进入。失焦收回辅助工具。系统听写不自动提交。
 - [候选](../clients/swift/UI/completion/Completions.swift)距托盘 8，内距 6，半径 16，命令双行高 56，左右内距 12，选行半径 12，面板不高于 256。其他紧凑行高 32，最多 10 行，20 项分页。键盘能抵达屏外与末项。分类条锚定底边，选中类为长胶囊，其余按 SDK 顺序显示六个圆钮。名称与标识左对齐，SDK 上下文和价格靠右。模型价格和当前类图标用强调色。切分类保留查询及焦点，Esc 还原草稿。异步刷新不得关闭刚打开的命令菜单。
 
 | 浮层 | 几何和内容 | 明暗与阴影 |

@@ -1,5 +1,4 @@
-import { isolatedCommand } from "../project.ts";
-import type { Delivery, Task } from "./delivery.ts";
+import type { Delivery } from "./delivery.ts";
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -7,15 +6,14 @@ import { openSync, closeSync, constants, lstatSync } from "node:fs";
 import { project } from "@omp-bot/omp-adapter/history";
 import { instance, releasedRunner } from "../host/endpoint.ts";
 import { channel } from "../channel.ts";
-import { childEnv, credential, modelArgs, privateFile, type Options } from "../profile.ts";
+import { childEnv, credential, hasModelSource, privateFile, type Options } from "../profile.ts";
 import { parallelism } from "../execution.ts";
 import type { Decision, ToolSnapshot } from "../protocol.ts";
-import type { Command, Grants, Notice, Pending, Snapshot, Key, Result, Prepare, Prediction, McpRequest, McpReply } from "../execution.ts";
+import type { Command, Notice, Pending, Snapshot, Key, Result, Prepare, Prediction, McpRequest, McpReply } from "../execution.ts";
 import { Ledger, publicTask, receiptFor } from "./ledger.ts";
 import type { Hooks } from "./main.ts";
 
 export type Events = {
-  grants?: (task: Task) => Grants | undefined;
   push: (event: string, params: unknown) => void;
   pending: (key: Key, prompt: Pending | undefined) => void;
   disconnected: () => void;
@@ -63,7 +61,7 @@ export class Coordinator {
   }
 
   private get hasModel() {
-    return !!this.options.personal || !!this.options.port;
+    return hasModelSource(this.options);
   }
 
   get hasWork() {
@@ -190,17 +188,15 @@ export class Coordinator {
         0o600,
       );
       try {
-        const [executable, ...args] = isolatedCommand(this.options);
         const child = spawn(
-          executable!,
-          [...args,
+          process.execPath,
+          [
             "--no-env-file", "--no-install",
             "--config=" + join(this.options.sdkRoot, "bunfig.toml"),
             join(import.meta.dir, "../runner/main.ts"),
-            ...modelArgs(this.options),
           ],
           {
-            env: { ...childEnv(this.options), ...this.options.project && { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
+            env: childEnv(this.options),
             cwd: this.options.p.workspace,
             detached: true,
             stdio: ["ignore", "ignore", log],
@@ -397,7 +393,7 @@ export class Coordinator {
         this.hooks.afterAuthorize?.();
         this.changed(id);
       } else if (task.state !== "running") return;
-      link.send({ op: "execute", ...key, grants: this.events.grants?.(task) });
+      link.send({ op: "execute", ...key });
     }
     if (view.phase === "executing") {
       if (task.state !== "running" && task.state !== "waiting") throw Error("execution_out_of_order");
@@ -465,15 +461,6 @@ export class Coordinator {
     for (let slots = parallelism - this.db.live().length; slots > 0; slots--) {
       const job = this.db.claim(link.worker);
       if (!job) return;
-      let allowed = false;
-      try { allowed = this.db.allowed(job.model, job.id); }
-      catch { /* A malformed or revoked grant cannot authorize a dispatch. */ }
-      if (!allowed) {
-        this.db.finish(job, { state: job.rewind ? "uncertain" : "failed", reason: "quota_exceeded" });
-        this.changed(job.id);
-        slots++;
-        continue;
-      }
       if (job.images) void this.sendImages(link, job).catch(() => link.socket.destroy());
       else if (!link.send({ op: "prepare", job })) return;
       this.changed(job.id);

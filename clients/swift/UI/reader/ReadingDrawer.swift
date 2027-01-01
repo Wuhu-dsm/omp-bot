@@ -36,13 +36,25 @@ final class ReadingDocument: NSTextView {
     }
 }
 
+private final class ReadingMenuButton: NSPopUpButton {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isEnabled { addCursorRect(visibleRect, cursor: .pointingHand) }
+    }
+}
+
 final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
-    let tabs = NSPopUpButton(frame: .zero, pullsDown: false)
+    let tabs: NSPopUpButton = ReadingMenuButton(frame: .zero, pullsDown: false)
     let text = ReadingDocument()
+    let resultPaper: ToolResultPaper
+    private let documentArea = Plane()
     private let scroll = NSScrollView()
     private let webStatus = caption()
+    private let resultTitle = caption()
+    private let headerRule = Plane()
+    private let resultBack, resultCopy: Action
     private let source: Action
-    private let outline = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let outline = ReadingMenuButton(frame: .zero, pullsDown: true)
     private var headings = [NSRange]()
     private var locations = [URL]()
     private var current: URL?
@@ -50,17 +62,38 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     private var local: ((URL) -> String?)?
     private var raw = false
     private var attachmentWidth: CGFloat?
-    private var columnWidth: CGFloat { max(260, bounds.width - 36) }
+    private var inset: CGFloat { bounds.width >= 440 ? 24 : 16 }
+    private var columnWidth: CGFloat { max(220, bounds.width - 2 * inset - 12) }
+    private var documentIsWebpage: Bool {
+        guard let current else { return false }
+        return current.scheme != "local" || ["html", "htm"].contains(current.pathExtension.lowercased())
+    }
     private var preview: ReaderPreview?
     private var closingPage: NSImageView?
     private(set) var browser: NSView?
+    private weak var documentFocus: NSView?
+    var readerFocus: NSView { resultPaper.result != nil ? resultPaper.text : (browser ?? text) }
 
     init(_ theme: DesktopAppearance) {
         source = Action(theme, "显示原文")
+        resultPaper = ToolResultPaper(theme)
+        resultBack = Action(theme, "返回预览", icon: "arrow.left")
+        resultCopy = Action(theme, "复制工具输出")
         super.init(theme, subject: "预览")
         source.image = NianGaoIcon.code.image(theme, size: 18)
+        resultCopy.image = NianGaoIcon.copy.image(theme, size: 17)
+        resultTitle.font = theme.font(.title)
+        resultTitle.lineBreakMode = .byTruncatingMiddle
+        resultBack.perform = { [weak self] in _ = self?.backFromResult() }
+        resultCopy.perform = { [weak resultPaper] in resultPaper?.copyResult() }
         setAccessibilityLabel("阅读抽屉")
-        panel.install(tabs, outline, source, scroll, webStatus)
+        documentArea.install(tabs, outline, source, scroll, webStatus)
+        panel.install(documentArea, resultTitle, resultPaper, headerRule)
+        install(resultBack, resultCopy)
+        headerRule.wantsLayer = true
+        headerRule.passesClicks = true
+        headerRule.setAccessibilityHidden(true)
+        clearResult()
         webStatus.alignment = .center
         webStatus.font = theme.font(.body)
         webStatus.textColor = theme.palette.secondary
@@ -102,7 +135,16 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     override func apply() {
         super.apply()
         source.needsDisplay = true
-        webStatus.textColor = theme.palette.secondary
+        let palette = theme.palette
+        webStatus.textColor = palette.secondary
+        resultTitle.textColor = palette.ink
+        headerRule.layer?.backgroundColor = palette.line.cgColor
+        resultBack.needsDisplay = true
+        resultCopy.needsDisplay = true
+        if let result = resultPaper.result {
+            resultPaper.show(result)
+            return
+        }
         // Never navigate the WebView or re-fetch its content on a palette change.
         guard let current, presented, browser == nil, current.scheme == "local" else { return }
         let range = text.selectedRange(), offset = scroll.contentView.bounds.origin
@@ -134,6 +176,7 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     func show(_ target: URL, local: @escaping (URL) -> String?) {
         guard PreviewPolicy.accept(target) else { return }
         if !presented { discardContents() }
+        clearResult()
         let url = resolveDocument?(target) ?? target
         self.local = local
         if !locations.contains(url) {
@@ -146,6 +189,44 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         raw = false
         present()
         display(url)
+    }
+
+    func show(_ result: ToolReadingResult) {
+        if !presented { discardContents() }
+        if resultPaper.result == nil, let responder = window?.firstResponder as? NSView,
+           responder.isDescendant(of: documentArea) {
+            documentFocus = responder
+        }
+        resultPaper.show(result)
+        resultTitle.stringValue = result.title
+        resultTitle.isHidden = false
+        resultPaper.isHidden = false
+        resultBack.isHidden = current == nil
+        resultCopy.isHidden = result.output.isEmpty
+        documentArea.isHidden = true
+        if !presented { present() }
+        needsLayout = true
+    }
+
+    @discardableResult
+    func backFromResult() -> Bool {
+        guard resultPaper.result != nil, current != nil else { return false }
+        let responder = documentFocus
+        clearResult()
+        apply()
+        needsLayout = true
+        window?.makeFirstResponder(responder ?? readerFocus)
+        return true
+    }
+
+    private func clearResult() {
+        documentFocus = nil
+        resultPaper.clear()
+        resultTitle.isHidden = true
+        resultPaper.isHidden = true
+        resultBack.isHidden = true
+        resultCopy.isHidden = true
+        documentArea.isHidden = false
     }
 
     @objc private func pick() {
@@ -230,15 +311,14 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         page.layer?.cornerRadius = DesktopMetrics.controlRadius
         page.layer?.cornerCurve = .continuous
         page.layer?.masksToBounds = true
-        panel.addSubview(page)
+        documentArea.addSubview(page)
     }
 
     func clear() {
         local = nil
         attachmentWidth = nil
-        current = nil
         dismissDrawer()
-        if !isHidden, let browser, !browser.isHidden, !browser.bounds.isEmpty,
+        if !isHidden, let browser, !browser.isHiddenOrHasHiddenAncestor, !browser.bounds.isEmpty,
            let pixels = browser.bitmapImageRepForCachingDisplay(in: browser.bounds) {
             browser.cacheDisplay(in: browser.bounds, to: pixels)
             let image = NSImage(size: browser.bounds.size)
@@ -261,7 +341,8 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
     }
 
     private func discardContents() {
-        guard !locations.isEmpty else { return }
+        clearResult()
+        current = nil
         closingPage?.removeFromSuperview()
         closingPage = nil
         text.tables = []
@@ -277,15 +358,40 @@ final class ReadingDrawer: ContentDrawer, NSTextViewDelegate {
         needsLayout = true
     }
 
+    override func sideWidth(in width: CGFloat, available: CGFloat) -> CGFloat {
+        if !documentIsWebpage && (current != nil || resultPaper.result == nil) {
+            return super.sideWidth(in: width, available: available)
+        }
+        guard available >= 835, width >= 710 else { return 0 }
+        let preferred = documentIsWebpage ? (available * 0.56).rounded() : max(465, (available * 0.455).rounded())
+        return min(preferred, width - 365)
+    }
+
     override func layout() {
         super.layout()
         let width = bounds.width
+        let top: CGFloat = 60
+        let left: CGFloat = resultBack.isHidden ? 12 : 48
+        let leadingZoom = resultPaper.result != nil || documentIsWebpage
+        if leadingZoom { zoom.place(left, 14, 32, 32) }
+        headerRule.place(0, top - 1, width, 1)
+        let titleX = left + (leadingZoom && !zoom.isHidden ? 39 : 6)
+        if resultPaper.result != nil {
+            resultBack.place(12, 14, 32, 32)
+            resultCopy.place(width - 79, 14, 32, 32)
+            resultTitle.placeLine(x: titleX, centerY: 30, width: width - titleX - (resultCopy.isHidden ? 52 : 92))
+            resultPaper.place(inset, top, width - 2 * inset, bounds.height - top)
+            return
+        }
+        documentArea.frame = bounds
         if let attachmentWidth, attachmentWidth != columnWidth, !inLiveResize, !zooming { apply() }
-        tabs.place(12, 11, width - (zoom.isHidden ? 60 : 96), 26)
-        outline.place(12, 47, 78, 26)
-        source.place(width - 42, 46, 32, 32)
-        let top: CGFloat = source.isHidden && outline.isHidden ? 46 : 82
-        scroll.place(10, top, width - 20, bounds.height - top - 12)
+        let trailing: CGFloat = leadingZoom || zoom.isHidden ? 44 : 79
+        let sourceX = width - trailing - (source.isHidden ? 0 : 35)
+        let outlineX = sourceX - (outline.isHidden ? 0 : 78)
+        tabs.place(titleX, 16, outlineX - titleX - 5, 27)
+        outline.place(outlineX, 16, 78, 27)
+        source.place(sourceX, 14, 32, 32)
+        scroll.place(inset, top, width - 2 * inset, bounds.height - top)
         text.setFrameSize(.init(width: scroll.contentSize.width, height: max(text.frame.height, scroll.contentSize.height)))
         text.layoutTables()
         webStatus.place(12, scroll.frame.midY - 11, width - 24, 22)

@@ -42,6 +42,7 @@ const announce=text=>{$('announcement').textContent=text}
 const actor=$('actor')
 let lastState='',restTimer
 function syncActor(scene){
+ if(room.demo){clearTimeout(restTimer);return}
  if(!scene)scene=pending()?'idle':room.job?room.job.phase:room.draft.trim()?'listen':room===blank?'welcome':'idle'
  const key=room.id
  const identity=scene+key
@@ -247,6 +248,7 @@ function choose(next,term){
  const home=next===blank
  const swap=home!==(room===blank)
  room=next
+ showConversation()
  flip([actor,$('traySkin'),entry,$('entryActions')],()=>{
   shell.classList.toggle('home',home)
   $('title').textContent=room.title
@@ -265,5 +267,5 @@ function choose(next,term){
  if(profiling)refreshProfile()
  reader.scrollTop=room.pinned?reader.scrollHeight:room.scroll
  if(query&&!room.title.toLocaleLowerCase().includes(query))locate(query)
- if((home||compact.matches)&&(!root.classList.contains('first')||home&&window===window.top))entry.focus({preventScroll:true})
+ if(!room.demo&&(home||compact.matches)&&(!root.classList.contains('first')||home&&window===window.top))entry.focus({preventScroll:true})
 }

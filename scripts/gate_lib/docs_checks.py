@@ -59,13 +59,6 @@ def links(docs: dict[str, str], files: set[str]) -> int:
     return count
 
 
-def archives(root: Path, base: str):
-    folders = ('ui-reference/', 'docs/ui-signed/M5-models/')
-    require(not git(root, 'diff', '--name-only', base, '--', *folders) and
-            not git(root, 'ls-files', '--others', '--exclude-standard', '--', *folders),
-            'prototype archives are read-only')
-
-
 def catalog_approvals(code: str, files: set[str]) -> dict[str, str | None]:
     header, _, data = code.partition('=')
     require(re.search(r'\bconst\s+collections\s*$', header), 'missing prototype catalog collections')
@@ -301,9 +294,7 @@ def acceptance_cases(docs: dict[str, str]):
 
 
 def check(root: Path, files: set[str], base: str) -> dict:
-    docs = {p: (root / p).read_text(encoding='utf-8') for p in files
-            if p.endswith('.md') and not p.startswith('ui-reference/')}
-    archives(root, base)
+    docs = {p: (root / p).read_text(encoding='utf-8') for p in files if p.endswith('.md')}
     existing = {p for p in git(root, 'ls-tree', '-r', '-z', '--name-only', base, '--', 'clients/swift/UI/').split('\0')
                 if p.endswith('.swift')}
     prior = {row[0] for row in prototype_rows(git(root, 'show', f'{base}:docs/ui-spec.md'))}

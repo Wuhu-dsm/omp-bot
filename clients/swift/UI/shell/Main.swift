@@ -68,7 +68,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
     }
 
     private func installMenus(_ look: DesktopAppearance) {
-        let menus = WindowMenus(self, projects: launch?.projectPort != nil)
+        let menus = WindowMenus(self)
         NSApp.windowsMenu = menus.window
         NSApp.mainMenu = menus.bar
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -80,7 +80,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
 
     private func create(_ look: DesktopAppearance, _ config: ServiceLaunch) {
         let item = ChatWindow(look: look, root: config.root, defaults: config.defaults,
-                              workspace: config.workspace, branch: config.branch, project: config.isProject, prepare: config.start)
+                              workspace: config.workspace, branch: config.branch, requiresWorkspace: true, prepare: config.start)
         let id = ObjectIdentifier(item)
         configurations[id] = config
         item.onClose = { [weak self, weak item] in
@@ -88,9 +88,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
             recent = configurations.removeValue(forKey: id)
             windows.removeAll { $0 === item }
         }
-        if let launch {
-            item.body.bindProjectPicker(launch) { [weak self] selected in self?.openWindow(selected) }
-        }
+        item.body.bindWorkspacePicker(config) { [weak self] selected in self?.openWindow(selected) }
         item.onStop = { [weak self] in self?.stop() }
         item.body.onNewWindow = { [weak self] in self?.another() }
         if let current = active?.window {
@@ -104,7 +102,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(WindowMenuTarget.openProject), #selector(WindowMenuTarget.sideChat), #selector(WindowMenuTarget.service):
+        case #selector(WindowMenuTarget.openWorkspace), #selector(WindowMenuTarget.sideChat), #selector(WindowMenuTarget.service):
             return active?.starting != true
         default: return true
         }
@@ -115,10 +113,10 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
         openWindow(config)
     }
 
-    func openProject() {
+    func openWorkspace() {
         guard !stopping else { return }
         show()
-        active?.body.sidebar.onProject?()
+        active?.body.sidebar.onWorkspace?()
     }
 
     private func openWindow(_ config: ServiceLaunch) {
@@ -150,7 +148,7 @@ private final class DesktopApplication: NSObject, NSApplicationDelegate, WindowM
         guard !stopping, let config = currentLaunch else { return }
         NSApp.activate(ignoringOtherApps: true)
         let prompt = NSAlert()
-        prompt.messageText = config.projectPort == nil ? "停止后台服务？" : "停止「\(config.workspace.lastPathComponent)」的后台服务？"
+        prompt.messageText = "停止「\(config.workspace.lastPathComponent)」的后台服务？"
         prompt.informativeText = "停止期间不再接收新消息。已接收的任务会继续处理，你仍可审批。处理完毕后服务将退出。"
         prompt.addButton(withTitle: "取消")
         prompt.addButton(withTitle: "停止服务")

@@ -250,7 +250,7 @@ async function runInputLane(lane: Sample["lane"], script: Script): Promise<Sampl
   });
   try {
     return await withPrivateProfile(async base => {
-      const options = { ...base, project: true as const, port: local.port!, idleMs: 60000 }, { p } = options;
+      const options = { ...base, port: local.port!, idleMs: 60000 }, { p } = options;
       const files = seed(options, { files: script.files, steps: [], config: "images:\n  noAutoResize: true\n" });
       const before = observeWorkspace(p.workspace);
       const fixture = { files, steps: script.steps, replies: script.replies,

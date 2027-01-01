@@ -939,19 +939,11 @@ class GateChecksTest(unittest.TestCase):
             self.write(page, html)
             with self.subTest(html=html), self.assertRaisesRegex(ValueError, 'interaction handler|prototype asset'):
                 docs.prototypes(self.root, table, files)
-        self.repo()
-        docs.archives(self.root, 'HEAD')
+        self.assertEqual(deps.repository_rules(page), [])
         for archive in ('ui-reference/', 'docs/ui-signed/M5-models/'):
-            extra = self.write(archive + 'new.html', 'draft')
-            with self.assertRaisesRegex(ValueError, 'read-only'):
-                docs.archives(self.root, 'HEAD')
-            extra.unlink()
-            old = self.root / archive / 'library.html'
-            original = old.read_bytes()
-            old.unlink()
-            with self.assertRaisesRegex(ValueError, 'read-only'):
-                docs.archives(self.root, 'HEAD')
-            old.write_bytes(original)
+            for name in ('library.html', 'new/preview.css'):
+                with self.subTest(path=archive + name), self.assertRaisesRegex(ValueError, 'retired path'):
+                    deps.repository_rules(archive + name)
 
     def test_document_consistency(self):
         content = {p.relative_to(gate.ROOT).as_posix(): p.read_text(encoding='utf-8')
@@ -1064,8 +1056,9 @@ class GateChecksTest(unittest.TestCase):
         items = {r[0] for r in docs.rows(read('cases.md'), 'M3.0.')}
         path = parity.ADAPTER + 'delivery.ts'
         examples = {path: 'await session.prompt(text, options)\nagent.prompt(text)'}
-        self.assertEqual(parity.boundaries(owners, items, examples)[0]['lines'], [2])
-        self.assertEqual(parity.boundaries(owners, items, {path: 'session.prompt(text); history.page()'}), [])
+        with self.assertRaisesRegex(ValueError, 'B09'):
+            parity.boundaries(owners, items, examples)
+        self.assertEqual(parity.boundaries(owners, items, {path: 'session.prompt(text); session.steer(text)'}), [])
         self.assertEqual(parity.boundaries(owners, items, {path: 'context.messages.includes(item.user)'}), [])
         for example in ('message.timestamp = Math.max(now, previous + 1)',
                         'messages.filter(row => row.message?.role === "user").length'):
@@ -1083,6 +1076,13 @@ class GateChecksTest(unittest.TestCase):
                         'typeof value.model !== "string"', 'registry.find(provider, id)', 'model.title.includes(query)'):
             self.assertEqual(parity.boundaries(owners, items, {setup: example}), [])
         identities = {"demo", "sample-v3", "demo/sample-v3"}
+        if source := parity.upstream_source(gate.ROOT):
+            from gate_lib import omp_inventory
+            expected = omp_inventory.model_selectors(source)
+            self.assertIn('kimi-code/k3.2-flash', expected)
+            self.assertNotIn('default', expected)
+            with self.assertRaisesRegex(ValueError, 'B03'):
+                parity.boundaries(owners, items, {setup: 'target = "kimi-code/k3.2-flash"'}, expected)
         for example in ('case "demo": return', '"sample-v3" === selected', 'const target = `demo/sample-v3`'):
             with self.subTest(example=example), self.assertRaisesRegex(ValueError, 'B03'):
                 parity.boundaries(owners, items, {setup: example}, identities)
@@ -1704,7 +1704,6 @@ extension View {
         from gate_lib import macos, milestone, signed_swift
         self.write('clients/swift/Sources/OmpClient/Client.swift', 'client')
         compiler_entry = self.write('scripts/gate_lib/macos.py', 'compile')
-        self.write('runtime/v5/authorizations.json', '{"personal":{"directory":"agent"}}')
         self.write('runtime/v5/package.json', '{"version":"1.0.0"}')
         service = self.root / 'runtime/v5/server/job.ts'
         ignore = self.root / '.gitignore'

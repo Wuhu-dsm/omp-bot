@@ -8,14 +8,14 @@ extension Desktop {
         do {
             let page = try await client.browseModels("a", provider: "two", query: "同名", role: "slow", kind: "chat", preset: "Work")
             guard let model = page.items.first, let role = page.roles.first, let dot = page.points.first,
-                  model.id == "beta", model.tools == true, model.vision == false, model.maximum == 2048,
+                  model.id == "two/beta", model.tools == true, model.vision == false, model.maximum == 2048,
                   model.clamped == ["high": "low"], model.input == ["text"], model.cost?.cacheRead == 0, model.cost?.cacheWrite == nil,
                   model.accepted == ["slow"], model.providerTitle == "第二个供应商",
-                  model.allowedFallbacks == ["alpha"], page.deletable == ["Work"],
+                  model.providerPattern == "two/*", page.deletable == ["Work"],
                   page.detail?.id == "Work", page.detail?.available == true, page.detail?.effort == "high",
                   page.detail?.roles.first?.id == role.id, page.detail?.roles.first?.effort == role.effort,
-                  page.fallbackEnabled == true, model.fallbacks == [.init("alpha", effort: "low")],
-                  page.chains.first?.owner == .init(.model, "beta"), page.chains.first?.targets == model.fallbacks,
+                  page.fallbackEnabled == true, model.fallbacks == [.init("one/alpha", effort: "low")],
+                  page.chains.first?.owner == .init(.model, model.id), page.chains.first?.targets == model.fallbacks,
                   model.cost?.input == 1.25, model.speed == 36, model.intelligence == 47, page.writable,
                   role.id == "slow", role.cycle == 2, role.effort == "low", role.section == .chat, role.custom == nil,
                   page.roles.last?.custom == true, page.detail?.roles.last?.custom == true,
@@ -24,10 +24,10 @@ extension Desktop {
             else { throw Failure.unexpected }
             let changes: [ModelChange] = [
                 .assign(role.id, model: model.id, effort: role.effort), .assign("slow"),
-                .order(["default", "slow"]), .fallback(.init(.model, model.id), targets: [.init("alpha", effort: "low")]),
+                .order(["default", "slow"]), .fallback(.init(.model, model.id), targets: [.init("one/alpha", effort: "low")]),
                 .fallback(.init(.model, model.id), targets: []), .policy(false), .policy(true),
-                .fallback(.init(.provider, "two"), targets: [.init("alpha")]),
-                .fallback(.init(.role, "slow"), targets: [.init("alpha"), .init("alpha", effort: "low")]),
+                .fallback(.init(.provider, "two"), targets: [.init("one/alpha")]),
+                .fallback(.init(.role, "slow"), targets: [.init("one/alpha"), .init("one/alpha", effort: "low")]),
                 .save("Work"), .save("Work", overwrite: true), .use("Work"), .use(nil), .delete("Work")
             ]
             for (i, change) in changes.enumerated() {

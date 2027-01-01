@@ -51,7 +51,7 @@ struct RunStatusMark: View {
         case .waiting: palette.statusBlue
         case .uncertain: palette.warning
         case .failed: palette.error
-        case .running: palette.accent
+        case .running: palette.secondary
         case .preparing, .cancelling: palette.secondary
         default: palette.muted
         }
@@ -69,13 +69,15 @@ struct RunStatusMark: View {
             case .running:
                 HStack(spacing: 2) {
                     ForEach(0..<3, id: \.self) { index in
-                        Circle().frame(width: 3, height: 3)
-                            .opacity(pulsing.wrappedValue ? 1 : 0.32)
-                            .animation(animate ? .easeInOut(duration: 0.575).repeatForever(autoreverses: true)
-                                .delay(Double(index) * 0.13) : nil, value: pulsing.wrappedValue)
+                        let height: CGFloat = animate ? (pulsing.wrappedValue ? 10 : 4) : 3
+                        Capsule().frame(width: 3, height: height)
+                            .opacity(animate && !pulsing.wrappedValue ? 0.52 : 1)
+                            .animation(animate ? .easeInOut(duration: 0.58).repeatForever(autoreverses: true)
+                                .delay(Double(index) * 0.14) : nil, value: pulsing.wrappedValue)
                     }
                 }
-                .onAppear { pulsing.wrappedValue = true }
+                .onAppear { pulsing.wrappedValue = animate }
+                .onChange(of: animate) { allowed in pulsing.wrappedValue = allowed }
                 .onDisappear { pulsing.wrappedValue = false }
             case .completed, .resolved:
                 EmptyView()
@@ -103,29 +105,18 @@ final class Sidebar: Plane, NSTextFieldDelegate {
     var filtering: Bool { filter.currentEditor() != nil }
 
     private let theme: DesktopAppearance
-    private let workspace: String
     private var runs = [Run]()
     private var current: String?
     private var titles = [String: String]()
-    private var repeated = Set<String>()
     private var focused = false
     private(set) lazy var host = NSHostingView(rootView: content())
     var onCreate, onSettings, onAccount: (() -> Void)?
-    var settingsAvailable = false {
-        didSet { if settingsAvailable != oldValue { host.rootView = content() } }
-    }
-    var accountsAvailable = false {
-        didSet { if accountsAvailable != oldValue { host.rootView = content() } }
-    }
-    var onProject: (() -> Void)? { didSet { host.rootView = content() } }
+    var settingsAvailable = false
+    var accountsAvailable = false
+    var onWorkspace: (() -> Void)?
     var onSelect, onTitle: ((String) -> Void)?
-    var settingsSelected = false {
-        didSet { if oldValue != settingsSelected { host.rootView = content() } }
-    }
-
-    init(_ theme: DesktopAppearance, workspace: String) {
+    init(_ theme: DesktopAppearance) {
         self.theme = theme
-        self.workspace = workspace
         more = Action(theme, "更多会话操作")
         clear = Action(theme, "清空搜索")
         super.init(frame: .zero)
@@ -139,12 +130,15 @@ final class Sidebar: Plane, NSTextFieldDelegate {
         searchIcon.image = NianGaoIcon.fieldSearch.image(theme, size: 18)
         searchIcon.setAccessibilityElement(false)
         filter.delegate = self
-        filter.setAccessibilityLabel("搜索会话标题或编号")
+        filter.setAccessibilityLabel("搜索会话")
         filter.maximumNumberOfLines = 1
         filter.cell?.usesSingleLineMode = true
         filter.cell?.isScrollable = true
         more.image = NianGaoIcon.more.image(theme, size: 16)
-        more.perform = { [weak self] in self?.showMenu() }
+        more.perform = { [weak self] in
+            guard let self else { return }
+            showMenu(from: more)
+        }
         clear.image = NianGaoIcon.close.image(theme, size: 13)
         clear.perform = { [weak self] in self?.resetFilter() }
         clear.isHidden = true
@@ -154,31 +148,20 @@ final class Sidebar: Plane, NSTextFieldDelegate {
     required init?(coder: NSCoder) { nil }
 
     private func content() -> SidebarContent {
-        SidebarContent(workspace: workspace, runs: runs, current: current, names: titles, repeated: repeated,
-                       query: filter.stringValue, match: match, expanded: expanded, toggleGroup: { [weak self] in
-                           guard let self else { return }
-                           expanded.toggle()
-                           match = nil
-                           host.rootView = content()
-                       },
-                       settingsSelected: settingsSelected, visible: !isHiddenOrHasHiddenAncestor,
+        SidebarContent(runs: runs, current: current, names: titles,
+                       query: filter.stringValue, match: match, expanded: expanded, visible: !isHiddenOrHasHiddenAncestor,
                        palette: theme.palette, dark: theme.isDark,
                        motion: theme.animatesControls && focused,
-                       project: onProject, account: accountsAvailable ? onAccount : nil,
-                       settingsAvailable: settingsAvailable,
-                       newWindow: { [weak self] in self?.onWindow?() },
-                       create: { [weak self] in self?.onCreate?() },
-                       settings: { [weak self] in self?.onSettings?() },
                        select: { [weak self] in self?.onSelect?($0) },
                        title: { [weak self] in self?.onTitle?($0) })
     }
 
     func apply() {
         let p = theme.palette
-        layer?.backgroundColor = p.chrome.cgColor
+        layer?.backgroundColor = p.stock.cgColor
         rule.layer?.backgroundColor = p.line.cgColor
         styleInsetField(filter, in: theme, placeholder: "搜索")
-        filter.font = theme.font(.bodyStrong)
+        filter.font = theme.font(.labelStrong, size: 13.5)
         filter.focusRingType = .none
         filter.layer?.borderWidth = 0
         searchIcon.contentTintColor = p.section
@@ -195,25 +178,66 @@ final class Sidebar: Plane, NSTextFieldDelegate {
         searchBox.layer?.borderWidth = p.highContrast || active ? DesktopStroke.focus : 1
     }
 
-    private func showMenu() {
+    func showMenu(from anchor: NSView) {
+        optionsMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 4 : -4), in: anchor)
+    }
+
+    func optionsMenu() -> NSMenu {
         let list = NSMenu()
-        func item(_ title: String, _ action: Selector) {
-            list.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        list.autoenablesItems = false
+        func item(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let option = list.addItem(withTitle: title, action: action, keyEquivalent: "")
+            option.target = self
+            option.isEnabled = enabled
         }
         item("新建会话", #selector(createSession))
         item("新建窗口", #selector(newWindow))
-        if onProject != nil { item("打开本地回环项目…", #selector(project)) }
+        if onWorkspace != nil { item("打开工作区…", #selector(openWorkspace)) }
         list.addItem(.separator())
+        if let body = window?.contentView as? Workspace {
+            let canBrowse = body.state.approval == nil && body.state.review == nil
+            item("搜索会话", #selector(searchSessions), enabled: canBrowse)
+            item(body.sidebar.isHidden ? "展开会话栏" : "收起会话栏", #selector(toggleSidebar))
+            item(expanded ? "折叠会话列表" : "展开会话列表", #selector(toggleGroup))
+            item("会话动态", #selector(activity))
+            item(body.aside.presented ? "收起侧边聊天" : "侧边聊天", #selector(sideChat),
+                 enabled: body.state.connected && canBrowse)
+            item("查看用量", #selector(usage), enabled: canBrowse)
+            if theme.options.controls.showMemory && !body.status.memory.value.isEmpty {
+                list.addItem(withTitle: body.status.memory.value, action: nil, keyEquivalent: "").isEnabled = false
+            }
+            list.addItem(.separator())
+        }
+        item(theme.isDark ? "切换到浅色" : "切换到深色", #selector(toggleTheme))
         if accountsAvailable { item("供应商与账号", #selector(accounts)) }
         item(settingsAvailable ? "设置" : "外观设置", #selector(settings))
-        list.popUp(positioning: nil, at: CGPoint(x: more.frame.minX, y: more.frame.maxY + 4), in: self)
+        return list
     }
 
     @objc private func createSession() { onCreate?() }
     @objc private func newWindow() { onWindow?() }
-    @objc private func project() { onProject?() }
+    @objc private func openWorkspace() { onWorkspace?() }
     @objc private func accounts() { onAccount?() }
     @objc private func settings() { onSettings?() }
+    @objc private func toggleTheme() { theme.toggleTheme() }
+    @objc private func toggleSidebar() { (window?.contentView as? Workspace)?.toggleSidebar() }
+    @objc private func activity() { (window?.contentView as? Workspace)?.toggleInspector() }
+    @objc private func searchSessions() { (window?.contentView as? Workspace)?.rail.search.perform?() }
+    @objc private func usage() {
+        guard let body = window?.contentView as? Workspace, !body.backdrop.coveredByPanel else { return }
+        body.dismissOverlay()
+        body.status.showUsage()
+    }
+    @objc private func sideChat() {
+        guard let body = window?.contentView as? Workspace, body.state.connected,
+              !body.backdrop.coveredByPanel, body.state.approval == nil, body.state.review == nil else { return }
+        if body.aside.presented { body.aside.close() } else { body.aside.open() }
+    }
+    @objc private func toggleGroup() {
+        expanded.toggle()
+        match = nil
+        host.rootView = content()
+    }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
         onFilterFocus?()
@@ -273,13 +297,6 @@ final class Sidebar: Plane, NSTextFieldDelegate {
 
     func update(_ list: [Run], current: String?, names: [String: String]) {
         guard list != runs || current != self.current || names != titles else { return }
-        if list != runs || names != titles {
-            var seen = Set<String>()
-            repeated.removeAll(keepingCapacity: true)
-            for run in list {
-                if let name = names[run.conversation], !seen.insert(name).inserted { repeated.insert(name) }
-            }
-        }
         runs = list
         self.current = current
         titles = names
@@ -299,7 +316,7 @@ final class Sidebar: Plane, NSTextFieldDelegate {
         super.layout()
         let width = bounds.width
         rule.place(width - 1, 0, 1, bounds.height)
-        more.place(width - 40, 18, 24, 24)
+        more.place(width - 39, 18, 24, 24)
         searchBox.place(12, 12, width - 60, 36)
         searchIcon.place(25, 21, 18, 18)
         clear.place(searchBox.frame.maxX - 28, 19, 22, 22)
@@ -310,21 +327,15 @@ final class Sidebar: Plane, NSTextFieldDelegate {
 }
 
 struct SidebarContent: View {
-    let workspace: String
     let runs: [Run]
     let current: String?
     let names: [String: String]
-    let repeated: Set<String>
     let query: String
     let match: String?
     let expanded: Bool
-    let toggleGroup: () -> Void
-    let settingsSelected, visible: Bool
+    let visible: Bool
     let palette: Palette
     let dark, motion: Bool
-    let project, account: (() -> Void)?
-    let settingsAvailable: Bool
-    let newWindow, create, settings: () -> Void
     let select, title: (String) -> Void
 
     @Namespace var selection
@@ -342,49 +353,9 @@ struct SidebarContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if query.isEmpty {
-                if let project {
-                    Button(action: project) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder").foregroundStyle(secondary)
-                            Text(workspace).truncationMode(.middle)
-                            Spacer()
-                            Image(systemName: "chevron.down").font(.desktop(.captionStrong, size: 10))
-                        }.padding(.horizontal, 12).frame(height: DesktopMetrics.rowHeight)
-                    }
-                    .help("在新窗口打开本地回环项目…")
-                    .accessibilityLabel("打开本地回环项目，当前为" + workspace)
-                } else {
-                    Text(workspace).truncationMode(.middle)
-                        .padding(.horizontal, 12).frame(height: DesktopMetrics.rowHeight)
-                        .help(workspace)
-                }
-                HStack(spacing: 0) {
-                    Button {
-                        withAnimation(motion ? DesktopMotion.selection : nil) { toggleGroup() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("会话")
-                            Image(systemName: "chevron.right").font(.desktop(.captionStrong, size: 10))
-                                .rotationEffect(.degrees(expanded ? 90 : 0))
-                        }.padding(.horizontal, 10).frame(height: 30)
-                    }
-                    .accessibilityLabel(expanded ? "收起会话列表" : "展开会话列表")
-                    Spacer()
-                    Button(action: create) {
-                        Image(systemName: "plus").frame(width: 24, height: 24)
-                    }
-                    .help("新建会话")
-                    .accessibilityLabel("新建会话")
-                }
-                .font(.desktop(.bodyStrong))
-                .foregroundStyle(Color(nsColor: contrast == .increased ? palette.ink : palette.section))
-                .padding(.trailing, 4)
-                .frame(height: DesktopMetrics.rowHeight)
-            }
+        Group {
             if expanded || !query.isEmpty { conversations }
-            else { Spacer() }
+            else { Color.clear.accessibilityHidden(true) }
         }
         .padding(.horizontal, 12)
         .foregroundStyle(ink)
@@ -401,7 +372,7 @@ struct SidebarContent: View {
             let target = (match ?? current).flatMap { key in matches.first { $0.conversation == key } }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
                         if matches.isEmpty {
                             Text(query.isEmpty ? "暂无会话" : "没有匹配的会话").font(.desktop(.caption)).foregroundStyle(secondary)
                                 .padding(.horizontal, 10).frame(height: 32)
@@ -428,53 +399,51 @@ struct SidebarContent: View {
         }
     }
 
-    func detail(for key: String) -> String? {
-        guard let name = names[key], repeated.contains(name) else { return nil }
-        let siblings = runs.lazy.map(\.conversation).filter { $0 != key && names[$0] == name }
-        var length = 6
-        while length < key.count, siblings.contains(where: { $0.hasPrefix(key.prefix(length)) }) {
-            length += 1
+    func rowTitle(for key: String) -> String { names[key] ?? "会话" }
+
+    @ViewBuilder
+    private func status(for state: RunState, selected: Bool) -> some View {
+        if selected && state == .completed {
+            Image(systemName: "checkmark")
+                .font(.desktop(.captionStrong, size: 11))
+                .foregroundStyle(ink)
+                .frame(width: RunStatusMark.slotWidth, height: RunStatusMark.slotWidth)
+                .accessibilityHidden(true)
+        } else {
+            RunStatusMark(state: state, palette: palette, motion: motion)
         }
-        return String(key.prefix(length))
     }
 
     private func row(_ run: Run) -> some View {
         let key = run.conversation
-        let name = names[key] ?? "会话 · " + String(key.prefix(8))
-        let detail = detail(for: key)
-        let label = detail.map { name + " · " + $0 } ?? name
+        let name = rowTitle(for: key)
         let selected = current == key
         let state = run.sidebarStatus
         return Button { select(key) } label: {
-            HStack(spacing: 9) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.desktop(.body))
-                    if !query.isEmpty {
-                        Text(key).font(.desktop(.caption)).foregroundStyle(secondary).truncationMode(.middle)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                if let detail, query.isEmpty {
-                    Text(detail).font(.desktop(.caption)).foregroundStyle(secondary).fixedSize()
-                }
-                RunStatusMark(state: state, palette: palette, motion: motion)
+            HStack(spacing: 10) {
+                SessionArtwork(conversation: key)
+                Text(name).font(.desktop(selected ? .labelStrong : .label, size: 13.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                status(for: state, selected: selected)
                     .id(state)
                     .transition(.opacity)
                     .animation(motion ? DesktopMotion.hover : nil, value: state)
             }
-            .padding(.horizontal, 12).frame(height: query.isEmpty ? DesktopMetrics.rowHeight : 48)
+            .padding(.leading, 8).padding(.trailing, 10).frame(height: 45)
             .foregroundStyle(ink)
         }
         .background {
             if selected {
-                DesktopSurface(palette: palette, role: .row).matchedGeometryEffect(id: "selected", in: selection)
+                DesktopSurface(palette: palette, role: dark ? .row : .badge)
+                    .matchedGeometryEffect(id: "selected", in: selection)
             }
             if match == key {
                 RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius)
                     .strokeBorder(Color(nsColor: palette.focus), lineWidth: DesktopStroke.focus)
             }
         }
-        .help(label + " · " + state.label)
-        .accessibilityLabel(Text(label))
+        .help(name + " · " + state.label)
+        .accessibilityLabel(Text(name))
         .accessibilityValue(Text(state.label))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

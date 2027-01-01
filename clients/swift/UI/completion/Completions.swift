@@ -192,7 +192,7 @@ final class Completions: Plane {
             guard !input.chipRanges().contains(where: { NSLocationInRange(offset, $0) }) else { return }
             start = i
         } else {
-            guard selection.lowerBound == source.endIndex, !prefix.contains("@s:") else { return }
+            guard selection.lowerBound == source.endIndex, !ProtectedPaste.matches(String(prefix)) else { return }
             // Only frame the two IPC fields. The SDK decides word boundaries and prose eligibility.
             guard let tail = prefix.last, !tail.isWhitespace, prefix.utf16.count <= 20_000,
                   String(tail).utf16.count <= 96 else { return }
@@ -244,7 +244,7 @@ final class Completions: Plane {
                 resourceGeneration = page.generation
                 let choices = page.items.compactMap { CompletionItem(mention: $0) }
                 let category = typed == "" ? ReferenceTabs.labels[active] : ""
-                if body.editor.attachments.project && choices.isEmpty && (scope == "int" || scope == "ssh") {
+                if body.editor.attachments.workspace != nil && choices.isEmpty && (scope == "int" || scope == "ssh") {
                     show([], "当前项目没有已授权且接通的" + ReferenceTabs.labels[active])
                 } else { show(choices, "没有可用的" + category + "匹配项") }
             } catch {
@@ -271,8 +271,8 @@ final class Completions: Plane {
             }
             let separated = input.string[at.upperBound...].first?.isWhitespace == true
             let insertion = separated ? item.value : item.replacement
-            if body.editor.attachments.project && (item.kind == "s" || item.kind == "int") {
-                show([], item.kind == "s" ? "正在确认保护引用…" : "正在确认集成资源…")
+            if body.editor.attachments.workspace != nil && item.kind == "int" {
+                show([], "正在确认集成资源…")
                 task = confirmReference(item, insertion: insertion, replacing: range) { [weak self] in self?.show([], $0) }
             } else {
                 dismiss()
@@ -353,7 +353,7 @@ final class Completions: Plane {
             }
             // A dismissed action or restored filter cannot bypass list selection and reach the model.
             guard DesktopCommand.isAction(input.string) ||
-                  body.state.service?.canConfigureModels == true && projectMenu.isUnavailable(input.string) else { return false }
+                  body.state.service?.workspace != nil && projectMenu.isUnavailable(input.string) else { return false }
             changed()
             return true
         }

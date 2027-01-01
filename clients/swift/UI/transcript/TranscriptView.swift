@@ -150,10 +150,17 @@ final class TranscriptView: Plane {
     private var streamingID: String?
     private var awaiting = false
     private var open: [String: Set<String>] = [:]
+    private var groupChoices: [String: [String: Bool]] = [:]
+    private let sendClock = WindowFrameClock()
+    private var sendTravel: (start: TimeInterval, from: CGFloat)?
+    private var newConversation = true
     private var reading: [String: Anchor] = [:]
     private var rebuilding = false
     private var dirty = true
     var onLink: ((URL) -> Void)? { didSet { document.onLink = onLink } }
+    var onOpenToolResult: ((ToolReadingResult) -> Void)? {
+        didSet { document.onOpenToolResult = onOpenToolResult }
+    }
     var selectedImageNames: [String] { document.selectedImageNames }
     var selectedImageNumbers: [Int?] { document.selectedImageNumbers }
     var onImage: (([Data], Int) -> Void)? { didSet { document.onImage = onImage } }
@@ -163,7 +170,10 @@ final class TranscriptView: Plane {
         didSet { if hasEarlier != oldValue { invalidate() } }
     }
 
-    var readingID: String? { conversation.flatMap { reading[$0]?.id } }
+    var readingID: String? {
+        guard let anchor = conversation.flatMap({ reading[$0] }) else { return nil }
+        return anchor.kind == .toolGroup ? ToolGroup.firstLineID(anchor.id) : anchor.id
+    }
 
     var readingRect: NSRect {
         let width = document.columnWidth
@@ -188,13 +198,25 @@ final class TranscriptView: Plane {
         pane.contentView.automaticallyAdjustsContentInsets = false // Preserve the measured height when tiling.
         pane.documentView = document
         pane.onScroll = { [weak self] in self?.positionChanged() }
-        pane.onUserScroll = { [weak self] in self?.rail.activity() }
+        pane.onUserScroll = { [weak self] in
+            self?.rail.activity()
+            self?.releaseSentAnchor()
+        }
         pane.onReachTop = { [weak self] in
             if self?.hasEarlier == true, self?.visibleRows.lowerBound == 0 { self?.onEarlier?() }
         }
         document.onEarlier = { [weak self] in self?.onEarlier?() }
         document.onReflow = { [weak self] in self?.invalidate() }
         document.onToggle = { [weak self] id in self?.change(id) }
+        document.onToggleToolGroup = { [weak self] group, expanded in
+            guard let self, let conversation else { return }
+            groupChoices[conversation, default: [:]][group.key] = !expanded
+            if expanded, let saved = reading[conversation], group.span.upperBound <= rendered.count,
+               rendered[group.span].contains(where: { $0.id == saved.id }) {
+                reading[conversation] = Anchor(id: group.key, kind: .toolGroup, offset: 0)
+            }
+            invalidate()
+        }
         jump.radius = 16
         jump.image = NianGaoIcon.latest.image(theme, size: 18)
         jump.perform = { [weak self] in self?.returnToTail() }
@@ -217,6 +239,9 @@ final class TranscriptView: Plane {
         guard self.conversation != conversation || lines != items || self.streamingID != streamingID
                 || self.awaiting != awaiting || submitted != nil else { return }
         if self.conversation != conversation {
+            stopSendTravel()
+            document.submittedID = nil
+            newConversation = true
             rail.rest()
             document.sources.removeAll()
             document.setSelectedRange(NSRange(location: 0, length: 0))
@@ -226,6 +251,14 @@ final class TranscriptView: Plane {
             rendered.removeLast()
         }
         if self.conversation != conversation || submitted != nil { document.beginEntrance(submitted) }
+        if let submitted {
+            if let conversation { reading[conversation] = nil }
+            document.submittedID = submitted
+            if theme.animatesControls {
+                sendTravel = (CACurrentMediaTime(), pane.contentView.bounds.minY)
+                sendClock.start(in: window) { [weak self] now, _ in self?.advanceSentAnchor(at: now) }
+            }
+        }
         // Only update the scroll fraction when the visible history slice stays unchanged and off the tail.
         let keepWindow = !dirty && !rebuilding && self.conversation == conversation && submitted == nil
             && visibleRows.upperBound < lines.count && visibleRows.upperBound < items.count
@@ -242,6 +275,7 @@ final class TranscriptView: Plane {
 
     func confirm(_ request: String, as id: String) {
         document.confirm(request, as: id)
+        if document.submittedID == request { document.submittedID = id }
     }
 
     func toggleThinking() {
@@ -260,6 +294,30 @@ final class TranscriptView: Plane {
     }
 
     private var limit: CGFloat { max(0, document.frame.height - pane.contentSize.height) }
+
+    private func stopSendTravel() {
+        sendClock.stop()
+        sendTravel = nil
+    }
+
+    private func releaseSentAnchor() {
+        guard document.submittedID != nil else { return }
+        stopSendTravel()
+        document.submittedID = nil
+        positionChanged()
+        dirty = true
+        needsLayout = true
+    }
+
+    private func advanceSentAnchor(at now: TimeInterval) {
+        guard let motion = sendTravel, !rebuilding, !dirty else { return }
+        let end = !theme.animatesControls || now >= motion.start + 0.65
+        let left = max(0, 1 - (now - motion.start) / 0.65)
+        let origin = end ? limit : limit + (motion.from - limit) * left * left * left
+        if end { stopSendTravel() }
+        pane.contentView.scroll(to: NSPoint(x: 0, y: min(limit, max(0, origin))))
+        pane.reflectScrolledClipView(pane.contentView)
+    }
 
     private func invalidate() {
         rendered = []
@@ -296,7 +354,7 @@ final class TranscriptView: Plane {
         pane.layoutSubtreeIfNeeded()
         rail.place(railX, 4, 12, bounds.height - 8)
         if dirty || reflow {
-            let index = anchor.flatMap { saved in lines.firstIndex { $0.id == saved.id } } ?? lines.count
+            let index = readingID.flatMap { line in lines.firstIndex { $0.id == line } } ?? lines.count
             var first = max(0, min(lines.count - Self.capacity, index - 128))
             // Keep the TextKit backing range stable while appending to a partially scrolled selection.
             if index < lines.count, let start = rendered.first,
@@ -305,12 +363,28 @@ final class TranscriptView: Plane {
             let range = first..<min(lines.count, first + Self.capacity)
             let slice = Array(lines[range])
             let atEnd = range.upperBound == lines.count
-            let prefix = reflow || visibleRows.lowerBound != first ? 0 : zip(rendered, slice).prefix { $0 == $1 }.count
+            var prefix = reflow || visibleRows.lowerBound != first ? 0 : zip(rendered, slice).prefix { $0 == $1 }.count
+            // If a changed suffix joins a previously drawn group, redraw that group
+            // from its beginning. An ordinary text delta leaves the preceding group intact.
+            let groups = ToolGroup.runs(in: slice)
+            if let anchor, anchor.kind == .tool, let conversation,
+               let offset = slice.firstIndex(where: { $0.id == anchor.id }),
+               let group = groups.first(where: { $0.span.contains(offset) }),
+               groupChoices[conversation]?[group.key] != true {
+                groupChoices[conversation, default: [:]][group.key] = true
+                prefix = min(prefix, group.span.lowerBound)
+            }
+            if let group = groups.first(where: { $0.span.contains(prefix) }) { prefix = group.span.lowerBound }
+            if prefix < rendered.count, rendered[prefix].operation != nil {
+                while prefix > 0, slice[prefix - 1].operation != nil { prefix -= 1 }
+            }
             visibleRows = range
             let restore = prefix == 0 ? selectedSpan() : nil
             document.load(slice, open: open[conversation ?? ""] ?? [], earlier: hasEarlier && first == 0,
                           size: pane.contentSize, keeping: prefix, streamingID: atEnd ? streamingID : nil,
-                          awaiting: atEnd && awaiting)
+                          awaiting: atEnd && awaiting, groups: Dictionary(uniqueKeysWithValues: groups.map { ($0.span.lowerBound, $0) }),
+                          groupChoices: groupChoices[conversation ?? ""] ?? [:], sameConversation: !newConversation)
+            newConversation = false
             // Bounds can overlap or be empty after rich text layout. Only skip whole runs
             // when both edges are monotone in the new TextKit geometry.
             let blocks = document.blocks
@@ -338,11 +412,14 @@ final class TranscriptView: Plane {
                 target = message.frame.minY
             }
         }
-        pane.contentView.scroll(to: NSPoint(x: 0, y: min(limit, max(0, target))))
-        pane.reflectScrolledClipView(pane.contentView)
+        if sendTravel == nil {
+            pane.contentView.scroll(to: NSPoint(x: 0, y: min(limit, max(0, target))))
+            pane.reflectScrolledClipView(pane.contentView)
+        }
         dirty = false
         rebuilding = false
-        positionChanged(retaining: target >= 0 && target <= limit ? anchor : nil)
+        if sendTravel != nil { advanceSentAnchor(at: CACurrentMediaTime()) }
+        else { positionChanged(retaining: target >= 0 && target <= limit ? anchor : nil) }
     }
 
     // Track a character on the first visible line so a live column resize rewraps
@@ -391,9 +468,37 @@ final class TranscriptView: Plane {
         }
     }
 
+    func result(_ id: String, matching query: String = "", occurrence: Int = 0) -> ToolReadingResult? {
+        guard var result = lines.first(where: { $0.id == id })?.toolResult else { return nil }
+        guard !query.isEmpty else { return result }
+        let text = result.output as NSString
+        var start = 0
+        var remaining = occurrence
+        while start < text.length {
+            let found = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
+                                   range: NSRange(location: start, length: text.length - start))
+            guard found.location != NSNotFound else { break }
+            if remaining == 0 {
+                result.selection = found
+                break
+            }
+            remaining -= 1
+            start = NSMaxRange(text.paragraphRange(for: found))
+        }
+        return result
+    }
+
     func reveal(_ id: String, matching query: String = "", occurrence: Int = 0) {
-        guard let conversation, let line = lines.first(where: { $0.id == id }) else { return }
-        let kind: TranscriptDocument.Block.Kind = query.isEmpty && line.role == "user" && !line.images.isEmpty ? .media : .body
+        guard let conversation, let index = lines.firstIndex(where: { $0.id == id }) else { return }
+        releaseSentAnchor()
+        let line = lines[index]
+        let kind: TranscriptDocument.Block.Kind
+        if line.operation != nil {
+            kind = .tool
+            rendered = []
+        } else {
+            kind = query.isEmpty && line.role == "user" && !line.images.isEmpty ? .media : .body
+        }
         reading[conversation] = Anchor(id: id, kind: kind, offset: 0)
         dirty = true
         needsLayout = true
@@ -425,6 +530,7 @@ final class TranscriptView: Plane {
     }
 
     func returnToTail() {
+        releaseSentAnchor()
         if let conversation { reading[conversation] = nil }
         document.setSelectedRange(NSRange(location: 0, length: 0))
         dirty = true
@@ -433,6 +539,7 @@ final class TranscriptView: Plane {
     }
 
     private func move(to fraction: CGFloat) {
+        releaseSentAnchor()
         if lines.count > Self.capacity {
             if fraction >= 1 { returnToTail() }
             else { reveal(lines[Int(fraction * CGFloat(lines.count - 1))].id) }
@@ -480,6 +587,7 @@ final class TranscriptView: Plane {
         }
         jump.isHidden = bottom
         updateRail(at: y)
+        if sendTravel != nil { return }
         guard let conversation, !lines.isEmpty else { return }
         if !bottom, let block = document.blocks[firstBlock...].first(where: { $0.kind != .earlier && $0.frame.maxY >= y }) {
             if let saved, saved.character != nil, saved.id == block.id, saved.kind == block.kind {

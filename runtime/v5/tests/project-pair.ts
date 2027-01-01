@@ -4,8 +4,7 @@ import { dirname, join } from "node:path";
 import { childEnv, type Options, type Profile } from "../profile.ts";
 import { until, type Peer } from "./fixture.ts";
 import type { ToolSnapshot } from "../protocol.ts";
-import type { Grant } from "../project.ts";
-import { attach, instance, launch, preloadSdk, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, fixtureSdkRoot, instance, launch, loopbackModelRole, seedLoopbackModels, stopPrivateService, streamReply, withPrivateProfile, type FixtureOptions } from "./host.ts";
 import { comparePair, lastStop, terminal, type Sample } from "./paired.ts";
 import { hash } from "./rich-input.ts";
 import { callTools, type ToolCall, type WirePost } from "./tool-scenario.ts";
@@ -16,22 +15,24 @@ import { responseText } from "./project-reply.ts";
 export type Step = {
   prompt: string; reply: string; model?: string; effort?: string; calls?: ToolCall[][];
   approvals?: boolean[]; image?: string; conversation?: string;
+  waitingForJob?: string;
   classify?: "low" | "high" | "max";
 };
 export type Script = {
   steps: Step[];
   files?: Record<string, string>;
   config?: string;
-  grant?: Grant;
   flags?: string[];
   sdkDefaultEdit?: boolean;
+  toolSettings?: string;
+  commands?: boolean;
   roleModel?: string;
   responses?: boolean;
   inspectTools?: boolean;
   acceptRound?: (request: Body, index: number) => boolean;
   prepare?: (p: Profile, lane: Sample["lane"]) => void | Promise<void>;
   inspect?: (sample: Live, p: Profile) => void | Promise<void>;
-  before?: (options: Options, lane: Sample["lane"]) => void | Promise<void>;
+  before?: (options: FixtureOptions, lane: Sample["lane"]) => void | Promise<void>;
 };
 export type Body = WirePost & {
   prompt_cache_key?: string; input?: unknown[]; service_tier?: string; reasoning?: { effort: string };
@@ -47,12 +48,13 @@ type Entry = {
 };
 type Window = {
   pid: number; runs: string[]; drafts: string[]; replies: string[]; visible: boolean; models: string[]; levels: string[];
+  decisions: { call: string; allow: boolean }[];
 };
 export type Live = Omit<Sample, "requests"> & { requests: Wire[]; rows: Entry[]; view?: Window; session: string;
-  directory?: string[]; inventory?: ToolSnapshot["inventory"]; };
+  directory?: string[]; inventory?: ToolSnapshot["inventory"]; progress?: ToolSnapshot["items"]; };
 export type SDKRow = {
   customType?: string;
-  data?: { toolCallId?: string; toolName?: string; args?: unknown; approved?: boolean; approvalMode?: string };
+  data?: { toolCallId?: string; parentToolCallId?: string; toolName?: string; args?: unknown; approved?: boolean; approvalMode?: string };
   message?: { role: string; toolCallId?: string; toolName?: string; isError?: boolean;
     details?: { wallTimeMs?: number; wallTimeNoticeEmitted?: boolean; exitCode?: number; diff?: string; firstChangedLine?: number;
       meta?: { truncation?: { artifactId?: string } }; toolCommands?: unknown[] } };
@@ -80,9 +82,9 @@ export function execution(sample: Live) {
 const endpoint = "https://api.kimi.com/coding/v1/messages";
 const openai = "https://api.openai.com/v1/responses";
 const settings = [
-  "composer:", "  predictions: false", "tools:", "  approvalMode: always-ask", "  commands: false",
+  "composer:", "  predictions: false",
   "launch:", "  enabled: false", "models:", "  offline: true", "  noJudge: true", "  noSpotlight: true",
-  "tui:", "  renderMermaid: false", "  renderSvg: false", "  autoGraph: off", "  renderEmbeds: false", "retry:", "  enabled: false", "",
+  "retry:", "  enabled: false", "",
 ].join("\n");
 
 export function seed(options: Options, script: Script) {
@@ -91,19 +93,19 @@ export function seed(options: Options, script: Script) {
     cwd: p.workspace, env: childEnv(options),
   });
   if (init.exitCode !== 0) throw Error("cannot initialize fixture repository");
-  const config = script.sdkDefaultEdit ? settings : "edit:\n  mode: replace\n" + settings;
-  const base = script.grant?.commands ? config.replace("  commands: false", "  commands: true") +
-    "dev:\n  autoqa: false\nastEdit:\n  enabled: true\n" : config;
-  const render = script.grant?.render ? base.replace("renderMermaid: false", "renderMermaid: true")
-    .replace("renderSvg: false", "renderSvg: true") : base;
-  const files = { ...script.files, "agent/config.yml": render + (script.config ?? "") };
+  const custom = script.config ?? "";
+  const config = settings + "tools:\n  commands: " + (script.commands ?? false) + "\n" + (script.toolSettings ?? "");
+  const edit = script.sdkDefaultEdit ? config : "edit:\n  mode: replace\n" + config;
+  const render = /^tui:/m.test(custom) ? "" : "tui:\n  renderMermaid: false\n  renderSvg: false\n  autoGraph: off\n  renderEmbeds: false\n";
+  const defaults = /^modelRoles:/m.test(custom) ? "" : loopbackModelRole;
+  const files = { ...script.files, "agent/config.yml": edit + render + defaults + custom };
   for (const [name, data] of Object.entries(files)) {
     const path = join(p.root, name);
     if (!path.startsWith(p.root + "/")) throw Error("outside fixture");
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, data, { mode: 0o600 });
   }
-  if (script.grant) writeFileSync(join(p.root, "project.json"), JSON.stringify(script.grant), { mode: 0o600 });
+  seedLoopbackModels(p);
   return Object.entries(files).map(([name]) => [name, hash(readFileSync(join(p.root, name)))]);
 }
 
@@ -127,23 +129,7 @@ export function changes(before: Map<string, string>, after: Map<string, string>)
     .map(name => [name, before.get(name), after.get(name)]);
 }
 
-export function interceptProject(options: Options, local: URL, recall = false) {
-  // Only replace transport outside the upstream CLI. Never inject expected requests.
-  return preloadSdk(options, [
-    "const send = globalThis.fetch;",
-    "globalThis.fetch = (input, init) => {",
-    "  const req = new Request(input, init);",
-    '  if (req.method !== "POST") return Promise.resolve(new Response(null, {status: 403}));',
-    recall ? "  if (req.url.startsWith(" + JSON.stringify(local.origin + "/v1/default/banks/") +
-      ")) return send(req, {redirect: 'error'});" : "",
-    "  const endpoint = req.url === " + JSON.stringify(openai) + " ? '/v1/responses' : '/v1/messages';",
-    "  return send(" + JSON.stringify(local.origin) + " + endpoint, {",
-    '    method: "POST", redirect: "error", body: req.body, signal: req.signal,',
-    '    headers: {source: req.url, "content-type": "application/json"}',
-    "  });",
-    "};",
-  ].join("\n"));
-}
+export const interceptProject = fixtureSdkRoot;
 
 function review(p: Profile, requests: Wire[], steps: Step[], view?: Window) {
   const files = readdirSync(p.sessions).filter(f => f.endsWith(".jsonl"));
@@ -170,33 +156,32 @@ function review(p: Profile, requests: Wire[], steps: Step[], view?: Window) {
   const users = rows.filter(r => r.message?.role === "user");
   const answers = rows.filter(r => r.message?.role === "assistant" && r.message.stopReason === "stop");
   expect(users.length).toBe(steps.length);
-  expect(answers.length).toBe(steps.length);
-  for (const [i, step] of steps.entries()) {
-    expect(answers[i]!.message!.content.some(block => block.text === step.reply)).toBe(true);
+  const expectedAnswers = steps.flatMap(step => step.waitingForJob ? [step.waitingForJob, step.reply] : [step.reply]);
+  expect(answers.length).toBe(expectedAnswers.length);
+  for (const [i, reply] of expectedAnswers.entries()) {
+    expect(answers[i]!.message!.content.some(block => block.text === reply)).toBe(true);
   }
   const receipts = rows.filter(r => r.customType === "omp-bot.v5.completed");
   expect(receipts.length).toBe(view ? steps.length : 0);
   if (view) {
     expect(receipts.map(r => r.data?.id)).toEqual(view.runs);
-    expect(receipts.map(r => r.data?.answer)).toEqual(answers.map(r => r.id));
+    const delivered = answers.filter(row => steps.some(step => row.message!.content.some(block => block.text === step.reply)));
+    expect(receipts.map(r => r.data?.answer)).toEqual(delivered.map(r => r.id));
   }
   for (const { body, source } of requests)
     expect((source === openai ? body.prompt_cache_key : JSON.parse(body.metadata.user_id).session_id) === session).toBe(true);
   return { session, history, rows, stops: [lastStop(rows)] };
 }
 
-// /tools shows the live SDK active set followed by the mounted commands.
-// It is a scrolling native TUI panel, so capture each page before continuing.
+// Read the initially visible rows from the real TUI report. The paired
+// run compares the full tool declarations at the receiving model.
 async function toolDirectory(tty: Awaited<ReturnType<typeof openTUI>>) {
   tty.clear();
   tty.write("/tools");
   await tty.paint("/tools", "tool directory command");
   tty.write("\r");
   await tty.paint("Available Tools", "live tool directory");
-  for (let page = 0; page < 5; page++) {
-    tty.write("\x1b[6~");
-    await Bun.sleep(130);
-  }
+  await tty.paint("to close", "complete tool directory paint");
   const screen = tty.screen();
   const page = tty.hasOsc("\x1b[?1049h");
   const names = new Set(Array.from(screen.matchAll(/(?:^|[\r\n])│\s*│\s*([a-z][a-z0-9_.-]*)\s*│/g), m => m[1]!));
@@ -235,7 +220,7 @@ export async function approveCalls(tty: Awaited<ReturnType<typeof openTUI>>, app
 }
 
 export async function laneRun(lane: Sample["lane"], script: Script): Promise<Live> {
-  const { steps, grant } = script;
+  const { steps } = script;
   const requests: Wire[] = [];
   let observer: Peer | undefined, directory: string[] | undefined, inventory: ToolSnapshot["inventory"];
   const rounds = steps.flatMap(step => [
@@ -272,26 +257,27 @@ export async function laneRun(lane: Sample["lane"], script: Script): Promise<Liv
       requests.push({ body, source, calls });
       // The SDK retains the output item identity in its text signature. Both
       // mock providers receive the same random reply and stable item ID.
-      return calls ? callTools(...calls) : script.responses ?
+      // An explicit empty call list lets the SDK yield while a promoted tool job is running.
+      if (calls) return calls.length ? callTools(...calls) : streamReply(step.waitingForJob!);
+      return script.responses ?
         responseText(step.reply, hash(Buffer.from(step.reply)).slice(0, 20)) : streamReply(step.reply);
     },
   });
   try {
     return await withPrivateProfile(async base => {
-      const options = { ...base, port: wire.port!, project: true as const, idleMs: 90000, approvalMs: 20000 };
+      const options: FixtureOptions = { ...base, port: wire.port!, idleMs: 90000, approvalMs: 20000 };
       const { p } = options;
       const files = seed(options, script);
       await script.prepare?.(p, lane);
       const before = observeWorkspace(p.workspace);
-      const fixture = { files, before: [...before], grant, steps };
+      const fixture = { files, before: [...before], steps };
       let pid: number, drafts: string[], replies: string[], view: Window | undefined;
       if (lane === "tui") {
         const config = interceptProject(options, wire.url);
         await script.before?.(options, lane);
-        const flags = [...grant?.tools?.length ? ["--tools", grant.tools.join(",")] : [],
-          ...grant?.system ? ["--system-prompt", grant.system] : [], ...script.flags ?? []];
+        const flags = script.flags ?? [];
         const tty = await openTUI(options, config, flags, false, {
-          none: grant?.tools?.length === 0, commands: grant?.commands, roleModel: script.roleModel,
+          roleModel: script.roleModel, rows: script.inspectTools ? 120 : undefined,
         });
         pid = tty.pid; drafts = []; replies = [];
         try {
@@ -311,7 +297,7 @@ export async function laneRun(lane: Sample["lane"], script: Script): Promise<Liv
         } catch (e) { await tty.dispose(); throw e; }
         expect(existsSync(p.db)).toBe(false);
       } else {
-        const host = launch(options, ["--loopback", "--project"]);
+        const host = launch(options);
         if (await host.exited !== 0) throw Error("project service unavailable");
         await script.before?.(options, lane);
         if (script.inspectTools) observer = await attach(options, undefined, ["desktop", "tools"]);
@@ -330,7 +316,8 @@ export async function laneRun(lane: Sample["lane"], script: Script): Promise<Liv
       expect(replies).toEqual(steps.map(step => step.reply));
       const effects = changes(before, observeWorkspace(p.workspace));
       const sample = { lane, fixture, input: drafts, events: replies, requests, effects, pid, roots: [p.root],
-        ...review(p, requests, steps, view), view, directory, inventory };
+        ...review(p, requests, steps, view), view, directory, inventory,
+        progress: observer?.frames.filter(frame => frame.method === "tool.changed").map(frame => frame.params as ToolSnapshot["items"][number]) };
       await script.inspect?.(sample, p);
       return sample;
     });
@@ -349,32 +336,43 @@ export async function twins(script: Script) {
 }
 
 // Only the SDK's clock is variable. Never strip a matching line from unmarked stdout.
-export async function bashText(raw: string, details: { wallTimeMs?: number; wallTimeNoticeEmitted?: boolean }) {
+export async function bashText(raw: string, details: NonNullable<NonNullable<SDKRow["message"]>["details"]>) {
   const root = join(process.env.V5_SDK_ROOT!, "packages/coding-agent/src/tools");
-  const { WALL_TIME_NOTICE_MIN_MS, formatWallTimeNotice } = await import(join(root, "details/bash.ts"));
+  const { WALL_TIME_NOTICE_MIN_MS, formatWallTimeNotice, formatExitCodeNotice } = await import(join(root, "details/bash.ts"));
   const { wallTimeMs, wallTimeNoticeEmitted } = details;
   if (wallTimeMs === undefined || wallTimeNoticeEmitted !== (wallTimeMs >= WALL_TIME_NOTICE_MIN_MS))
     throw Error("inconsistent SDK timing");
   if (!wallTimeNoticeEmitted) return raw;
   const suffix = "\n\n" + formatWallTimeNotice(wallTimeMs);
-  if (!raw.endsWith(suffix)) throw Error("missing SDK duration");
-  const { stripTrailingNotice } = await import(join(root, "output-meta-format.ts"));
-  return stripTrailingNotice(raw, suffix, false) as string;
+  const { formatOutputNotice, stripTrailingNotice } = await import(join(root, "output-meta-format.ts"));
+  const exitNotice = details.exitCode === undefined ? "" : "\n\n" + formatExitCodeNotice(details.exitCode);
+  const footer = exitNotice + formatOutputNotice(details.meta);
+  if (!raw.endsWith(suffix + footer)) throw Error("missing SDK duration");
+  const body = raw.slice(0, raw.length - footer.length);
+  return (stripTrailingNotice(body, suffix, false) as string) + footer;
 }
 
-export async function mountedComparison(pair: readonly [Live, Live], id: string) {
+type StoredToolResult = Pick<NonNullable<Entry["message"]>, "toolCallId" | "content">;
+
+export async function bashComparison(pair: readonly [Live, Live], id: string, options: {
+  exitCode?: number;
+  storedResults?: (history: unknown) => StoredToolResult[];
+} = {}) {
+  const { exitCode, storedResults = (history: unknown) => history as StoredToolResult[] } = options;
+  const isError = exitCode !== undefined;
   async function project(sample: Live) {
     const records = sample.rows.filter(r => r.message?.toolCallId === id);
     expect(records).toHaveLength(1);
     const message = records[0]!.message!;
     const sdk: NonNullable<SDKRow["message"]> = message;
-    expect(sdk).toMatchObject({ role: "toolResult", toolName: "bash", isError: false });
+    expect(sdk).toMatchObject({ role: "toolResult", toolName: "bash", isError });
+    expect(sdk.details?.exitCode).toBe(exitCode);
     expect(message.content).toHaveLength(1);
     const raw = message.content[0]!.text!;
     const value = await bashText(raw, sdk.details!);
     const requests = structuredClone(sample.requests);
-    const history = structuredClone(sample.history) as NonNullable<Entry["message"]>[];
-    const result = history.filter(m => m.toolCallId === id);
+    const history = structuredClone(sample.history);
+    const result = storedResults(history).filter(m => m.toolCallId === id);
     expect(result).toHaveLength(1);
     expect(result[0]!.content).toEqual(message.content);
     result[0]!.content[0]!.text = value;
@@ -383,6 +381,7 @@ export async function mountedComparison(pair: readonly [Live, Live], id: string)
     for (const { body } of requests.slice(index + 1)) {
       const blocks = body.messages.flatMap(m => m.content).filter(b => b.type === "tool_result" && b.tool_use_id === id);
       expect(blocks).toHaveLength(1);
+      expect(!!blocks[0]!.is_error).toBe(isError);
       const content = blocks[0]!.content;
       expect(content).toEqual(message.content);
       if (Array.isArray(content)) content[0]!.text = value;

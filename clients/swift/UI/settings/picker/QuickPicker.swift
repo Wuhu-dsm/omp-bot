@@ -8,16 +8,16 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
     unowned let workspace: Workspace
     var models: ModelMenu { workspace.completions.modelsMenu }
     var look: DesktopAppearance { workspace.look }
-    let card, detail: Panel
+    let card: Panel
+    let dismiss: Action
     let search = NSTextField()
     let results = QuickResults()
     let ribbon: EffortRibbon
     private let lens = NSImageView()
     private let divider = Plane(), rule = Plane()
-    private let note = caption()
-    private lazy var columns = NSHostingView(rootView: metrics)
+    private let note = caption(), total = caption(), task = caption("任务模型"), keys = caption()
     private(set) lazy var rail = NSHostingView(rootView: filters)
-    private var frontier: NSHostingView<ModelFrontier>?
+    private(set) lazy var detail = NSHostingView(rootView: preview)
     private let savedRange: NSRange
     private let initial: Scope
     private(set) var scope: Scope
@@ -29,26 +29,32 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
     private var provider: String?
     private var pending: ModelSelection?
     private var entries = [QuickEntry]()
-    private var narrow = false
+    private var chartScope = Set<String>()
     private(set) var focus: String?
     private(set) var page: ModelCenter?
     private var current: ModelSelection? {
         scope == .turn ? models.once ?? models.selected : models.selected
     }
     private var activeID: String? { scope == .task ? models.taskModel ?? models.sessionModel : current?.model }
-    private var roles: Bool { scope != .task && search.stringValue.hasPrefix("@") }
+    private var roles: Bool { scope != .task && search.stringValue.trimmingCharacters(in: .whitespaces).hasPrefix("@") }
     private var providers: [String] {
         Array(Set(models.options.map(\.provider))).sorted()
     }
     var highlighted: QuickEntry? { entries.first { $0.id == focus } }
-    private var metrics: QuickMetrics {
-        QuickMetrics(item: nil, headings: true, narrow: narrow, roles: roles, palette: look.palette)
-    }
     private var filters: ProviderRail {
-        ProviderRail(look: look, providers: providers, selected: provider, task: scope == .task,
-                     allowsTasks: models.canPickTask, toggleTask: { [weak self] in self?.toggleTask() },
-                     cycleEffort: { [weak self] in self?.ribbon.step(1, wrap: true) },
-                     pick: { [weak self] in self?.filter($0) })
+        let names = (page?.items ?? []).reduce(into: [String: String]()) {
+            $0[$1.provider] = $1.providerTitle
+        }
+        return ProviderRail(look: look, providers: providers, names: names, selected: provider,
+                            pick: { [weak self] in self?.filter($0) })
+    }
+
+    private var preview: QuickPreview {
+        QuickPreview(look: look, page: page, entry: highlighted, selectors: chartScope,
+                     visible: Set(entries.map(\.selector))) { [weak self] selector in
+            guard let self, !roles, let entry = entries.first(where: { $0.selector == selector }) else { return }
+            highlight(entry.id)
+        }
     }
 
     init(_ workspace: Workspace, scope: Scope, query: String) {
@@ -56,8 +62,8 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         self.scope = scope
         initial = scope
         savedRange = workspace.editor.input.selectedRange()
-        card = Panel(workspace.look, .menu)
-        detail = Panel(workspace.look, .menu)
+        card = Panel(workspace.look, .tool)
+        dismiss = Action(workspace.look, "关闭", style: .subtle)
         ribbon = EffortRibbon(workspace.look)
         super.init(frame: workspace.bounds)
         workspace.quickPicker = self
@@ -71,15 +77,22 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         search.setAccessibilityLabel("搜索模型或轮换角色")
         search.stringValue = query
         search.delegate = self
-        lens.image = NianGaoIcon.fieldSearch.image(look, size: 16)
+        lens.image = NianGaoIcon.fieldSearch.image(look, size: 19)
+        dismiss.image = NianGaoIcon.close.image(look, size: 17)
+        dismiss.radius = 14
+        dismiss.perform = { [weak self] in self?.back() }
         divider.wantsLayer = true
         rule.wantsLayer = true
-        note.alignment = .center
+        total.alignment = .right
+        total.font = look.font(.label)
+        task.font = look.font(.bodyStrong)
         note.font = look.font(.caption)
+        keys.font = look.font(.caption)
+        keys.alignment = .right
         rail.matchContainer()
-        columns.matchContainer()
-        install(card, detail)
-        card.install(search, lens, columns, results, rail, divider, rule, ribbon, note)
+        detail.matchContainer()
+        install(card)
+        card.install(search, lens, total, task, dismiss, results, rail, detail, divider, rule, ribbon, note, keys)
         ribbon.changed = { [weak self] value in
             guard let self, let entry = highlighted else { return }
             pending = ModelSelection(model: entry.model, effort: value)
@@ -98,7 +111,6 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         layoutSubtreeIfNeeded()
         let fromBelow = card.frame.midY < workspace.editor.convert(workspace.editor.bounds, to: self).midY
         card.reveal(fromBelow: fromBelow)
-        detail.reveal(fromBelow: fromBelow)
         if !query.isEmpty { rank() }
     }
 
@@ -106,12 +118,15 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
 
     func apply() {
         card.apply()
-        detail.apply()
         let p = look.palette
-        search.font = look.font(.body)
+        search.font = look.font(.input, size: 16)
         search.textColor = p.ink
         (search.currentEditor() as? NSTextView)?.insertionPointColor = p.ink
         note.textColor = p.secondary
+        keys.textColor = p.secondary
+        total.textColor = p.muted
+        task.textColor = p.warning
+        dismiss.needsDisplay = true
         lens.contentTintColor = p.secondary
         divider.layer?.backgroundColor = p.line.cgColor
         rule.layer?.backgroundColor = p.line.cgColor
@@ -132,7 +147,16 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
             ? models.quickItems(query, provider: provider, roles: roles, page: page, ranked: ranked, reset: scope == .session)
             : []
         entries = data
-        let hint = scope == .task ? "搜索任务模型…" : scope == .turn ? "仅本轮 · 搜索模型，@ 查角色…" : "搜索模型，@ 查角色…"
+        // Keep the chart stable as the user types. Only matches can receive focus.
+        let allowed = Set(models.options.map(\.id))
+        chartScope = Set((page?.items ?? []).lazy.filter { [provider] item in
+            allowed.contains(item.id) && (provider == nil || provider == item.provider)
+        }.map(\.selector))
+        let hint = scope == .task ? "搜索任务模型" : scope == .turn ? "仅本轮 · 搜索模型，@ 查角色" : "搜索模型，@ 查角色"
+        task.isHidden = scope != .task
+        dismiss.identify(search.stringValue.isEmpty ? "关闭" : "清空搜索")
+        total.stringValue = data.filter { !$0.reset }.count.formatted()
+        total.setAccessibilityLabel(roles ? "角色数量" : "模型数量")
         search.placeholderAttributedString = NSAttributedString(string: hint, attributes: [.foregroundColor: look.palette.muted])
         search.setAccessibilityLabel(hint)
         if let prior, data.contains(where: { $0.id == prior }) { focus = prior }
@@ -143,13 +167,15 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         else if queryJob != nil { empty = "正在搜索模型…" }
         else if roles, page == nil { empty = models.loadingDirectory ? "正在读取角色…" : "暂时无法读取角色" }
         else { empty = roles ? "没有匹配的轮换角色" : "没有匹配的模型" }
-        results.show(entries.map(row), placeholder: empty, groups: !roles && query.isEmpty,
-                     look: look) { [weak self] id in self?.click(id) }
         rail.rootView = filters
-        columns.rootView = metrics
+        let title = provider.map { rail.rootView.names[$0] ?? $0 } ?? "全部模型"
+        let group = roles ? "轮换角色" : query.isEmpty ? title : "搜索结果"
+        results.show(entries.map(row), placeholder: empty, group: group, look: look) { [weak self] id in
+            self?.click(id)
+        }
         rail.isHidden = roles
         paintSelection()
-        results.layoutSubtreeIfNeeded()
+        layoutSubtreeIfNeeded()
         if let active = results.cells.first(where: { $0.rootView.focused }) { active.scrollToVisible(active.bounds) }
     }
 
@@ -167,24 +193,12 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
 
     private func row(_ entry: QuickEntry) -> QuickResult {
         return QuickResult(entry: entry, focused: entry.id == focus, current: isCurrent(entry),
-                           narrow: narrow, look: look, source: models.source)
+                           look: look, source: models.source)
     }
 
     private func paintSelection() {
         paintRibbon()
-        if page?.points.isEmpty != false || roles || entries.isEmpty {
-            frontier?.removeFromSuperview()
-            frontier = nil
-        } else if let page {
-            let view = ModelFrontier(page: page, selected: highlighted?.selector, palette: look.palette)
-            if let frontier { frontier.rootView = view }
-            else {
-                let host = NSHostingView(rootView: view)
-                host.matchContainer()
-                detail.install(host)
-                frontier = host
-            }
-        }
+        detail.rootView = preview
         needsLayout = true
     }
 
@@ -192,52 +206,69 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         let selected = highlighted
         let isModel = selected?.reset == false && !roles && scope != .task
         ribbon.isHidden = !isModel
-        note.isHidden = isModel || roles
+        note.isHidden = isModel
         if !isModel {
-            if scope == .task { note.stringValue = "仅本会话的子任务 · ⌥P 返回" }
+            if roles { note.stringValue = "使用角色的模型与思考强度" }
+            else if scope == .task { note.stringValue = "仅本会话的子任务 · ⌥P 返回" }
             else { note.stringValue = selected?.reset == true ? "清除本会话的模型与思考覆盖" : "清除搜索可返回全部模型" }
         }
         let value = selected?.option?.projectedEffort(pending?.effort ?? current?.effort, from: selected?.info)
-        ribbon.display(selected?.selector ?? "", levels: selected?.option?.levels ?? [], level: value, paused: !isModel)
+        ribbon.display(selected?.selector ?? "", levels: selected?.option?.levels ?? [], level: value)
     }
 
     override func layout() {
         super.layout()
-        let width = min(536, bounds.width - 24)
-        let small = width < 462
-        if narrow != small { narrow = small; reload() }
-        let height = anchored(NSSize(width: width, height: 344), minimum: 166, in: workspace).height
-        let graphWidth = min(410, bounds.width - width - 34)
-        detail.isHidden = roles || frontier == nil || graphWidth < 270 || height < 212
-        let combined = width + (detail.isHidden ? 0 : graphWidth + 10)
-        let area = anchored(NSSize(width: combined, height: height), minimum: 166, in: workspace)
-        let editor = workspace.editor.convert(workspace.editor.bounds, to: self)
-        let left = max(12, min(editor.maxX - area.width, bounds.width - 12 - area.width))
-        let top = area.minY
-        card.place(left, top, width, height)
-        if !detail.isHidden {
-            detail.place(left + width + 10, top, graphWidth, height)
-            frontier?.frame = detail.bounds
-        }
-        let railWidth: CGFloat = roles ? 0 : 46
-        let head: CGFloat = 46
-        let metricsWidth: CGFloat = narrow ? 85 : 173
-        let foot: CGFloat = roles ? 0 : 46
-        rule.isHidden = roles
-        rail.place(0, 0, railWidth, height)
-        lens.place(railWidth + 16, 15, 16, 16)
-        search.place(railWidth + 40, 12, width - railWidth - 85 - metricsWidth, 22)
-        columns.place(width - 36 - metricsWidth, 0, metricsWidth, head)
-        divider.place(railWidth, head, width - railWidth, 1)
-        results.place(railWidth, head + 1, width - railWidth - 1, height - foot - head - 1)
-        rule.place(railWidth, height - foot, width - railWidth, 1)
-        ribbon.place(railWidth + 12, height - foot + 1, width - railWidth - 24, max(0, foot - 2))
-        if !roles { note.frame = ribbon.frame.insetBy(dx: 0, dy: 12) }
+        let short = bounds.height <= 500
+        let compact = bounds.height <= 700
+        let slim = bounds.width <= 710
+        let preferred = roles ? NSSize(width: 420, height: 310) :
+            NSSize(width: slim ? 560 : 610, height: compact ? 402 : 425)
+        let area = anchored(preferred, for: .picker, in: workspace)
+        let width = area.width, height = area.height
+        card.present(short ? .compactTool : .tool)
+        card.place(area.minX, area.minY, width, height)
+
+        let head: CGFloat = compact ? 46 : 58
+        let foot: CGFloat = compact ? 46 : 54
+        let inset: CGFloat = roles ? 4 : 10
+        let body = height - head - foot - 2 * inset
+        let railWidth: CGFloat = roles ? 0 : 45
+        let gap: CGFloat = bounds.width <= 590 ? 5 : 8
+        detail.isHidden = roles || bounds.width <= 590
+        let previewWidth: CGFloat = detail.isHidden ? 0 : slim ? 162 : 197
+        let first = roles ? 12 : 12 + railWidth + gap
+        let last = width - 12 - previewWidth - (detail.isHidden ? 0 : gap)
+        rail.place(12, head + inset, railWidth, body)
+        results.sizeRows(short: short)
+        results.place(first, head + inset, last - first, body)
+        detail.place(width - 12 - previewWidth, head + inset, previewWidth, body)
+
+        let offset: CGFloat = task.isHidden ? 0 : 72
+        task.placeLine(x: 23, centerY: head / 2, width: offset)
+        lens.place(23 + offset, head / 2 - 9.5, 19, 19)
+        search.place(52 + offset, head / 2 - 11, width - 155 - offset, 22)
+        total.placeLine(x: width - 105, centerY: head / 2, width: 44)
+        dismiss.place(width - 48, head / 2 - 14, 28, 28)
+        divider.place(17, head - 1, width - 34, 1)
+        rule.place(17, height - foot, width - 34, 1)
+        let hints: CGFloat = width < 550 ? 63 : 131
+        let center = height - foot / 2
+        keys.stringValue = width < 550 ? "↵　切换" : "↑↓　浏览　　↵　切换"
+        keys.placeLine(x: width - 23 - hints, centerY: center, width: hints)
+        let available = width - 60 - hints
+        ribbon.place(23, center - 16, min(357, available), 32)
+        note.placeLine(x: 23, centerY: center, width: available)
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if !card.frame.contains(point) && (detail.isHidden || !detail.frame.contains(point)) { cancel() }
+        if !card.frame.contains(convert(event.locationInWindow, from: nil)) { cancel() }
+    }
+
+    private func back() {
+        if search.stringValue.isEmpty { cancel(); return }
+        search.stringValue = ""
+        rank()
+        window?.makeFirstResponder(search)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -284,14 +315,15 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         if roles { search.stringValue = "" }
         focus = nil
         rank()
+        if search.currentEditor() == nil { window?.makeFirstResponder(search) }
     }
 
     private func toggleTask() {
-        guard !ribbon.tracking, models.canPickTask else { return }
+        guard !ribbon.tracking, !roles, models.canPickTask else { return }
         scope = scope == .task ? initial : .task
+        pending = nil
         search.stringValue = ""
         filter(nil)
-        window?.makeFirstResponder(search)
     }
 
     private func highlight(_ id: String) {
@@ -354,21 +386,25 @@ final class QuickPicker: DesktopOverlay, NSTextFieldDelegate {
         }
         switch event.keyCode {
         case 53:
-            if !search.stringValue.isEmpty {
-                search.stringValue = ""
-                rank()
-            } else { cancel() }
+            back()
         case 36, 76:
             guard mods.isEmpty else { return false }
             if !event.isARepeat { accept() }
         case 123, 124:
             return ribbon.step(event.keyCode == 123 ? -1 : 1)
-        case 125, 126, 116, 121:
+        case 115, 119, 125, 126, 116, 121:
             guard !entries.isEmpty else { return true }
-            let delta = (event.keyCode == 125 || event.keyCode == 121) ? 1 : -1
-            let distance = event.keyCode > 121 ? 1 : min(5, entries.count - 1)
             let index = entries.firstIndex { $0.id == focus } ?? 0
-            highlight(entries[(index + delta * distance + entries.count) % entries.count].id)
+            let last = entries.count - 1
+            let next = switch event.keyCode {
+            case 115: 0
+            case 119: last
+            case 116: max(0, index - results.pageSize)
+            case 121: min(last, index + results.pageSize)
+            case 125: (index + 1) % entries.count
+            default: (index + last) % entries.count
+            }
+            highlight(entries[next].id)
         case 48:
             guard !roles else { return false }
             let all = [nil] + providers.map(Optional.some)

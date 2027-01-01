@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const sentinel = "printf 'OMP_APPROVED\\n' >> approval-sentinel.txt";
+export const sentinel = "printf 'OMP_APPROVED\\n' >> approval-sentinel.txt && printf 'sentinel written\\n'";
 export const sample = "ONLY_ISOLATED_NOTE_3b07";
 export const longDelta = "x".repeat(16_383) + "🐈" + "快".repeat(19_000) + "【首段结束】";
 type Message = { role: string; content: unknown };
@@ -97,6 +97,7 @@ export class Loopback {
   }
   configure(agent: string, workspace: string) {
     writeFileSync(join(workspace, "note.txt"), sample, { mode: 0o600 });
+    writeFileSync(join(agent, "config.yml"), "tools:\n  commands: false\n  approval:\n    bash: prompt\n    read: prompt\n", { mode: 0o600 });
     const model = {
       id: "loopback",
       name: "Local validation",

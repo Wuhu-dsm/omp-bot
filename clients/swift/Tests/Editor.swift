@@ -92,15 +92,16 @@ extension ShellChecks {
                 body.layoutSubtreeIfNeeded()
             }
             let actual = scroll.contentSize.height
-            try check(actual > initial && actual <= min(192, floor(Double(height) * 0.24)), "editor height \(actual)")
+            let cap = min(192, floor(CGFloat(height) * (height < 586 ? 0.15 : 0.24)))
+            try check(initial == 32 && actual > initial && actual <= cap && body.editor.frame.height == 80 + actual,
+                      "editor height \(actual) in \(body.editor.frame)")
             input.scrollRangeToVisible(input.selectedRange())
             try check(input.visibleRect.minY > 0 && input.visibleRect.maxY >= input.bounds.maxY - 6, "last line not visible")
-            let tail = input.selectedRange()
+            let tail = input.selectedRange(), viewport = scroll.documentVisibleRect
             try check(body.window?.makeFirstResponder(nil) == true, "blur multiline")
             body.layoutSubtreeIfNeeded()
-            let line = (input.defaultParagraphStyle?.minimumLineHeight ?? 0) + input.textContainerInset.height
-            try check(scroll.contentSize.height <= line && scroll.documentVisibleRect.minY == 0,
-                      "compact draft exposed a line fragment or a stale offset")
+            try check(scroll.contentSize.height == actual && abs(scroll.documentVisibleRect.minY - viewport.minY) <= 1 &&
+                      body.editor.bar.frame.height == 32, "blur collapsed or scrolled a multiline draft")
             try check(body.window?.makeFirstResponder(input) == true, "refocus multiline")
             body.layoutSubtreeIfNeeded()
             try check(input.selectedRange() == tail && input.visibleRect.maxY >= input.bounds.maxY - 6,
@@ -124,7 +125,7 @@ extension ShellChecks {
             body.look.setTheme(mode)
             body.layoutSubtreeIfNeeded()
             let palette = body.look.palette
-            try check(!editor.sendVisible && !send.isEnabled && editor.sendPresentation == .hidden,
+            try check(editor.sendVisible && !send.isEnabled && editor.sendPresentation == .send,
                       "empty draft has a send action")
             editor.replace("发送")
             body.layoutSubtreeIfNeeded()
@@ -135,7 +136,7 @@ extension ShellChecks {
                       "send emphasis \(mode) \(active)")
             editor.replace("")
             body.layoutSubtreeIfNeeded()
-            try check(!send.isEnabled && !editor.sendVisible && editor.sendPresentation == .hidden,
+            try check(!send.isEnabled && editor.sendVisible && editor.sendPresentation == .send,
                       "clearing draft left active send control")
             guard let tray = editor.subviews.compactMap({ $0 as? Panel }).first(where: { !$0.embedded && !$0.isHidden }),
                   let layer = tray.layer, let window = body.window else { throw InspectionFailure("missing tray") }
@@ -143,24 +144,16 @@ extension ShellChecks {
             body.layoutSubtreeIfNeeded()
             let resting = layer.borderWidth
             try check(!tray.focused && resting == (palette.highContrast ? 1.5 : 0), "editor kept focus after blur")
-            try check(tray.frame.height == 58 && !editor.bar.rootView.expanded && editor.bar.rootView.toolOpacity == 0,
-                      "blurred draft did not collapse to 58: \(tray.frame)")
+            let idle = editor.frame
+            try check(idle.height == 112 && tray.frame == editor.bounds && tray.radius == 26 &&
+                      editor.bar.frame.maxY == editor.bounds.height - 13 && !editor.bar.isHiddenOrHasHiddenAncestor,
+                      "blurred draft must retain its 112 pt two-row tray: \(tray.frame)")
             try check(window.makeFirstResponder(editor.input) && tray.focused &&
                       editor.input.insertionPointColor == palette.ink, "editor did not restore its caret")
             body.layoutSubtreeIfNeeded()
-            try check(tray.frame.height == 112 && editor.bar.rootView.expanded && editor.bar.rootView.toolOpacity == 1,
-                      "focused draft did not expand to 112: \(tray.frame)")
-            let final = editor.frame
-            var fades = [CGFloat]()
-            for step: CGFloat in [0.75, 0.5, 0.75] {
-                editor.setFrameSize(.init(width: final.width, height: final.height - 54 * (1 - step)))
-                editor.layoutSubtreeIfNeeded()
-                fades.append(editor.bar.rootView.toolOpacity)
-            }
-            editor.frame = final
-            editor.layoutSubtreeIfNeeded()
-            try check(fades == [0.5, 0, 0.5] && editor.bar.rootView.toolOpacity == 1,
-                      "toolbar drifted across the text row on reversal: \(fades)")
+            try check(editor.frame == idle && tray.frame == editor.bounds && tray.radius == 26 &&
+                      editor.bar.frame.maxY == editor.bounds.height - 13 && !editor.bar.isHiddenOrHasHiddenAncestor,
+                      "focus moved the draft or its controls: \(tray.frame)")
             let width: CGFloat = palette.highContrast ? 3 : 0
             try check(layer.borderWidth == width && layer.borderColor == palette.ink.cgColor,
                       "editor focus stroke \(layer.borderWidth), expected \(width)")
@@ -180,6 +173,89 @@ extension ShellChecks {
         try check(editor.bar.rootView.choose != nil && body.window?.makeFirstResponder(editor.input) == true, "model or focus lost")
     }
 
+    // The offscreen host exposes just the container by default. Render the
+    // same tool row with accessibility enabled to measure the SwiftUI buttons.
+    static func checkPinnedControls(_ editor: Composer) throws {
+        let bar = editor.bar
+        let plus = editor.addFile.convert(editor.addFile.bounds, to: bar)
+        let send = editor.send.convert(editor.send.bounds, to: bar)
+        let rect = NSRect(x: 0, y: 0, width: send.minX - plus.maxX - 8, height: 32)
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        let row = NSHostingView(rootView: bar.rootView.toolRow(for: bar.bounds.width)
+            .environment(\.accessibilityEnabled, true))
+        row.matchContainer()
+        window.contentView = row
+        row.layoutSubtreeIfNeeded()
+        let frame = row.accessibilityFrame()
+        let names = ["composer.model", "composer.permission", "composer.context", "系统听写"]
+        let boxes = try names.map { name -> NSRect in
+            guard let item = panelControl(in: row, named: name), let box = item.accessibilityFrame?() else {
+                throw InspectionFailure("missing pinned control \(name)")
+            }
+            return box
+        }
+        var x = frame.minX
+        for (index, box) in boxes.enumerated() {
+            try check(box.minX >= x - 1 && box.width >= 30 && abs(box.midY - frame.midY) <= 1 &&
+                      box.height >= 30, "misaligned \(names[index]) \(box), previous edge \(x)")
+            x = box.maxX
+        }
+        try check(abs(boxes[0].minX - frame.minX) <= 1 && boxes[1].minX > frame.midX && abs(x - frame.maxX) <= 1,
+                  "lost toolbar grouping \(frame) \(boxes)")
+    }
+
+    static func checkFloatingHeader(_ view: Workspace) throws {
+        let plus = view.editor.addFile, avatar = view.cat, shadow = view.portraitShadow
+        try check(plus.menu == nil && plus.isEnabled && plus.pointer == .pointingHand, "attachment action is not direct")
+        var chat = try state()
+        chat.selected = "会话"
+        chat.rights = .edit
+        view.update(chat)
+        resize(view, 1250, 720)
+        let name = view.nameplate, more = view.strip.more, theme = view.rail.theme
+        for mode: DesktopTheme.Mode in [.light, .dark] {
+            view.look.setTheme(mode)
+            view.layoutSubtreeIfNeeded()
+            let p = view.look.palette
+            try check(!name.isHidden && !shadow.isHidden && shadow.frame == avatar.frame && shadow.passesClicks &&
+                      avatar.layer?.masksToBounds == true && name.frame.minY == avatar.frame.maxY - 4,
+                      "portrait and label no longer form an overlapping pair")
+            try check(name.colors(p).fill.matches(p.profile) && more.colors(p).fill.matches(p.composer) &&
+                      theme.colors(p).fill.matches(.clear), "floating surfaces lost the selected palette")
+            try check(avatar.layer?.borderWidth == (p.highContrast ? 1.5 : 0) &&
+                      avatar.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }?.matches(p.dark ? .black : .white) == true,
+                      "conversation avatar gained a warm rim")
+            for item: NSView in [shadow, name, more] {
+                guard let layer = item.layer else { throw InspectionFailure("missing floating layer") }
+                try check(!layer.masksToBounds && layer.shadowPath?.boundingBox == item.bounds &&
+                          (layer.shadowOpacity > 0) == !p.highContrast, "clipped or absent shadow for \(item)")
+            }
+            if !p.dark && !p.highContrast {
+                // A valid shadow path alone can leave the edge entirely unpainted.
+                view.displayIfNeeded()
+                let box = NSRect(x: avatar.frame.midX, y: avatar.frame.midY - 8, width: 120, height: 16)
+                let image = try captureSRGB(in: view, rect: box)
+                let y = image.pixelsHigh / 2
+                guard let near = image.sampledSRGB(x: image.pixelsWide / 4, y: y),
+                      let far = image.sampledSRGB(x: image.pixelsWide - 1, y: y) else {
+                    throw InspectionFailure("missing portrait samples")
+                }
+                try check(near.rgba.x + 0.01 < far.rgba.x, "no visible shadow outside the portrait")
+            }
+            for button: MotionButton in [name, more, theme, plus] {
+                try check(button.pointer == .pointingHand && button.trackingAreas.contains {
+                    $0.owner === button && $0.options.contains(.cursorUpdate)
+                }, "missing hover cursor for \(button)")
+            }
+        }
+        theme.isEnabled = false
+        try check(theme.pointer == .arrow, "disabled button kept its hand cursor")
+        theme.isEnabled = true
+        view.update(try state())
+        view.layoutSubtreeIfNeeded()
+        try check(shadow.isHidden && name.isHidden && avatar.headerProgress == 0, "header leaked into welcome")
+    }
+
     private static func checkComposerTools(_ body: Workspace, keyWindow: Bool) throws {
         let editor = body.editor, input = editor.input
         guard let window = body.window else { throw InspectionFailure("editor has no window") }
@@ -195,13 +271,38 @@ extension ShellChecks {
         let esc = key(53, "\u{1b}")
         editor.replace("甲乙丙")
         input.setSelectedRange(range)
-        editor.bar.rootView.onPermissions()
         body.layoutSubtreeIfNeeded()
-        guard let info = body.composerPopup else { throw InspectionFailure("permissions card missing") }
-        try check(info.panel.radius == 32 && info.panel.frame.width == 392 &&
-                  info.panel.frame.height >= 132 && body.bounds.contains(info.panel.frame) &&
-                  editor.expanded && editor.anchor === info && body.backdrop.coveredByPanel,
-                  "permissions panel changed editor geometry or let clicks through")
+        try checkPinnedControls(editor)
+        let idle = editor.frame
+        let permission = editor.permission
+        defer { editor.permission = permission }
+        try check(input.accessibilityLabel() == "想让年糕做点什么？", "idle draft uses a generic placeholder")
+        editor.permission = .reported(.automatic)
+        try check(editor.bar.rootView.permission.title == "免确认", "SDK automatic mode was not localized")
+        if keyWindow {
+            try check(body.handle(key(48, "\t")) && window.firstResponder === editor && editor.toolFocus == .model,
+                      "Tab did not move focus to the model")
+            try check(body.handle(key(124, "\u{f703}")) && body.handle(key(123, "\u{f702}")) &&
+                      body.handle(esc) && editor.toolFocus == nil && window.firstResponder === input &&
+                      input.selectedRange() == range, "arrow navigation or Escape lost the selection")
+            try check(body.handle(key(48, "\t")) && body.handle(key(48, "\t")) &&
+                      editor.toolFocus == .permission && body.handle(key(36, "\r")) &&
+                      body.composerPopup?.kind == .permission, "keyboard could not inspect the permission")
+            try check(body.handle(esc) && body.composerPopup == nil && window.firstResponder === input &&
+                      input.selectedRange() == range && input.string == "甲乙丙" && editor.frame == idle,
+                      "permission popup changed the draft, focus, or height")
+            try check(body.handle(key(48, "\t")) && body.handle(key(48, "\t")) && body.handle(key(48, "\t")) &&
+                      editor.toolFocus == .context && body.handle(key(36, "\r")) && editor.usage.isPresented && editor.usage.section == .context,
+                      "keyboard focus did not open context")
+            try check(body.handle(esc) && !editor.usage.isPresented && window.firstResponder === input &&
+                      input.selectedRange() == range && input.string == "甲乙丙", "context lost draft or selection")
+        }
+        ComposerPopover.show(for: editor, in: body)
+        body.layoutSubtreeIfNeeded()
+        guard let info = body.composerPopup else { throw InspectionFailure("dictation guidance missing") }
+        try check(body.bounds.contains(info.panel.frame) && editor.frame == idle && editor.toolFocus == nil &&
+                  window.firstResponder === info && body.backdrop.coveredByPanel,
+                  "dictation guidance changed editor geometry or let clicks through")
         editor.bar.rootView.onSpeak()
         try check(requests == 0 && body.handle(esc) && body.composerPopup == nil &&
                   window.firstResponder === input && input.selectedRange() == range, "modal lost selection")
@@ -210,42 +311,60 @@ extension ShellChecks {
         try check(window.isKeyWindow == keyWindow && requests == expected && input.string == "甲乙丙",
                   "dictation escaped key-window guard")
         if keyWindow {
-            try check(insertion == range && body.composerPopup != nil && body.handle(esc),
-                      "dictation did not target the original selection")
+            body.layoutSubtreeIfNeeded()
+            guard let info = body.composerPopup else { throw InspectionFailure("dictation card missing") }
+            try check(insertion == range && info.panel.radius == 32 &&
+                      info.panel.frame.width == 392 && body.bounds.contains(info.panel.frame) &&
+                      info.panel.frame.maxX == editor.convert(editor.bounds, to: info).maxX &&
+                      editor.frame == idle && body.handle(esc), "dictation changed placement or selection")
         } else {
             try check(body.composerPopup == nil, "inactive window opened dictation card")
         }
-        editor.examples.perform?()
-        body.layoutSubtreeIfNeeded()
+        var fileRequests = 0
+        let present = editor.presentFiles
+        defer { editor.presentFiles = present }
+        editor.presentFiles = { parent, complete in
+            if parent === window { fileRequests += 1 }
+            complete([])
+        }
         resize(body, 640, 480)
-        guard let menu = body.composerPopup?.panel.frame else { throw InspectionFailure("missing menu") }
+        editor.addFile.performClick(nil)
+        try check(fileRequests == 1 && editor.addFile.menu == nil && body.composerPopup == nil &&
+                  input.string == "甲乙丙" && input.selectedRange() == range, "file picker cancellation changed draft")
+        ComposerPopover.show(for: editor, in: body)
+        body.layoutSubtreeIfNeeded()
+        guard let infoFrame = body.composerPopup?.panel.frame else { throw InspectionFailure("missing dictation card") }
         let tray = editor.convert(editor.bounds, to: body)
-        let top = tray.minY + (editor.location.isHidden ? 0 : editor.welcomeInset)
-        try check(body.composerPopup?.panel.ambient.shadowOffset.height == 8 &&
-                  body.composerPopup?.panel.contact.shadowOffset.height == 6, "menu shadow direction")
-        try check(menu.height >= 180 && menu.minY >= 44 && body.bounds.contains(menu) &&
-                  (menu.maxY <= top - 8 || menu.minY >= tray.maxY + 8),
-                  "menu obscured narrow draft: \(menu) vs \(tray)")
-        try check(body.composerPopup?.content.menu === editor.examples.menu && body.handle(key(125, "\u{f701}")) &&
-                  body.handle(key(36, "\r")) && window.firstResponder === input &&
-                  input.string == "甲检查深色模式下的文字对比度丙", "add menu lost existing example action")
+        try check(infoFrame.minY >= 44 && body.bounds.contains(infoFrame) &&
+                  (infoFrame.maxY <= tray.minY - 8 || infoFrame.minY >= tray.maxY + 8),
+                  "dictation obscured narrow draft: \(infoFrame) vs \(tray)")
+        editor.addFile.performClick(nil)
+        try check(fileRequests == 1 && body.handle(esc), "file picker opened through overlay")
         editor.replace("")
         let speak = editor.bar.rootView.onSpeak
         input.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0),
                             replacementRange: NSRange(location: NSNotFound, length: 0))
         speak()
-        try check(input.hasMarkedText() && requests == expected, "dictation displaced marked text")
+        editor.addFile.performClick(nil)
+        try check(fileRequests == 1 && !body.handle(key(48, "\t")) && editor.toolFocus == nil && input.hasMarkedText() && requests == expected,
+                  "tools or dictation displaced marked text")
         input.endComposition()
         try check(window.makeFirstResponder(nil), "blur composer")
         speak()
-        try check(requests == expected, "dictation accepted a blurred action")
+        if keyWindow {
+            try check(requests == 2 && body.composerPopup != nil && body.handle(esc) && window.firstResponder === input,
+                      "visible microphone did not restore draft focus")
+        } else {
+            try check(requests == 0 && body.composerPopup == nil, "inactive microphone focused a blurred draft")
+        }
         var other = try state()
         other.selected = "另一会话"
         other.rights = .edit
         body.update(other)
         window.makeFirstResponder(input)
         speak()
-        try check(requests == expected, "stale microphone targeted a different conversation")
+        try check(requests == 2 * expected && body.composerPopup == nil,
+                  "stale microphone targeted a different conversation")
         body.update(try state())
         editor.replace("")
         window.makeFirstResponder(input)
@@ -398,7 +517,7 @@ extension ShellChecks {
     }
 
     private static func checkActionPress(_ body: Workspace) throws {
-        let button = body.strip.theme
+        let button = body.strip.more
         try check(button.accessibilityRole() == .button && button.isAccessibilityElement() &&
                   button.isEnabled && !button.isHiddenOrHasHiddenAncestor && !body.backdrop.coveredByPanel,
                   "theme control is not exposed as an available button")

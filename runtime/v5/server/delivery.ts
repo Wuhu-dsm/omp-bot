@@ -51,9 +51,6 @@ type Change = Target & { request: string; text: string; chips?: PromptChip[]; ke
 type Mode = "steer" | "followUp";
 type Row = Task & { reason: Mode };
 type Edit = { request: string; digest: string };
-// A protected reference needs a fresh tool-free turn. The active SDK
-// session cannot borrow another submission's authorization.
-const protectedTurn = (chips?: PromptChip[]) => chips?.some(chip => chip.reference?.grant);
 const pendingModes = "('steer','followUp')";
 const queued = `state='queued' AND reason IN ${pendingModes} AND worker IS NULL`;
 const withdrawnPending = (row: string) =>
@@ -90,10 +87,7 @@ function layout(text: string, imageCount: number, chips?: PromptChip[]) {
     if (!!ref !== part.label.startsWith("〔引用 #")) throw Error("attachment_unavailable");
     if (ref) {
       const value = text.slice(part.offset, end);
-      if (ref.generation && ref.kind !== "int") throw Error("attachment_unavailable");
-      // Other object selections were checked against live SDK results before admission.
-      if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
-          (ref.kind === "s" && !/^[\p{L}\p{Nd}_-]{1,48}$/u.test(ref.title)))
+      if (ref.generation && ref.kind !== "int" || !value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))
         throw Error("attachment_unavailable");
     }
     if (index !== undefined) {
@@ -168,7 +162,6 @@ export class Delivery {
 
   add(intent: Choice & { conversation: string; request: string; text: string; mode: Mode; version?: string; chips?: PromptChip[] },
       validate: (version: string) => void, images?: PromptImage[], resolved?: Choice) {
-    if (intent.mode === "steer" && protectedTurn(intent.chips)) throw Error("attachment_unavailable");
     return this.ledger.db.transaction(() => {
       const result = this.ledger.submit(intent, version => {
         // The current writer may already have appended to its own journal. Its admitted
@@ -202,7 +195,6 @@ export class Delivery {
       const edits = prior.edits ?? [], match = edits.find(e => e.request === request);
       if (match && match.digest !== digest) throw Error("request_conflict");
       if (match) return false;
-      if (row.reason === "steer" && protectedTurn(chips)) throw Error("attachment_unavailable");
       const existing = prior.images ?? [];
       if (keepImages?.some((index, i) => index >= existing.length || (i > 0 && index <= keepImages[i - 1]!)))
         throw Error("attachment_unavailable");
@@ -232,7 +224,6 @@ export class Delivery {
 
   advance(target: Target) {
     const pending = unpack(this.find(target).input!);
-    if (protectedTurn(pending.chips)) throw Error("attachment_unavailable");
     const owner = this.ledger.db.query<Task, [string]>(
       `SELECT id,input,model,effort,account FROM runs ${targets} WHERE conversation=? AND state IN ${active}`,
     ).get(target.conversation);
@@ -274,7 +265,6 @@ export class Delivery {
       if (parent.model !== pending.model || parent.effort !== pending.effort || parent.account !== pending.account) return;
       const attempt = crypto.randomUUID();
       const { input, images, chips, replaced } = unpack(row.input!);
-      if (protectedTurn(chips)) return;
       db.run("UPDATE runs SET worker=?,attempt=? WHERE id=?", [parent.attempt, attempt, target.id]);
       return { ...target, attempt, parent: { id: parent.id, attempt: parent.attempt }, input, images, chips, replaced, binding: null };
     }).immediate();

@@ -1,6 +1,6 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childEnv, modelArgs, oauthRevision, type Options } from "../profile.ts";
+import { childEnv, oauthRevision, type Options } from "../profile.ts";
 import { deviceChallenge, signInInput, type deviceStatus, type loginGroups } from "../public-values.ts";
 import type { Client } from "./review.ts";
 
@@ -33,7 +33,7 @@ async function run(options: Options, choice: Choice, action: "login" | "logout",
   let permitted = false;
   const child = Bun.spawn([
     process.execPath, "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
-    join(import.meta.dir, "../runner/main.ts"), "--oauth-account", ...modelArgs(options),
+    join(import.meta.dir, "../runner/main.ts"), "--oauth-account",
   ], {
     env: childEnv(options), cwd: p.home,
     stdin: Buffer.from(JSON.stringify({ action, method: choice.method, account: choice.account,

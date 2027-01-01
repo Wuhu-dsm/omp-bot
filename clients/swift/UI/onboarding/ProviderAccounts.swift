@@ -73,7 +73,7 @@ extension ProviderContent {
                     if !flow.wizardAccount.isEmpty, !owner.accounts.contains(where: { $0.id == flow.wizardAccount }) {
                         Text("固定账号不可用").tag(flow.wizardAccount).disabled(true)
                     }
-                }.labelsHidden().disabled(!flow.editable)
+                }.buttonPointer().labelsHidden().disabled(!flow.editable)
             }
         default:
             introduction("确认配置", "完成设置不会发送消息或启动授权。")
@@ -93,7 +93,7 @@ extension ProviderContent {
                 }.background(DesktopSurface(palette: palette, role: .tile))
                 if flow.supportsDefaults {
                     Toggle("同时设为后续新会话的桌面默认模型（另行确认）", isOn: $flow.alsoDefault)
-                        .toggleStyle(.checkbox).disabled(!flow.editable || flow.busy)
+                        .buttonPointer().toggleStyle(.checkbox).disabled(!flow.editable || flow.busy)
                 }
             } else { note("账号或模型已不可用，请返回重新选择。", symbol: "exclamationmark.triangle") }
         }

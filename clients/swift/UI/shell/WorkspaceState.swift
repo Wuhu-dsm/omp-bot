@@ -51,7 +51,7 @@ struct WorkspaceState {
         if active?.state == .uncertain { return "请先核对上次执行结果" }
         if waitingForReceipt { return "正在核对发送回执…" }
         if service?.stopping == true { return "服务正在停止…" }
-        return welcome ? "输入你的问题…" : "输入后续问题…"
+        return active?.state.inFlight == true ? "还想补充什么？" : "想让年糕做点什么？"
     }
 }
 
@@ -60,18 +60,20 @@ struct WorkspaceState {
 struct WelcomeLayout {
     static let minimumArtwork: CGFloat = 44
     static let popupGap: CGFloat = 8
-    let trayTop, diameter, headingSize, headingGap, limit: CGFloat
+    let trayTop, diameter, headingSize, headingGap, limit, starterGap: CGFloat
 
     init(height: CGFloat, top: CGFloat, floor: CGFloat, notice: CGFloat, shelf: CGFloat,
          minimumPickerBottom: CGFloat) {
         let short = height < 586
-        let size = short ? min(104, max(88, height * 0.19)) : min(128, max(96, height * 0.16))
+        let size = height <= 485 ? 76 : short ? min(104, max(88, height * 0.19)) : min(128, max(96, height * 0.16))
         diameter = (size / 2).rounded() * 2
         headingSize = short ? 22 : min(34, max(25, (height * 0.035).rounded()))
         headingGap = (headingSize * 1.4).rounded() + (short ? 28 : 44)
         let lift = short ? height * 0.02 : min(70, height * 0.08)
-        let single = Composer.welcomeHeight
-        let preferred = (floor + top + diameter + headingGap - single - notice - lift) / 2
+        let single = Composer.mainHeight
+        starterGap = short ? 12 : 22
+        let lower = notice > 0 ? floor - notice : height - starterGap - 36
+        let preferred = (lower + top + diameter + headingGap - single - lift) / 2
         let bottom = floor - notice - (short ? 10 : 16)
         let latest = bottom - single - shelf
         let roomForPicker = minimumPickerBottom + Self.minimumArtwork + Self.popupGap
@@ -87,7 +89,6 @@ extension Workspace {
     func dismissInvalidPanels(for value: WorkspaceState, switched: Bool, lostFocus: Bool) {
         let blocked = value.approval != nil || value.review != nil
         let lostContext = switched || !value.editable || !value.connected
-        if lostContext { editor.secretAliases.removeAll() }
         if lostContext || blocked || lostFocus { completions.dismiss() }
         if lostContext || lostFocus || state.approval != value.approval || state.review != value.review {
             composerPopup?.close(restore: false)

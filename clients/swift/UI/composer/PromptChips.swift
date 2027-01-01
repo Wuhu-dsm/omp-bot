@@ -43,10 +43,6 @@ extension PromptReference {
     static func selected(kind: String, title: String, value: String) -> PromptReference? {
         guard let index = ReferenceTabs.keys.firstIndex(of: kind), !value.isEmpty, !ProtectedPaste.matches(value),
               value.rangeOfCharacter(from: .newlines) == nil else { return nil }
-        if kind == "s" {
-            guard ProtectedPaste.safeName(title), title.utf16.count <= 64 else { return nil }
-            return Self(kind: kind, title: title)
-        }
         var name = kind == "file" ? (title as NSString).lastPathComponent : title
         if name.isEmpty || ProtectedPaste.matches(name) || name.hasPrefix("/") || name.rangeOfCharacter(from: .controlCharacters) != nil {
             name = ReferenceTabs.labels[index]
@@ -58,7 +54,7 @@ extension PromptReference {
     var caption: String { ReferenceTabs.labels[ReferenceTabs.keys.firstIndex(of: kind) ?? 0] }
     var symbol: String { ReferenceTabs.icons[ReferenceTabs.keys.firstIndex(of: kind) ?? 0] }
     var safeTitle: String {
-        if ProtectedPaste.matches(title) || (kind == "s" && !ProtectedPaste.safeName(title)) { return caption }
+        if ProtectedPaste.matches(title) { return caption }
         return title
     }
 }

@@ -4,6 +4,7 @@ import OmpClient
 struct HubDetails: View {
     @EnvironmentObject private var desk: ModelWorkspace
     private var p: Palette { desk.look.palette }
+    let layout: HubLayout
 
     var body: some View {
         GeometryReader { box in
@@ -11,20 +12,27 @@ struct HubDetails: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Color.clear.frame(height: 0).id("start")
-                        if desk.scope == .roles { roleDetails }
-                        else if let item = desk.selectedItem {
-                            if desk.scope == .all, desk.target == nil, let page = desk.results, !page.points.isEmpty {
-                                ModelFrontier(page: page, selected: item.selector, palette: p)
-                                    .frame(height: 204)
-                                Divider().padding(.vertical, 5)
+                        if desk.scope == .roles {
+                            if desk.rows.isEmpty { HubEmpty(title: "暂无角色详情", symbol: "star") }
+                            else if desk.managesRoles { roleDetails }
+                            else if case let .role(id) = desk.row {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(ModelRoleName.label(id)).font(.desktop(.title, size: 17))
+                                    Text("@" + id).foregroundStyle(Color(nsColor: p.muted))
+                                }
+                                Divider()
+                                if id == "advisor" { advisorPolicy }
+                                if let item = desk.selectedItem { modelFacts(item) }
+                                else { HubEmpty(title: "尚未分配模型", symbol: "cpu") }
                             }
-                            modelFacts(item)
-                        } else {
-                            HubEmpty(title: "暂无规格", symbol: "cpu")
+                        } else if let item = desk.selectedItem {
+                            modelFacts(item, showGraph: true)
+                        } else if !desk.filtering {
+                            HubEmpty(title: "暂无模型详情", symbol: "cpu")
                         }
                         Color.clear.frame(height: 2).id("end")
                     }
-                    .padding(.horizontal, 19).padding(.top, 8).padding(.bottom, 13)
+                    .padding(.horizontal, layout.inset).padding(.top, layout.inset - 12).padding(.bottom, 13)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(GeometryReader { frame in
                         let clipped = frame.frame(in: .global).maxY > box.frame(in: .global).maxY + 4
@@ -35,16 +43,14 @@ struct HubDetails: View {
                 .hubObserve(desk.scope == .roles ? desk.row.id : desk.selected) { _ in reader.scrollTo("start", anchor: .top) }
                 .overlay(alignment: .bottom) {
                     if desk.moreAvailable {
-                        ZStack(alignment: .bottom) {
-                            LinearGradient(colors: [.clear, Color(nsColor: p.dialog)],
-                                           startPoint: .top, endPoint: .bottom).frame(height: 43).allowsHitTesting(false)
-                            HubAction("查看更多", icon: "chevron.down") {
-                                withAnimation(desk.look.animatesControls ? DesktopMotion.selection : nil) {
-                                    reader.scrollTo("end", anchor: .bottom)
-                                }
+                        HubAction("查看更多", icon: "chevron.down", iconOnly: true) {
+                            withAnimation(desk.look.animatesControls ? DesktopMotion.selection : nil) {
+                                if layout.iconsOnly && !desk.info { desk.info = true }
+                                else { reader.scrollTo("end", anchor: .bottom) }
                             }
-                            .background(DesktopSurface(palette: p, role: .tile, radius: 14)).padding(.bottom, 8)
                         }
+                        .background(DesktopSurface(palette: p, role: .tile, radius: 14))
+                        .padding(.bottom, 5)
                     }
                 }
             }
@@ -98,7 +104,7 @@ struct HubDetails: View {
                         Toggle("自动选择", isOn: Binding(get: { role.automatic }, set: { automatic in
                             if automatic { desk.clear(.role(role.id)) }
                             else { desk.startPicking(.assign(role.id), selected: item) }
-                        })).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(!desk.editable)
+                        })).labelsHidden().buttonPointer().toggleStyle(.switch).controlSize(.small).disabled(!desk.editable)
                     }
                 }
             }
@@ -127,9 +133,11 @@ struct HubDetails: View {
             }
             Text(desk.advisorDetail).font(.desktop(.caption)).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(nsColor: p.muted))
-            HubAction("查看策略设置", icon: "gearshape",
-                      disabled: desk.context.connection?.supportsPreferences != true || desk.draft.dirty) {
-                desk.context.show(.settings)
+            if desk.managesRoles {
+                HubAction("查看策略设置", icon: "gearshape",
+                          disabled: desk.context.connection?.supportsPreferences != true || desk.draft.dirty) {
+                    desk.context.show(.settings)
+                }
             }
         }.task { await desk.inspectAdvisor() }
     }
@@ -211,7 +219,7 @@ struct HubDetails: View {
             Toggle("允许按顺序回退", isOn: Binding(
                 get: { desk.draft.policy == true },
                 set: { desk.setPolicy($0) }
-            )).toggleStyle(.switch).controlSize(.small)
+            )).buttonPointer().toggleStyle(.switch).controlSize(.small)
                 .disabled(!desk.editable || desk.draft.policy == nil)
             Text(desk.draft.policy == nil ? "当前工作区未授权回退。" :
                     desk.draft.policy == true ? "授权范围内依次尝试，跳过原模型及不可用项。" : "已保留顺序，发生错误时不会切换。")
@@ -251,65 +259,100 @@ struct HubDetails: View {
 
     private func media(_ value: String) -> String {
         switch value {
-        case "text": "文字"
-        case "image": "图片"
+        case "text": "文本"
+        case "image": "图像"
         case "audio": "音频"
         case "video": "视频"
         default: value
         }
     }
 
-    @ViewBuilder private func modelFacts(_ item: ModelCenter.Item) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                ProviderMark(id: item.provider, size: 20, look: desk.look)
-                Text(item.title).font(.desktop(.title))
+    @ViewBuilder private func graph(_ item: ModelCenter.Item) -> some View {
+        let visible = Set(desk.choices.map(\.selector))
+        if item.kind == "chat", let page = desk.results,
+           page.points.contains(where: { $0.price > 0 && !visible.isDisjoint(with: $0.routes) }) {
+            ModelFrontier(page: page, selected: item.selector, palette: p, selectors: visible,
+                          motion: desk.look.animatesControls) { selector in
+                desk.rail = false
+                desk.selected = selector
             }
-            Text(item.selector).font(.desktop(.code)).foregroundStyle(Color(nsColor: p.muted)).textSelection(.enabled)
+            .frame(height: min(208, layout.inspector(assigning: false) * 0.70))
+            .padding(.bottom, 6)
         }
-        HubFlow {
-            HubToken(title: HubKind(item.kind).name)
-            if !item.levels.isEmpty { HubToken(title: "推理") }
-            if item.vision == true { HubToken(title: "视觉") }
-            if item.tools == true { HubToken(title: "工具") }
-        }
+    }
+
+    private func summary(_ item: ModelCenter.Item) -> some View {
         VStack(alignment: .leading, spacing: 9) {
+            Text(item.title).font(.desktop(.title, size: layout.stacked ? 16 : 19))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(item.selector).font(.desktop(.caption))
+                .foregroundStyle(Color(nsColor: p.muted)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            HubFlow(spacing: 5) {
+                if desk.currentModel == item.id { HubTag(title: "当前") }
+                if !item.levels.isEmpty { HubTag(title: "推理") }
+                if item.vision == true { HubTag(title: "视觉") }
+                if item.kind != "chat" { HubTag(title: HubKind(item.kind).name) }
+            }
+        }
+    }
+
+    @ViewBuilder private func modelFacts(_ item: ModelCenter.Item, showGraph: Bool = false) -> some View {
+        if layout.stacked && showGraph {
+            HStack(alignment: .top, spacing: 12) {
+                summary(item)
+                graph(item).frame(maxWidth: layout.size.width * 0.37)
+            }
+        } else {
+            if showGraph { graph(item) }
+            summary(item)
+        }
+        VStack(alignment: .leading, spacing: 12) {
             fact("上下文", item.context.formatted())
-            fact("压缩点", item.compact?.formatted())
-            fact("最大输出", item.maximum?.formatted())
-            if let detail = item.priceDetail { fact("价格 / 百万", detail) }
+            if let compact = item.compact {
+                let ratio = Double(compact) / Double(item.context)
+                fact("自动压缩", compact.formatted() + " · " + ratio.formatted(.percent.precision(.fractionLength(0))))
+            }
+            if let limit = item.maximum { fact("最大输出", limit.formatted()) }
+            if let detail = item.priceDetail, !detail.isEmpty { fact("价格", detail) }
             else if let cost = item.cost {
                 let normal = [price(cost.input).map { $0 + " 输入" }, price(cost.output).map { $0 + " 输出" }]
                 let cached = [price(cost.cacheRead).map { $0 + " 缓存读" }, price(cost.cacheWrite).map { $0 + " 缓存写" }]
                 let rows = [normal, cached].map { $0.compactMap { $0 }.joined(separator: " · ") }.filter { !$0.isEmpty }
-                fact("价格 / 百万", rows.isEmpty ? nil : rows.joined(separator: "\n"))
-            } else { fact("价格 / 百万", nil) }
-            fact("速度", item.speed.map { "约 " + $0.formatted() + " tokens/s" })
-            fact("智能度", item.intelligence?.formatted())
-            fact("输入", item.input?.map(media).joined(separator: " · "))
+                fact("价格 / 百万", rows.joined(separator: "\n"))
+            }
+            if let speed = item.speed { fact("速度", speed.rounded().formatted() + " t/s") }
+            if let score = item.intelligence { fact("智能评分", score.formatted()) }
+            if let input = item.input { fact("输入", input.map(media).joined(separator: "、")) }
+            if !item.levels.isEmpty { fact("推理", "支持") }
+        }
+        .font(.desktop(.caption, size: layout.small ? 12 : 12.5))
+        .padding(.vertical, 5)
+        if let used = desk.context.session.snapshot.usage?.used, used > item.context {
+            Text("当前上下文超出窗口，下一次发送前需先压缩。").foregroundStyle(Color(nsColor: p.warning))
+        }
+        let roles = desk.draft.roles.filter { $0.selector == item.selector }
+        if !roles.isEmpty {
+            Divider()
+            Text("已分配角色").font(.desktop(.captionStrong)).foregroundStyle(Color(nsColor: p.muted))
+            HubFlow(spacing: 5) {
+                ForEach(roles) { role in
+                    HubTag(title: role.title).help(role.automatic ? "自动选择" : "已指定")
+                }
+            }
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 10) {
             fact("图片", item.vision.map { $0 ? "支持" : "不支持" })
             fact("原生工具", item.tools.map { $0 ? "支持" : "不支持" })
             fact("思考档位", item.levels.isEmpty ? "不可调" : item.levels.map(ModelRoleName.effort).joined(separator: " · "))
             if let tier = item.tier { fact("服务档位", tier) }
         }
-        if let used = desk.context.session.snapshot.usage?.used, used > item.context {
-            Text("当前上下文超出窗口，下一次发送前需先压缩。").foregroundStyle(Color(nsColor: p.warning))
-        }
+        .font(.desktop(.caption))
         HubAction("查看压缩规则", icon: "info.circle") { desk.present(.compact(item)) }
-        let roles = desk.draft.roles.filter { desk.allowed(item, role: $0.id) }
-        if !roles.isEmpty {
-            Divider()
-            Text("可分配角色").font(.desktop(.title))
-            HubFlow {
-                ForEach(roles) { role in
-                    let held = role.selector == item.selector
-                    Button { desk.showRole(role.id) } label: {
-                        HubToken(title: role.title, active: held && !role.automatic)
-                    }
-                    .disabled(desk.target != nil)
-                    .buttonStyle(DesktopPress(motion: desk.look.animatesControls, radius: 12, palette: p))
-                    .help(role.title + (held ? role.automatic ? " · 自动选择" : " · 已指定" : " · 可分配"))
-                }
+        if showGraph && desk.target == nil && desk.managesRoles && item.kind == "chat" {
+            HubAction("设置备用", icon: "point.3.connected.trianglepath.dotted", disabled: !desk.editable) {
+                desk.present(.backupPlan(item, protect: false))
             }
         }
     }

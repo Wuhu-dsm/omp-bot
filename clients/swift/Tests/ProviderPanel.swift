@@ -79,39 +79,25 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         host.layoutSubtreeIfNeeded()
         try await wait { keys != nil && flow.report != nil && !flow.meter.loading }
         try check(!window.isVisible && host.bounds.width == 608 && !flow.meter.failed, "billing shell not ready")
-        if action == "billing-panel-live" {
-            guard let active = flow.currentBudget, let identity = flow.accounts.first,
-                  let item = flow.currentModel else { throw InspectionFailure("missing live budget") }
-            try check(active.paused && active.remaining == 0 && active.model == item.id, "budget changed on reopen")
-            try check(flow.report?.totalRequests == 1 && flow.report?.days.contains { $0.requests == 1 && $0.level > 0 } == true,
-                      "live SDK day not measured")
-            flow.tab = .details
-            flow.filter = identity.id
-            guard let row = flow.rows.first, row.model == item.id, row.provider == item.provider,
-                  row.requests == 1, flow.rows.count == 1 else { throw InspectionFailure("lost attribution") }
-            try check(flow.confirmedAccount == identity, "live receipt lost current account")
-            try check(edits == 0 && refreshes == 0, "inspection acquired edit rights")
-            return [row.model, identity.id] + row.counts
-        }
         if action.hasSuffix("-personal") {
-            try check(flow.limits.count == 2 && flow.budgets.isEmpty, "wrong authorization domain")
-            let latest = flow.limits[1]
-            try check(flow.limits.first?.remaining == 20 && latest.remaining == 0 && latest.unit == "credits" &&
+            let reports = { flow.report?.details?.accountQuotas?.first?.report }
+            guard let report = reports(), report.limits.count == 2 else { throw InspectionFailure("missing SDK quota") }
+            let latest = report.limits[1]
+            try check(report.limits.first?.remaining == 20 && latest.remaining == 0 && latest.unit == "credits" &&
                       latest.durationMs == 18_000_000 && latest.status == "exhausted", "lost raw quota window")
-            try check(flow.report?.details?.quota?.resetCredits?.redeemableCount == 0, "missing reset credit")
+            try check(report.resetCredits?.redeemableCount == 0, "missing reset credit")
             flow.refresh()
             try await wait { !flow.meter.loading }
-            try check(flow.limits.count == 2 && flow.limits[0].remaining == nil && flow.limits[1].remaining == 0,
+            let refreshed = reports()?.limits
+            try check(refreshed?.count == 2 && refreshed?[0].remaining == nil && refreshed?[1].remaining == 0,
                       "refresh kept prior amount or inferred zero")
             flow.refresh()
             try await wait { !flow.meter.loading }
-            try check(flow.meter.failed && flow.report == nil && flow.limits.isEmpty, "service error retained balance")
+            try check(flow.meter.failed && flow.report == nil && reports() == nil, "service error retained balance")
             flow.refresh()
             try await wait { !flow.meter.loading }
-            try check(flow.report?.quotaStatus == "unavailable" && flow.limits.isEmpty, "unavailable reused balance")
+            try check(flow.report?.quotaStatus == "unavailable" && reports() == nil, "unavailable reused balance")
         } else {
-            try check(flow.project && flow.currentBudget?.paused == true && flow.currentBudget?.remaining == 0,
-                      "lost paused budget")
             try check(flow.report?.days.count == 370 && flow.report?.days.last?.level == 4, "missing SDK calendar")
             try tap(123)
             try tap(126)
@@ -122,23 +108,20 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             try check(flow.rows.count == 2 && flow.rows.first?.counts == ["8", "0", "6", "2"] &&
                       flow.rows.last?.counts == ["—", "—", "—", "—"], "missing metrics merged into observed totals")
             try check(flow.advisors.count == 1 && flow.advisors[0].requests == 1, "advisor should be separate")
-            guard let policy = flow.accounts.first else { throw InspectionFailure("missing account") }
-            try check(flow.confirmedAccount == policy, "missing authorized account")
-            flow.filter = policy.id
+            guard let account = flow.accounts.first else { throw InspectionFailure("missing account") }
+            try check(flow.confirmedAccount == account, "missing authorized account")
+            flow.filter = account.id
             try await checkDisplayUpdates(host, flow.objectWillChange, appearance: look.toggleTheme)
-            try check(flow.tab == .details && flow.filter == policy.id && edits == 0 && refreshes == 0,
+            try check(flow.tab == .details && flow.filter == account.id && edits == 0 && refreshes == 0,
                       "billing display change lost account, tab or isolation")
             try check(host.rootView.requestTitle(flow.rows) == "请求记录 · 1 条",
                       "filtered activity must include only records with confirmed ownership")
             try check(flow.rows.count == 1 && flow.rows[0].requests == 1 && flow.rows[0].counts == ["8", "0", "6", "2"] &&
                       flow.rows[0].cost == 0 && flow.advisors.isEmpty, "filtered aggregate invented or lost attribution")
-            flow.tab = .limits
-            try check(policy.priority == 0 && policy.reservePct == 12 && flow.limits.isEmpty &&
-                      flow.budgets.count == 1 && flow.budgets.first?.limit == 4, "policy and project limit mixed")
             flow.refresh()
             try await wait { !flow.meter.loading }
-            try check(flow.accounts.first?.id == policy.id && flow.accounts.first?.provider != policy.provider,
-                      "expected a reassigned alias")
+            try check(flow.accounts.first?.account == account.account && flow.accounts.first?.provider != account.provider,
+                      "expected a distinct SDK provider whose credential uses the same ID")
             try check(flow.confirmedAccount == nil, "reassigned alias inherited the old session receipt")
             try check(flow.filter.isEmpty, "filter moved to an unrelated provider")
         }
@@ -146,7 +129,7 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try check(closed == 1 && edits == 0 && refreshes == 0, "billing modified a conversation")
         return [action]
     }
-    let route: SettingsRoute = guide ? .setup : (action.hasSuffix("-manage") || action.hasSuffix("-live-restore") || action.hasSuffix("-live-finish")) ? .accounts : .login
+    let route: SettingsRoute = guide ? .setup : (action.hasSuffix("-manage")) ? .accounts : .login
     let browserFailsOnce = action == "provider-panel-oauth-cancel-manage"
     var browserURLs = [URL]()
     let flow = ProviderFlow(context: context, route: route) { url in
@@ -269,18 +252,27 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try check(flow.page == .directory && flow.focus == "disabled", "the first click should only select a group")
         try await press("本地授权")
         try check(flow.page == .directory && flow.focus == "password", "selecting another group entered it too early")
-        try await press("本地授权")
-        try check(flow.page == .methods && edits == 0, "pressing the selected group did not show its methods")
         if action == "provider-panel-oauth-input" {
+            try await press("独立密钥")
             try await press("设备授权")
-            if flow.page == .methods { try await press("设备授权") }
+            try await press("设备授权")
+            try check(flow.page == .methods && flow.focus == "device" && edits == 0 && browserURLs.isEmpty,
+                      "a method selection started authorization before confirmation")
+            try await press("输入 API 密钥")
             try await wait { flow.providerInput != nil }
             guard let input = flow.providerInput else { throw InspectionFailure("missing SDK input") }
             try check(input.secret && input.message == "合成密钥输入", "SDK input metadata was lost")
             host.layoutSubtreeIfNeeded()
             try check(flow.page == .authorize && flow.authorizing && flow.restriction == nil && browserURLs == [sdkPage],
                       "the native wizard did not stay in the authorized input step")
-            flow.answer(input, value: "sk-isolated-ui-fixture")
+            try await wait {
+                host.layoutSubtreeIfNeeded()
+                return panelControl(in: host, matching: { $0.accessibilitySubrole?() == .secureTextField }) != nil &&
+                    (window.firstResponder as? NSTextView)?.isFieldEditor == true
+            }
+            guard let editor = window.firstResponder as? NSTextView else { throw InspectionFailure("lost credential focus") }
+            editor.insertText("sk-isolated-ui-fixture", replacementRange: editor.selectedRange())
+            try await press("验证并连接")
             try await wait { !flow.busy }
             try check(flow.page == .connected && flow.providerInput == nil && browserURLs == [sdkPage],
                       "the answered SDK prompt did not finish")
@@ -292,6 +284,8 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
             try check(wizard.wizardAccount.isEmpty && wizard.canContinue, "setup tried to pin an SDK-managed key")
             return [action]
         }
+        try await press("本地授权")
+        try check(flow.page == .methods && edits == 0, "pressing the selected group did not show its methods")
         try await press("独立密钥")
         try check(flow.page == .methods && edits == 0, "first click on a different method committed")
         try await press("独立密钥")
@@ -338,63 +332,6 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
         try check(flow.error == nil && flow.accounts.map(\.id) == previous && !flow.options.isEmpty,
                   "local sign-out changed the other authorized identity or its models")
         return [action]
-    }
-    if action.hasPrefix("provider-panel-live-") {
-        if action.hasSuffix("-finish") {
-            try check(flow.accounts.count == 1 && flow.selected?.login != nil, "missing last identity")
-            flow.askToLogout()
-            try tap(36)
-            try await wait { !flow.busy }
-            try check(flow.error == nil && flow.accounts.isEmpty && flow.options.isEmpty, "logout blocked empty catalog")
-            flow.connect()
-            try check(flow.page == .directory && !flow.groups.isEmpty, "empty catalog blocked login")
-            let state = flow.groups.flatMap(\.methods).flatMap(\.accounts).first?.state
-            return [state?.rawValue ?? ""]
-        }
-        if action.hasSuffix("-restore") {
-            let former = flow.fixed
-            try check(former != nil && flow.selected?.account?.id == former, "fixed account not selected on reopen")
-            flow.askToLogout()
-            try tap(36)
-            try await wait { !flow.busy }
-            try check(flow.blocked && flow.fixed == former, "lost account silently replaced")
-            flow.askToRestore()
-            try tap(36)
-            try await wait { !flow.busy }
-            guard flow.fixed == nil, let only = flow.accounts.first, let id = only.account?.id,
-                  let model = flow.catalog?.model, flow.accounts.count == 1 else { throw InspectionFailure("restore") }
-            return [only.owner.id, id, model]
-        }
-        try check(!guide || flow.accounts.isEmpty && flow.options.isEmpty, "unexpected preset")
-        flow.connect()
-        try tap(36)
-        try tap(36)
-        try check(flow.page == .authorize && flow.restriction == nil, "failed to select SDK login")
-        try tap(36)
-        try await wait { !flow.busy }
-        try check(flow.page == .connected && flow.error == nil, "failed to activate SDK account")
-        try tap(36)
-        guard let selected = flow.selected, let account = selected.account?.id,
-              let catalog = flow.catalog else { throw InspectionFailure("no available account") }
-        if guide {
-            try tap(36)
-            try check(flow.page == .models && flow.options.count == 2, "wizard lost granted model")
-            try tap(125)
-            try tap(36)
-            try check(flow.page == .review && flow.wizardAccount == account, "lost selected account")
-            flow.alsoDefault = true
-            try tap(36)
-            try await wait { !flow.busy }
-            try check(flow.page == .desktop && closed == 0, "desktop review unavailable")
-            try tap(36)
-        } else {
-            try check(flow.page == .accounts && flow.fixed != account && selected.login != nil, "bad switch candidate")
-            flow.askToPin()
-            try tap(36)
-        }
-        try await wait { !flow.busy }
-        try check(flow.error == nil && (guide ? closed == 1 : flow.fixed == account), "switch not applied")
-        return [selected.owner.id, account, guide ? flow.model?.id ?? "" : catalog.model]
     }
     if guide {
         func checkSteps(_ current: Int, line: Int = #line) async throws {
@@ -457,6 +394,13 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
     }
 
     if route == .accounts { flow.connect() }
+    if action == "provider-panel-observe" {
+        flow.query = "没有这家供应商"
+        try tap(36)
+        try check(flow.groups.isEmpty && !flow.canContinue && edits == 0, "empty search kept a login target")
+        try tap(53)
+        try check(flow.query.isEmpty && flow.groups.count == 2 && closed == 0, "Escape did not clear search first")
+    }
     flow.query = "密钥"
     if action == "provider-panel-observe" {
         let focus = flow.focus
@@ -465,8 +409,10 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
                   "display change lost the provider search or repeated authorization")
     }
     try check(flow.groups.count == 1 && flow.groups.first?.title == "Local", "method filter and group selection diverged")
-    try tap(36)
-    try check(flow.page == .methods, "group skipped method choice")
+    if route == .accounts {
+        try tap(36)
+        try check(flow.page == .methods, "group skipped method choice")
+    }
     try tap(36)
     try check(flow.page == .authorize && flow.restriction?.contains("密钥") == true, "wrong credential provider inherited alias")
     flow.proceed()
@@ -527,7 +473,7 @@ func providerPanel(_ action: String, root: URL, assets: URL) async throws -> [St
 private func checkProviderFocus(_ action: String, root: URL, defaults: DesktopDefaults,
                                 look: DesktopAppearance) async throws -> [String] {
     let client = ChatWindow(look: look, root: root, defaults: defaults, workspace: root.appendingPathComponent("workspace"),
-                            branch: "验收", project: false, prepare: {})
+                            branch: "验收", prepare: {})
     defer { client.window.close() }
     try await client.open()
     try await client.session.select("main")
@@ -541,10 +487,8 @@ private func checkProviderFocus(_ action: String, root: URL, defaults: DesktopDe
     input.setSelectedRange(selection)
     try check(client.present(.login), "native login panel did not open")
     try client.enableSettingsAccess()
-    try await client.pressSetting("查看登录方式", activate: false)
-    try check(body.handle(key(36, "\r")), "provider list did not handle Return")
-    try await client.pressSetting("登录", activate: false)
-    try check(body.handle(key(36, "\r")), "provider method did not handle Return")
+    try await client.pressSetting("获取设备码", activate: false)
+    try check(body.handle(key(36, "\r")), "login action did not handle Return")
     try await client.pressSetting("取消", activate: false)
     window.sendEvent(key(48, "\t"))
     window.sendEvent(key(48, "\t"))

@@ -54,7 +54,7 @@ function alignTrayMenu(){
  const downward=below>above
  const top=downward?rect.bottom-box.top+8:rect.top-box.top-8
  menu.classList.toggle('below',downward)
- menu.classList.toggle('right',button!==$('privacy')&&button!==$('plus'))
+ menu.classList.toggle('right',button!==$('plus'))
  menu.style.maxHeight=Math.max(0,downward?below:above)+'px'
  menu.style.setProperty('--offset',(downward?top:box.height-top)+'px')
 }

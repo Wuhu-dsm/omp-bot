@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from . import MILESTONES, acceptance_report, omp_inventory
-from .deps_checks import load, require, upstream_source
+from .deps_checks import require, upstream_source
 from .docs_checks import SPECS, rows, visible_markdown
 
 DIRECTORY = SPECS + 'm3.0/'
@@ -16,8 +16,8 @@ VISUAL = ('L3.5a', 'L3.5b')
 GUARDS = {k: f'M69.1-{n:02}' for n, k in enumerate('1-01 1-02 1-03 1-04 8-01'.split(), 1)}
 # Freeze the minimum evidence profile independently of the editable assignment column.
 PAIRS = set(('1-05 2-02 2-03 2-04 2-05 2-07 2-12 3-01 3-02 3-03 3-04 3-05 3-06 3-08 '
-             '4-02 4-07 4-09 4-12 4-15 5-01 5-02 5-07 5-12 6-01 6-02 6-03 6-04 6-05 6-08 '
-             '7-01 7-02 7-03 7-08 8-06').split())
+             '4-02 4-05 4-07 4-09 4-12 4-15 5-01 5-02 5-05 5-07 5-09 5-12 6-01 6-02 6-03 6-04 6-05 6-08 '
+             '7-01 7-02 7-03 7-04 7-08 8-06').split())
 WINDOW = set('2-06 3-07 4-01 4-03 4-04 4-07 4-10 4-13 4-18 5-04 5-06 6-07 8-02 8-03 8-04 8-07 8-08'.split())
 MINIMUM = {
     'L1': set('4-03 4-06 4-07 4-08 4-10 4-11 4-16 4-19 5-04 6-06 6-07 8-04'.split()),
@@ -110,8 +110,7 @@ def lookback(text: str, originals: dict, plan: dict, items: dict) -> dict:
 # A budget is an upper bound for an existing restricted path. It is safe to delete it.
 ADAPTER = 'runtime/omp-adapter/src/'
 BUDGETS = (
-    # Identity literals belong to the signed authorization data and synthetic
-    # fixtures. Code must compare with the SDK identity and the current grant.
+    # Runtime selectors must use SDK values. Literal examples belong to fixtures.
     ('B03', r"""(?:\b(?:model|request|selected|candidate)\??\.(?:provider|id)|\.\s*model)\s*[!=]==?\s*["'](?!string["'])[\w.-]+["']""",
      '', []),
     ('B03', r"""\.\s*title\s*===?\s*(?:id|target\.model)\b|\bregistry\.find\(\s*["']|["']--kimi(?:-pro)?["']""", '', []),
@@ -129,7 +128,7 @@ BUDGETS = (
      ['skills:[]', 'contextFiles:[]', 'promptTemplates:[]', 'slashCommands:[]']),
     ('B09', r'\bagent\s*!?\s*(?:\??\.\s*(?:prompt|steer|followUp|continue)'
      r"""|(?:\?\.\s*)?\[\s*(?:mode|["']\w+["'])\s*\])\s*(?:\?\.\s*)?\(""",
-     ADAPTER + 'delivery.ts', ['agent.prompt(', 'agent[mode](', 'agent.continue(', 'agent.steer(']),
+     '', []),
     # Only the locked SDK renders submission atoms and side-question envelopes.
     ('B09', r'<(?:IMG|ATT|MDL|SEC)(?=[\s/>])|<btw>', '', []),
     ('B17', r"""["'\x60](?:@(?:m|git|s|int|chat|ssh):|(?:git|help|session|ssh)://)[^"'\x60\r\n]*?(?:\$\{|\\\(|["'\x60]\s*\+)""", '', []),
@@ -139,7 +138,7 @@ BUDGETS = (
     ('B11', r"""\bmessages\s*\.\s*filter\s*\(\s*\w+\s*=>\s*\w+\s*\.\s*message\?\.\s*role\s*===\s*["']user["']\s*\)\s*\.\s*length""",
      '', []),
     ('B12', r'\.\s*streamFn\s*=(?!=)', ADAPTER + 'model.ts', ['.streamFn=']),
-    ('B13', r'\bcontrolledBash\s*\(', ADAPTER + 'index.ts', ['controlledBash('] * 2),
+    ('B13', r'\bcontrolledBash\s*\(', '', []),
     ('B13', r'\brestrictToolNames\s*:\s*true\b', ADAPTER + 'session-setup.ts', ['restrictToolNames:true']),
 )
 
@@ -151,8 +150,7 @@ def boundaries(text: str, items: dict, sources: dict, identities=frozenset()) ->
     for key, target, kind, local, upstream, effect in table:
         require(target in items and kind in ('偏离', '受限', '待证', '保留') and local and upstream and effect,
                 f'{key}: incomplete SDK ownership decision')
-    # Compare standalone literals with this candidate's allowlist. An SDK
-    # settings key or a localized provider label is not a model selector.
+    # Compare standalone literals with qualified selectors from the locked SDK catalog.
     if identities:
         literal = re.compile(r"""(["'`])([\w./-]+)\1""")
         for path, body in sources.items():
@@ -219,13 +217,9 @@ def inspect(root: Path, plan: dict, sources: dict) -> dict:
                  for key, _, layers in rows(read(SPECS + f'm{n}.md'), 'M')}
     earlier = lookback(read(DIRECTORY + 'review.md'), originals, plan, items)
     owners = read(DIRECTORY + 'ownership.md')
-    grant = load(root / 'runtime/v5/authorizations.json')
-    identities = set(grant['personal']['targets'])
-    for provider in grant['providers']:
-        identities.add(provider['id'])
-        identities.update(provider['models'])
-    risks = boundaries(owners, items, sources, identities)
     path = upstream_source(root)
+    selectors = omp_inventory.model_selectors(path) if path else set()
+    risks = boundaries(owners, items, sources, selectors)
     catalog = omp_inventory.compare(read(DIRECTORY + 'catalog.md'), set(items), slices | {'排除'},
                                     omp_inventory.extract(path) if path else None)
     pending = {k: sorted((set(v['layers']) & AUTO) - v['bindings'].keys())

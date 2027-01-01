@@ -1,5 +1,5 @@
 import { JSONC } from "bun";
-import { secureModelBase, personalChatApi, type ChatTransports } from "./model.ts";
+import { secureModelBase } from "./model.ts";
 
 type ModelEntry = { id: string; name?: string };
 type ProviderEntry = { baseUrl?: string; api?: string; type?: string; apiKey?: string; auth?: string; models?: ModelEntry[] };
@@ -16,7 +16,7 @@ type Document = {
 export type ProviderChange = { action: "delete"; id: string } | {
   action: "add" | "edit"; id: string; baseUrl: string; api?: string; apiKey?: string | null; models: ModelEntry[];
 };
-export type ProviderConfigAPI = ChatTransports & {
+export type ProviderConfigAPI = {
   ModelsConfigFile: {
     schema: { toJsonSchema(options: { unrepresentable: "ignore" }): Schema };
     relocate(path: string): { tryLoad(): { status: "ok"; value: Configuration } | { status: "error" | "not-found" } };
@@ -44,7 +44,7 @@ export function providerConfiguration(api: ProviderConfigAPI, path: string) {
     hasKey: !!row.apiKey, anonymous: row.auth === "none",
     models: (row.models ?? []).map(({ id, name }) => ({ id, name })),
   }));
-  return { apis: options.filter(value => personalChatApi(api, value)), items };
+  return { apis: options, items };
 }
 
 export async function editProviderConfiguration(api: ProviderConfigAPI, parse: NonNullable<ProviderConfigAPI["parseDocument"]>,

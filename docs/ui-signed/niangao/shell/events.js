@@ -140,7 +140,7 @@ root.classList.add('first','intro')
 setTimeout(()=>root.classList.remove('intro'),400)
 icons(shell);prepareSamples();indexRows();search(false);layout();color();reduce();choose(room)
 requestAnimationFrame(()=>requestAnimationFrame(()=>root.classList.remove('first')))
-if(!location.search||options.get('scene')==='send')draft(room.turns.at(-1).follow,window===window.top&&!options.has('compact'))
+if(options.get('scene')==='send')draft(room.turns.at(-1).follow,window===window.top&&!options.has('compact'))
 if(options.has('focus'))tools(true)
 if(options.has('tool')){
  const button=all('#entryActions button[aria-controls]').find(b=>b.id===options.get('tool'))
@@ -150,7 +150,7 @@ if(options.has('settings'))showSettings()
 if(options.has('search'))showFinder()
 if(options.has('ideas'))toggleIdeas(true)
 if(options.has('profile'))displayProfile(true,'activity')
-if(options.has('play')){if(room===blank)choose(chats.find(c=>c!==lookRoom));replay()}
+if(options.has('play')){if(room===blank)choose(chats.find(c=>c!==lookRoom&&!c.demo));replay()}
 
 // Local starting points used by the component library. The interactions from
 // here on run through the same controls as the full-size B reference.

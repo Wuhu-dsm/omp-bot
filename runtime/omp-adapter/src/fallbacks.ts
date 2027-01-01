@@ -1,4 +1,4 @@
-import type { ConfigurationAPI, Domain, resolveModels, Settings, settingsView } from "./configuration.ts";
+import type { ConfigurationAPI, resolveModels, Settings, settingsView } from "./configuration.ts";
 import type { BrowseAPI } from "./model-center.ts";
 import type { Model, ModelSource } from "./model.ts";
 
@@ -27,82 +27,28 @@ export type Owner = { type: "model" | "role" | "provider"; id: string };
 type Target = { model: string; effort?: string };
 export type Chain = { owner: Owner; targets: Target[] };
 
-// These edges are a ceiling, not a second source of registry identity. A
-// metered alternate requires its own Server reservation and cannot be borrowed.
-export function authorizedFallbacks(domain: Domain, enabled: boolean): Map<string, string[]> {
-  const allowed = new Map<string, string[]>();
-  const { grant } = domain;
-  if (!enabled || !grant?.fallback) return allowed;
-  for (const provider of domain.providers) {
-    const approved = provider.models.filter(id => !grant.models || grant.models.includes(id));
-    for (const [source, list] of Object.entries(grant.fallback)) {
-      if (!approved.includes(source)) continue;
-      const targets = list.filter(id => id !== source && approved.includes(id) && grant.limits?.[id] === undefined);
-      if (targets.length) allowed.set(source, targets);
-    }
-  }
-  return allowed;
-}
-
 function projected(api: ConfigurationAPI, resolved: Resolved, item: Parsed): Target | undefined {
-  const actual = resolved.choice.items.find(row => row.provider === item.provider && row.id === item.id);
+  const id = api.formatModelString(item);
+  const actual = resolved.choice.items.find(row => row.id === id);
   const level = item.thinkingLevel;
   if (!actual || level !== undefined && (level === api.AUTO_THINKING || !actual.levels.includes(level))) return;
   return { model: actual.id, effort: level };
 }
 
-function availableFor(view: View, resolved: Resolved, source: Model) {
-  return (view.permitted.get(source.id) ?? []).flatMap(id =>
-    resolved.available.filter(m => m.provider === source.provider && m.id === id));
-}
-
-// Project only approved targets into the SDK instance used by this one turn.
-// The SDK still chooses the chain key and walks it, including role matching,
-// wildcard specificity and effort normalization.
-export function turnFallbacks(api: ConfigurationAPI, registry: Registry, view: View, resolved: Resolved,
-  source: Model, level?: string, role?: string) {
-  const available = availableFor(view, resolved, source);
-  const allowedFallbacks = available.map(m => m.id);
-  const none = { settings: view.settings, targets: [] as Target[], allowedFallbacks };
-  if (!view.fallbackEnabled || !available.length) return none;
-  const chains: Record<string, string[]> = Object.create(null);
-  for (const [key, entries] of Object.entries(view.desktop.chains)) {
-    if (!entries.length) continue;
-    chains[key] = entries.flatMap(raw => {
-      const parsed = api.parseRetryFallbackSelector(raw, registry);
-      const target = parsed && projected(api, resolved, parsed);
-      const model = target && available.find(m => m.id === target.model);
-      return model ? [api.formatRetryFallbackSelector(model, target?.effort)] : [];
-    });
-  }
-  const raw = api.formatModelString(source);
-  const selector = api.formatRetryFallbackSelector(source, level);
+// Display the chain selected by the SDK from the same settings used at runtime.
+export function modelFallbacks(api: ConfigurationAPI, registry: Registry, view: View, resolved: Resolved,
+  model: Model, level?: string, role?: string) {
+  if (!view.fallbackEnabled || view.get("retry.enabled") !== true) return [];
   const context = {
-    chains: api.getRetryFallbackChains(view.settings.overlay({ "retry.fallbackChains": chains })),
-    getModelRole: (key: string) => view.active.getModelRole(key), modelLookup: registry,
+    chains: api.getRetryFallbackChains(view.settings),
+    getModelRole: (name: string) => view.settings.getModelRole(name), modelLookup: registry,
   };
-  // Match TurnRecovery's live role hint without attaching it to a borrowed model.
-  const assigned = role && context.getModelRole(role);
-  const hint = assigned && api.resolveModelRoleValue(assigned, resolved.available, { settings: view.active }).model === source
-    ? role : undefined;
-  let key = api.resolveRetryFallbackChainKey(context, selector, source, hint);
-  // Until an explicit chain applies, honor the order in the operator grant.
-  // An empty exact entry explicitly removes that default for this model.
-  if (!key && !Object.hasOwn(view.desktop.chains, raw)) {
-    chains[raw] = available.map(model => api.formatModelString(model));
-    context.chains = chains;
-    key = api.resolveRetryFallbackChainKey(context, selector, source, hint);
-  }
-  if (!key) return none;
-  const targets = api.findRetryFallbackCandidates(context, key, selector, source).flatMap(candidate => {
+  const selector = api.formatRetryFallbackSelector(model, level);
+  const key = api.resolveRetryFallbackChainKey(context, selector, model, role);
+  return key ? api.findRetryFallbackCandidates(context, key, selector, model).flatMap(candidate => {
     const target = projected(api, resolved, candidate);
-    return target && allowedFallbacks.includes(target.model) ? [target] : [];
-  });
-  if (!targets.length) return none;
-  const settings = view.settings.overlay({
-    "retry.fallbackChains": chains, "retry.maxRetries": targets.length, "retry.rateLimitWalksChain": true,
-  });
-  return { settings, targets, allowedFallbacks };
+    return target ? [target] : [];
+  }) : [];
 }
 
 export function chainAccess(api: ConfigurationAPI & BrowseAPI, registry: Registry, view: View, resolved: Resolved) {
@@ -112,23 +58,22 @@ export function chainAccess(api: ConfigurationAPI & BrowseAPI, registry: Registr
   function describe(owner: Owner) {
     const { type, id } = owner;
     if (type === "provider") {
-      const primary = resolved.available.filter(m => m.provider === id && view.permitted.has(m.id));
-      if (primary.length) return { key: providerKey(id), primary };
+      const primary = resolved.available.filter(m => m.provider === id);
+      if (primary.length) return { key: providerKey(id), role: undefined };
       return;
     }
     const role = type === "role" && browser.knownRoleIds.includes(id) ? browser.getRoleInfo(id) : undefined;
     if (type === "role" && (!role || role.hidden || role.section !== "chat")) return;
-    const model = type === "model" ? resolved.available.find(m => m.id === id) :
+    const model = type === "model" ? resolved.available.find(m => resolved.modelId(m) === id) :
       assigned[id]?.model ?? (id === "default" ? resolved.initial : undefined);
-    if (!model || !view.permitted.has(model.id)) return;
-    return { key: role ? id : api.formatModelString(model), primary: [model], role };
+    if (!model) return;
+    return { key: role ? id : api.formatModelString(model), role };
   }
-  function approved(spec: NonNullable<ReturnType<typeof describe>>, target: Target) {
+  function selectorFor(spec: NonNullable<ReturnType<typeof describe>>, target: Target) {
     const { model: id, effort: thinkingLevel } = target;
-    const model = resolved.available.find(m => m.id === id);
+    const model = resolved.available.find(m => resolved.modelId(m) === id);
     if (!model || api.modelKind(model) !== "chat" || spec.role && !spec.role.accepts(model) ||
-        !spec.primary.some(m => m.provider === model.provider && view.permitted.get(m.id)?.includes(id)) ||
-        !projected(api, resolved, { provider: model.provider, id, thinkingLevel })) return;
+        !projected(api, resolved, { provider: model.provider, id: model.id, thinkingLevel })) return;
     return api.formatRetryFallbackSelector(model, thinkingLevel);
   }
   function stored(key: string): Owner | undefined {
@@ -137,17 +82,17 @@ export function chainAccess(api: ConfigurationAPI & BrowseAPI, registry: Registr
       if (idPrefix === undefined) return { type: "provider", id: provider };
     } else if (api.isRetryFallbackModelKey(key)) {
       const model = resolved.available.find(m => key === api.formatModelString(m));
-      if (model) return { type: "model", id: model.id };
+      if (model) return { type: "model", id: resolved.modelId(model) };
     } else if (api.isValidModelPresetName(key) && key.length <= 64) return { type: "role", id: key };
   }
   return {
     providerKey,
     describe({ owner, targets }: Chain) {
       const spec = describe(owner);
-      if (!spec || !Object.hasOwn(view.desktop.chains, spec.key) && Object.keys(view.desktop.chains).length >= 128) return;
+      if (!spec || !Object.hasOwn(view.fallbackChains, spec.key) && Object.keys(view.fallbackChains).length >= 128) return;
       const entries: string[] = [];
       for (const value of targets) {
-        const entry = approved(spec, value);
+        const entry = selectorFor(spec, value);
         if (!entry || entries.includes(entry)) return;
         entries.push(entry);
       }
@@ -155,13 +100,13 @@ export function chainAccess(api: ConfigurationAPI & BrowseAPI, registry: Registr
     },
     list() {
       const rows: Chain[] = [];
-      for (const [key, entries] of Object.entries(view.desktop.chains)) {
+      for (const [key, entries] of Object.entries(view.fallbackChains)) {
         const owner = stored(key), spec = owner && describe(owner);
         if (!owner || !spec) continue;
         const targets = entries.flatMap(raw => {
           const parsed = api.parseRetryFallbackSelector(raw, registry);
           const target = parsed && projected(api, resolved, parsed);
-          return target && approved(spec, target) ? [target] : [];
+          return target && selectorFor(spec, target) ? [target] : [];
         });
         if (targets.length) rows.push({ owner, targets });
       }

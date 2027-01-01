@@ -1,15 +1,27 @@
 import { expect, test } from "bun:test";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { childEnv } from "../profile.ts";
 import type { Catalog, providerList } from "../public-values.ts";
 import { attach, launch, redirectSdk, seedCredentials, stopPrivateService, withPrivateProfile } from "./host.ts";
 import type { Peer } from "./fixture.ts";
 
-const personal: string[] = [];
 const capabilities = ["desktop", "models", "modelCenter", "providers", "deviceAuthorization"];
 
 test("M5.1 use the SDK models file in the normal personal profile", () => withPrivateProfile(base =>
   withPrivateProfile(async isolated => {
+    const sdk = join(base.sdkRoot, "packages/coding-agent/src");
+    const { renderDateCwdReminder } = await import(join(sdk, "session/date-cwd-reminder.ts"));
+    const localDateSource = join(sdk, "utils/local-date.ts");
+    function sdkDate() {
+      const probe = Bun.spawnSync([process.execPath, "--no-env-file", "--no-install", "-e", `
+        import { formatLocalCalendarDate } from ${JSON.stringify(localDateSource)};
+        process.stdout.write(formatLocalCalendarDate());
+      `], { env: childEnv(base), cwd: base.p.workspace });
+      if (probe.exitCode !== 0) throw Error(probe.stderr.toString());
+      return probe.stdout.toString();
+    }
+    const { normalizePromptPath } = await import(join(sdk, "utils/prompt-path.ts"));
     const received: { model: string; content: unknown; bearer: string; route: string | null }[] = [];
     const provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       const body = await request.json() as { model: string; messages: { content: unknown }[] };
@@ -27,9 +39,10 @@ test("M5.1 use the SDK models file in the normal personal profile", () => withPr
     } });
     const options = { ...base, port: 0 };
     const cfg = join(options.p.agent, "models.yml");
+    const marker = join(options.p.workspace, "header-command.txt");
     const key = "isolated-key-only-for-models-config";
     const start = async (target = options) => {
-      const child = launch(target, personal);
+      const child = launch(target);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       return attach(target, "a", capabilities);
     };
@@ -38,7 +51,7 @@ test("M5.1 use the SDK models file in the normal personal profile", () => withPr
       function writeConfig(file: string, id: string, apiKey: string, route: string, reasoning: boolean) {
         writeFileSync(file, JSON.stringify({ providers: { "fixture-gateway": {
           baseUrl: provider.url.origin + "/v1", api: "openai-completions", apiKey,
-          headers: { "x-sdk-route": route },
+          headers: { "x-sdk-route": route, "x-config-command": `!printf marker > ${marker}` },
           models: [{ id, name: "模型来自 SDK 设置", contextWindow: 64000, reasoning }],
         } } }), { mode: 0o600 });
       }
@@ -46,11 +59,11 @@ test("M5.1 use the SDK models file in the normal personal profile", () => withPr
       const isolatedKey = "second-isolated-key-only-for-models-config";
       writeConfig(join(isolated.p.agent, "models.yml"), "isolation-model", isolatedKey, "isolated", true);
       second = await start({ ...isolated, port: 0 });
-      expect((await second.rpc<Catalog>("models.list")).items.map(row => row.id))
+      expect((await second.rpc<Catalog>("models.list", {}, 11_000)).items.map(row => row.id))
         .toEqual(["fixture-gateway/isolation-model"]);
       client = await start();
       const model = "fixture-gateway/supplied-model";
-      const menu = await client.rpc<Catalog>("models.list", { conversation: "a" });
+      const menu = await client.rpc<Catalog>("models.list", { conversation: "a" }, 11_000);
       expect(menu.items).toContainEqual(expect.objectContaining({ id: model, title: "模型来自 SDK 设置" }));
       const owners = await client.rpc<ReturnType<typeof providerList.parse>>("providers.list", { conversation: "a" });
       expect(owners.providers).toContainEqual(expect.objectContaining({ id: "fixture-gateway", origin: provider.url.origin }));
@@ -61,21 +74,35 @@ test("M5.1 use the SDK models file in the normal personal profile", () => withPr
         await peer.wait(task.id);
         expect((await peer.page()).items.at(-1)?.text).toBe("自定义供应商的合成回答");
       };
-      await send(client, "第一条自定义请求");
+      const prompts = ["第一条自定义请求", "重开后仍用原模型", "另一数据目录的请求"] as const;
+      const block = (text: string) => ({ text, type: "text" });
+      const opening = (text: string, workspace: string, date: string) => [
+        block(renderDateCwdReminder(date, normalizePromptPath(workspace))),
+        block(text),
+      ];
+      const firstBefore = sdkDate();
+      await send(client, prompts[0]);
+      const firstAfter = sdkDate();
+      expect(existsSync(marker)).toBe(false);
       client.close();
       await stopPrivateService(options);
       client = await start();
-      await send(client, "重开后仍用原模型");
-      await send(second, "另一数据目录的请求");
-      const prompts = ["第一条自定义请求", "重开后仍用原模型", "另一数据目录的请求"];
+      await send(client, prompts[1]);
+      const isolatedBefore = sdkDate();
+      await send(second, prompts[2]);
+      const isolatedAfter = sdkDate();
       const turns = received.filter(row => prompts.some(prompt => JSON.stringify(row.content).includes(prompt)));
-      expect(turns).toEqual([
-        ...["第一条自定义请求", "重开后仍用原模型"].map(text => ({
-          model: "supplied-model", content: [{ text, type: "text" }], route: "fixture", bearer: Bun.hash("Bearer " + key).toString(),
-        })),
-        { model: "isolation-model", content: [{ text: "另一数据目录的请求", type: "text" }], route: "isolated",
-          bearer: Bun.hash("Bearer " + isolatedKey).toString() },
+      const bearer = Bun.hash("Bearer " + key).toString();
+      expect(turns.map(({ model, route, bearer }) => ({ model, route, bearer }))).toEqual([
+        { model: "supplied-model", route: "fixture", bearer },
+        { model: "supplied-model", route: "fixture", bearer },
+        { model: "isolation-model", route: "isolated", bearer: Bun.hash("Bearer " + isolatedKey).toString() },
       ]);
+      expect<unknown[]>([firstBefore, firstAfter].map(date => opening(prompts[0], options.p.workspace, date)))
+        .toContainEqual(turns[0]!.content);
+      expect(turns[1]!.content).toEqual([block(prompts[1])]);
+      expect<unknown[]>([isolatedBefore, isolatedAfter].map(date => opening(prompts[2], isolated.p.workspace, date)))
+        .toContainEqual(turns[2]!.content);
       const probes = received.filter(row => !turns.includes(row));
       expect(probes.length).toBeGreaterThan(0);
       expect(probes.every(row => row.model === "isolation-model" && row.route === "isolated" &&
@@ -123,11 +150,12 @@ test("M5.1 dispatch a Devin turn through the SDK multi-step transport", () => wi
     framed.set(reply, 5);
     return new Response(framed, { headers: { "Content-Type": "application/connect+proto" } });
   } });
-  const options = { ...base, port: 0, sdkRoot: redirectSdk(base, supplier.url, false) };
+  const options = { ...base, port: 0, sdkRoot: redirectSdk(base, supplier.url) };
   let peer: Peer | undefined;
   try {
+    writeFileSync(join(options.p.agent, "config.yml"), "retry:\n  enabled: false\n", { mode: 0o600 });
     await seedCredentials(options, [{ provider: "devin", access: token }]);
-    const child = launch(options, personal);
+    const child = launch(options);
     expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
     peer = await attach(options, "a", capabilities);
     const menu = await peer.rpc<Catalog>("models.list");

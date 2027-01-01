@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
 import { dashboard } from "../protocol.ts";
 import { providerConfigChange } from "../provider-config.ts";
 import { peer } from "./desktop.ts";
@@ -7,7 +8,7 @@ import { compileShell, windowCase } from "./shell.ts";
 beforeAll(compileShell, 360000);
 
 test("isolate the provisioned desktop profile from other workspaces", async () => {
-  expect(await windowCase("personal")).toEqual(["default", "default", "kimi", "workspace"]);
+  expect(await windowCase("workspace-launch")).toEqual(["default", "default", "workspace", "workspace"]);
 });
 
 async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "device-code") {
@@ -45,22 +46,22 @@ async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "
     [{ id: "local", origin: "https://demo.invalid", method: "accounts", accounts: stale ? accounts().slice(-1) : accounts() }],
     provider: unconfigured ? undefined : "local", account: stale ? "gone" : fixed });
   const byAccount = mode === "personal-accounts";
-  const personal = mode === "personal" || byAccount, billing = mode === "project" || personal;
+  const personal = mode === "personal" || byAccount, billing = mode === "activity" || personal;
   const action = (billing ? "billing-panel-" : "provider-panel-") + mode;
-  let reportCount = 0;
+  let reportCount = 0, workspace = "";
   const response = await peer(action, (q, send) => {
     const reply = (result: unknown) => send({ jsonrpc: "2.0", id: q.id, result });
     const { conversation, account } = q.params;
     switch (q.method) {
       case "sessions.page": return reply({ items: [], revision: 0, next: null });
-      case "service.info": return reply({ configured: configured(), project: true, active: 0, running: false, stopping: false });
+      case "service.info": return reply({ configured: configured(), workspace, active: 0, running: false, stopping: false });
       case "sessions.edit":
         if (conversation) reads.push("edit");
         return reply({ conversation, access: conversation && !readonly ? "edit" : "observe" });
       case "approvals.focus": return reply({ conversation });
       case "runs.list": return reply([]);
-      case "sessions.snapshot": return reply({ items: [], version: "empty", usage: mode === "project" ?
-        { model, account: "starter", capacity: 32000, used: 16, categories: [0, 0, 0, 0, 0, 16], input: 8,
+      case "sessions.snapshot": return reply({ items: [], version: "empty", usage: mode === "activity" ?
+        { model, account: "101", capacity: 32000, used: 16, categories: [0, 0, 0, 0, 0, 16], input: 8,
           output: 0, cacheRead: 6, cacheWrite: 2, total: 16, missing: 0, cost: 0 } : undefined });
       case "models.list": {
         if (mode === "oauth-custom-manage") {
@@ -82,8 +83,8 @@ async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "
           return send({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message: "unavailable" } });
         const report = usage(personal, reportCount);
         if (!byAccount) return reply(report);
-        const { quota, ...details } = report.details!;
-        const owner = quota!.provider;
+        const details = report.details!;
+        const owner = details.accountQuotas![0]!.provider;
         const account = (id: string, label?: string, remaining?: number) => ({
           provider: owner, account: id,
           report: label ? { provider: owner, fetchedAt: report.generatedAt,
@@ -173,7 +174,10 @@ async function panel(mode: string, browserKind: "device-code" | "oauth-code" = "
         writes.push(q.method);
         return reply({});
     }
-  }, (root, action) => windowCase(action, root), ["providers", "models", "modelCenter", "usageDashboard", "usageDetails",
+  }, (root, action) => {
+    workspace = join(root, "workspace");
+    return windowCase(action, root);
+  }, ["providers", "models", "modelCenter", "usageDashboard", "usageDetails",
     ...(oauth ? ["deviceAuthorization"] : []), ...(input ? ["providerInput"] : [])]);
   expect(response).toEqual([action]);
   return { writes, reads };
@@ -263,19 +267,18 @@ function usage(personal: boolean, visit: number) {
     models: [settled, { ...settled, model: "second", missing: 1, requests: 2 }],
     providers: present ? [{ provider, name: "Local", windows: [{ label: "5h limit", resetAt }] }] : [],
     quotaStatus: present ? "available" : personal ? "unavailable" : "unsupported",
-    details: { timeZone: "Asia/Shanghai", ...(personal ? { quota: present ? quota : undefined } : {
+    details: { timeZone: "Asia/Shanghai", accountQuotas: [{ provider: personal ? provider : owner, account: "101",
+      report: present ? quota : undefined }], ...(personal ? {} : {
       advisors: [{ ...settled, model: "second" }],
-      policy: { defaultReservePct: 7, accounts: [{ id: "starter", provider: owner, priority: 0, reservePct: 12 }] },
-      attribution: visit === 1 ? [{ provider, account: "starter", model: "first", requests: 1, ...values, tokens: 16, cost: 0 }] : [],
-      budgets: [{ model: "first", unit: "turns", remaining: 0, limit: 4, paused: true }],
+      attribution: visit === 1 ? [{ provider, account: "101", model: "first", requests: 1, ...values, tokens: 16, cost: 0 }] : [],
     }) },
   });
 }
 
 const reportRequest = (refresh: boolean) => ["usage.dashboard", { refresh, details: true }];
 
-test("M5.5 show account policy and paused budgets in project billing", async () => {
-  expect((await panel("project")).writes).toEqual([reportRequest(false), reportRequest(true)]);
+test("M5.5 filter SDK activity by provider and credential identity", async () => {
+  expect((await panel("activity")).writes).toEqual([reportRequest(false), reportRequest(true)]);
 });
 
 test("M5.5 clear stale personal balances and keep reported zero distinct", async () => {

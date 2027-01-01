@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { checkedFile, folder } from "../preference-files.ts";
 import { join } from "node:path";
 import type { Request } from "../protocol.ts";
 import { shortcutMap, settingsProjection, type SettingsProjection, type SettingsTicket } from "../preference-values.ts";
 import type { Options } from "../profile.ts";
-import { configurationKey, projectGrant } from "../project.ts";
+import { configurationKey } from "../project.ts";
 import type { Client } from "./review.ts";
 import { projected } from "./models.ts";
 import { LocalWorker } from "./completion.ts";
@@ -33,16 +33,13 @@ export class Preferences extends LocalWorker {
   }
 
   private revision() {
-    const { p, project, oauth } = this.options;
+    const { p } = this.options;
     if (!folder(p.agent)) throw Error("read_only");
-    const root = join(p.agent, "desktop");
-    if (folder(root) && readdirSync(root).some(name => name !== "config.yml")) throw Error("read_only");
-    return configurationKey(p, !!(project || this.options.personal), oauth);
+    return configurationKey(this.options);
   }
 
   private writable(client: Client) {
-    return this.alive(client) && !this.observers.has(client) && !client.blocked && (!client.focus || client.focus === client.editing) &&
-      (!this.options.project || !projectGrant(this.options.p).preferences?.readOnly);
+    return this.alive(client) && !this.observers.has(client) && !client.blocked && (!client.focus || client.focus === client.editing);
   }
 
   async shortcuts({ bindings }: Params<"settings.shortcuts">) {
@@ -93,39 +90,30 @@ export class Preferences extends LocalWorker {
   async view(client: Client, { tab, query, offset = 0, revision, preview }: Params<"settings.view">) {
     if ((offset || preview) && !revision) throw Error("version_required");
     const current = revision ?? this.revision();
-    const { tabs, items, restrictions } = preview ? await this.candidate(client, preview, current, query?.trim())
+    const { tabs, items } = preview ? await this.candidate(client, preview, current, query?.trim())
       : await this.load(current, query?.trim());
     if (tab && tab !== "internal" && !tabs.includes(tab)) throw Error("invalid_query");
     const candidates = tab ? items.filter(item => item.tab === tab) : items;
     if (offset && offset >= candidates.length) throw Error("bad_offset");
-    return { tabs, revision: current, preview, writable: this.writable(client), restrictions,
+    return { tabs, revision: current, preview, writable: this.writable(client),
       total: candidates.length, items: candidates.slice(offset, offset + 64), next: candidates.length > offset + 64 ? offset + 64 : undefined };
   }
 
   private validate(base: SettingsProjection, edits: Stage["edits"], preview?: SettingsProjection) {
     const seen = new Set<string>();
-    for (const { key, value, reset, tool } of edits) {
-      const id = key + ":" + (tool ?? "");
-      if (seen.has(id)) throw Error("invalid_query");
-      seen.add(id);
+    for (const { key, value, reset } of edits) {
+      if (seen.has(key)) throw Error("invalid_query");
+      seen.add(key);
       const before = base.items.find(item => item.id === key);
       const row = preview ? preview.items.find(item => item.id === key) : before;
       // Resets remove an existing, visible override. A write must be
       // visible in the final SDK candidate, irrespective of array order.
       if (!before || !row || ((reset || !preview && edits.length === 1) && !before.visible) ||
           (preview && !reset && !row.visible)) throw Error("read_only");
-      if (tool) {
-        const target = base.restrictions.find(item => item.tool === tool);
-        if (!target || key !== "tools.approval" ||
-            (reset ? !target.restriction : value !== "prompt" && value !== "deny")) throw Error("read_only");
-      } else {
-        if (before.access !== "setting" || row.access !== "setting") throw Error("read_only");
-        // Preserve the SDK's declared initial number as an explicit override.
-        // Removing the local layer may reveal a different project value.
-        const initial = row.kind === "number" && row.choices?.includes("default") && value === row.initial;
-        if (reset ? !before.stored : typeof value !== (row.kind === "enum" ? "string" : row.kind) ||
-            row.choices && !initial && !row.choices.includes(String(value))) throw Error("invalid_query");
-      }
+      if (before.access !== "setting" || row.access !== "setting") throw Error("read_only");
+      const initial = row.kind === "number" && row.choices?.includes("default") && value === row.initial;
+      if (reset ? !before.stored : typeof value !== (row.kind === "enum" ? "string" : row.kind) ||
+          row.choices && !initial && !row.choices.includes(String(value))) throw Error("invalid_query");
     }
   }
 
@@ -170,7 +158,7 @@ export class Preferences extends LocalWorker {
   }
 
   canConfigure(client: Client) {
-    return !!(this.options.project || this.options.personal) && this.writable(client);
+    return this.writable(client);
   }
 
   async configure(client: Client, { revision, confirm, change }: Params<"models.configure">, edit: unknown,
@@ -186,24 +174,31 @@ export class Preferences extends LocalWorker {
   }
 
   private async publish(command: { edits: Stage["edits"] } | { edit: unknown; center: true; change: unknown }, validate: () => void) {
-    const { p } = this.options, root = join(p.agent, "desktop"), target = join(root, "config.yml");
+    const { p } = this.options;
     if (!folder(p.temp)) throw Error("read_only");
-    const scratch = mkdtempSync(join(p.temp, "prefs-")), staged = join(scratch, "config.yml");
+    const scratch = mkdtempSync(join(p.temp, "prefs-"));
     try {
-      // The SDK alone decodes, validates, mutates and serializes its settings.
-      // A superseded writer can only touch its own temporary copy.
-      if (lstatSync(target, { throwIfNoEntry: false }))
-        writeFileSync(staged, checkedFile(target)!, { mode: 0o600, flag: "wx" });
+      // Let the SDK find and edit its settings file in a private copy.
+      const files = ["config.yml", "config.yaml"].map(name => {
+        const target = join(p.agent, name), staged = join(scratch, name);
+        const contents = lstatSync(target, { throwIfNoEntry: false }) ? checkedFile(target) : undefined;
+        if (contents) writeFileSync(staged, contents, { mode: 0o600, flag: "wx" });
+        return { target, staged, contents };
+      });
       const result = await projected(this.options, { scratch, ...command });
       if (result && typeof result === "object" && "invalid" in result) throw Error("invalid_query");
       if (!result || typeof result !== "object" || !("saved" in result) || result.saved !== true)
         throw Error("unavailable");
-      checkedFile(staged, true);
-      // Commit synchronously after the last check so two confirmations for
-      // one generation cannot both replace the same file.
+      const changed = files.filter(({ staged, contents }) => {
+        if (!lstatSync(staged, { throwIfNoEntry: false })) return false;
+        checkedFile(staged, true);
+        const saved = checkedFile(staged);
+        return saved && (!contents || !saved.equals(contents));
+      });
+      if (changed.length > 1) throw Error("unavailable");
+      // Check again immediately before atomically publishing the SDK's change.
       validate();
-      if (!folder(root)) mkdirSync(root, { mode: 0o700 });
-      renameSync(staged, target);
+      for (const { staged, target } of changed) renameSync(staged, target);
       this.cache = undefined;
     } finally { rmSync(scratch, { recursive: true, force: true }); }
   }

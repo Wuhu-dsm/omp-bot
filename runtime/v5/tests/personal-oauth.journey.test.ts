@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import authorization from "../authorizations.json";
 import type { Options } from "../profile.ts";
 import type { Center } from "../model-center.ts";
 import type { authorizing, deviceStatus, loginGroups, providerList } from "../public-values.ts";
@@ -10,7 +9,7 @@ import { attach, instance, launch, redirectSdk, seedCredentials, stopPrivateServ
 import { Loopback } from "./loopback.ts";
 import { responseText } from "./project-reply.ts";
 
-const method = authorization.personal.oauth.method;
+const method = "kimi-code";
 const codex = "openai-codex";
 const codexAuthorize = "https://auth.openai.com/oauth/authorize";
 const codexTokenUrl = "https://auth.openai.com/oauth/token";
@@ -18,11 +17,10 @@ const codexResponses = "https://chatgpt.com/backend-api/codex/responses";
 const codexUsage = "https://chatgpt.com/backend-api/wham/usage";
 const codexAccessCheck = "https://chatgpt.com/backend-api/accounts/verified_access";
 const capabilities = ["desktop", "providers", "deviceAuthorization", "models"];
-const personal: string[] = [];
-const browse = ["--browse"];
 const device = "https://auth.kimi.com/api/oauth/device_authorization";
 const exchange = "https://auth.kimi.com/api/oauth/token";
-const inference = authorization.providers.find(provider => provider.id === method)!.endpoint;
+const inference = "https://api.kimi.com/coding/v1/messages";
+const kimiUsage = "https://api.kimi.com/coding/v1/usages";
 const verification = "https://www.kimi.com/verify?user_code=synthetic-user";
 const deviceCode = "discardable-device-fixture";
 const claim = Buffer.from(JSON.stringify({ sub: "synthetic-sdk-identity" })).toString("base64url");
@@ -63,7 +61,7 @@ function supplier(base: Options & { port: number },
       "authorization_pending" }, { status: 400 });
   } });
   return {
-    options: { ...base, port: 0, sdkRoot: redirectSdk(base, worker.url, false, reads) }, auth, messages,
+    options: { ...base, port: 0, sdkRoot: redirectSdk(base, worker.url, reads) }, auth, messages,
     set(next: typeof state) { state = next; },
     close() { worker.stop(true); },
   };
@@ -80,8 +78,8 @@ function authorize(revision: string, id = method) {
   return { conversation: "a", account: "local", method: id, revision, confirm: true };
 }
 
-async function start(options: Options, selection = personal) {
-  const child = launch(options, selection);
+async function start(options: Options) {
+  const child = launch(options);
   expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
   return JSON.parse(await new Response(child.stdout).text()) as { epoch: number };
 }
@@ -137,18 +135,15 @@ const listModels = (peer: Peer) => peer.rpc<Catalog>("models.list", { conversati
 const hashedBearer = (token: string) => Bun.hash("Bearer " + token).toString();
 
 test("M5.1 send and restart with a locally stored OAuth identity", () => withPrivateProfile(async base => {
-  const usageEndpoint = authorization.providers.find(row => row.id === method)?.usage;
-  if (!usageEndpoint) throw Error("missing Kimi quota fixture");
   const usage: (string | null)[] = [];
   const provider = supplier(base, (source, _, bearer) => {
-    if (source !== usageEndpoint) return;
+    if (source !== kimiUsage) return;
     usage.push(bearer);
     return Response.json({});
-  }, [usageEndpoint]);
+  }, [kimiUsage]);
   const { options, auth, messages } = provider;
   let peer: Peer | undefined;
   try {
-    writeFileSync(join(options.p.root, authorization.personal.credential), "unused-legacy-secret", { mode: 0o600 });
     await start(options);
     peer = await attach(options, "a", capabilities);
     const initial = await methods(peer);
@@ -214,17 +209,6 @@ test("M5.1 send and restart with a locally stored OAuth identity", () => withPri
 }), 60000);
 
 test("M5.1 confine browser authorization to its initiating window", async () => {
-  await withPrivateProfile(async base => {
-    const options = { ...base, port: 0 };
-    await start(options, browse);
-    const peer = await attach(options, "a", capabilities);
-    try {
-      const standard = await methods(peer);
-      expect(standard.entry.browser).toBeUndefined();
-      await expect(peer.rpc("providers.login", authorize(standard.revision))).rejects.toThrow("forbidden");
-      expect(await launch(options, personal).exited).not.toBe(0);
-    } finally { peer.close(); }
-  });
   await withPrivateProfile(async base => {
     const provider = supplier(base), { options, auth, messages } = provider;
     let peer: Peer | undefined, other: Peer | undefined;
@@ -294,15 +278,11 @@ test("M5.1 connect a second SDK provider in an unpinned personal profile", () =>
   const browsing = [...capabilities, "modelCenter"];
   let peer: Peer | undefined;
   try {
-    const old = await start(options, browse);
+    const firstEntry = await start(options);
     const pid = instance(options).pid;
-    const browser = await attach(options, undefined, capabilities);
-    try {
-      expect((await methods(browser, codex)).entry.browser).toBeUndefined();
-      const opened = await Promise.all([start(options, personal), start(options, personal)]);
-      expect(opened.map(entry => entry.epoch)).toEqual([old.epoch + 1, old.epoch + 1]);
-      expect(instance(options).pid).not.toBe(pid);
-    } finally { browser.close(); }
+    const opened = await Promise.all([start(options), start(options)]);
+    expect(opened).toEqual([firstEntry, firstEntry]);
+    expect(instance(options).pid).toBe(pid);
     peer = await attach(options, "a", browsing);
     expect((await methods(peer, codex)).entry).toMatchObject({
       kind: "oauth-code", browser: true, available: true, accounts: [{ id: "local", state: "signedOut" }],
@@ -357,22 +337,12 @@ test("M5.1 connect a second SDK provider in an unpinned personal profile", () =>
     expect(provider.messages).toEqual([]);
 
     const previousPid = instance(options).pid;
-    const ownerFile = join(options.p.bot, "server.instance");
-    const legacy = JSON.parse(readFileSync(ownerFile, "utf8")) as { revision?: number };
-    expect(legacy.revision).toBeGreaterThan(2);
-    legacy.revision = 2;
-    const stagedOwner = join(options.p.temp, "legacy-owner-" + crypto.randomUUID());
-    writeFileSync(stagedOwner, JSON.stringify(legacy), { mode: 0o600, flag: "wx" });
-    renameSync(stagedOwner, ownerFile);
-    const [left, right] = await Promise.all([
-      start(options, personal), start(options, personal),
-      until(() => existsSync(join(options.p.bot, "stopping")), 5000, "old service starts draining")
-        .finally(() => allowReply.resolve()),
-    ]);
-    expect([left.epoch, right.epoch]).toEqual([old.epoch + 2, old.epoch + 2]);
-    expect(instance(options).pid).not.toBe(previousPid);
-    expect(JSON.parse(readFileSync(ownerFile, "utf8")).revision).toBeGreaterThan(2);
+    allowReply.resolve();
+    await peer.wait(first.id);
     peer.close();
+    await stopPrivateService(options);
+    expect((await start(options)).epoch).toBe(firstEntry.epoch + 1);
+    expect(instance(options).pid).not.toBe(previousPid);
     peer = await attach(options, "a", browsing);
     expect(await peer.rpc("runs.get", { id: first.id })).toMatchObject({ model: selected, state: "completed" });
     expect((await peer.page()).items.at(-1)?.text).toBe(answer);
@@ -440,7 +410,7 @@ test("M5.1 append and remove individual Codex browser accounts", () => withPriva
   const { options } = provider;
   let peer: Peer | undefined;
   try {
-    await start(options, personal);
+    await start(options);
     const client = peer = await attach(options, "a", [...capabilities, "usageDashboard", "usageDetails"]);
     const login = async (code: string) => {
       const { attempt, callback } = await codexCallback(client, code);
@@ -505,31 +475,27 @@ test("M5.1 append and remove individual Codex browser accounts", () => withPriva
   } finally { peer?.close(); provider.close(); }
 }), 75000);
 
-test("M5.1 keep an existing execution profile separate from desktop login", () => withPrivateProfile(async base => {
+test("M5.1 reuse a configured workspace while opening SDK login", () => withPrivateProfile(async options => {
   const model = new Loopback();
-  const loopback = { ...base, port: model.port }, desktop = { ...base, port: 0 };
   let peer: Peer | undefined;
   try {
-    model.configure(base.p.agent, base.p.workspace);
-    const local = await start(loopback, ["--loopback"]);
-    peer = await attach(loopback, "a", capabilities);
-    const sent = await peer.submit("V5_BROWSEUPGRADE");
+    model.configure(options.p.agent, options.p.workspace);
+    const ready = await start(options);
+    peer = await attach(options, "a", capabilities);
+    const sent = await peer.submit("V5_LOGINREOPEN");
     await peer.wait(sent.id);
     expect(model.posts).toHaveLength(1);
-    expect(await launch(desktop, personal).exited).not.toBe(0);
-    expect((await start(loopback, ["--loopback"])).epoch).toBe(local.epoch);
+    expect((await methods(peer)).entry.browser).toBe(true);
+    expect(await start(options)).toEqual(ready);
     peer.close();
-    await stopPrivateService(loopback);
-
-    expect(await launch(desktop, personal).exited).not.toBe(0);
-    expect((await start(loopback, ["--loopback"])).epoch).toBe(local.epoch + 1);
-    peer = await attach(loopback, "a", capabilities);
+    await stopPrivateService(options);
+    expect((await start(options)).epoch).toBe(ready.epoch + 1);
+    peer = await attach(options, "a", capabilities);
     expect(await peer.get(sent.id)).toMatchObject({ state: "completed" });
-    expect((await peer.page()).items.at(-1)?.text).toBe("REPLY_V5_BROWSEUPGRADE FINISH_V5_BROWSEUPGRADE");
+    expect((await peer.page()).items.at(-1)?.text).toBe("REPLY_V5_LOGINREOPEN FINISH_V5_LOGINREOPEN");
     expect(model.posts).toHaveLength(1);
   } finally { peer?.close(); model.stop(); }
 }, { desktop: true }), 45000);
-
 
 test("M5.1 manage the complete SDK account pool even when a provider is disabled", () => withPrivateProfile(async base => {
   const provider = supplier(base);
@@ -538,7 +504,7 @@ test("M5.1 manage the complete SDK account pool even when a provider is disabled
   try {
     await seedCredentials(options, Array.from({ length: 33 }, (_, i) =>
       ({ provider: codex, access: codexAccess("pool-" + i) })));
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", capabilities);
     const { entry } = await methods(peer, codex);
     const accounts = entry.accounts.filter(row => row.state === "signedIn").map(row => row.id);
@@ -572,13 +538,17 @@ test("M5.1 use SDK model defaults and presets from the normal personal profile",
   const controls = [...capabilities, "modelCenter"];
   try {
     await seedCredentials(options, [{ provider: method, access: accessToken }]);
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", controls);
     const { commands } = await peer.rpc<{ commands: { name: string; reason?: string; subcommands?: unknown[] }[] }>("commands.list");
     const desktop = commands.filter(action => !action.reason).map(action => action.name);
     expect(desktop).toEqual(expect.arrayContaining(["model", "modelpreset", "setup", "settings", "login", "logout"]));
     expect(commands.find(action => action.name === "modelpreset")?.subcommands?.length).toBeGreaterThan(0);
-    expect(commands.find(action => action.name === "handoff")).toMatchObject({ reason: "unsupported" });
+    const { BUILTIN_SLASH_COMMAND_DEFS } = await import(join(options.sdkRoot,
+      "packages/coding-agent/src/slash-commands/builtin-registry.ts"));
+    const handoff = BUILTIN_SLASH_COMMAND_DEFS.find((command: { name: string }) => command.name === "handoff");
+    expect(handoff).toBeDefined();
+    expect(commands.find(action => action.name === "handoff")).toMatchObject({ kind: "builtin", name: handoff!.name });
     const browse = () => peer!.rpc<Center>("models.browse", { conversation: "a" });
     const page = await browse();
     expect(page.writable).toBe(true);
@@ -600,7 +570,7 @@ test("M5.1 use SDK model defaults and presets from the normal personal profile",
       change: { action: "use", preset: "personal-audit" } })).toMatchObject({ applied: true });
     peer.close();
     await stopPrivateService(options);
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", controls);
     expect(await listModels(peer)).toMatchObject({ model: target.id, effort: "low" });
     const run = await peer.submit("默认角色的实际请求");
@@ -643,7 +613,7 @@ test("M5.1 forward the SDK login input and persist the selected key", () => with
     return result;
   }
   try {
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", modern);
     const legacy = await attach(options, undefined, capabilities);
     try { expect((await methods(legacy, owner)).entry.accounts).toEqual([]); }
@@ -669,7 +639,7 @@ test("M5.1 forward the SDK login input and persist the selected key", () => with
     await peer.rpc("models.choose", { conversation: "a", model: model.id });
     peer.close();
     await stopPrivateService(options);
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", modern);
     const active = await methods(peer, owner);
     expect(active.entry.accounts.filter(row => row.state === "signedIn").map(row => row.id).sort()).toEqual(identities.sort());
@@ -712,7 +682,7 @@ test("M5.1 retain the SDK OpenRouter catalog and dispatch Gemini through its SDK
   let peer: Peer | undefined;
   let phase = "start";
   try {
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", controls);
     for (const [id, key] of [[router, routerKey], [google, googleKey]] as const) {
       phase = "login " + id;
@@ -752,8 +722,7 @@ test("M5.1 retain the SDK OpenRouter catalog and dispatch Gemini through its SDK
 }), 75000);
 
 test("M5.1 show SDK quota by stored key and remove the selected identity", () => withPrivateProfile(async base => {
-  const endpoint = authorization.providers.find(row => row.id === method)?.usage;
-  if (!endpoint) throw Error("missing usage fixture");
+  const endpoint = kimiUsage;
   const tokens = ["sk-kimi-quota-first", "sk-kimi-quota-second"];
   const reads: string[] = [];
   const provider = supplier(base, (source, _, bearer) => {
@@ -767,7 +736,7 @@ test("M5.1 show SDK quota by stored key and remove the selected identity", () =>
   let peer: Peer | undefined;
   try {
     await seedCredentials(options, tokens.map(key => ({ provider: method, key })));
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", [...capabilities, "usageDashboard", "usageDetails"]);
     const { providers } = await peer.rpc<ProviderList>("providers.list", { conversation: "a" });
     const accounts = providers.find(row => row.id === method)!.accounts;
@@ -831,7 +800,7 @@ test("M5.1 call the Copilot login hook with the SDK prompt", () => withPrivatePr
   const access = [...capabilities, "providerInput"];
   let peer: Peer | undefined;
   try {
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", access);
     const cancelled = await begin(peer, copilot);
     expect(await progress(peer, cancelled, state => state === "input")).toMatchObject({ secret: false, allowEmpty: true });
@@ -855,7 +824,7 @@ test("M5.1 call the Copilot login hook with the SDK prompt", () => withPrivatePr
     await peer.rpc("models.choose", { conversation: "a", model });
     peer.close();
     await stopPrivateService(options);
-    await start(options, personal);
+    await start(options);
     peer = await attach(options, "a", access);
     const saved = await methods(peer, copilot);
     expect(saved.entry.accounts).toContainEqual({ id, state: "signedIn" });

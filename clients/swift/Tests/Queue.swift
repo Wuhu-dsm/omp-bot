@@ -155,22 +155,23 @@ func queueChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.layoutSubtreeIfNeeded()
     try check(view.frame.height < 60 && view.items.count == 2, "collapsed queue")
     view.toggle()
-    editor.resolveAlias = { name in try aliasPage(name, raw: "@s:demo") }
     view.edit("b")
     guard let draft = view.draft else { throw InspectionFailure("editor not opened") }
     try checkComposerBar(draft, main: false)
     try check(draft.sendPresentation == .save && draft.send.accessibilityLabel() == "保存修改",
               "editing queued content advertised another send")
-    draft.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("demo"))
-    await draft.pendingAlias?.value
-    try check(draft.input.string == "相同@s:demo", "unsafe paste or wrong target")
-    draft.examples.perform?()
-    try check(body.composerPopup != nil, "queued menu not opened")
+    draft.pasteText("sk-syntheticPrivateValue0123456789", protection: .cancel)
+    try check(draft.input.string == "相同", "cancelled paste changed the queued draft")
+    var picked: (([URL]) -> Void)?
+    draft.presentFiles = { _, completion in picked = completion }
+    draft.addFile.performClick(nil)
+    try check(picked != nil && body.composerPopup == nil, "queued plus did not open the file picker directly")
     let before = view.items
     view.show(before.filter { $0.id != "b" })
     body.layoutSubtreeIfNeeded()
-    try check(view.draft == nil && body.composerPopup == nil && !body.backdrop.coveredByPanel &&
-              body.window?.firstResponder === editor.input, "removed queued item left a modal menu")
+    picked?([URL(fileURLWithPath: "/unavailable-queued-test")])
+    try check(draft.pendingRead == nil && view.draft == nil && body.composerPopup == nil && !body.backdrop.coveredByPanel &&
+              body.window?.firstResponder === editor.input, "removed queued item accepted a late file")
     view.show(before)
     try check(editor.input.string == "主草稿", "cancel changed draft")
     var stops = 0

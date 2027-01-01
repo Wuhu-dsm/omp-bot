@@ -187,7 +187,6 @@ extension ModelWorkspace {
         field = nil
         stopBrowsing()
         switch previous {
-        case let .effort(_, .assign(id), _, true) where target != nil: finishPicking(.role(id))
         case .confirm(.replace):
             if presetMode == nil { present(.name(save: true)) }
             else { field = .name }
@@ -204,7 +203,8 @@ extension ModelWorkspace {
 
     func leave() {
         guard !saving else { return }
-        if strip != nil { cancelOverlay() }
+        if assignment != nil { cancelAssignment() }
+        else if strip != nil { cancelOverlay() }
         else if target != nil { finishPicking() }
         else if presetMode == nil && draft.dirty && !stale { present(.confirm(.discard)) }
         else { context.close() }

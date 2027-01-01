@@ -86,16 +86,24 @@ struct ContextMap {
     let cells: [Cell]
     private let unresolved: Int
 
+    // Both the compact gauge and the expanded report use the SDK's free space.
+    // Older reports have only the threshold and the window size.
+    static func space(_ report: UsageReport) -> (free: Int, reserve: Int, tokens: [Int]?) {
+        if let detail = report.context, detail.tokens.count == 10 { return (detail.free, detail.reserve, detail.tokens) }
+        let limit = max(1, report.capacity), used = min(limit, report.used)
+        let threshold = report.threshold ?? limit
+        return (max(0, threshold - used), min(limit - used, max(0, limit - threshold)), nil)
+    }
+
     init(_ report: UsageReport) {
         self.report = report
-        let limit = max(1, report.capacity), used = min(limit, report.used)
-        let detail = report.context.flatMap { $0.tokens.count == 10 ? $0 : nil }
-        let threshold = report.threshold ?? limit
-        reserve = detail?.reserve ?? min(limit - used, max(0, limit - threshold))
-        free = detail?.free ?? max(0, threshold - used)
+        let limit = max(1, report.capacity)
+        let detail = Self.space(report)
+        free = detail.free
+        reserve = detail.reserve
         var counts = Array<Int?>(repeating: nil, count: 10)
-        if let detail {
-            counts = detail.tokens.map(Optional.some)
+        if let tokens = detail.tokens {
+            counts = tokens.map(Optional.some)
         } else if report.categories.count == 6 {
             // Earlier reports had no split for tools or messages. Keep unknown spans neutral.
             let c = report.categories
@@ -130,7 +138,7 @@ struct ContextMap {
         if n < 1_000 { return String(n) }
         let millions = n >= 1_000_000
         let value = Double(n) / (millions ? 1_000_000 : 1_000)
-        return decimal(value, places: millions ? 2 : 1) + (millions ? "M" : "K")
+        return decimal(value, places: millions ? 2 : 1) + (millions ? "M" : "k")
     }
 
     private static func decimal(_ value: Double, places: Int) -> String {
@@ -147,12 +155,14 @@ struct ContextMap {
 
     func active(_ index: Int) -> Bool { (amounts[index] ?? 0) > 0 }
 
+    var hasCost: Bool { report.total > 0 && report.missing == 0 }
+
     var metrics: [(String, String)] {
         let reported = report.total > 0
-        return [("总金额", reported && report.missing == 0 ? String(format: "$%.3f", report.cost) : "—"),
-                ("总 Token", reported ? report.total.formatted() : "—"),
-                ("输入 Token", reported ? report.prompt.formatted() : "—"),
-                ("输出 Token", reported ? report.output.formatted() : "—"),
+        return [("总金额", hasCost ? String(format: "$%.3f", report.cost) : "—"),
+                ("累计用量", reported ? report.total.formatted() : "—"),
+                ("累计输入", reported ? report.prompt.formatted() : "—"),
+                ("累计输出", reported ? report.output.formatted() : "—"),
                 ("缓存命中率", reported ? report.cacheRate.map(Self.percent) ?? "—" : "—")]
     }
 
@@ -175,39 +185,64 @@ struct ContextGauge: View {
     let report: UsageReport?
     let palette: Palette
 
-    var fraction: Double? {
+    private var ratio: Double? {
         guard let report, report.capacity > 0 else { return nil }
-        return min(1, Double(report.used) / Double(report.capacity))
+        return Double(report.used) / Double(report.capacity)
     }
+    var fraction: Double? { ratio.map { min(1, $0) } }
+    var label: String { ratio.map { "\(Int(($0 * 100).rounded()))%" } ?? "未知" }
     var atLimit: Bool {
         guard let report, let threshold = report.threshold else { return false }
         return report.used >= threshold
     }
+    var tight: Bool {
+        guard let report, report.capacity > 0 else { return false }
+        return atLimit || Double(ContextMap.space(report).free) < Double(report.capacity) * 0.1
+    }
+
     var body: some View {
-        let ink = Color(nsColor: atLimit ? palette.warning : palette.secondary)
+        let ink = Color(nsColor: palette.ink)
         ZStack {
-            Circle().strokeBorder(ink, lineWidth: 1.6)
+            Circle().stroke(ink.opacity(palette.highContrast ? 0.5 : 0.22), lineWidth: 1.5)
             if let fraction, fraction > 0 {
-                // Stroke to the centre, leaving a 1.6 pt inset from the outer ring.
-                Circle().trim(from: 0, to: fraction).stroke(ink, lineWidth: 4.8)
-                    .frame(width: 4.8, height: 4.8).rotationEffect(.degrees(-90))
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(tight ? Color(nsColor: palette.warning) : ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
             }
-        }.frame(width: 16, height: 16)
+        }
+        .frame(width: 12, height: 12).frame(width: 16, height: 16)
+        .accessibilityHidden(true)
     }
 }
 
 struct UsageRing: View {
+    struct Held { let report: UsageReport? }
+
     @ObservedObject var meter: UsageState
     let palette: Palette
     var motion = true
+    var showTitle = true
+    var held: Held?
     var body: some View {
-        let gauge = ContextGauge(report: meter.report, palette: palette)
-        let value = gauge.fraction.map(ContextMap.percent) ?? "暂无报告"
-        Button { meter.onContext?() } label: {
-            gauge.frame(maxWidth: 32, maxHeight: 32)
-        }.buttonStyle(DesktopPress(motion: motion, radius: 16, palette: palette))
-            .accessibilityLabel("查看上下文").accessibilityValue(value).help("上下文 · " + value)
+        let report = if let held { held.report } else { meter.report }
+        let gauge = ContextGauge(report: report, palette: palette)
+        let value = report == nil ? "暂无报告" : gauge.fraction == nil ? "容量未知" : "已用 " + gauge.label
+        Button { if held == nil { meter.onContext?() } } label: {
+            HStack(spacing: 6) {
+                gauge
+                if showTitle { Text(gauge.label).font(.desktop(.label, size: 12.5)).monospacedDigit().fixedSize() }
+            }
+            .padding(.horizontal, showTitle ? 9 : 0).frame(minWidth: 32, minHeight: 32)
+        }
+        .buttonStyle(DesktopPress(motion: motion, radius: 15, palette: palette))
+        .focusable(false)
+        .accessibilityLabel("查看上下文").accessibilityValue(value).help("上下文 · " + value)
     }
+}
+
+enum ContextDetail: String {
+    case distribution = "上下文分布"
+    case accounting = "本会话用量"
 }
 
 final class UsageOverlay: DesktopOverlay {
@@ -217,13 +252,14 @@ final class UsageOverlay: DesktopOverlay {
     private let theme: DesktopAppearance
     private let meter: UsageState
     private(set) var anchored = false
+    private(set) var expanded: ContextDetail?
     var onDismiss: (() -> Void)?
 
     init(_ theme: DesktopAppearance, meter: UsageState, anchor: NSView?) {
         self.theme = theme
         self.meter = meter
         self.anchor = anchor
-        surface = Panel(theme, meter.section == .context ? .info : .dialog)
+        surface = Panel(theme, meter.section == .context ? .tool : .dialog)
         super.init(frame: .zero)
         wantsLayer = true
         host.matchContainer()
@@ -242,9 +278,13 @@ final class UsageOverlay: DesktopOverlay {
     required init?(coder: NSCoder) { nil }
 
     private func content() -> UsageReportView {
-        UsageReportView(meter: meter, look: theme, palette: theme.palette, dark: theme.isDark, motion: theme.animatesControls) {
-            [weak self] in self?.onDismiss?()
-        }
+        let menu = meter.section == .context ? (anchor?.window?.contentView as? Workspace)?.completions.modelsMenu : nil
+        // A session can have switched models since the last measured reply.
+        let model = menu?.option(meter.report?.model ?? menu?.once?.model ?? menu?.sessionModel)
+        return UsageReportView(meter: meter, look: theme, palette: theme.palette, dark: theme.isDark,
+                               motion: theme.animatesControls, model: model, expanded: expanded,
+                               toggle: { [weak self] in self?.toggle($0) },
+                               dismiss: { [weak self] in self?.onDismiss?() })
     }
 
     func apply() {
@@ -253,31 +293,45 @@ final class UsageOverlay: DesktopOverlay {
         needsLayout = true
     }
 
+    func reportChanged() {
+        guard meter.section == .context else { return }
+        if !host.rootView.showsDetails { expanded = nil }
+        host.rootView = content()
+        needsLayout = true
+    }
+
+    func toggle(_ part: ContextDetail) {
+        guard meter.section == .context, host.rootView.showsDetails else { return }
+        expanded = expanded == part ? nil : part
+        host.rootView = content()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let context = meter.section == .context
-        let contextWidth = meter.report == nil ? DesktopMetrics.infoWidth : 606
-        let width = min(context ? contextWidth : 960, max(0, bounds.width - 32))
-        let idealHeight: CGFloat = context ? (meter.report == nil ? 164 : 620) : 648
-        let height = min(idealHeight, max(0, bounds.height - 88))
-        var x = bounds.midX - width / 2, y = bounds.midY - height / 2
+        let ideal = context ? host.rootView.contextSize : NSSize(width: 960, height: 648)
+        let width = min(ideal.width, max(0, bounds.width - 32))
+        let height = min(ideal.height, max(0, bounds.height - 88))
+        var rect = NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        var fromBelow = true
         anchored = false
-        if context, let anchor, !anchor.isHiddenOrHasHiddenAncestor {
-            let toolbar = anchor.convert(anchor.bounds, to: self)
-            let top = toolbar.minY - height - 8
-            let below = toolbar.maxY + 8
-            let roomBelow = below + height <= bounds.height - DesktopMetrics.footer - 8
-            if roomBelow || (top >= 44 && toolbar.maxY <= bounds.maxY) {
-                x = min(bounds.width - width - 16, max(16, toolbar.maxX - width))
-                y = roomBelow ? below : top
-                anchored = true
+        if context {
+            surface.present(bounds.height <= 500 ? .compactTool : .tool)
+            if let workspace = superview as? Workspace, let anchor, !anchor.isHiddenOrHasHiddenAncestor {
+                let editor = anchor.convert(anchor.bounds, to: self)
+                if bounds.contains(editor) {
+                    rect = self.anchored(ideal, for: .context, in: workspace)
+                    fromBelow = rect.midY < editor.midY
+                    anchored = !rect.intersects(editor)
+                }
             }
         }
-        layer?.backgroundColor = anchored ? nil : theme.palette.scrim.cgColor
+        layer?.backgroundColor = context ? nil : theme.palette.scrim.cgColor
         let entering = context && surface.frame.isEmpty
-        surface.place(x, y, width, height)
+        surface.place(rect.minX, rect.minY, rect.width, rect.height)
         host.frame = surface.bounds
-        if entering { surface.reveal(fromBelow: !anchored || y < bounds.midY) }
+        if entering { surface.reveal(fromBelow: fromBelow, origin: 0.78) }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -290,10 +344,13 @@ struct UsageReportView: View {
     let look: DesktopAppearance
     let palette: Palette
     let dark, motion: Bool
+    let model: ModelOption?
+    let expanded: ContextDetail?
+    let toggle: (ContextDetail) -> Void
     let dismiss: () -> Void
     private var context: Bool { meter.section == .context }
     var title: String { context ? "上下文" : "模型用量" }
-    private var secondary: Color { Color(nsColor: palette.secondary) }
+    var secondary: Color { Color(nsColor: palette.secondary) }
     private var rule: some View { Color(nsColor: palette.line).opacity(0.65).frame(height: DesktopStroke.separator) }
 
     var footer: String {
@@ -308,58 +365,16 @@ struct UsageReportView: View {
         return meter.section == .model ? "缓存命中已计入输入。" : ""
     }
 
+    var close: some View {
+        Button(action: dismiss) { NianGaoSymbol(.close, look, size: 18).foregroundStyle(secondary) }
+            .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .close))
+            .help("关闭").accessibilityLabel("关闭" + title)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if context { ContextGauge(report: meter.report, palette: palette).accessibilityHidden(true) }
-                else { NianGaoSymbol(.gauge, look, size: 20) }
-                Text(title).font(.desktop(context ? .title : .panelTitle)).fixedSize()
-                if context, let model = meter.report?.model {
-                    Text("· " + model).foregroundStyle(secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 4)
-                Button(action: dismiss) { NianGaoSymbol(.close, look, size: 18) }
-                    .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .close))
-                    .help("关闭").accessibilityLabel("关闭" + title)
-            }
-            .font(.desktop(context ? .title : .panelTitle)).padding(.horizontal, DesktopMetrics.infoInset)
-            .padding(.top, context ? 8 : 0).frame(height: context ? 52 : 49)
-            if !context { rule }
-            GeometryReader { geometry in
-                ScrollView {
-                    if context {
-                        if let report = meter.report {
-                            ContextChart(report: report, map: ContextMap(report), palette: palette,
-                                         motion: motion, compact: geometry.size.width < 560,
-                                         short: geometry.size.height < 350)
-                                .padding(.horizontal, DesktopMetrics.infoInset).padding(.vertical, 12)
-                            Text(footer).font(.desktop(.caption)).foregroundStyle(secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, DesktopMetrics.infoInset).padding(.bottom, 12)
-                        } else {
-                            Text("暂无用量报告").font(.desktop(.body))
-                                .multilineTextAlignment(.center)
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                        }
-                    } else {
-                        UsageOverview(meter: meter, palette: palette, motion: motion, width: geometry.size.width)
-                            .padding(.horizontal, 20).padding(.vertical, 16)
-                    }
-                }
-            }
-            if context {
-                Button("关闭", action: dismiss)
-                    .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .secondary, fullWidth: true))
-                    .padding([.horizontal, .bottom], DesktopMetrics.infoInset)
-            } else {
-                rule
-                HStack {
-                    if !footer.isEmpty { Text(footer).font(.desktop(.caption)).foregroundStyle(secondary).lineLimit(2) }
-                    Spacer(minLength: 6)
-                    Button("关闭", action: dismiss)
-                        .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .secondary))
-                }.padding(.horizontal, 16).frame(height: 50)
-            }
+        Group {
+            if context { contextCard }
+            else { overview }
         }
         .font(.desktop(.label)).monospacedDigit()
         .foregroundStyle(Color(nsColor: palette.ink))
@@ -367,6 +382,31 @@ struct UsageReportView: View {
         .environment(\.colorScheme, dark ? .dark : .light)
     }
 
+    private var overview: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                NianGaoSymbol(.gauge, look, size: 20)
+                Text(title).fixedSize()
+                Spacer(minLength: 4)
+                close
+            }
+            .font(.desktop(.panelTitle)).padding(.horizontal, DesktopMetrics.infoInset).frame(height: 49)
+            rule
+            GeometryReader { geometry in
+                ScrollView {
+                    UsageOverview(meter: meter, palette: palette, motion: motion, width: geometry.size.width)
+                        .padding(.horizontal, 20).padding(.vertical, 16)
+                }
+            }
+            rule
+            HStack {
+                if !footer.isEmpty { Text(footer).font(.desktop(.caption)).foregroundStyle(secondary).lineLimit(2) }
+                Spacer(minLength: 6)
+                Button("关闭", action: dismiss)
+                    .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .secondary))
+            }.padding(.horizontal, 16).frame(height: 50)
+        }
+    }
 }
 
 extension UsageReport {

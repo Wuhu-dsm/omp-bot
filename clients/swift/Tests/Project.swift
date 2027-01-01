@@ -19,18 +19,12 @@ func projectWindow(_ action: String, root: URL, assets: URL) async throws -> Any
         try check(body.handle(key(code, "", mods)), "ignored project shortcut \(code)")
     }
     try await wait { menu.modelsMenu.options.count == 3 }
-    if action == "project-usage-details" || action == "personal-usage-details" {
+    if action == "usage-details" {
         let status = body.status, meter = status.usage
         status.usageButton.performClick(nil)
         try await wait { meter.dashboard != nil }
         guard let report = meter.dashboard, let first = report.details else { throw InspectionFailure("missing details") }
-        if action == "project-usage-details" {
-            guard first.quota == nil, let priority = first.policy?.accounts.first?.priority,
-                  let paused = first.budgets?.first?.paused else { throw InspectionFailure("missing project policy") }
-            status.closeUsage()
-            return [first.timeZone, priority, paused, report.quotaStatus] as [Any]
-        }
-        guard first.policy == nil, first.budgets == nil, let limit = first.quota?.limits.first,
+        guard let limit = first.accountQuotas?.first?.report?.limits.first,
               let remaining = limit.remaining, let duration = limit.durationMs, let reset = limit.resetAt else {
             throw InspectionFailure("missing negotiated usage")
         }
@@ -40,11 +34,11 @@ func projectWindow(_ action: String, root: URL, assets: URL) async throws -> Any
         status.closeUsage()
         status.usageButton.performClick(nil)
         try await wait { meter.dashboard != nil }
-        try check(!meter.failed && meter.dashboard?.details?.quota?.limits.first?.remaining == remaining,
+        try check(!meter.failed && meter.dashboard?.details?.accountQuotas?.first?.report?.limits.first?.remaining == remaining,
                   "reopening after a failed refresh did not reload the provider")
         meter.refresh()
         try await wait { !meter.loading }
-        guard let refreshed = meter.dashboard, refreshed.details != nil, refreshed.details?.quota == nil else {
+        guard let refreshed = meter.dashboard, refreshed.details != nil, refreshed.details?.accountQuotas?.first?.report == nil else {
             throw InspectionFailure("stale quota after refresh")
         }
         status.closeUsage()
@@ -98,10 +92,28 @@ func projectWindow(_ action: String, root: URL, assets: URL) async throws -> Any
         try tap(36)
         try await wait { body.editor.bar.rootView.model.contains("清风") && body.editor.bar.rootView.model.contains("高") }
         try check(menu.modelsMenu.source == "会话", "source not shown")
-        try await client.session.select("late")
+        let editor = body.editor, settled = editor.bar.rootView
+        var interim = [(String, String?, ComposerPermission, SendPresentation)]()
+        let changed = client.session.onChange
+        client.session.onChange = {
+            changed?()
+            if body.state.selected == "late" {
+                let next = editor.bar.rootView
+                interim.append((next.model, next.badge.provider, next.permission, editor.sendPresentation))
+            }
+        }
+        defer { client.session.onChange = changed }
+        body.sidebar.onSelect?("late")
         try await wait { FileManager.default.fileExists(atPath: root.appendingPathComponent("late-request").path) }
-        try await client.session.select("main")
-        try await wait { !body.state.loading && menu.modelsMenu.sessionModel != nil }
+        try check(interim.count >= 2 && interim.allSatisfy {
+            $0.0 == settled.model && $0.1 == settled.badge.provider &&
+                $0.2 == settled.permission && $0.3 == .send
+        }, "switch rendered intermediate model, permission or lock: \(interim)")
+        try check(editor.holdingSessionTools && !editor.send.isEnabled && editor.send.actionID == "late",
+                  "late selection could send with the previous model")
+        body.sidebar.onSelect?("main")
+        try await wait { body.state.selected == "main" && !editor.holdingSessionTools &&
+            !body.state.loading && menu.modelsMenu.sessionModel != nil }
         guard let link = client.session.connection else { throw InspectionFailure("lost selection") }
         // The peer writes main, then the held stale response, before serving this read.
         let chosen = try await link.models("main")
@@ -181,16 +193,12 @@ func inspectProjectPicker(_ body: Workspace, root: URL) throws -> [String] {
     let first = try make("甲/同名"), second = try make("乙/同名")
     let link = parent.appendingPathComponent("链接", isDirectory: true)
     try manager.createSymbolicLink(at: link, withDestinationURL: first.deletingLastPathComponent())
-    let browse = try ServiceLaunch(root: root, workspace: parent, mode: .browse)
-    let chat = try ServiceLaunch(root: root, workspace: parent, mode: .personal(nil))
+    let marker = "origin-data.txt"
+    try Data("原窗口数据".utf8).write(to: root.appendingPathComponent(marker))
     var opened = [ServiceLaunch]()
-    body.bindProjectPicker(browse) { opened.append($0) }
-    body.bindProjectPicker(chat) { opened.append($0) }
-    try check(body.sidebar.host.rootView.project == nil && chat.projectPort == nil && browse.projectPort == nil,
-              "personal profile can enable projects")
-    let grant = try ServiceLaunch(root: root, workspace: parent, mode: .loopback(5678))
+    let launch = try ServiceLaunch(root: root, workspace: parent)
     var target: URL?, selections = [URL]()
-    body.bindProjectPicker(grant, choose: { _, allowed, finish in
+    body.bindWorkspacePicker(launch, choose: { _, allowed, finish in
         selections.append(allowed)
         finish(target)
     }) { opened.append($0) }
@@ -199,11 +207,10 @@ func inspectProjectPicker(_ body: Workspace, root: URL) throws -> [String] {
     let input = body.editor.input
     body.editor.replace("原窗口草稿")
     input.setSelectedRange(.init(location: 1, length: 2))
-    guard let row = body.sidebar.host.rootView.project,
-          let action = body.editor.workspace.subviews.compactMap({ $0 as? Action }).first else {
+    guard let action = body.editor.workspace.subviews.compactMap({ $0 as? Action }).first else {
         throw InspectionFailure("ordinary project entries missing")
     }
-    row()
+    try ShellChecks.performSidebarOption("打开工作区…", in: body)
     try check(opened.isEmpty && body.window?.firstResponder === input, "cancel left draft")
     for rejected in [root, root.appendingPathComponent("agent"), link, link.appendingPathComponent("同名")] {
         target = rejected
@@ -212,19 +219,24 @@ func inspectProjectPicker(_ body: Workspace, root: URL) throws -> [String] {
         body.error.present(nil)
     }
     target = first
-    row()
+    try ShellChecks.performSidebarOption("打开工作区…", in: body)
     target = second
     action.performClick(nil)
     target = first
-    row()
+    try ShellChecks.performSidebarOption("打开工作区…", in: body)
     try check(selections.count == 8 && selections.allSatisfy { $0.path == parent.path },
               "picker expanded outside capability")
     try check(opened.map { $0.workspace.path } == [first.path, second.path, first.path] &&
-              opened.allSatisfy { $0.root != root && $0.mode == .project(5678) &&
-                  !manager.fileExists(atPath: $0.root.appendingPathComponent("kimi.key").path) },
-              "selected profile scope or credential leak")
+              opened.allSatisfy { $0.root != root && !manager.fileExists(atPath: $0.root.appendingPathComponent(marker).path) },
+              "selected workspace reused the origin data")
     try check(opened[0].root == opened[2].root && opened[0].root != opened[1].root && !body.window!.isVisible,
               "same folder name aliased two project domains")
+    let other = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + "-other", isDirectory: true)
+    try manager.createDirectory(at: other, withIntermediateDirectories: false)
+    defer { try? manager.removeItem(at: other) }
+    let switched = try launch.selectingWorkspace(other)
+    try check(switched.workspace == other && switched.root != root,
+              "ordinary folder selection depended on the starting workspace")
     try check(input.string == "原窗口草稿" && input.selectedRange() == .init(location: 1, length: 2),
               "project switch changed original draft")
     return opened.map { $0.workspace.deletingLastPathComponent().lastPathComponent } + [input.string]
@@ -349,8 +361,20 @@ private func inspectProjectUsage(_ client: ChatWindow) async throws -> [Any] {
               status.overlay?.host.rootView.footer.contains("75%") == true, "wrong target or thresholds")
     try check(current.cells[19].owner == 9 && current.cells[20].owner == 11 && current.cells[192].owner == 10,
               "incorrect reserve, occupied or remaining cells")
-    try await client.session.select("missing")
-    try await wait { status.usageButton.toolTip?.contains("清风") == true }
+    let session = client.session
+    let changed = session.onChange
+    var interim = [UsageReport?]()
+    session.onChange = {
+        changed?()
+        if body.state.selected == "missing", let held = body.editor.bar.rootView.heldContext {
+            interim.append(held.report)
+        }
+    }
+    defer { session.onChange = changed }
+    try await session.select("missing")
+    try await wait { !body.editor.holdingSessionTools && status.usageButton.toolTip?.contains("清风") == true }
+    try check(!interim.isEmpty && interim.allSatisfy { $0 == current.report },
+              "context ring flashed or changed before the destination was ready")
     try check(!meter.isPresented && meter.dashboard == nil, "previous conversation stayed on screen")
     let partial = try projectContext(body)
     try check(partial.report.model == "second" && meter.notice?.contains("2 次请求") == true &&
@@ -358,6 +382,7 @@ private func inspectProjectUsage(_ client: ChatWindow) async throws -> [Any] {
     try check(partial.amounts[3] == 0 && !partial.cells.contains { $0.owner == 3 }, "old project tools retained")
     try await client.session.select("empty")
     try check(!meter.isPresented && meter.report == nil, "previous context retained")
+    try await wait { !body.editor.holdingSessionTools }
     meter.onContext?()
     try check(status.overlay?.host.rootView.footer == "尚无已完成的会话用量。", "empty context not identified")
     return [current.amounts.compactMap { $0 }, partial.amounts.compactMap { $0 }, meter.notice ?? ""]

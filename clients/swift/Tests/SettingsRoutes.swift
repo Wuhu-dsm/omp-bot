@@ -92,10 +92,10 @@ func checkPanelCoverage(_ body: Workspace, _ panels: [Panel], line: Int = #line)
     func nodes(_ elements: [Any]) -> Set<ObjectIdentifier> {
         Set(elements.map { ObjectIdentifier($0 as AnyObject) })
     }
-    let controls = nodes(NSAccessibility.unignoredChildren(from: [body.editor.bar, body.status.usageButton]))
+    let controls = nodes(NSAccessibility.unignoredChildren(from: [body.editor.bar, body.strip.more]))
     let tree = nodes(body.window!.accessibilityChildren() ?? [])
     let order = nodes(body.accessibilityChildrenInNavigationOrder() ?? [])
-    try check(controls.count >= 2, "no composer and status accessibility controls", line: line)
+    try check(controls.count >= 2, "no composer or menu accessibility controls", line: line)
     if body.subviews.contains(where: { $0 is DesktopOverlay }) {
         try check(controls.isDisjoint(with: tree) && controls.isDisjoint(with: order),
                   "covered controls reachable through accessibility", line: line)
@@ -104,7 +104,7 @@ func checkPanelCoverage(_ body: Workspace, _ panels: [Panel], line: Int = #line)
                   "modal controls missing from accessibility", line: line)
     } else {
         try check(controls.isSubset(of: tree) && controls.isSubset(of: order),
-                  "composer or status missing when uncovered", line: line)
+                  "composer or menu missing when uncovered", line: line)
     }
     try check(workspace.layer?.mask == nil, "stale cutout underneath modal content", line: line)
     for panel in panels where !panel.isHidden {
@@ -160,7 +160,7 @@ func inspectSettingsPanels(_ client: ChatWindow) async throws -> [String] {
         throw InspectionFailure("session actions unavailable")
     }
     try check(send.isEnabled, "send unavailable before opening presets")
-    editor.bar.rootView.pickPreset?()
+    try check(body.showSettings?(.presets) == true, "preset route unavailable")
     body.look.setTheme(.light)
     let panel = try sheet(.presets)
     try check(panel.action == "switch" && !panel.card.frame.intersects(editor.frame), "wrong default preset popup")
@@ -174,7 +174,7 @@ func inspectSettingsPanels(_ client: ChatWindow) async throws -> [String] {
     try check(rect.contains(point) && body.hitTest(point) === panel, "pointer reached through preset panel")
     choose()
     try check(body.settingsPanel === panel && body.quickPicker == nil, "model button stacked a picker above presets")
-    body.status.usageButton.performClick(nil)
+    try ShellChecks.performSidebarOption("查看用量", in: body)
     try check(body.status.overlay == nil && body.settingsPanel === panel, "usage stacked above presets")
     body.status.usage.onContext?()
     try check(body.status.overlay == nil && body.settingsPanel === panel,
@@ -325,8 +325,12 @@ extension ProjectDriver {
                       let paragraph = storage.attribute(.paragraphStyle, at: offset, effectiveRange: nil) as? NSParagraphStyle
                 else { throw InspectionFailure("missing transcript \(marker) style") }
                 let matchesFace = !marker.allSatisfy(\.isASCII) || font.fontName == face
+                // The approved body metrics are 16/22. Smaller text keeps the
+                // baseline grid, larger text retains six points of leading.
+                let expectedHeight = max(22, pointSize + 6)
                 try check(font.pointSize == pointSize && matchesFace &&
-                          paragraph.minimumLineHeight >= pointSize + 8, "wrong \(marker) \(font) / \(paragraph.minimumLineHeight)")
+                          paragraph.minimumLineHeight == expectedHeight && paragraph.maximumLineHeight == expectedHeight,
+                          "wrong \(marker) \(font) / \(paragraph.minimumLineHeight)")
             }
         }
         if restored {
@@ -335,6 +339,35 @@ extension ProjectDriver {
             return ["restored"]
         }
         try check(start.shortcuts == nil && original.canApply, "dirty desktop profile")
+        // Use the visible command entries and the real session without sending a draft.
+        editor.replace("草稿和光标")
+        let selected = NSRange(location: 2, length: 2)
+        input.setSelectedRange(selected)
+        body.completions.dismiss()
+        for route in [SettingsRoute.login, .models] {
+            try check(editor.addFile.menu == nil && body.showSettings?(route) == true, "unavailable settings route")
+            guard let panel = body.settingsPanel, panel.route == route else {
+                throw InspectionFailure("wrong settings destination \(route)")
+            }
+            try check(body.composerPopup == nil && panel.card.radius == 32, "overlapping command panels")
+            panel.close()
+            try check(client.window.firstResponder === input && input.selectedRange() == selected &&
+                      input.string == "草稿和光标" && session.selection == previousSelection, "settings mutated the draft")
+        }
+        try tap(48)
+        try tap(36)
+        try check(body.quickPicker != nil && body.settingsPanel == nil, "keyboard model entry missed the quick picker")
+        try tap(53)
+        try tap(48)
+        try tap(124)
+        try check(editor.toolFocus == .context, "context did not follow model")
+        try tap(36)
+        try check(body.status.overlay != nil && body.status.usage.section == .context,
+                  "keyboard context entry missed the usage report")
+        try tap(53)
+        try check(client.window.firstResponder === input && input.selectedRange() == selected &&
+                  input.string == "草稿和光标", "tool dismissal lost the selection")
+        editor.replace("")
         draft.preview.controls.font = .ioskeleyMono
         draft.preview.controls.size = 19
         draft.preview.controls.showMemory = false
@@ -360,7 +393,7 @@ extension ProjectDriver {
         try await wait { body.completions.rows.first?.value == "/login" }
         try tap(36)
         try expectPage(.login, name: "login")
-        body.sidebar.host.rootView.account?()
+        try ShellChecks.performSidebarOption("供应商与账号", in: body)
         try expectPage(.accounts, name: "accounts")
         try check(action(32, "u", [.command, .shift]), "usage key")
         try expectPage(.usage, name: "usage")
@@ -420,25 +453,8 @@ extension ProjectDriver {
         return [models.initial?.model ?? "", input.string]
     }
 
-    func checkSelector(missing: Bool) async throws -> [Any] {
+    func checkSelector() async throws -> [Any] {
         let pro = "k3.1-pro"
-        if missing {
-            let draft = "手动恢复可用模型"
-            type(draft)
-            try check(models.sessionModel == nil && !editor.modelReady && !editor.send.isEnabled &&
-                      editor.bar.rootView.canChoose, "withdrawn default was selected or blocked recovery")
-            editor.submit()
-            try check(session.selection == nil && input.string == draft, "missing model silently sent draft")
-            try await pick(pro)
-            try check(session.selection == nil && input.string == draft && models.initial?.model == pro,
-                      "welcome choice claimed a lease or replaced the draft")
-            editor.submit()
-            try await wait { session.active?.state.isTerminal == true }
-            guard let run = session.active, run.state == .completed, run.model == pro else {
-                throw InspectionFailure("explicit selection failed to recover the conversation")
-            }
-            return [pro, !models.options.isEmpty]
-        }
         let bad = "/switch unavailable/not-authorized"
         type(bad)
         try await wait { body.completions.rows.first?.value == "/switch" }
@@ -475,13 +491,13 @@ extension ProjectDriver {
                   "unexpected initial Task override")
         try toggle()
         try check(panel.scope == .session && !panel.ribbon.isHidden, "Task key did not return")
-        panel.rail.rootView.toggleTask()
-        try check(panel.scope == .task, "Task button opened the wrong chooser")
+        try toggle()
+        try check(panel.scope == .task, "Repeated shortcut opened the wrong chooser")
         try tap(53)
         try check(models.taskModel == nil && input.string == text, "cancelled Task choice leaked")
         editor.bar.rootView.choose?()
         guard let picker = body.quickPicker else { throw InspectionFailure("missing second quick picker") }
-        picker.rail.rootView.toggleTask()
+        try toggle()
         picker.search.stringValue = pro
         picker.controlTextDidChange(Notification(name: .init("changed")))
         try await wait { picker.highlighted?.model == pro }
@@ -528,114 +544,4 @@ extension ChatWindow {
         try check(!window.isVisible, "settings presented a visible window", line: line)
     }
 
-}
-
-extension ProjectDriver {
-    func settingsJourney(_ action: String) async throws -> [String] {
-        client.window.setContentSize(NSSize(width: 1120, height: 760))
-        if action.hasSuffix("-secret") { try await session.select("native") }
-        try await session.focus(true)
-        try await wait { editor.modelReady && session.canSend }
-        client.window.makeFirstResponder(input)
-        if action.hasSuffix("-secret") {
-            type("草稿前替换内容草稿后")
-            input.setSelectedRange((input.string as NSString).range(of: "替换内容"))
-            try check(client.present(.access), "cannot present permissions")
-            try client.enableSettingsAccess()
-            try await client.pressSetting("命名密钥")
-            try await client.pressSetting("委托…")
-            try await client.pressSetting("创建引用")
-            try await client.pressSetting("settings.secret.insert")
-            try await wait { body.settingsPanel == nil && !input.string.contains("替换内容") }
-            let chips = editor.attachments.composition(input.string).chips
-            guard chips.count == 1, let ref = chips.first?.reference, ref.grant != nil,
-                  session.active == nil, input.string.hasPrefix("草稿前"), input.string.hasSuffix("草稿后")
-            else { throw InspectionFailure("did not preserve selection and reference grant") }
-            editor.submit()
-            try await wait { session.active?.state == .completed }
-            return [ref.title]
-        }
-
-        let first = "k3.2-flash", other = "k3.1-pro"
-        let initial = action.hasSuffix("-wizard")
-        if initial {
-            type("/setup")
-            try await wait { body.completions.rows.first?.value == "/setup" }
-            try tap(36)
-            try check(body.settingsPanel?.route == .setup, "setup command missed wizard")
-            try client.enableSettingsAccess()
-            try await client.pressSetting("下一步", activate: false)
-            try tap(125)
-            try tap(36)
-            try tap(125)
-            try tap(36)
-            try check(session.selection == nil && models.sessionModel == first, "draft committed before confirmation")
-            try tap(36)
-            try await wait { body.settingsPanel == nil && models.sessionModel == other && editor.modelReady }
-            try check(session.selection != nil && session.access == .edit && session.active == nil &&
-                      session.snapshot.items.isEmpty && session.conversations.isEmpty, "expected one unsent draft")
-            try check(client.window.title == "catboy · 新建会话" && body.state.placeholder == "输入你的问题…" &&
-                      !editor.location.isHidden && body.transcript.isHidden, "setup moved the unsent draft to follow-up")
-            var readonly = body.state
-            readonly.rights = .observe
-            try check(!readonly.editable && readonly.card(expanded: false) == .observer(false),
-                      "first question presentation bypassed the editing lease")
-            try check(body.handle(key(46, "m", .control)), "turn picker did not open")
-            body.layoutSubtreeIfNeeded()
-            guard let firstPicker = body.quickPicker, firstPicker.card.frame.minY > editor.frame.maxY else {
-                throw InspectionFailure("first question picker did not open below the draft")
-            }
-            try tap(53)
-            try check(models.once == nil && body.quickPicker == nil && client.window.firstResponder === input,
-                      "one-turn cancel stole focus or bound a model")
-            type("临时提问")
-            try check(body.handle(key(46, "m", .control)), "turn shortcut unavailable")
-            guard let panel = body.quickPicker else { throw InspectionFailure("one-turn picker absent") }
-            panel.search.stringValue = first
-            panel.controlTextDidChange(Notification(name: .init("changed")))
-            try await wait { panel.highlighted?.model == first }
-            try tap(36)
-            try check(models.once?.model == first && models.sessionModel == other, "one-turn changed session")
-            editor.submit()
-        } else {
-            try check(models.sessionModel == other && models.once == nil, "preference lost on reopen")
-            try submit("再次提问")
-        }
-        let expected = initial ? "只发一轮" : "重新打开"
-        try await wait { session.canSend && session.snapshot.items.last?.text == expected }
-        guard let id = session.selection, let run = session.active, run.state == .completed, models.once == nil,
-              let account = session.snapshot.usage?.account, let sent = run.model, let saved = models.sessionModel
-        else { throw InspectionFailure("missing model or account readback") }
-        try check(client.window.title != "catboy · 新建会话" && body.state.placeholder == "输入后续问题…" &&
-                  editor.location.isHidden && !body.transcript.isHidden, "sent message kept welcome layout")
-        try check(body.handle(key(46, "m", .control)), "follow-up picker unavailable")
-        body.layoutSubtreeIfNeeded()
-        guard let followUp = body.quickPicker, followUp.card.frame.maxY < editor.frame.minY else {
-            throw InspectionFailure("follow-up picker did not open above the draft")
-        }
-        try tap(53)
-        if !initial {
-            let draft = "额度不足时保留的追问"
-            try submit(draft)
-            try await wait { !body.error.isHidden && input.isEditable && !body.outbox.busy }
-            try check(body.error.text.stringValue.contains("额度") && input.string == draft,
-                      "quota rejection lost the draft or did not explain recovery")
-            try await pick(first, confirm: false)
-            try check(!body.error.isHidden && models.sessionModel == other, "cancel cleared a valid quota notice")
-            try await pick(first)
-            try check(body.error.isHidden && input.string == draft, "new model retained the depleted model's notice")
-            body.error.present("请重新核对审批")
-            try await pick(other)
-            try check(!body.error.isHidden && body.error.text.stringValue == "请重新核对审批" && input.string == draft,
-                      "switch discarded an unrelated warning or sent the draft")
-            models.confirm(.init(model: first, effort: "unsupported-fixture-effort"))
-            try await wait { body.error.text.stringValue.contains("无法更改会话模型") }
-            try check(!body.error.isHidden && models.sessionModel == other && input.string == draft,
-                      "rejected choice changed the selected model or draft")
-            try await pick(first)
-            try check(body.error.isHidden && input.string == draft, "recovered selection retained the model error")
-            try await pick(other)
-        }
-        return [id, account, sent, saved]
-    }
 }

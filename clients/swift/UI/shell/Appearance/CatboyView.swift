@@ -27,6 +27,14 @@ final class CatboyView: NSView {
     private var inside = false
     private var pressed = false
 
+    var headerProgress: CGFloat = 0 {
+        didSet {
+            guard headerProgress != oldValue else { return }
+            applyBackdrop()
+            updateRim()
+        }
+    }
+
     var pose: NianGaoPose = .idle {
         didSet {
             guard pose != oldValue else { return }
@@ -44,6 +52,7 @@ final class CatboyView: NSView {
         }
     }
 
+    var onDisplayFrame: (@MainActor (CFTimeInterval) -> Void)?
     var isPlaying: Bool { clock.isRunning }
     var canAdvance: Bool { !strip.isEmpty && strip.prefix(2).allSatisfy { decoded[$0] != nil } }
     var frameIndex: Int { playback.frameIndex }
@@ -64,7 +73,7 @@ final class CatboyView: NSView {
         setAccessibilityElement(true)
         setAccessibilityLabel("年糕")
         setAccessibilityRole(.image)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect],
                                        owner: self, userInfo: nil))
         preferences = look.objectWillChange.sink { [weak self] in
             Task { @MainActor [weak self] in self?.appearanceChanged() }
@@ -80,11 +89,20 @@ final class CatboyView: NSView {
             clearBuffer()
             playback.set(pose, animated: allowsMotion)
         }
-        layer?.backgroundColor = look.isDark ? NSColor.black.cgColor :
-            NSColor(srgbRed: 242 / 255, green: 238 / 255, blue: 233 / 255, alpha: 1).cgColor
-        portrait.backdrop = layer?.backgroundColor
+        applyBackdrop()
         updateRim()
         refresh()
+    }
+
+    private func applyBackdrop() {
+        let warm = NSColor(srgbRed: 242 / 255, green: 238 / 255, blue: 233 / 255, alpha: 1)
+        let background = look.isDark ? NSColor.black :
+            (warm.blended(withFraction: headerProgress, of: look.palette.profile) ?? warm)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = background.cgColor
+        portrait.backdrop = background.cgColor
+        CATransaction.commit()
     }
 
     private func updateRim(transition: Bool = false) {
@@ -108,7 +126,7 @@ final class CatboyView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.borderColor = target
-        layer.borderWidth = strong ? 1.5 : 1
+        layer.borderWidth = strong ? 1.5 : 1 - headerProgress
         portrait.layer.opacity = pressed ? 0.85 : 1
         CATransaction.commit()
     }
@@ -150,6 +168,7 @@ final class CatboyView: NSView {
                 // miss holds the current pose and never advances an unseen frame.
                 playback.advance(to: now, focused: canAdvance)
                 showFrame()
+                onDisplayFrame?(now)
             }
         } else {
             clock.stop()
@@ -244,6 +263,11 @@ final class CatboyView: NSView {
 
     override func resetCursorRects() {
         if onPress != nil { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if onPress != nil, window?.attachedSheet == nil,
+           window?.contentView?.hitTest(event.locationInWindow) === self { NSCursor.pointingHand.set() }
     }
 
     override func mouseEntered(with event: NSEvent) {

@@ -8,60 +8,31 @@ struct ServiceLaunch: Sendable {
     let workspace: URL
     let branch: String
     let defaults: DesktopDefaults
-    enum Mode: Equatable, Sendable { case browse, loopback(UInt16), project(UInt16), personal(String?), oauth }
-    let mode: Mode
+    private let profiles: URL
     private var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
     var assets: URL { contents.appendingPathComponent("Resources/desktop") }
 
     static func current(_ args: [String] = Array(CommandLine.arguments.dropFirst()),
                         environment env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServiceLaunch {
-        if args == ["--loopback"] || args == ["--loopback", "--project"] {
-            guard let root = env["V5_ROOT"], let path = env["V5_WORKSPACE"],
-                  let port = UInt16(env["V5_MODEL_PORT"] ?? ""), port != 0 else { throw ClientError.unsafeProfile }
-            let project = args.count == 2
-            let space = try directory(path)
-            guard !project || space.path == path else { throw ClientError.unsafeProfile }
-            return try ServiceLaunch(root: directory(root), workspace: space, mode: project ? .project(port) : .loopback(port))
-        }
         guard let path = env["HOME"] else { throw ClientError.unsafeProfile }
         let home = try directory(path)
-        if args.count == 2, args.first == "--personal" {
-            guard home.path.hasPrefix("/private/tmp/") || home.path.hasPrefix("/private/var/folders/")
-            else { throw ClientError.unsafeProfile }
-            return try local(home: home, project: nil, selection: args.dropFirst().first)
-        }
-        if args.isEmpty { return try local(home: home, project: nil) }
+        if args.isEmpty { return try local(home: home) }
         guard args.count == 2, args[0] == "--workspace" else { throw ClientError.unsafeProfile }
-        return try local(home: home, project: directory(args[1]))
+        return try local(home: home, workspace: directory(args[1]))
     }
 
-    static func local(home: URL, project: URL?, selection: String? = nil,
-                      profileName: String? = Bundle.main.object(forInfoDictionaryKey: "OmpPersonalProfile") as? String) throws -> ServiceLaunch {
-        func location(_ name: String) -> URL {
-            let support = home.appendingPathComponent("Library/Application Support/omp-bot")
-            return fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
-        }
-        // Explicit diagnostic launches still address their original private profiles.
-        if selection != nil {
-            guard project == nil, let name = profileName,
-                  name.range(of: "^[a-z][a-z0-9_-]{0,31}$", options: .regularExpression) != nil else {
-                throw ClientError.unsafeProfile
-            }
-            let base = location(name)
-            let personal = base.appendingPathComponent(name, isDirectory: true)
-            guard try directory(personal.path).path == personal.path else { throw ClientError.unsafeProfile }
-            _ = try privateDirectory(base)
-            let root = try privateDirectory(personal)
-            let space = try privateDirectory(root.appendingPathComponent("workspace"))
-            return try ServiceLaunch(root: root, workspace: space, mode: .personal(selection))
-        }
-        let name = project.map {
-            SHA256.hash(data: Data($0.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        } ?? "default"
-        let base = try privateDirectory(location(name))
+    private static func local(home: URL, workspace: URL? = nil) throws -> ServiceLaunch {
+        let name = workspace.map(profileName) ?? "default"
+        let support = home.appendingPathComponent("Library/Application Support/omp-bot")
+        let location = fitsSocket(support.appendingPathComponent(name)) ? support : home.appendingPathComponent(".omp-bot")
+        let base = try privateDirectory(location)
         let root = try privateDirectory(base.appendingPathComponent(name))
-        let workspace = try project ?? privateDirectory(root.appendingPathComponent("workspace"))
-        return try ServiceLaunch(root: root, workspace: workspace, mode: project == nil ? .oauth : .browse)
+        let space = try workspace ?? privateDirectory(root.appendingPathComponent("workspace"))
+        return try ServiceLaunch(root: root, workspace: space, profiles: base)
+    }
+
+    private static func profileName(_ workspace: URL) -> String {
+        SHA256.hash(data: Data(workspace.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     static func directory(_ path: String) throws -> URL {
@@ -90,74 +61,37 @@ struct ServiceLaunch: Sendable {
         root.path.utf8.count + "/server.sock".utf8.count <= 102
     }
 
-    init(root: URL, workspace: URL, mode: Mode) throws {
+    init(root: URL, workspace: URL, profiles: URL? = nil) throws {
         var st = stat()
         guard Self.fitsSocket(root),
               lstat(root.path, &st) == 0, st.st_uid == geteuid(), st.st_mode & 0o077 == 0,
               try Self.directory(root.path).path == root.path,
               workspace.path != "/", !Self.insideBundle(workspace),
               try Self.directory(workspace.path).path == workspace.path else { throw ClientError.unsafeProfile }
-        if case .project = mode {
-            guard Self.projectRoot(workspace, outside: root) else { throw ClientError.unsafeProfile }
-        }
-        switch mode {
-        case .project(let port), .loopback(let port):
-            guard port > 0, root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/")
-            else { throw ClientError.unsafeProfile }
-        default: break
-        }
         for name in ["home", "tmp", "bot", "agent", "daemon"] {
             _ = try Self.privateDirectory(root.appendingPathComponent(name))
         }
         self.root = root
         self.workspace = workspace
-        self.mode = mode
+        self.profiles = profiles ?? root
         self.defaults = DesktopDefaults(root: root)
         self.branch = Self.gitBranch(in: workspace)
     }
 
-    private static func projectRoot(_ space: URL, outside profile: URL) -> Bool {
-        let path = space.path
-        let temporary = path.hasPrefix("/private/tmp/") || path.hasPrefix("/private/var/folders/")
-        guard temporary, path != profile.path, !profile.path.hasPrefix(path + "/") else { return false }
-        // In a combined profile the only project tree is the explicitly granted workspace.
-        return !path.hasPrefix(profile.path + "/") ||
-            path == profile.path + "/workspace" || path.hasPrefix(profile.path + "/workspace/")
-    }
-
-    var isProject: Bool {
-        switch mode {
-        case .project, .oauth, .personal: return true
-        default: return false
-        }
-    }
-
-    var projectPort: UInt16? {
-        guard Self.projectRoot(workspace, outside: root) else { return nil }
-        switch mode {
-        case .loopback(let port), .project(let port): return port
-        default: return nil
-        }
-    }
-
-    func selectingProject(_ url: URL) throws -> ServiceLaunch {
-        guard let port = projectPort, url.isFileURL, url.host?.isEmpty != false,
-              url.path == workspace.path || url.path.hasPrefix(workspace.path + "/"),
-              try Self.directory(url.path).path == url.path,
-              try Self.directory(root.path).path == root.path else { throw ClientError.unsafeProfile }
-        if case .project = mode, url.path == workspace.path { return self }
-        let identity = SHA256.hash(data: Data((root.path + "\0" + url.path).utf8))
-            .prefix(12).map { String(format: "%02x", $0) }.joined()
-        let name = "p-" + identity
-        let target = root.appendingPathComponent(name, isDirectory: true)
-        let location = Self.fitsSocket(target) ? target :
-            URL(fileURLWithPath: "/private/tmp/catboy-" + identity, isDirectory: true)
-        guard !location.path.hasPrefix(url.path + "/"), location.path != url.path else {
+    func selectingWorkspace(_ url: URL) throws -> ServiceLaunch {
+        guard url.isFileURL, url.host?.isEmpty != false, try Self.directory(url.path).path == url.path,
+              try Self.directory(profiles.path).path == profiles.path,
+              !Self.insideBundle(url) else { throw ClientError.unsafeProfile }
+        if url.path == workspace.path { return self }
+        let location = profiles.appendingPathComponent(Self.profileName(url), isDirectory: true)
+        let safeDescendant = url.path.hasPrefix(workspace.path + "/")
+        guard Self.fitsSocket(location), !location.path.hasPrefix(url.path + "/"), location.path != url.path,
+              !url.path.hasPrefix(profiles.path + "/") || safeDescendant else {
             throw ClientError.unsafeProfile
         }
         let selected = try Self.privateDirectory(location)
         guard selected.path == location.path else { throw ClientError.unsafeProfile }
-        return try ServiceLaunch(root: selected, workspace: url, mode: .project(port))
+        return try ServiceLaunch(root: selected, workspace: url, profiles: profiles)
     }
 
     private static func gitBranch(in workspace: URL) -> String {
@@ -193,9 +127,9 @@ struct ServiceLaunch: Sendable {
         let process = Process()
         process.executableURL = contents.appendingPathComponent("Helpers/bun")
         process.currentDirectoryURL = root.appendingPathComponent("home")
-        var arguments = ["--no-env-file", "--no-install", "--config=" + sdk + "/bunfig.toml",
+        let arguments = ["--no-env-file", "--no-install", "--config=" + sdk + "/bunfig.toml",
                          contents.path + "/Resources/service/host/" + entry.rawValue + ".ts"]
-        var env = [
+        let env = [
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8",
             "HOME": home, "USERPROFILE": home, "TEMP": tmp, "TMP": tmp, "TMPDIR": tmp, "BUN_TMPDIR": tmp,
             "OMP_BOT_HOME": root.path + "/bot", "PI_CODING_AGENT_DIR": root.path + "/agent",
@@ -204,24 +138,6 @@ struct ServiceLaunch: Sendable {
             "XDG_CACHE_HOME": home + "/.cache", "XDG_CONFIG_HOME": home + "/.config", "XDG_DATA_HOME": home + "/.data",
             "V5_ROOT": root.path, "V5_WORKSPACE": workspace.path, "V5_SDK_ROOT": sdk
         ]
-        switch mode {
-        case .browse: arguments.append("--browse")
-        case .loopback(let port), .project(let port):
-            arguments.append("--loopback")
-            if case .project = mode {
-                guard entry == .main, try Self.directory(workspace.path).path == workspace.path else {
-                    throw ClientError.unsafeProfile
-                }
-                arguments.append("--project")
-            }
-            env["V5_MODEL_PORT"] = String(port)
-        case .personal(let selection):
-            guard entry == .main else { throw ClientError.unsafeProfile }
-            arguments.append("--personal")
-            if let selection { arguments.append(selection) }
-        case .oauth:
-            guard entry == .main else { throw ClientError.unsafeProfile }
-        }
         process.environment = env
         process.arguments = arguments
         return try ServiceChild(process)

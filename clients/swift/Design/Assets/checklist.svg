@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><defs><linearGradient id="greenGlass" x2="1" y2=".9"><stop stop-color="#b2dec2"/><stop offset=".56" stop-color="#71ba9d"/><stop offset="1" stop-color="#428d85"/></linearGradient><linearGradient id="leafPaper" x2=".45" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eff4ea"/></linearGradient><linearGradient id="silver" x2="0" y2="1"><stop stop-color="#d2d8de"/><stop offset=".47" stop-color="#fff"/><stop offset="1" stop-color="#acb4be"/></linearGradient><radialGradient id="mini-yolk" cx=".36" cy=".19" r=".82" fx=".26" fy=".11"><stop stop-color="#fff5ae"/><stop offset=".64" stop-color="#ffd44d"/><stop offset=".89" stop-color="#ffd44d"/><stop offset="1" stop-color="#dd901c"/></radialGradient></defs><g transform="rotate(-6 24 24)">
+ <rect x="7" y="5" width="34" height="39" rx="6.5" fill="#528b77"/>
+ <rect x="7" y="4" width="34" height="38" rx="6.2" fill="url(#greenGlass)"/>
+ <rect x="10.5" y="8" width="27" height="31" rx="3" fill="url(#leafPaper)"/>
+ <rect x="16" y="4" width="16" height="7" rx="2" fill="url(#silver)" stroke="#bfc3c8" stroke-width=".8"/>
+ <rect x="21" y="2" width="6" height="4" rx="1.5" fill="#c9d2db"/>
+ <path d="M15 18h16M15 23h13M15 28h15M15 33h9" stroke="#81a58f" stroke-width="2.25" stroke-linecap="round"/>
+ <path fill="url(#mini-yolk)" d="m27 34 12-17q2.6-3 5.6 3L32 37Z"/><path d="m27 34-1 6 6-3" fill="#9d7560"/></g></svg>

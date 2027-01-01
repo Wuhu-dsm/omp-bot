@@ -57,7 +57,7 @@ function choose(){
  el('demo').hidden=el('demoTitle').hidden=!current.code
  el('demo').firstChild.textContent=current.code||''
  const src=current.source||'catalog/business.js'
- sourceLink(el('source'),src,src)
+ sourceLink(el('source'),current.workspaceTitle?src+'?item='+current.id:src,src)
  el('swift').hidden=!current.swift
  el('referenceOnly').hidden=!!current.swift
  if(current.swift)sourceLink(el('swift'),'../../../clients/swift/UI/'+current.swift,'clients/swift/UI/'+current.swift)
@@ -81,14 +81,21 @@ function preview(){
  document.documentElement.dataset.mode=theme
  const reduce=pressed(el('reduce'))||systemMotion.matches
  document.documentElement.classList.toggle('reduce',reduce)
- const url=current.sample?new URL('catalog/examples.html',location.href):new URL('index.html?'+state,location.href)
+ const example=current.source?.endsWith('.html')?current.source:'catalog/examples.html'
+ const url=new URL(current.sample?example:'index.html?'+state,location.href)
  const params=url.searchParams
  if(current.sample){params.set('item',current.id);params.set('state',state)}
  params.set('accent','rose')
  params.set('mode',theme)
  if(reduce)params.set('reduce','1')
  for(const button of el('states').children)press(button,button.dataset.state===state)
- el('full').href=url.href
+ const full=new URL(url)
+ if(current.workspaceTitle){
+  full.pathname=new URL('index.html',location.href).pathname
+  full.searchParams.delete('item')
+  full.searchParams.set('scene',current.id)
+ }
+ el('full').href=full.href
  el('live').title=current.name+'交互预览'
  el('live').src=url.href
 }

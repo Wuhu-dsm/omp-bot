@@ -25,7 +25,7 @@ extension SettingsContent {
 
     private func flag(_ title: String, _ hint: String, _ key: WritableKeyPath<DesktopOptions, Bool>) -> some View {
         local(title, hint, key) {
-            Toggle(title, isOn: preference(key)).toggleStyle(.switch).controlSize(.small).labelsHidden()
+            Toggle(title, isOn: preference(key)).buttonPointer().toggleStyle(.switch).controlSize(.small).labelsHidden()
         }
     }
 
@@ -47,7 +47,7 @@ extension SettingsContent {
                     Text("系统字体").tag(DesktopControls.Font.system)
                     Text("系统圆体").tag(DesktopControls.Font.geist)
                     Text("系统等宽").tag(DesktopControls.Font.ioskeleyMono)
-                }
+                }.buttonPointer()
                 .labelsHidden().frame(width: compact ? 145 : 175)
             }
             rule
@@ -64,10 +64,10 @@ extension SettingsContent {
                 .padding(gap).frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("settings.font.preview")
         }
-        block("底部状态栏") {
+        block("界面信息") {
             flag("上下文窗口", "显示当前会话的上下文占用。", \.controls.showContext)
             rule
-            flag("内存用量", "", \.controls.showMemory)
+            flag("内存用量", "在更多菜单显示客户端与宿主的内存摘要。", \.controls.showMemory)
         }
     }
 
@@ -77,7 +77,7 @@ extension SettingsContent {
                 Picker("发送按键", selection: preference(\.controls.sendKey)) {
                     Text("回车 ↩").tag(DesktopControls.SendKey.enter)
                     Text("⌘ ↩").tag(DesktopControls.SendKey.commandEnter)
-                }.labelsHidden().frame(width: 107)
+                }.buttonPointer().labelsHidden().frame(width: 107)
             }
         }
         if let recorder = form.recorder {
@@ -85,7 +85,7 @@ extension SettingsContent {
             HStack {
                 heading("快捷键")
                 Spacer()
-                Button("还原全部") { form.restoreKeys() }.buttonStyle(.borderless)
+                Button("还原全部") { form.restoreKeys() }.buttonStyle(.borderless).buttonPointer()
                     .disabled(modified.isEmpty)
             }
             DesktopSegments(options: [(false, "全部"), (true, "已修改 \(modified.count)")],

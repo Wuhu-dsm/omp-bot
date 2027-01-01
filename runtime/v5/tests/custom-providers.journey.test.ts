@@ -32,7 +32,7 @@ test("M5.1 configure custom providers and use their SDK models without restartin
   const origin = provider.url.origin;
   const capabilities = ["desktop", "models", "modelCenter", "providers"];
   const start = async () => {
-    const child = launch(options, []);
+    const child = launch(options);
     expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
     return attach(options, "a", capabilities);
   };

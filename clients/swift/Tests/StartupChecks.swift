@@ -103,16 +103,15 @@ private func checkStartupArtwork(_ look: DesktopAppearance) throws {
     let narrow = StartupGeometry(CGSize(width: 640, height: 480), restoring: true)
     let wide = StartupGeometry(CGSize(width: 1280, height: 820), restoring: true)
     let welcome = StartupGeometry(CGSize(width: 1280, height: 820), restoring: false)
-    try check(narrow.side == 0 && narrow.tray == CGRect(x: 16, y: 383, width: 608, height: 58),
+    try check(narrow.side == 0 && narrow.tray == CGRect(x: 16, y: 387, width: 608, height: 84),
               "compact skeleton clipped by sidebar or footer")
-    try check(wide.side == 318 && wide.tray == CGRect(x: 415, y: 716, width: 768, height: 58),
+    try check(wide.side == 320 && wide.tray == CGRect(x: 416, y: 692, width: 768, height: 112),
               "conversation skeleton drifted from input")
-    try check(welcome.tray.midX == wide.tray.midX && welcome.tray.width == 720 &&
+    try check(welcome.tray.midX == wide.tray.midX && welcome.tray.size == CGSize(width: 720, height: 112) &&
               welcome.tray.maxY < wide.tray.minY, "welcome skeleton uses history layout")
-    let groupY = welcome.tray.minY - 22
-    try check(welcome.shapes.contains(CGPoint(x: welcome.tray.midX, y: groupY)) &&
-              !welcome.shapes.contains(CGPoint(x: welcome.tray.minX + 24, y: groupY)),
-              "workspace group skeleton must stay centered above the tray")
+    try check(welcome.shapes.contains(CGPoint(x: welcome.side + 88, y: 30)) &&
+              !welcome.shapes.contains(CGPoint(x: welcome.tray.midX, y: welcome.tray.minY - 12)),
+              "welcome skeleton left the workspace group above the draft or omitted it from the title")
     for (index, width) in [240, 360, 288].enumerated() {
         let y = wide.tray.minY - 88 + CGFloat(index) * 28
         let end = wide.tray.minX + 24 + CGFloat(width)

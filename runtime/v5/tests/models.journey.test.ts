@@ -9,7 +9,7 @@ import { responseText } from "./project-reply.ts";
 import { withoutRunner } from "./parity.ts";
 import { until, type Peer } from "./fixture.ts";
 import type { Center } from "../model-center.ts";
-import type { Catalog } from "../protocol.ts";
+import type { Catalog, ToolSnapshot } from "../protocol.ts";
 import { compareRuns, laneRun, twins, type Body, type Live, type Step } from "./project-pair.ts";
 import { compileShell } from "./shell.ts";
 import { nonce } from "./tool-scenario.ts";
@@ -17,8 +17,9 @@ import { readSessions } from "./session-pair.ts";
 
 beforeAll(compileShell, 360000);
 
-const flash = "k3.2-flash";
-const pro = "k3.1-pro";
+const flash = "kimi-code/k3.2-flash";
+const pro = "kimi-code/k3.1-pro";
+const wire = (selector: string) => selector.slice(selector.indexOf("/") + 1);
 const conversation = "a";
 const catalog = (peer: Peer) => peer.rpc<Catalog>("models.list", { conversation });
 const select = (peer: Peer, model: string, effort?: string) =>
@@ -33,10 +34,10 @@ const turn = (effort?: string, model?: string): Step => ({ prompt: "q" + nonce()
 function kimi(run: Live, model: string, efforts: string[]) {
   expect(run.requests.map(({ body }) => body.output_config?.effort)).toEqual(efforts);
   expect(run.rows.filter(row => row.message?.role === "assistant").map(row => [row.message?.provider, row.message?.model]))
-    .toEqual(efforts.map(() => ["kimi-code", model]));
+    .toEqual(efforts.map(() => ["kimi-code", wire(model)]));
   for (const { source, body } of run.requests) {
     expect(source).toBe("https://api.kimi.com/coding/v1/messages");
-    expect(body.model).toBe(model);
+    expect(body.model).toBe(wire(model));
     expect(body.thinking).toEqual({ type: "adaptive" });
     expect(body.stream).toBe(true);
   }
@@ -61,7 +62,7 @@ test("resolve conflicting isolated project and session settings after removal", 
     await withoutRunner(p, async () => {
       await source(peer, "project", flash, "max", false);
       expect((await inventory(peer)).settings.find(s => s.id === "tools.approvalMode"))
-        .toMatchObject({ source: "project", consumer: "policy" });
+        .toMatchObject({ source: "project", consumer: "session" });
       expect(await select(peer, flash, "low")).toMatchObject({ model: flash, effort: "low", source: "session" });
     });
     const resumed = await restart();
@@ -77,16 +78,18 @@ test("resolve conflicting isolated project and session settings after removal", 
     unlinkSync(join(p.root, path));
     await source(resumed, "global", pro, "low", true);
     await resumed.wait((await resumed.submit(nonce())).id);
-    expect(posts[1]).toMatchObject({ model: pro, output_config: { effort: "low" } });
+    expect(posts[1]).toMatchObject({ model: wire(pro), output_config: { effort: "low" } });
     unlinkSync(join(p.agent, "config.yml"));
-    await source(resumed, "default", flash, "high", false);
+    const sdkDefault = await catalog(resumed);
+    expect(sdkDefault.model).toMatch(/^kimi-code\//);
+    expect(sdkDefault.source).toBe("default");
     await resumed.wait((await resumed.submit(nonce())).id);
-    expect(posts[2]).toMatchObject({ model: flash, output_config: { effort: "high" } });
+    expect(posts[2]?.model).toBe(wire(sdkDefault.model));
     expect(posts).toHaveLength(3);
   });
   const pairs = [
-    await twins({ config, files, roleModel: flash, steps: [turn(), turn("low")] }),
-    await twins({ config, roleModel: pro, steps: [turn()] }),
+    await twins({ config, files, roleModel: wire(flash), steps: [turn(), turn("low")] }),
+    await twins({ config, roleModel: wire(pro), steps: [turn()] }),
     await twins({ steps: [turn()] }),
   ];
   for (const [index, pair] of pairs.entries()) for (const run of pair) {
@@ -96,12 +99,12 @@ test("resolve conflicting isolated project and session settings after removal", 
 }, 90000);
 
 async function disabledProviders() {
-  const marker = nonce(), alternative = "gpt-4.1-nano";
+  const marker = nonce(), alternative = "openai/gpt-4.1-nano";
   const release = Promise.withResolvers<void>();
   await projectHost({
     files: { "workspace/.omp/config.yml": "contextFiles:\n  extra: [TEAM.md]\n", "workspace/TEAM.md": marker },
-    grant: { models: [flash, alternative] },
-    answer: (post, index) => post.model === alternative ? responseText(nonce()) :
+    config: "enabledModels: [" + [flash, alternative].join(", ") + "]\n",
+    answer: (post, index) => post.model === wire(alternative) ? responseText(nonce()) :
       index ? streamReply(nonce()) : heldReply("before", "after", () => release.promise),
   }, async ({ peer, posts, p }) => {
     const file = join(p.agent, "config.yml"), original = readFileSync(file, "utf8");
@@ -115,7 +118,6 @@ async function disabledProviders() {
       writeFileSync(file, original + "\ndisabledProviders: [kimi-code, custom-context]\n");
       const { items } = await catalog(peer);
       expect(items.map(m => m.id)).toEqual([alternative]);
-      expect(await peer.rpc("service.info")).toMatchObject({ configured: true, model: items[0]!.title });
       expect((await inventory(peer)).settings.find(s => s.id === "disabledProviders"))
         .toMatchObject({ source: "global", consumer: "session", reload: "next" });
       const invalid = { conversation, request: nonce(), text: nonce(), model: flash };
@@ -125,20 +127,23 @@ async function disabledProviders() {
       await peer.wait(owner.id);
       expect(await peer.wait(queued.id, "failed")).toMatchObject({ reason: "not_configured" });
       expect(posts).toHaveLength(1);
+      await select(peer, alternative);
       await peer.wait((await peer.submit(nonce())).id);
-      expect(posts[1]!.model).toBe(alternative);
-      expect(JSON.stringify(posts[1])).not.toContain(marker);
+      expect(posts[1]!.model).toBe(wire(alternative));
+      expect(JSON.stringify(posts[1])).toContain(marker);
       writeFileSync(file, original);
       expect((await catalog(peer)).items.map(m => m.id)).toEqual([flash, alternative]);
+      await select(peer, flash);
       await peer.wait((await peer.submit(nonce())).id);
-      expect(posts.map(p => p.model)).toEqual([flash, alternative, flash]);
+      expect(posts.map(p => p.model)).toEqual([flash, alternative, flash].map(wire));
       expect(JSON.stringify(posts[2]!.system)).toContain(marker);
     } finally { release.resolve(); }
   });
 }
 
-test("M5.2 require negotiated registry identities before accepting project selections", () =>
-  projectHost({ grant: { models: [flash, pro], tools: ["read"] } },
+test("M5.2 require negotiated registry identities before accepting project selections", async () => {
+  const response = Promise.withResolvers<Response>();
+  await projectHost({ answer: () => response.promise },
     async ({ options, peer, sources, posts }) => {
       const current = await catalog(peer);
       const target = current.items.find(m => m.id === pro)!;
@@ -163,13 +168,22 @@ test("M5.2 require negotiated registry identities before accepting project selec
       expect(target).toMatchObject({ provider: "kimi-code", tools: true, vision: true });
       const accepted = await peer.rpc<{ id: string }>("runs.submit",
         { request, conversation, text: nonce(), model: pro, effort: "low" });
+      try {
+        const post = await until(() => posts[0]);
+        const { inventory } = await peer.rpc<ToolSnapshot>("tools.list", { conversation });
+        const names = post.tools.map(tool => tool.name);
+        expect(inventory?.active).toEqual(names);
+        expect(names).toContain("read");
+        expect(names).toContain("grep");
+        expect(post).toMatchObject({ model: wire(pro), output_config: { effort: "low" } });
+      } finally { response.resolve(streamReply(nonce())); }
       await peer.wait(accepted.id);
       expect(sources).toEqual(["https://api.kimi.com/coding/v1/messages"]);
-      expect(posts[0]).toMatchObject({ model: pro, output_config: { effort: "low" }, tools: [{ name: "read" }] });
-    }), 30000);
+    });
+}, 30000);
 
 test("M5.2 retire delivery targets and recover only matching SDK receipts", () =>
-  projectHost({ grant: { limits: { [pro]: 1 } } }, async ({ peer, restart, p, posts }) => {
+  projectHost({}, async ({ peer, restart, p, posts }) => {
     const intent = { conversation, request: nonce(), model: pro, effort: "low", text: nonce() };
     const { id } = await peer.rpc<{ id: string }>("runs.submit", intent);
     await peer.wait(id);
@@ -195,8 +209,7 @@ test("M5.2 retire delivery targets and recover only matching SDK receipts", () =
       expect(await cold.rpc("runs.list", { conversation })).toMatchObject([{ id: other.id, model: flash }, target]);
     });
     expect(await cold.rpc("runs.submit", intent)).toMatchObject({ ...target, duplicate: true });
-    await expect(cold.rpc("runs.submit", { ...intent, request: nonce() })).rejects.toThrow("quota_exceeded");
-    expect(posts.map(post => post.model)).toEqual([pro, flash]);
+    expect(posts.map(post => post.model)).toEqual([pro, flash].map(wire));
   }), 30000);
 
 test("M5.2 apply a session role in the SDK and restore after a single turn", async () => {
@@ -226,7 +239,7 @@ test("M5.2 apply a session role in the SDK and restore after a single turn", asy
     await current.wait((await current.submit(nonce())).id);
     const cold = await restart();
     expect(await catalog(cold)).toMatchObject({ model: pro, effort: "low" });
-    expect(posts.map(post => [post.model, post.output_config?.effort])).toEqual([[pro, "high"], [flash, "max"], [pro, "low"]]);
+    expect(posts.map(post => [post.model, post.output_config?.effort])).toEqual([[wire(pro), "high"], [wire(flash), "max"], [wire(pro), "low"]]);
     expect(readFileSync(settings)).toEqual(original);
     const last = readSessions(p)[0]!.rows.findLast(r => r.type === "model_preset");
     expect(last).toMatchObject({ preset: "team" });
@@ -237,25 +250,24 @@ test("M5.2 apply a session role in the SDK and restore after a single turn", asy
 test("resolve authorized registry identities roles and routes after startup", async () => {
   const config = "modelPreset: team\nmodelPresets:\n  team:\n    modelRoles:\n      default: kimi-code/k3.1-pro\n    defaultThinkingLevel: low\n";
   await disabledProviders();
-  const preset = await twins({ steps: [turn()], config, roleModel: pro });
+  const preset = await twins({ steps: [turn()], config, roleModel: wire(pro) });
   const other = await twins({ steps: [turn("max", flash)], config,
-    flags: ["--model", flash] });
+    flags: ["--model", wire(flash)] });
   for (const run of preset) kimi(run, pro, ["low"]);
   for (const run of other) kimi(run, flash, ["max"]);
-  await projectHost({ config }, async ({ p, peer, posts, sources, restart, grant }) => {
+  await projectHost({ config }, async ({ p, peer, posts, sources, restart }) => {
     expect(await inventory(peer)).toMatchObject({ preset: "team", roleSource: "runtime" });
     expect(await catalog(peer)).toMatchObject({ model: pro, effort: "low" });
     await peer.wait((await peer.submit(nonce())).id);
     await select(peer, flash, "high");
     const reopened = await restart();
     expect(await catalog(reopened)).toMatchObject({ model: flash, effort: "high", source: "session" });
-    writeFileSync(join(p.agent, "models.yml"),
-      "providers:\n  kimi-code:\n    baseUrl: https://invalid.invalid/v1\n    apiKey: untrusted\n", { mode: 0o600 });
     await reopened.wait((await reopened.submit(nonce())).id);
-    expect(posts.map(x => x.model)).toEqual([pro, flash]);
+    expect(posts.map(x => x.model)).toEqual([pro, flash].map(wire));
     expect(sources).toEqual(Array(2).fill("https://api.kimi.com/coding/v1/messages"));
-    await expect(select(reopened, "unknown/" + flash)).rejects.toThrow("not_configured");
-    grant({ models: [pro] });
+    await expect(select(reopened, "unknown/k3.2-flash")).rejects.toThrow("not_configured");
+    const settings = join(p.agent, "config.yml");
+    writeFileSync(settings, readFileSync(settings, "utf8") + "enabledModels: [" + pro + "]\n");
     expect((await catalog(reopened)).items.map(item => item.id)).toEqual([pro]);
     await expect(reopened.submit(nonce())).rejects.toThrow("not_configured");
     await expect(select(reopened, flash)).rejects.toThrow("not_configured");
@@ -273,17 +285,19 @@ test("dispatch five interactive and desktop turns with the native Kimi effort la
   expect(compareRuns("M3.0.2-04", [pair]).requests).toHaveLength(5);
 }, 90000);
 
+const judge = "modelRoles:\n  default: kimi-code/k3.2-flash\n  judge: kimi-code/k3.2-flash\n";
+
 test("distinguish automatic selection from provider adaptive reasoning", async () => {
   const steps: Step[] = [
     { ...turn("auto"), classify: "low" }, turn("max"), { ...turn("auto"), classify: "high" },
   ];
-  const pair = await twins({ steps, grant: { classification: true } });
+  const pair = await twins({ steps, config: judge });
   for (const run of pair) {
     expect(run.requests.map(({ body }) => body.output_config?.effort)).toEqual(["low", "low", "max", "low", "high"]);
     expect(run.requests.map(({ body }) => !!body.tools)).toEqual([false, true, true, false, true]);
     expect(run.rows.filter(row => row.type === "model_usage")).toHaveLength(2);
     for (const body of run.requests.map(r => r.body)) {
-      expect(body.model).toBe(flash);
+      expect(body.model).toBe(wire(flash));
       expect(body.thinking).toEqual({ type: "adaptive" });
     }
     for (const [i, prompt] of [[0, steps[0]!.prompt], [3, steps[2]!.prompt]] as const)
@@ -291,7 +305,7 @@ test("distinguish automatic selection from provider adaptive reasoning", async (
   }
   expect(pair[1].view?.levels).toEqual(["auto", "max", "auto"]);
   await projectHost({ answer: () => responseText(nonce()) }, async ({ peer, paths, posts }) => {
-    const nano = "gpt-4.1-nano";
+    const nano = "openai/gpt-4.1-nano";
     expect((await catalog(peer)).items.find(item => item.id === nano)?.levels).toEqual([]);
     await expect(select(peer, flash, "medium")).rejects.toThrow("unsupported_effort");
     await expect(select(peer, nano, "auto")).rejects.toThrow("unsupported_effort");
@@ -302,7 +316,7 @@ test("distinguish automatic selection from provider adaptive reasoning", async (
     await select(peer, nano);
     await peer.wait((await peer.submit(nonce())).id);
     expect(paths).toEqual(["/v1/responses"]);
-    expect(posts[0]!.model).toBe(nano);
+    expect(posts[0]!.model).toBe(wire(nano));
     for (const key of ["thinking", "reasoning", "output_config"]) expect(Object.hasOwn(posts[0]!, key)).toBe(false);
   });
   await projectHost({}, async ({ peer, posts }) => {
@@ -315,64 +329,58 @@ test("distinguish automatic selection from provider adaptive reasoning", async (
   expect(compareRuns("M3.0.2-05", [pair]).requests).toHaveLength(5);
 }, 90000);
 
-test("price the selected model and enforce local allowances on both paths", async () => {
+test("compare SDK service tiers sampler settings and measured usage", async () => {
   const cases = [
-    { model: "gpt-4.1-nano", tier: "priority", temperature: 0.2, capacity: 1047576 },
-    { model: "gpt-5.4-mini", tier: "flex", temperature: undefined, capacity: 400000 },
+    { model: "openai/gpt-4.1-nano", tier: "priority", temperature: 0.2, capacity: 1047576 },
+    { model: "openai/gpt-5.4-mini", tier: "flex", temperature: undefined, capacity: 400000 },
   ];
   const pairs = [], costs: number[] = [];
   for (const { model, tier, temperature, capacity } of cases) {
     const config = "temperature: 0.2\ntopP: 0.9\ntier:\n  openai: " + tier + "\n";
-    const grant = { limits: { [model]: 1 } };
-    const pair = await twins({ config, grant, responses: true,
-      flags: ["--provider", "openai", "--model", model], steps: [turn(undefined, model)] });
+    const pair = await twins({ config, responses: true,
+      flags: ["--provider", "openai", "--model", wire(model)], steps: [turn(undefined, model)] });
     pairs.push(pair);
     for (const run of pair) {
       expect(run.requests).toHaveLength(1);
       const { body, source } = run.requests[0]!;
       expect(source).toBe("https://api.openai.com/v1/responses");
-      expect(body.model).toBe(model);
+      expect(body.model).toBe(wire(model));
       expect(body.input!.length).toBeGreaterThan(0);
       expect(body.service_tier).toBe(tier);
       expect(body.temperature).toBe(temperature);
       expect(body.top_p).toBe(temperature === undefined ? undefined : 0.9);
       expect(body.reasoning?.effort).toBe(temperature === undefined ? "high" : undefined);
     }
-    await projectHost({ config, grant, answer: () => responseText(nonce()) }, async ({ peer, posts, restart, grant: replace }) => {
+    const configured = config + "modelRoles:\n  default: " + model + "\n";
+    await projectHost({ config: configured, answer: () => responseText(nonce()) }, async ({ peer, posts, restart, p }) => {
       expect((await select(peer, model)).items.find(m => m.id === model)?.context).toBe(capacity);
-      const requests = [nonce(), nonce()].map(request => ({ request, text: nonce(), conversation,
-        ...(temperature === undefined && { model }) }));
-      const attempts = await Promise.allSettled(requests.map(intent => peer.rpc<{ id: string }>("runs.submit", intent)));
-      expect(attempts.filter(x => x.status === "fulfilled")).toHaveLength(1);
-      const refused = attempts.find(x => x.status === "rejected") as PromiseRejectedResult;
-      expect(refused.reason.message).toBe("quota_exceeded");
-      const accepted = attempts.findIndex(x => x.status === "fulfilled");
-      const first = (attempts[accepted] as PromiseFulfilledResult<{ id: string }>).value;
-      await peer.wait(first.id);
+      const intent = { request: nonce(), text: nonce(), conversation,
+        ...(temperature === undefined && { model }) };
+      const { id } = await peer.rpc<{ id: string }>("runs.submit", intent);
+      await peer.wait(id);
       const opened = await restart();
-      expect(await opened.rpc("runs.submit", requests[accepted])).toMatchObject({ id: first.id, duplicate: true });
-      await expect(opened.submit(nonce())).rejects.toThrow("quota_exceeded");
-      await expect(opened.rpc("queue.add", { mode: "followUp", conversation, request: nonce(), text: nonce() }))
-        .rejects.toThrow("quota_exceeded");
-      expect(posts.map(x => x.model)).toEqual([model]);
+      expect(await opened.rpc("runs.submit", intent)).toMatchObject({ id, duplicate: true });
+      expect(posts.map(post => post.model)).toEqual([wire(model)]);
       const { usage } = await opened.rpc<{ usage: { cost: number } }>("sessions.snapshot", { conversation });
-      expect(usage).toMatchObject({ model, capacity, input: 300, output: 20, total: 320, missing: 0 });
+      expect(usage).toMatchObject({ model: wire(model), capacity, input: 300, output: 20, total: 320, missing: 0 });
       expect(usage.cost).toBeGreaterThan(0);
       costs.push(usage.cost);
-      replace({ ...grant, models: [flash] });
-      const original = requests[accepted]!;
-      expect(await opened.rpc("runs.submit", original)).toMatchObject({ id: first.id, duplicate: true });
-      await expect(opened.rpc("runs.submit", { ...original, text: nonce() })).rejects.toThrow("request_conflict");
-      await expect(opened.rpc("runs.submit", { ...original, model: flash })).rejects.toThrow("request_conflict");
-      await expect(opened.rpc("runs.submit", { ...original, request: nonce() })).rejects.toThrow("not_configured");
-      expect(posts.map(x => x.model)).toEqual([model]);
+      const settings = join(p.agent, "config.yml");
+      writeFileSync(settings, readFileSync(settings, "utf8") + "enabledModels: [" + flash + "]\n");
+      expect(await opened.rpc("runs.submit", intent)).toMatchObject({ id, duplicate: true });
+      await expect(opened.rpc("runs.submit", { ...intent, text: nonce() })).rejects.toThrow("request_conflict");
+      await expect(opened.rpc("runs.submit", { ...intent, model: flash })).rejects.toThrow("request_conflict");
+      await expect(opened.rpc("runs.submit", { ...intent, request: nonce() })).rejects.toThrow("not_configured");
+      expect(posts.map(post => post.model)).toEqual([wire(model)]);
     });
   }
   expect(costs[1]!).toBeGreaterThan(costs[0]!);
   const config = "tier:\n  openai: priority\n";
-  const files = { "workspace/.omp/config.yml": config };
+  const none = "tier:\n  openai: none\n";
+  const workspace = "workspace/.omp/config.yml";
+  const files = { [workspace]: config };
   await projectHost({ conversation: "", config, files, answer: () => responseText(nonce()) }, async ({ posts, restart, options, p }) => {
-    const model = "gpt-4.1-nano";
+    const model = "openai/gpt-4.1-nano";
     const connect = () => attach(options, conversation, [...capabilities, "modelCenter", "sessionActions"]);
     let client = await connect();
     const reopen = async () => { client.close(); await restart(); client = await connect(); };
@@ -382,41 +390,84 @@ test("price the selected model and enforce local allowances on both paths", asyn
       expect(posts[0]!.service_tier).toBe("priority");
       const file = join(p.agent, "config.yml");
       const original = readFileSync(file, "utf8");
-      writeFileSync(file, original.replace(config, "tier:\n  openai: none\n"));
-      await reopen();
-      const directory = await client.rpc<Center>("models.browse", { conversation });
-      const row = directory.items.find(item => item.id === model);
-      expect(row).toBeDefined();
-      expect(row).not.toHaveProperty("tier");
-      await client.wait((await client.submit(nonce())).id);
-      expect(posts.map(post => post.model)).toEqual([model, model]);
-      expect(posts[1]).not.toHaveProperty("service_tier");
+      const project = join(p.root, workspace);
       const tiers = () => readSessions(p)[0]!.rows.filter(row => row.type === "service_tier_change");
-      const prior = tiers();
+      const initial = tiers();
+      expect(initial.length).toBeGreaterThan(0);
+      const reopenAndSend = async () => {
+        const tui = await laneRun("tui", {
+          config: none, files: { [workspace]: readFileSync(project, "utf8") }, responses: true,
+          flags: ["--provider", "openai", "--model", wire(model)], steps: [turn(undefined, model)],
+        });
+        expect(tui.requests).toHaveLength(1);
+        const { body } = tui.requests[0]!;
+        expect(body.model).toBe(wire(model));
+        await reopen();
+        const directory = await client.rpc<Center>("models.browse", { conversation });
+        const row = directory.items.find(item => item.id === model);
+        await client.wait((await client.submit(nonce())).id);
+        expect(row).toBeDefined();
+        expect(row?.tier).toBe(body.service_tier);
+        expect(posts.at(-1)?.service_tier).toBe("priority");
+        return row;
+      };
+      expect(original).toContain(config);
+      writeFileSync(file, original.replace(config, none));
+      expect(await reopenAndSend()).toMatchObject({ tier: "priority" });
+      expect(posts[1]).toMatchObject({ model: wire(model), service_tier: "priority" });
+      expect(tiers()).toEqual(initial);
+      writeFileSync(project, none);
+      expect(await reopenAndSend()).not.toHaveProperty("tier");
+      expect(posts.map(post => post.model)).toEqual([model, model, model].map(wire));
+      expect(posts[2]).toMatchObject({ model: wire(model), service_tier: "priority" });
+      expect(tiers()).toEqual(initial);
+
+      const flags = ["--provider", "openai", "--model", wire(model)];
+      const resumedTui = await laneRun("tui", {
+        config: none, files: { [workspace]: none }, responses: true, flags, steps: [turn(undefined, model)],
+        async before({ p: fixture, sdkRoot }) {
+          const { SessionManager } = await import(join(sdkRoot, "packages/coding-agent/src/session/session-manager.ts"));
+          const store = SessionManager.create(fixture.workspace, fixture.sessions);
+          try {
+            store.appendServiceTierChange({ openai: "priority" });
+            await store.ensureOnDisk();
+            const sessionFile = store.getSessionFile();
+            if (!sessionFile) throw Error("missing SDK session file");
+            flags.push("--session", sessionFile);
+          } finally {
+            await store.close();
+          }
+        },
+      });
+      expect(resumedTui.requests[0]!.body.service_tier).toBe(posts[2]!.service_tier);
+      expect(resumedTui.rows.filter(row => row.type === "service_tier_change")).toHaveLength(1);
       for (const restore of [false, true]) {
-        if (restore) writeFileSync(file, original);
+        if (restore) {
+          writeFileSync(file, original);
+          unlinkSync(project);
+        }
         await reopen();
         const { version } = await client.rpc<{ version: string }>("sessions.snapshot", { conversation });
         const fresh = () => client.rpc<{ id: string }>("sessions.manage",
           { conversation, request: nonce(), operation: "fresh", argument: "", version });
         expect(await client.wait((await fresh()).id)).toMatchObject({ reason: "connection_reset" });
-        expect(tiers()).toEqual(prior);
+        expect(tiers()).toEqual(initial);
         await expect(fresh()).rejects.toThrow("stale_version");
-        expect(posts).toHaveLength(2);
+        expect(posts).toHaveLength(3);
       }
       await expect(client.submit(nonce())).rejects.toThrow("version_required");
       const { version } = await client.rpc<{ version: string }>("sessions.snapshot", { conversation });
       const next = await client.rpc<{ id: string }>("runs.submit", { conversation, request: nonce(), text: nonce(), version });
       await client.wait(next.id);
-      expect(posts).toHaveLength(3);
-      expect(posts[2]).toMatchObject({ model, service_tier: "priority" });
+      expect(posts).toHaveLength(4);
+      expect(posts[3]).toMatchObject({ model: wire(model), service_tier: "priority" });
     } finally { client.close(); }
   });
   expect(compareRuns("M3.0.2-07", pairs).requests).toHaveLength(2);
 }, 90000);
 
 test("observe keyword effort and notice scope on actual delivered turns", async () => {
-  const config = "defaultThinkingLevel: auto\n", grant = { classification: true };
+  const config = judge + "defaultThinkingLevel: auto\n";
   const notices = (run: Live) => run.rows.flatMap(row => row.customType?.endsWith("-notice") ? [row.customType] : []);
   const question = (word: string, classify?: "low" | "high"): Step =>
     ({ ...turn(), prompt: nonce().slice(0, 7) + " " + word, classify });
@@ -426,11 +477,17 @@ test("observe keyword effort and notice scope on actual delivered turns", async 
   const steps = [question("ultrathink"), question("chillax", "high"), ...dependencies,
     question("`ultrathink`", "low"), question("src/ultrathink.md", "high"),
     question("ULTRATHINK", "low"), question("next", "high")];
-  const main = await twins({ steps, config, grant });
+  const main = await twins({ steps, config });
   const efforts = ["max", "high", "high", "high", "high", "low", "high", "low", "high"];
   for (const run of main) {
-    expect(notices(run)).toEqual(["ultrathink-notice", "chillax-notice"]);
+    expect(notices(run)).toEqual(["ultrathink-notice", "chillax-notice",
+      "orchestrate-notice", "workflow-notice", "jevify-notice"]);
     const actual = run.requests.filter(r => r.body.tools);
+    for (const post of actual) {
+      const names = post.body.tools.map(tool => tool.name);
+      expect(names).toContain("task");
+      expect(names).toContain("eval");
+    }
     expect(actual.map(r => r.body.output_config?.effort)).toEqual(efforts);
     const fresh = actual.map(r => freshContext(r.body));
     expect(fresh[0]).toContain("Multi-step reasoning:");
@@ -447,7 +504,7 @@ test("observe keyword effort and notice scope on actual delivered turns", async 
   expect(evidence.map(u => u.resolvedEffort)).toEqual(efforts);
   const pairs = [main];
   for (const key of ["enabled", "ultrathink"]) {
-    const pair = await twins({ steps: [question("ultrathink", "low")], grant,
+    const pair = await twins({ steps: [question("ultrathink", "low")],
       config: config + "magicKeywords:\n  " + key + ": false\n" });
     for (const run of pair) {
       expect(notices(run)).toEqual([]);
@@ -455,17 +512,20 @@ test("observe keyword effort and notice scope on actual delivered turns", async 
     }
     pairs.push(pair);
   }
-  // Same SDK, trusted temporary CLI only. No tool calls or subprocess work
-  // requested. Establish that the dependency checks actually discriminate.
-  const control = await laneRun("tui", { config, steps: dependencies, flags: ["--tools", "task,eval,read"] });
-  expect(notices(control)).toEqual(["orchestrate-notice", "workflow-notice", "jevify-notice"]);
-  for (const post of control.requests.filter(r => r.body.tools))
-    expect(post.body.tools.map(t => t.name)).toEqual(["task", "eval", "read"]);
+  // Let the SDK discover tools with spawning disabled. Only eval remains
+  // among the two dependencies, so only its independent keyword can apply.
+  const control = await laneRun("tui", { config: config + "task:\n  maxRecursionDepth: 0\n", steps: dependencies });
+  expect(notices(control)).toEqual(["jevify-notice"]);
+  for (const post of control.requests.filter(r => r.body.tools)) {
+    const names = post.body.tools.map(tool => tool.name);
+    expect(names).toContain("eval");
+    expect(names).not.toContain("task");
+  }
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
   const answer = (body: Body, i: number) => i === 0 ? heldReply("ready", "done", () => hold)
     : streamReply(body.tools ? nonce() : "high");
-  await projectHost({ config, grant, answer }, async ({ peer, posts }) => {
+  await projectHost({ config, answer }, async ({ peer, posts }) => {
     const cancelled = question("ultrathink"), pending = question("chillax");
     const add = (text: string) => peer.rpc<{ items: { id: string }[] }>("queue.add", {
       conversation, request: nonce(), mode: "followUp", text,

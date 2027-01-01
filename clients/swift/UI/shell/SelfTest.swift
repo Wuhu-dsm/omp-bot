@@ -5,7 +5,6 @@ import OmpClient
 @MainActor
 enum PackageSelfTest {
     private struct Ready: Decodable {
-        let port: UInt16
         let file: String
         let workspace: String
     }
@@ -38,7 +37,8 @@ enum PackageSelfTest {
     }
 
     private static func exercise(root: URL, workspace: URL) async throws -> Data {
-        let model = try ServiceLaunch(root: root, workspace: workspace, mode: .browse).child(.selftest)
+        let launch = try ServiceLaunch(root: root, workspace: workspace)
+        let model = try launch.child(.selftest)
         var session = DesktopSession()
         let result: Run
         let answer: String
@@ -46,7 +46,6 @@ enum PackageSelfTest {
         do {
             let ready = try model.read(Ready.self)
             guard ready.workspace == workspace.path else { throw ClientError.service("workspace_mismatch") }
-            let launch = try ServiceLaunch(root: root, workspace: workspace, mode: .loopback(ready.port))
             try await launch.start()
             try await session.connect(root: root)
             guard let epoch = session.connectedEpoch, session.service?.configured == true,

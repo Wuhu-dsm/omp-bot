@@ -51,17 +51,6 @@ public struct UsageDashboard: Decodable, Equatable, Sendable {
         public var id: String { provider + ":" + account }
     }
 
-    public struct Account: Decodable, Equatable, Sendable {
-        public let provider, id: String
-        public let priority, reservePct, reclaimAbovePct: Double?
-        public let expiresAt: Int?
-    }
-
-    public struct Policy: Decodable, Equatable, Sendable {
-        public let defaultReservePct: Double
-        public let accounts: [Account]
-    }
-
     public struct Attribution: Decodable, Equatable, Sendable {
         public let provider, account, model: String
         public let requests: Int
@@ -70,18 +59,9 @@ public struct UsageDashboard: Decodable, Equatable, Sendable {
         public let cost: Double?
     }
 
-    public struct Budget: Decodable, Equatable, Sendable {
-        public let model, unit: String
-        public let limit, remaining: Int
-        public let paused: Bool
-    }
-
     public struct Details: Decodable, Equatable, Sendable {
         public let timeZone: String
-        public let quota: Quota?
         public let accountQuotas: [AccountQuota]?
-        public let policy: Policy?
-        public let budgets: [Budget]?
         public let attribution: [Attribution]?
         public let advisors: [Model]?
     }

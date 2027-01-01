@@ -1,5 +1,4 @@
 import { chainAccess, type Chain } from "./fallbacks.ts";
-import { isolatedSessionOptions } from "./session-setup.ts";
 import { roleCycle, type BrowserQuery, type BrowseAPI } from "./model-center.ts";
 import { bindSession, resolveModels, type ConfigurationAPI, type Domain, type Preset, type Settings, type settingsView } from "./configuration.ts";
 import type { SDK, Agent } from "./session-types.ts";
@@ -46,8 +45,8 @@ export async function preview(sdk: SDK, api: EditAPI, domain: Domain, modelRegis
   if (pick && !target) return;
   const scope = (direction || pick ? cycle?.models : undefined) ?? resolved.available.map(model => ({ model }));
   const { session } = await sdk.createAgentSession({
-    ...isolatedSessionOptions(), cwd: domain.agent, agentDir: domain.agent, settings, modelRegistry,
-    sessionManager: sdk.SessionManager.inMemory(domain.agent), model: current, scopedModels: scope,
+    cwd: domain.workspace, agentDir: domain.agent, settings, modelRegistry,
+    sessionManager: sdk.SessionManager.inMemory(domain.workspace), model: current, scopedModels: scope,
     thinkingLevel, scopedModelsFromSettings: false, agentId: "model-preview",
     agentRegistry: new sdk.AgentRegistry(), deferInteractiveStartupWork: true,
   });
@@ -62,7 +61,7 @@ export async function preview(sdk: SDK, api: EditAPI, domain: Domain, modelRegis
       const next = direction ? await session.cycleRoleModels(cycle.models.map(row => row.role), direction) : target;
       if (!next || !cycle.models.some(row => row.role === next.role && row.model.provider === next.model.provider &&
           row.model.id === next.model.id)) return;
-      const item = resolved.choice.items.find(m => m.provider === next.model.provider && m.id === next.model.id);
+      const item = resolved.choice.items.find(m => m.provider === next.model.provider && m.id === resolved.modelId(next.model));
       if (!item) return;
       const configured = session.configuredThinkingLevel?.();
       const effort = configured && item.levels.includes(configured) ? configured : undefined;
@@ -71,17 +70,16 @@ export async function preview(sdk: SDK, api: EditAPI, domain: Domain, modelRegis
     if (change?.action === "use" && (!change.preset ||
         change.preset.length <= 64 && api.isValidModelPresetName(change.preset)) &&
         (await api.applyModelPreset(settings, session, change.preset)).kind === "switched")
-      return { model: session.model?.id, session: settings.sessionModelPreset ?? null };
+      return { model: session.model && resolved.modelId(session.model), session: settings.sessionModelPreset ?? null };
   } finally { await session.dispose(); }
 }
 
 export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry: InstanceType<SDK["ModelRegistry"]>,
   resolved: Resolved, view: View, request: Commands) {
   const { scratch, change } = request;
-  if (!domain.project && !domain.personal) return;
   if (request.direction || request.pick) {
     const next = await preview(sdk, api, domain, registry, resolved, view, request);
-    if (next && "role" in next) return { ...resolveModels(api, domain, registry, view, next).choice,
+    if (next && "role" in next) return { ...resolveModels(api, registry, view, next).choice,
       role: next.role, session: next.session };
     return;
   }
@@ -113,7 +111,7 @@ export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry
     } else return;
     const cursor = change.action === "assign" && change.role !== "default" && request.edit?.role ?
       request.edit : undefined;
-    return { ...resolveModels(api, domain, registry, view, cursor).choice, session: view.preset ?? null, role: cursor?.role };
+    return { ...resolveModels(api, registry, view, cursor).choice, session: view.preset ?? null, role: cursor?.role };
   }
   const disk = await api.Settings.loadIsolated({ agentDir: scratch, cwd: scratch });
   switch (change.action) {
@@ -129,7 +127,7 @@ export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry
     case "save": {
       if (change.preset.length > 64 || !api.isValidModelPresetName(change.preset)) return;
       const names = source.getModelPresets().names;
-      const owned = Object.hasOwn(view.desktop.values.modelPresets ?? {}, change.preset);
+      const owned = Object.hasOwn(view.global.modelPresets ?? {}, change.preset);
       if (change.overwrite ? !owned : names.includes(change.preset) || names.length >= 128) return;
       const snapshot = view.active.overlay();
       snapshot.setSessionModelPreset(view.preset);
@@ -152,7 +150,6 @@ export async function modelEdit(sdk: SDK, api: EditAPI, domain: Domain, registry
       break;
     }
     case "policy":
-      if (!view.permitted.size) return;
       api.cfgRetryModelFallback.set(disk, change.enabled);
       break;
   }

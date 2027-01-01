@@ -1,4 +1,4 @@
-import { chainAccess, turnFallbacks } from "./fallbacks.ts";
+import { chainAccess, modelFallbacks } from "./fallbacks.ts";
 import type { Model, ModelSource } from "./model.ts";
 import { bindSession, type ConfigurationAPI, type Preset, type resolveModels, type Settings, type settingsView } from "./configuration.ts";
 
@@ -180,28 +180,28 @@ export function modelCenter(api: ConfigurationAPI & BrowseAPI, resolved: ReturnT
     detail: request.preset !== undefined && (!request.preset || names.includes(request.preset)) ?
       presetDetail(api, view, available, request.preset, presetAvailable) : undefined,
     chains: chains.list(),
-    fallbackEnabled: view.permitted.size ? view.fallbackEnabled : undefined,
+    fallbackEnabled: view.fallbackEnabled,
     presets: names, active: names.includes(presets.active ?? "") ? presets.active : undefined,
-    deletable: names.filter(id => Object.hasOwn(view.desktop.values.modelPresets ?? {}, id)),
+    deletable: names.filter(id => Object.hasOwn(view.global.modelPresets ?? {}, id)),
     items: items.map(({ selector, model }) => {
       const row = choice.items.find(item => item.id === modelId(model) && item.provider === model.provider)!;
       const { cost } = model;
       const missing = row.levels.length ? [...efforts].filter(level => !row.levels.includes(level)) : [];
       const clamped = missing.length ?
         Object.fromEntries(missing.map(level => [level, api.thinkingSlider(model, level).value])) : undefined;
-      const recovery = turnFallbacks(api, registry, view, resolved, model, row.defaultLevel, request.edit?.role);
+      const fallbacks = modelFallbacks(api, registry, view, resolved, model, row.defaultLevel, request.edit?.role);
+      const kind = api.modelKind(model);
       return {
         accepted: roles.filter(role => browser.getRoleInfo(role.id).accepts(model)).map(role => role.id),
         providerTitle: api.providerDisplayName(model.provider),
-        providerPattern: recovery.allowedFallbacks.length ? chains.providerKey(model.provider) : undefined,
-        ...row, selector, clamped, kind: api.modelKind(model), input: model.input, maximum: model.maxTokens ?? undefined,
+        providerPattern: kind === "chat" ? chains.providerKey(model.provider) : undefined,
+        ...row, selector, clamped, kind, input: model.input, maximum: model.maxTokens ?? undefined,
         priceLabel: api.plainText(api.pickerPrice(model)),
         priceDetail: api.plainText(api.previewPrice(model)),
         compact: browser.compactionPointFor(model)?.tokens, speed: model.tps ?? undefined,
         intelligence: model.int ?? undefined, tier: browser.serviceTierFor(model),
         cost: cost && { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite },
-        fallbacks: recovery.targets.length ? recovery.targets : undefined,
-        allowedFallbacks: recovery.allowedFallbacks.length ? recovery.allowedFallbacks : undefined,
+        fallbacks: fallbacks.length ? fallbacks : undefined,
       };
     }),
   };

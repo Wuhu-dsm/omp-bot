@@ -28,7 +28,7 @@ func checkReferences(_ body: Workspace) async throws -> Any {
     let stale = panel.list.rootView
     fresh("@")
     var reverse = [String]()
-    for _ in 0..<7 {
+    for _ in ReferenceTabs.keys {
         try check(body.handle(key(48, "", .shift)), "reverse tab")
         reverse.append(panel.scope)
         if panel.scope == "ssh" || panel.scope == "int" {
@@ -39,7 +39,7 @@ func checkReferences(_ body: Workspace) async throws -> Any {
     }
     stale.action(0, true)
     try check(input.string == "前文 @ 后文" && input.chipRanges().isEmpty, "stale choice changed selection")
-    return [Array(result.prefix(7)), reverse]
+    return [Array(result.prefix(ReferenceTabs.keys.count)), reverse]
 }
 
 extension InputJourney {
@@ -62,7 +62,7 @@ extension InputJourney {
 
     func references() async throws -> Any {
         let panel = body.completions, input = editor.input
-        try await wait { session.canSend && editor.modelReady && editor.attachments.project }
+        try await wait { session.canSend && editor.modelReady && editor.attachments.workspace != nil }
         for token in ["@ssh:demo", "@int:alpha"] {
             try write(token)
             try await wait { panel.list.rootView.feedback.contains("授权") }

@@ -44,7 +44,7 @@ final class SideQuestions {
         guard let connection = main.connection, !closed, client.body.state.editable,
               !editor.attachments.blocked, !text.hasPrefix("??") else { return false }
         let header = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let slash = main.service?.project == true && header.hasPrefix("/")
+        let slash = main.service?.workspace != nil && header.hasPrefix("/")
         let working = main.active?.state == .running && main.approval == nil
         guard slash || working && (!header.isEmpty || !editor.attachments.images.isEmpty) else { return false }
         let version = editor.inputVersion
@@ -224,8 +224,7 @@ final class SideQuestions {
             guard let self, let topic, topic.retry.isEnabled else { return }
             send(topic, topic.submitted, retry: true)
         }
-        topic.editor.attachments.project = main.service?.project == true
-        topic.editor.protectPaste = client.body.editor.protectPaste
+        topic.editor.attachments.workspace = main.service?.workspace
         topic.editor.onSubmit = { [weak self, weak topic] text in
             if let topic { self?.send(topic, text) }
         }

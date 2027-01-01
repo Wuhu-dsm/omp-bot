@@ -1,4 +1,3 @@
-import { NamedSecrets } from "./named-secrets.ts";
 import { Preferences } from "./preferences.ts";
 import { customProviders } from "./provider-config.ts";
 import { Models } from "./models.ts";
@@ -6,7 +5,6 @@ import { SignIn } from "./sign-in.ts";
 import { Dashboards } from "./dashboard.ts";
 import { Delivery, queueCommand, type Choice } from "./delivery.ts";
 import { listAsides, saveAside } from "./asides.ts";
-import { projectGrant } from "../project.ts";
 import { createServer } from "node:net";
 import { sessionAuthority } from "./authority.ts";
 import { Transcripts } from "@omp-bot/omp-adapter/transcript";
@@ -14,15 +12,13 @@ import { Uploads } from "./uploads.ts";
 import { Reviews, type Client } from "./review.ts";
 import { Pages, sessionReference } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
-import { hasModelSource, credential, loadOptions, usesAgent } from "../profile.ts";
+import { hasModelSource, credential, loadOptions } from "../profile.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { Predictions, Mentions } from "./completion.ts";
 import { Lifetime } from "./lifetime.ts";
 import { api, desktopCapabilities, errors, notify, failure, success, type Request } from "../protocol.ts";
-import { ProtectedInputs } from "./protected-input.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
-import { mayUpgradeBrowseStore } from "./migration.ts";
 
 export type Hooks = {
   diagnostics?: boolean;
@@ -37,19 +33,17 @@ export type Hooks = {
 };
 
 /** Test injection happens at construction only. No fault-control methods exist on either wire. */
-export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics ? ["--loopback"] : [])) {
+export function serve(hooks: Hooks = {}, options = loadOptions()) {
   const { p } = options;
-  const listen = ownEndpoint(options, "server", () => mayUpgradeBrowseStore(p.db));
+  const listen = ownEndpoint(options, "server");
   const secret = credential(p, "server");
-  const db = new Ledger(p.db, binding => sessionReference(p.sessions, binding),
-    options.project ? model => projectGrant(p).limits?.[model] : undefined),
-    models = new Models(options, db), dashboards = new Dashboards(options, db), queue = new Delivery(db),
+  const db = new Ledger(p.db, binding => sessionReference(p.sessions, binding)),
+    models = new Models(options, db), dashboards = new Dashboards(options), queue = new Delivery(db),
     reviews = new Reviews(db, p.sessions, hooks),
     transcripts = new Transcripts(p.sessions, p.agent),
     pages = new Pages(p.sessions, (b) => db.hint(b));
   const signIn = new SignIn(options);
   const clients = new Set<Client>();
-  const protectedInputs = new ProtectedInputs(options, db);
   const initiators = new Map<string, Client>();
   const runChanged = (run: ReturnType<typeof publicTask>) => {
     const sessionSummary = queue.sidebarSummary(run.conversation);
@@ -60,12 +54,10 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     options,
     db,
     {
-      grants: task => protectedInputs.issue(task, initiators.get(task.id)),
       push: (method, params) => {
         if (method === "run.changed") {
           const run = params as ReturnType<typeof publicTask>;
           if (["completed", "cancelled", "uncertain", "failed"].includes(run.state)) {
-            protectedInputs.ended(run.id, run.state === "completed");
             initiators.delete(run.id);
           }
         }
@@ -85,16 +77,11 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
   );
 
   const predictions = new Predictions(options), mentions = new Mentions(options, db);
-  const authority = sessionAuthority(options, db, clients, initiators, coordinator, predictions, protectedInputs);
-  const { edit, focus, requireEdit, clearProtected, validate, resources } = authority;
+  const authority = sessionAuthority(options, db, clients, initiators, coordinator, predictions);
+  const { edit, focus, requireEdit, validate, resources } = authority;
   const lifetime = new Lifetime(options, db, coordinator, clients, signIn);
   const activeClient = (client: Client) => clients.has(client) && !lifetime.stopping;
   const preferences = new Preferences(options, activeClient);
-  const secrets = new NamedSecrets(options, protectedInputs, (client, conversation) => {
-    if (!activeClient(client) || client.focus !== conversation) throw Error("read_only");
-    requireEdit(client, conversation, true);
-  });
-
   function serviceInfo() {
     return {
       ...models.info(),
@@ -113,7 +100,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     )
       throw Error("forbidden");
     if ((q.method === "runs.submit" || q.method === "queue.add") && q.params.taskModel &&
-        (!usesAgent(options) || !client.desktop || !client.capabilities.includes("modelCenter"))) throw Error("capability_required");
+        (!client.desktop || !client.capabilities.includes("modelCenter"))) throw Error("capability_required");
     if ((q.method === "runs.submit" || q.method === "queue.add" || q.method === "queue.edit") && q.params.chips) {
       requireEdit(client, q.params.conversation, true);
       if (q.method === "queue.edit" || !db.lookup(q.params.request)) {
@@ -126,9 +113,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
     switch (q.method) {
       case "hello":
         throw Error("already_connected");
-      case "secrets.list":
-      case "secrets.stage":
-      case "secrets.finish": return secrets.handle(client, q);
       case "settings.view":
       case "settings.shortcuts":
       case "settings.stage":
@@ -153,7 +137,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         return signIn.change(client, q.params, () => {
           if (lifetime.stopping) throw Error("stopping");
           requireEdit(client, q.params.conversation, true);
-          if (options.oauth && q.method === "providers.logout" && db.hasWork()) throw Error("busy");
+          if (q.method === "providers.logout" && db.hasWork()) throw Error("busy");
         });
       }
       case "providers.custom":
@@ -208,12 +192,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
           lifetime.ensureAccepting();
         }
         requireEdit(client, conversation, q.method !== "queue.list");
-        if (q.method === "queue.add" || q.method === "queue.edit") {
-          try { protectedInputs.check(client, q.params); }
-          catch (error) { client.uploads?.clear(); throw error; }
-        }
         const result = queueCommand(q, queue, hasModelSource(options), client.uploads, validate(conversation), (id, steer) => {
-          // Dispatch checks the grant against the editor who committed this revision.
           if (q.method === "queue.add" || q.method === "queue.edit" || q.method === "runs.retry") initiators.set(id, client);
           coordinator.delivery(queue, { conversation, id }, steer);
         }, resolved);
@@ -226,7 +205,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         requireEdit(client, q.params.conversation, true);
         const operation = q.method === "sessions.manage" ? q.params.operation : undefined;
         const summarize = q.method === "sessions.checkout" && q.params.summarize;
-        if ((operation || summarize) && (!usesAgent(options) || !client.desktop ||
+        if ((operation || summarize) && (!client.desktop ||
             !client.capabilities.includes("sessionActions"))) throw Error("capability_required");
         let resolved: Choice | undefined;
         if (q.method === "runs.submit" || operation || summarize) {
@@ -243,7 +222,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         if (!manifest) client.uploads?.clear();
         const images = manifest && client.uploads?.take(q.params.conversation, q.params.request, manifest);
         if (manifest && (!images || !hasModelSource(options))) throw Error("attachment_unavailable");
-        if (q.method === "runs.submit") protectedInputs.check(client, q.params);
         const task = db.submit(q.params, validate(q.params.conversation), images, resolved);
         if (!task.duplicate) initiators.set(task.id, client);
         hooks.afterSubmit?.();
@@ -287,7 +265,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       case "sessions.edit": {
         if (!client.desktop) throw Error("capability_required");
         const access = edit(client, q.params.conversation, q.params.takeover);
-        secrets.invalidate(client);
         signIn.recheckOwner();
         preferences.selection(client, !!q.params.conversation && access.access !== "edit");
         return access;
@@ -299,14 +276,11 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       case "tools.list":
         if (!client.desktop || !client.capabilities.includes("tools")) throw Error("capability_required");
         if (q.method === "tools.list") return coordinator.tools(q.params.conversation);
-        if (!usesAgent(options)) throw Error("unavailable");
         requireEdit(client, q.params.conversation);
-        clearProtected(client);
         return coordinator.revoke(q.params.conversation);
       case "approvals.focus":
         if (client.focus !== q.params.conversation) {
           preferences.invalidate(client);
-          secrets.invalidate(client);
         }
         if (q.params.conversation) requireEdit(client, q.params.conversation);
         focus(client, q.params.conversation);
@@ -325,13 +299,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
         lifetime.ensureAccepting();
         requireEdit(client, q.params.conversation, true);
         return saveAside(db, q.params);
-      case "editor.protect":
-      case "editor.protected":
-        if (!client.desktop) throw Error("capability_required");
-        lifetime.ensureAccepting();
-        requireEdit(client, q.params.conversation, true);
-        return q.method === "editor.protect" ? protectedInputs.protect(client, q.params)
-          : protectedInputs.list(client, q.params.conversation);
       case "editor.complete":
       case "editor.mentions":
         if (!client.desktop) throw Error("capability_required");
@@ -347,7 +314,6 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
       }
       case "editor.sentence": {
         if (!client.desktop) throw Error("forbidden");
-        if (!usesAgent(options) && options.oauth) return {};
         lifetime.ensureAccepting();
         const { conversation, turn } = q.params;
         requireEdit(client, conversation);
@@ -453,8 +419,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
               client.desktop = requested?.includes("desktop") === true;
               if (client.desktop) {
                 client.focus = null;
-                client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c) &&
-                  (!["deviceAuthorization", "providerInput"].includes(c) || options.oauth));
+                client.capabilities = desktopCapabilities.filter((c) => requested?.includes(c));
               }
               clients.add(client);
               lifetime.activity();
@@ -489,9 +454,7 @@ export function serve(hooks: Hooks = {}, options = loadOptions(hooks.diagnostics
             client.uploads?.clear();
             signIn.cancel(client);
             preferences.invalidate(client);
-            secrets.invalidate(client);
-            clearProtected(client);
-            if (clients.delete(client)) lifetime.activity();
+                if (clients.delete(client)) lifetime.activity();
             const last = ![...clients].some(c => c.desktop);
             predictions.release(client);
             mentions.stop(last);

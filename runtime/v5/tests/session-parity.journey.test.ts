@@ -53,7 +53,7 @@ test("distinguish fresh reload clear and new in actual requests", async () => {
     prompt: "Q" + nonce(), reply: "A" + nonce(),
     ...(i === 4 && { command: "/new" as const, conversation: "b" }),
   }));
-  const pair = await sessionPair({ steps, grant: { limits: { "k3.2-flash": 6 } } }, async run => {
+  const pair = await sessionPair({ steps }, async run => {
     async function send(index: number, previous: number[]) {
       const posts = await run.ask(index);
       expect(posts).toHaveLength(1);
@@ -94,11 +94,6 @@ test("distinguish fresh reload clear and new in actual requests", async () => {
     expect(await send(5, [3])).toBe(id);
     await run.manage("/fresh", "Fresh provider session started", ["connection_reset"]);
     expect(run.requests).toHaveLength(6);
-    if (run.lane === "desktop") {
-      const client = await attach(run.options, "a");
-      try { await expect(client.submit("Over" + nonce())).rejects.toThrow("quota_exceeded"); }
-      finally { client.close(); }
-    }
     await run.release();
     expect(run.history("b")).toEqual(separate);
     expect(run.history().filter(r => r.type !== "title").slice(0, clearedRows.length)).toEqual(clearedRows);

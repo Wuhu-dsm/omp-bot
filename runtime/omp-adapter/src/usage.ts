@@ -110,13 +110,13 @@ export function publicUsage(value?: Usage): Usage | undefined {
   return result;
 }
 
-export function measure(session: MeteredSession, meter: ContextMeter, project = false, account?: string) {
+export function measure(session: MeteredSession, meter: ContextMeter, completed = false, account?: string) {
   try {
     const { tokens, cost, tokensMissingCalls } = session.getSessionStatsWithoutAiu();
     const context = meter.computeSessionContextBreakdown(session);
     return publicUsage({
       ...tokens, cost, missing: tokensMissingCalls ?? 0, model: session.model?.id ?? "",
-      ...(project && { account, budget: session.sessionManager?.getTurnBudget(),
+      ...(completed && { account, budget: session.sessionManager?.getTurnBudget(),
         selectedEffort: session.configuredThinkingLevel?.(),
         resolvedEffort: session.autoResolvedThinkingLevel?.() ?? session.thinkingLevel }),
       capacity: context.contextWindow, threshold: context.thresholdTokens, used: context.usedTokens,

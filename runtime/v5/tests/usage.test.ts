@@ -1,6 +1,5 @@
 import { test, expect } from "bun:test";
 import { join } from "node:path";
-import authorization from "../authorizations.json";
 import { api, dashboard } from "../protocol.ts";
 import { childEnv } from "../profile.ts";
 import { withPrivateProfile } from "./host.ts";
@@ -19,49 +18,54 @@ function inspect(mode: "unsupported" | "accounts" | "resets", ...providers: stri
 }
 
 test("M5.5 keep unsupported probes credential free and unknown amounts distinct from zero", async () => {
-  const provider = authorization.providers.find(entry => !entry.usage)!.id;
-  const { result, reads } = await inspect("unsupported", provider);
-  expect(reads).toBe(0);
+  const provider = "usage-fixture";
+  const { result, calls } = await inspect("unsupported", provider);
+  expect(calls).toBe(0);
   expect(dashboard.parse(result)).toMatchObject({ quotaStatus: "unsupported", providers: [] });
   const limit = { label: "Credits", unit: "credits" };
   const quota = { provider, fetchedAt: 1, limits: [limit, { ...limit, remaining: 0 }] };
-  const parse = (extra: object) => dashboard.safeParse({ ...result, quotaStatus: "available",
-    details: { ...result.details, quota, ...extra } });
-  const rows = parse({}).data?.details?.quota?.limits;
+  const report = { provider, account: "1", report: quota };
+  const parse = (extra: object = {}) => dashboard.safeParse({ ...result, quotaStatus: "available",
+    details: { ...result.details, accountQuotas: [report], ...extra } });
+  const rows = parse().data?.details?.accountQuotas?.[0]?.report?.limits;
   expect(rows?.[0]).not.toHaveProperty("remaining");
   expect(rows?.[1]?.remaining).toBe(0);
-  for (const bad of [{ quota: { ...quota, raw: {} } }, { quota: { ...quota, limits: [{ ...limit, unit: "invented" }] } },
-    { policy: { defaultReservePct: 12, accounts: [{ provider, id: "red", email: "private@example.invalid" }] } },
-    { attribution: [{ provider, account: "private@example.invalid", model: "x", requests: 1 }] },
-    { budgets: [{ model: "x", limit: 1, remaining: 0, unit: "turns", paused: false }] }])
+  for (const bad of [{ accountQuotas: [{ ...report, report: { ...quota, raw: {} } }] },
+    { accountQuotas: [{ ...report, report: { ...quota, limits: [{ ...limit, unit: "invented" }] } }] },
+    { accountQuotas: [{ ...report, account: "private@example.invalid" }] },
+    { attribution: [{ provider, account: "private@example.invalid", model: "x", requests: 1 }] }])
     expect(parse(bad).success).toBe(false);
 });
 
 test("M5.5 attribute only confirmed answers to current authorized identities", async () => {
-  const provider = authorization.providers[0]!.id;
-  const { before, after, usage, edit, committed } = await inspect("accounts", provider);
+  const provider = "usage-fixture";
+  const { before, after, ids, usage, edit, committed } = await inspect("accounts", provider);
   expect(usage).not.toHaveProperty("account");
   expect(edit).toEqual({ model: "meter" });
-  expect(committed).toEqual({ model: "meter", account: "red" });
+  expect(committed).toEqual({ model: "meter", account: String(ids.red) });
   expect(before.totalRequests).toBe(9);
   expect(before.models).toMatchObject([
     { model: "meter", requests: 8 }, { model: "interrupted", requests: 1, total: 5, missing: 0 },
   ]);
-  const red = { provider, account: "red", model: "meter", requests: 2, tokens: 5, cost: 0.25,
+  const red = { provider, account: String(ids.red), model: "meter", requests: 2, tokens: 5, cost: 0.25,
     input: 3, output: 2, cacheRead: 0, cacheWrite: 0 };
-  const blue = { provider, account: "blue", model: "meter", requests: 1, tokens: 10, cost: 0.125,
+  const blue = { provider, account: String(ids.blue), model: "meter", requests: 1, tokens: 10, cost: 0.125,
     input: 3, output: 1, cacheRead: 4, cacheWrite: 2 };
-  const missing = { provider, account: "unreported", model: "meter", requests: 1 };
+  const missing = { provider, account: String(ids.unreported), model: "meter", requests: 1 };
   expect(dashboard.parse(before).details?.attribution).toEqual([red, blue, missing]);
   expect(after.details.attribution).toEqual([blue]);
   expect(JSON.stringify(after)).not.toContain("private@example.invalid");
 });
 
 test("M5.5 keep reset credits read only without an approved redemption route", async () => {
-  const providers = authorization.providers.map(({ id }) => id);
+  const providers = ["openai-codex", "anthropic", "usage-fixture"];
   const { rows, calls } = await inspect("resets", ...providers);
   expect(calls).toBe(0);
-  expect(rows).toEqual(providers.map(provider => ({ provider, count: 0, code: "unsupported_provider", ok: false })));
+  expect(rows).toEqual([
+    { provider: "openai-codex", count: 0, code: "no_account", ok: false },
+    { provider: "anthropic", count: 0, code: "no_account", ok: false },
+    { provider: "usage-fixture", count: 0, code: "unsupported_provider", ok: false },
+  ]);
   for (const id of providers) {
     const envelope = { jsonrpc: "2.0", id: 1 };
     expect(api.safeParse({ ...envelope, method: "usage.reset", params: { provider: id, confirm: true } }).success)

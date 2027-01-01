@@ -9,6 +9,7 @@ class ContentDrawer: Plane {
     private(set) var presented = false
     private var compact = false
     private(set) var zooming = false
+    private(set) var portraitCover: CGFloat = 0
     var coversInput: Bool { presented && (compact || expanded) }
     var onPresent: (() -> Void)?
     var onClose: (() -> Void)?
@@ -56,6 +57,13 @@ class ContentDrawer: Plane {
         onChange?(self)
     }
 
+    func restoreSplit() {
+        guard expanded else { return }
+        expanded = false
+        updateZoom()
+        onChange?(self)
+    }
+
     func dismissDrawer() {
         guard presented else { return }
         presented = false
@@ -68,32 +76,38 @@ class ContentDrawer: Plane {
         presented ? super.hitTest(point) : nil
     }
 
-    private func sideWidth(in width: CGFloat) -> CGFloat {
+    func sideWidth(in width: CGFloat, available: CGFloat) -> CGFloat {
         width < 710 ? 0 : min(540, max(370, (width * 0.42).rounded()))
     }
 
-    func settledInset(in width: CGFloat) -> CGFloat {
-        presented && !expanded ? sideWidth(in: width) : 0
+    func settledInset(in width: CGFloat, available: CGFloat? = nil) -> CGFloat {
+        presented && !expanded ? sideWidth(in: width, available: available ?? width) : 0
     }
 
     func position(left: CGFloat, rail: CGFloat, width: CGFloat, bottom: CGFloat,
                   progress: CGFloat, zoomLevel: CGFloat,
                   fixedRail: CGFloat = 0, top: CGFloat = 0) -> CGFloat {
-        if !presented && progress == 0 { isHidden = true; return 0 }
+        if !presented && progress == 0 {
+            portraitCover = 0
+            isHidden = true
+            return 0
+        }
         // Only the conversation list travels. The navigation rail stays fixed.
         let listWidth = max(0, rail - fixedRail)
         let visible = max(0, left - fixedRail)
         let full = width + visible
-        let crossing = listWidth > 0 && sideWidth(in: full - listWidth) == 0 && sideWidth(in: full) > 0
-        let side = sideWidth(in: crossing ? full : width)
+        let crossing = listWidth > 0 && sideWidth(in: full - listWidth, available: full) == 0
+            && sideWidth(in: full, available: full) > 0
+        let side = sideWidth(in: crossing ? full : width, available: full)
         let slide = crossing ? min(1, visible / listWidth) : 0
         let overlay = side == 0 ? 1 : max(zoomLevel, slide)
         compact = side == 0 || slide > 0
         zoom.isHidden = compact
         zooming = overlay > 0 && overlay < 1
         let inset = side * (1 - overlay)
+        portraitCover = overlay * progress
         let header = max(44, top) * overlay
-        let span = inset + width * overlay
+        let span = inset + (width + visible * zoomLevel) * overlay
         let x = left + width - span + 32 * (1 - progress)
         place(x, header, span, bottom - header)
         alphaValue = progress

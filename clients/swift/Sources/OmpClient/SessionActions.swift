@@ -70,7 +70,7 @@ extension DesktopSession {
 
     @discardableResult
     public func manage(_ operation: SessionAction, argument: String, request: String = UUID().uuidString) async throws -> Run {
-        guard let name = selection, let version = snapshot.version, service?.project == true,
+        guard let name = selection, let version = snapshot.version, service?.workspace != nil,
               let connection else { throw ClientError.staleSelection }
         return try await admit(name, request: request) {
             try await connection.manage(operation, argument: argument, conversation: name,
@@ -81,7 +81,7 @@ extension DesktopSession {
     @discardableResult
     public func checkout(_ entry: Entry, summarize: Bool = false, request: String = UUID().uuidString) async throws -> Run {
         guard let connection, entry.canSelect, entry.version == snapshot.version, entry.conversation == selection,
-              service?.project == true else { throw ClientError.staleSelection }
+              service?.workspace != nil else { throw ClientError.staleSelection }
         return try await admit(entry.conversation, request: request) {
             try await connection.checkout(conversation: entry.conversation, target: entry.id,
                                           version: entry.version, request: request, summarize: summarize)

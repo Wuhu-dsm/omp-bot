@@ -1,7 +1,7 @@
 import OmpClient
 
 enum HubOption {
-    case assign(String, held: Bool), protect(ModelCenter.Owner), appendDefault
+    case protect(ModelCenter.Owner), appendDefault
     case level(String?), preset(String)
 }
 
@@ -21,15 +21,8 @@ extension ModelWorkspace {
 
     var stripChoices: [HubChoice] {
         switch strip {
-        case let .assign(model, protect):
+        case let .backupPlan(model, protect):
             var chips: [HubChoice] = []
-            if !protect {
-                for role in draft.roles where allowed(model, role: role.id) {
-                    let held = !role.automatic && model.selector == role.selector
-                    chips.append(.init(value: .assign(role.id, held: held), title: role.title,
-                                       hint: (held ? "取消指定 " : "指定给 ") + role.id, held: held))
-                }
-            }
             if model.kind == "chat" {
                 let owners = [ModelCenter.Owner(.model, model.id), .init(.provider, model.provider)]
                 for owner in owners {
@@ -46,7 +39,7 @@ extension ModelWorkspace {
                 }
             }
             return chips
-        case let .effort(model, purpose, current, _):
+        case let .effort(model, purpose, current):
             var levels: [String?] = [nil]
             if case .backup = purpose { levels += fallbackLevels(model) }
             else { levels += model.levels }
@@ -97,18 +90,14 @@ extension ModelWorkspace {
         let items = stripChoices
         guard editable, items.indices.contains(index), !items[index].disabled else { return }
         switch (strip, items[index].value) {
-        case let (.assign(model, _), .assign(role, held)):
-            if held { clear(.role(role)) }
-            else { assign(role, model) }
-        case let (.assign, .protect(owner)):
+        case let (.backupPlan, .protect(owner)):
             add(owner)
-        case let (.assign(model, _), .appendDefault):
+        case let (.backupPlan(model, _), .appendDefault):
             backup(.init(.role, "default"), nil, model, nil)
-        case let (.effort(model, .assign(role), _, _), .level(value)):
+        case let (.effort(model, .assign(role), _), .level(value)):
             draft.assign(role, model: model, effort: value)
             strip = nil
-            if target != nil { finishPicking(.role(role)) }
-        case let (.effort(model, .backup(owner, i), _, _), .level(level)):
+        case let (.effort(model, .backup(owner, i), _), .level(level)):
             backup(owner, i, model, level)
         case let (.groups, .preset(id)): preview(id, then: true)
         default: break
@@ -134,33 +123,21 @@ extension ModelWorkspace {
         }
     }
 
-    func assign(_ role: String, _ model: ModelCenter.Item) {
-        guard editable, allowed(model, role: role) else { return }
-        let current = draft.role(role)
-        let effort = current?.automatic == false && model.levels.contains(current?.effort ?? "") ? current?.effort : nil
-        draft.assign(role, model: model, effort: effort)
-        if !model.levels.isEmpty {
-            present(.effort(model, .assign(role), current: effort, assigned: true))
-        } else if target != nil {
-            finishPicking(.role(role))
-        } else { strip = nil }
-    }
-
     func editEffort() {
         guard editable, canThink, let item = selectedItem else { return }
         switch row {
         case let .role(id):
-            present(.effort(item, .assign(id), current: draft.role(id)?.effort, assigned: false))
+            present(.effort(item, .assign(id), current: draft.role(id)?.effort))
         case let .backup(owner, index):
             let targets = draft.targets(owner)
             guard targets.indices.contains(index) else { return }
-            present(.effort(item, .backup(owner, index), current: targets[index].effort, assigned: false))
+            present(.effort(item, .backup(owner, index), current: targets[index].effort))
         default: break
         }
     }
 
     func backupError(_ owner: ModelCenter.Owner, _ index: Int?, _ model: ModelCenter.Item, _ level: String?) -> String? {
-        guard sources(owner).contains(model.id) else { return "没有此备用目标的授权" }
+        guard sources(owner).contains(model.id) else { return "此模型不能用于当前备用链" }
         let values = draft.targets(owner)
         if index == nil && values.count >= 32 { return "此备用链已满" }
         let entry = ModelCenter.Target(model.id, effort: level)
@@ -172,7 +149,7 @@ extension ModelWorkspace {
         guard editable else { return }
         if owner == nil && row == .newChain { startPicking(.protect); return }
         guard let owner, canAdd(owner) else {
-            message = "当前项没有获准的备用模型"
+            message = "当前项没有可用的备用模型"
             return
         }
         startPicking(.backup(owner, nil))
@@ -252,8 +229,9 @@ extension ModelWorkspace {
     }
 
     func enter() {
-        guard editable, !filtering else { return }
+        guard editable, !filtering, assignment == nil else { return }
         if scope == .roles {
+            guard rows.contains(row) else { return }
             switch row {
             case let .role(name): startPicking(.assign(name), selected: selectedItem)
             case let .backup(owner, index): startPicking(.backup(owner, index), selected: selectedItem)
@@ -263,16 +241,16 @@ extension ModelWorkspace {
             }
         } else if let item = selectedItem {
             switch target {
-            case nil: present(.assign(item, protect: false))
-            case .protect: present(.assign(item, protect: true))
-            case let .assign(role): assign(role, item)
+            case nil: prepareAssignment(item)
+            case .protect: present(.backupPlan(item, protect: true))
+            case let .assign(role): prepareAssignment(item, role: role)
             case let .backup(owner, i):
                 var level: String?
                 let values = draft.targets(owner)
                 if let i, values.indices.contains(i), values[i].model == item.id { level = values[i].effort }
                 if let reason = backupError(owner, i, item, level) {
                     if fallbackLevels(item).contains(where: { backupError(owner, i, item, $0) == nil }) {
-                        present(.effort(item, .backup(owner, i), current: level, assigned: false))
+                        present(.effort(item, .backup(owner, i), current: level))
                     } else { message = reason }
                 } else { backup(owner, i, item, level) }
             }

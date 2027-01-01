@@ -12,8 +12,8 @@ struct HubOverlay: View {
         case let .name(save): save ? ("保存模型预设", "保存角色与默认思考档位，轮换和备用链保持不变") : ("新建角色", "")
         case .help: ("模型中心快捷键", "")
         case .groups: ("模型预设", "应用后生效")
-        case let .assign(item, protect): (protect ? "为谁设置备用？" : "分配角色", item.title)
-        case let .effort(item, _, _, _): ("思考档位", item.title)
+        case let .backupPlan(item, _): ("为谁设置备用？", item.title)
+        case let .effort(item, _, _): ("思考档位", item.title)
         case let .compact(item): ("压缩点", item.title)
         case let .confirm(action): (confirmation(action).title, "")
         }
@@ -107,20 +107,15 @@ struct HubOverlay: View {
                     HubAction("保存当前预设", disabled: !desk.editable) { desk.showName(save: true) }
                 }
             }
-        case let .assign(_, protect):
-            let options = desk.stripChoices
-            let split = options.firstIndex { if case .protect = $0.value { return true }; return false } ?? options.count
-            VStack(alignment: .leading, spacing: 11) {
-                if !protect { chips(options, 0..<split) }
-                if split > 0 && split < options.count { Divider() }
-                if split < options.count { chips(options, split..<options.count) }
-                Text("← → 选择　·　回车确认　·　Esc 返回" + (protect ? "" : "　·　带勾的角色可取消指定"))
-                    .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
-            }
-        case let .effort(_, _, _, assigned):
+        case .backupPlan:
             VStack(alignment: .leading, spacing: 11) {
                 chips(desk.stripChoices, desk.stripChoices.indices)
-                Text(assigned ? "已加入草稿。继承时使用默认档位，按 Esc 保留当前选择。" : "继承默认档位，按 ← → 选择其他档位。")
+                Text("← → 选择　·　回车确认　·　Esc 返回").font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
+            }
+        case .effort:
+            VStack(alignment: .leading, spacing: 11) {
+                chips(desk.stripChoices, desk.stripChoices.indices)
+                Text("继承默认档位，按 ← → 选择其他档位。")
                     .font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted))
             }
         }

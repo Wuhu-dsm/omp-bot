@@ -162,7 +162,7 @@ bun --no-env-file install --frozen-lockfile --ignore-scripts
 4. 运行前限制测试网络到本机回环，禁止访问真实用户目录。门禁检查本机上游提交、导出目录的两个锁文件、SDK 清单、`bunfig.toml`、交互 TUI 启动与提交、会话及提示构造等[入口](../scripts/gate_lib/deps_checks.py)、启动必需的 `viewer.generated.json`、匹配的前端资产和原生模块指纹。检查范围不等于对导出目录每个文件做了完整性证明。门禁进程对子进程使用[环境白名单](../scripts/gate_lib/__init__.py)。真实 SDK 仅在测试域内运行，模型由[回环服务](../runtime/v5/tests/loopback.ts)提供。
 5. 独立运行 `python3 -B -X utf8 scripts/test_gate.py` 可复核门禁本身。定向复现使用 `bun --no-env-file run check:types` 或 `bun --no-env-file run test ./tests/ledger.test.ts`。这些命令也要在隔离域中执行。结束后核对本轮进程和私有目录，保存脱敏证据，清理本次导出和缓存。
 
-后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、身份和就绪回执后退出，由本机后台服务继续处理。日用 App 与个人验收均使用无参数入口，验收另设私有数据目录。显式浏览用 `--browse`，合成项目回环用 `--loopback`。旧 M2 密钥诊断使用 `--personal` 与其原有的[供应商和模型标识](../runtime/v5/authorizations.json)。个人登录及配置的自动验证使用合成凭据和隔离回环，阻断公网并核对实际请求次数。验证进程使用[临时目录与启动参数](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，离屏和桌面测试共用本轮只读夹具。
+后台服务启动入口是 [host/main.ts](../runtime/v5/host/main.ts)。入口确认版本、工作区、实例身份和就绪回执后退出，由本机后台服务继续处理。应用与验收共用启动入口，显式选目录时传入工作区。自动验证通过隔离的数据目录、SDK 合成凭据和原生模型配置连接本机回环，阻断公网并核对实际请求。进程参数见[临时夹具](../runtime/v5/tests/host.ts)。Swift 共享客户端与无界面消费者分别独立编译，离屏和桌面测试共用本轮只读夹具。
 
 ## macOS 应用与真窗复验
 

@@ -3,7 +3,7 @@ import OmpClient
 
 extension RuntimeSettings {
     var needsReload: Bool {
-        !busy && active && client?.supportsPreferences == true && (!loaded || expired) && secretTicket == nil
+        !busy && active && client?.supportsPreferences == true && (!loaded || expired)
     }
 
     var footer: String {
@@ -12,8 +12,6 @@ extension RuntimeSettings {
         if busy { return "正在核对设置…" }
         if !writable { return "只读 · 当前不能修改设置" }
         if changedLocal && changedSDK { return "本机和运行设置需分别应用" }
-        if changedPolicy { return "权限更改需确认后生效" }
-        if secretTicket != nil { return "命名密钥等待确认" }
         if changedSDK { return "运行设置尚未应用" }
         if changedLocal { return "本机偏好尚未应用" }
         return "没有待应用的更改"
@@ -179,7 +177,7 @@ struct SettingsContent: View {
 
     @ViewBuilder private var agent: some View {
         block("当前智能体") {
-            row("omp", modelTitle) { chip(form.project ? "项目" : "个人") }
+            row("omp", modelTitle) {}
             rule
             jump(.omp, "查看运行时设置、来源和可修改范围")
         }
@@ -197,7 +195,7 @@ struct SettingsContent: View {
 
     @ViewBuilder private var configuration: some View {
         block("当前选择") {
-            row(form.project ? "项目工作区" : "个人工作区", form.conversation == nil ? "尚未选择会话" : "当前会话") {
+            row("当前工作区", form.conversation == nil ? "尚未选择会话" : "当前会话") {
                 chip(form.writable ? "可编辑" : "只读")
             }
             rule
@@ -212,10 +210,6 @@ struct SettingsContent: View {
             rule
             jump("逐项查看来源", "默认值、全局、项目和运行时覆盖", "doc.text.magnifyingglass") {
                 form.navigate(.access, access: .layers)
-            }
-            rule
-            jump("命名密钥", "仅显示已授权的名称，不显示密钥内容", "key") {
-                form.navigate(.access, access: .secrets)
             }
         }
     }

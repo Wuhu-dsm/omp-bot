@@ -19,16 +19,16 @@ extension ModelMenu {
                 }
         }
         let items = page?.items ?? []
+        let used = session?.snapshot.usage?.used ?? 0
         let recent = Set(items.prefix(page?.recent ?? 0).map(\.id))
         let ordered = ranked ?? (query.isEmpty && page != nil ? items.map(\.id) : matches(query))
         var result = ordered.compactMap { id -> QuickEntry? in
             let item = items.first { $0.id == id }
             guard let model = option(id) else { return nil }
             guard provider == nil || model.provider == provider else { return nil }
-            let tags = page?.roles.filter { $0.selector == model.selector && $0.selector != nil }
-                .map { ModelRoleName.label($0.id) } ?? []
             return QuickEntry(model: id, title: model.title, option: model, info: item,
-                              tags: tags, recent: query.isEmpty && recent.contains(id))
+                              recent: provider == nil && query.isEmpty && recent.contains(id),
+                              overCapacity: model.context > 0 && used > model.context)
         }
         let title = "恢复项目默认模型与档位"
         if reset && canReset && provider == nil && (query.isEmpty || title.localizedCaseInsensitiveContains(query)) {

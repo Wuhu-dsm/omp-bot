@@ -150,32 +150,31 @@ await Bun.build({
         "; export {cfgTaskAgentModelOverrides} from " + JSON.stringify(source + "task/settings.ts") +
         "; export {orderedSettings} from " + JSON.stringify(source + "config/all-settings.ts") +
         "; export {createSettingsHost} from " + JSON.stringify(source + "config/settings-ui.ts") +
+        "; export {resolveApprovalFromContext, resolveApproval, approvalRestrictions, approvalChoiceLabels, approvalAnswerForChoice, acceptedApprovalAnswer} from " + JSON.stringify(source + "tools/approval.ts") +
         "; export {SETTING_TABS,getSettingsForTab,offeredOptions} from " + JSON.stringify(source + "config/settings-defs.ts") +
         "; export {canonicalKeyId} from " + JSON.stringify(source + "config/keybindings/key-id.ts") +
         "; export {KeybindingsManager} from " + JSON.stringify(source + "config/keybindings/keybindings.ts") +
         "; export {fuzzyRank} from " + JSON.stringify(source + "utils/fuzzy.ts") +
         "; export {initializeWithSettings} from " + JSON.stringify(source + "capability/index.ts") +
-        "; export {MCPManager} from " + JSON.stringify(source + "mcp/manager.ts") +
         "; export {mapPromptArguments, missingRequiredPromptArguments} from " + JSON.stringify(source + "mcp/prompt-args.ts") +
-        "; export {getMCPToolOriginKey, createMCPToolName} from " + JSON.stringify(source + "mcp/tool-bridge.ts") +
-        "; export {filterAvailableModelsByEnabledPatterns, pickDefaultAvailableModel, resolveModelRoleValue, formatModelString, resolveAdvisorRoleSelection, resolveCliModel, splitCliModelSpeed, getModelMatchPreferences} from " + JSON.stringify(source + "config/model-resolver.ts") +
+        "; export {deduplicateMCPToolsByName} from " + JSON.stringify(source + "mcp/tool-bridge.ts") +
+        "; export {filterAvailableModelsByEnabledPatterns, pickDefaultAvailableModel, resolveModelRoleValue, formatModelString, resolveCliModel, splitCliModelSpeed, getModelMatchPreferences} from " + JSON.stringify(source + "config/model-resolver.ts") +
         "; export {defaultSessionModelPreset, sessionModelPresetThinkingLevel, editSessionModelRole, isValidModelPresetName, getModelPreset, sessionModelPresetInEffect, unsavedModelPresetWarning, saveModelPreset, deleteModelPreset, applyModelPreset} from " + JSON.stringify(source + "config/model-presets.ts") +
         "; export {modelMentionSelector} from " + JSON.stringify(source + "session/model-mention-syntax.ts") +
         "; export {resolveRoleModelCycle} from " + JSON.stringify(source + "session/model-controls.ts") +
         "; export {cfgCycleOrder,cfgModelPresets,cfgModelPreset,cfgDisabledProviders} from " + JSON.stringify(source + "config/model-settings.ts") +
-        "; export {cfgRetryFallbackChains,cfgRetryModelFallback,cfgSampling,cfgTiers} from " + JSON.stringify(source + "session/settings.ts") +
+        "; export {cfgRetryFallbackChains,cfgRetryModelFallback,cfgTiers} from " + JSON.stringify(source + "session/settings.ts") +
+        "; export {setCommandConfigValuesEnabled} from " + JSON.stringify(source + "config/resolve-config-value.ts") +
         "; export {formatRetryFallbackBaseSelector,formatRetryFallbackSelector,parseRetryFallbackWildcard,parseRetryFallbackSelector,isRetryFallbackModelKey,isRetryFallbackWildcardKey,getRetryFallbackChains,resolveRetryFallbackChainKey,findRetryFallbackCandidates} from " + JSON.stringify(source + "session/retry-fallback-chains.ts") +
         "; export {createModelBrowserSource} from " + JSON.stringify(source + "modes/model-browser-source.ts") +
         "; export {MODEL_ROLE_IDS,defaultProviderMark,resolveRoleAssignments,buildBrowserItems,pickerPrice,previewPrice,buildSearchAffinity,rankModelItems,sortModelItems,recentBlockLength} from " + JSON.stringify(source + "modes/view-model/overlays/model-browser.ts") +
         "; export {frontierModels} from " + JSON.stringify(source + "modes/view-model/overlays/model-frontier.ts") +
         "; export {modelKind,MODEL_KINDS} from " + JSON.stringify(source + "../../catalog/src/types.ts") +
-        "; export {setCommandConfigValuesEnabled} from " + JSON.stringify(source + "config/resolve-config-value.ts") +
         "; export {ModelsConfigFile} from " + JSON.stringify(source + "config/models-config.ts") +
         "; export {resolveProviderApi} from " + JSON.stringify(source + "config/provider-endpoint-type.ts") +
         "; export {writeFileAtomicallySync} from " + JSON.stringify(source + "utils/atomic-file.ts") +
         "; export {parseDocument} from " + JSON.stringify(Bun.resolveSync("yaml", process.cwd())) +
-        "; export {resolveGitHubCopilotBaseUrl} from " + JSON.stringify(source + "../../ai/src/providers/github-copilot-headers.ts") +
-        "; export {getGitHubCopilotBaseUrl,isPublicGitHubHost,normalizeDomain,parseGitHubCopilotApiKey} from " + JSON.stringify(source + "../../catalog/src/wire/github-copilot.ts") +
+        "; export {getGitHubCopilotBaseUrl,isPublicGitHubHost,normalizeDomain} from " + JSON.stringify(source + "../../catalog/src/wire/github-copilot.ts") +
         "; export {getBundledModelSlice} from " + JSON.stringify(source + "../../catalog/src/models.ts") +
         "; export {providerDisplayName,providerAccessOff} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
         "; export {formatModelSelectorValue,parseModelString} from " + JSON.stringify(source + "config/model-selector.ts") +
@@ -183,19 +182,15 @@ await Bun.build({
         "; export {thinkingSlider} from " + JSON.stringify(source + "modes/view-model/overlays/model-picker.ts") +
         "; export {resolveModelServiceTier} from " + JSON.stringify(source + "../../ai/src/types.ts") +
         "; export {sendsImageInputOnWire} from " + JSON.stringify(source + "../../ai/src/providers/vision-guard.ts") +
-        "; export {isResponsesFamilyApi} from " + JSON.stringify(source + "../../ai/src/providers/transform-messages.ts") +
         "; export {initializeExtensions} from " + JSON.stringify(source + "modes/runtime-init.ts") +
         "; export {buildSessionContextView} from " + JSON.stringify(source + "session/context-view.ts") +
         "; export {allocateUsage} from " + JSON.stringify(source + "ui/overlays/panels/context-viewer.tsx") +
         "; export {computeSessionContextBreakdown} from " + JSON.stringify(source + "session/context-usage-runtime.ts") +
         "; export {COMPOSER_PREDICTION_USAGE_PURPOSE, COMPOSER_PREDICTION_MAX_TOKENS, composerPredictionCapFits, renderComposerPredictionPrompt, parseComposerPrediction} from " + JSON.stringify(source + "session/composer-prediction.ts") +
-        "; export {SessionAtomRefs, mentionAtomRanges, richTextToPlainCopy, typedRichTextRanges, richTextToLlmText} from " + JSON.stringify(source + "atoms/index.ts") +
-        "; export {normalizeSecretId, generateEphemeralSecretId} from " + JSON.stringify(source + "secrets/id.ts") +
-        "; export {UserSecretStore} from " + JSON.stringify(source + "secrets/store.ts") +
-        "; export {CredentialCipher} from " + JSON.stringify(source + "../../ai/src/auth/credential-cipher.ts") +
+        "; export {SessionAtomRefs, compactImageAtoms, mentionAtomRanges, richTextToPlainCopy, typedRichTextRanges, richTextToLlmText} from " + JSON.stringify(source + "atoms/index.ts") +
         "; export {GitRefsMentionPart} from " + JSON.stringify(source + "autocomplete/mentions/sources/vcs.ts") +
         "; export {UnifiedMentionEngine, MENTION_SCOPES, parseMentionQuery, mentionScopeToken, mentionTypedPart," +
-        " FilesMentionSource, IntegrationsMentionSource, SshMentionSource, ModelsMentionSource, SecretsMentionSource," +
+        " FilesMentionSource, IntegrationsMentionSource, SshMentionSource, ModelsMentionSource," +
         " MATCH_TIER, rankedSourceResult} from " + JSON.stringify(source + "autocomplete/mentions/index.ts") +
         "; export {sessionMentionHead} from " + JSON.stringify(source + "autocomplete/mentions/sources/sessions.ts") +
         "; export {InternalUrlRouter} from " + JSON.stringify(source + "internal-urls/router.ts") +
@@ -207,31 +202,26 @@ await Bun.build({
         "; export {buildProviderCards, buildCalendar, activityFigures, localIso, addDays} from " + JSON.stringify(source + "ui/overlays/panels/usage-dashboard-model.ts") +
         "; export {advisorTranscriptFilename} from " + JSON.stringify(source + "advisor/transcript-names.ts") +
         "; export {parseAllSessionEntries, parseSessionFile, resolveUsageTotal} from " + JSON.stringify(source + "../../stats/src/parser.ts") +
-        "; export {defaultUsageProvider} from " + JSON.stringify(source + "../../ai/src/usage/registry.ts") +
         "; export {getOAuthProviders,getOAuthCredentialProvider,isLoginListed,refreshProviderOAuthToken} from " + JSON.stringify(source + "../../ai/src/registry/oauth/index.ts") +
         "; export {setTransports} from " + JSON.stringify(source + "../../utils/src/logger.ts") +
         "; export {setInteractiveHost} from " + JSON.stringify(source + "../../utils/src/env.ts") +
         "; export {authPolicyFor} from " + JSON.stringify(source + "../../catalog/src/compat/auth.ts") +
         "; export {resolveValue,template} from " + JSON.stringify(source + "../../ai/src/registry/engine/common.ts") +
-        "; export {listLogoutAccounts,logoutCredential} from " + JSON.stringify(source + "slash-commands/helpers/logout.ts") +
-        "; export {AccountPolicies} from " + JSON.stringify(source + "../../ai/src/auth/policy.ts") +
         "; export {SqliteAuthCredentialStore,resolveCredentialIdentityKey} from " + JSON.stringify(source + "../../ai/src/auth/sqlite-credential-store.ts") +
-        "; export {loadEffectiveAuthAccountPolicyConfig} from " + JSON.stringify(source + "session/auth-broker-config.ts") +
+        "; export {loadEffectiveAuthAccountPolicyConfig,applyUnpausedProviders} from " + JSON.stringify(source + "session/auth-broker-config.ts") +
         "; export {wordCompletionQuery} from " + JSON.stringify(source + "modes/view-model/prompt/word-completion.ts") +
         "; export {buildSessionContext} from " + JSON.stringify(source + "session/session-context.ts") +
         "; export {btwPromptMessage, runBtwTurn, beginBtwTurn, patchLatestBtwTurn} from " + JSON.stringify(source + "session/btw-turn.ts") +
-        "; export {createSessionDateCwdReminderJournal, isDateCwdReminderControl} from " + JSON.stringify(source + "session/date-cwd-reminder.ts") +
         "; export {splitBtwInject} from " + JSON.stringify(source + "session/btw-inject.ts") +
         "; export {BtwHistoryStore, getBtwLatestTurn, resolveBtwInject} from " + JSON.stringify(source + "session/btw-history.ts") +
-        "; export {loadPromptTemplates, expandPromptTemplate} from " + JSON.stringify(source + "config/prompt-templates.ts") +
-        "; export {loadSlashCommands, expandSlashCommand, parseFileSlashInvocation, renderFileSlashCommand} from " + JSON.stringify(source + "extensibility/slash-commands.ts") +
+        "; export {loadPromptTemplates} from " + JSON.stringify(source + "config/prompt-templates.ts") +
+        "; export {loadSlashCommands, parseFileSlashInvocation, renderFileSlashCommand} from " + JSON.stringify(source + "extensibility/slash-commands.ts") +
         "; export {BUILTIN_SLASH_COMMAND_DEFS, BUILTIN_SLASH_COMMAND_RESERVED_NAMES} from " + JSON.stringify(source + "slash-commands/builtin-registry.ts") +
         "; export {parseCompactArgs} from " + JSON.stringify(source + "session/compaction.ts") +
         "; export {BUILTIN_LIFECYCLE_SLASH_COMMANDS} from " + JSON.stringify(source + "slash-commands/builtin-lifecycle.ts") +
         "; export {BUILTIN_MODE_SLASH_COMMANDS} from " + JSON.stringify(source + "slash-commands/builtin-modes.ts") +
         "; export {cfgExtendedContext} from " + JSON.stringify(source + "session/context-settings.ts") +
         "; export {extractFileMentions} from " + JSON.stringify(source + "utils/file-mentions.ts") +
-        "; export {resolveReadPath} from " + JSON.stringify(source + "tools/path-utils.ts") +
         "; export {isContinueShortcut} from " + JSON.stringify(source + "modes/settings.ts") +
         "; export {getSkillSlashCommandName, parseSkillInvocation, loadSkills} from " + JSON.stringify(source + "extensibility/skills.ts") +
         "; export {cfgSkills, cfgDisabledExtensions} from " + JSON.stringify(source + "extensibility/settings.ts") +
@@ -338,7 +328,6 @@ def build(root: Path, out: Path, sdk: Path, env: dict[str, str], *, invoke, comp
         contents = app / 'Contents'
         (contents / 'MacOS').mkdir(parents=True)
         (contents / 'Info.plist').write_bytes(plistlib.dumps({
-            'OmpPersonalProfile': load(root / 'runtime/v5/authorizations.json')['personal']['directory'],
             'CFBundleName': APP_NAME, 'CFBundleDisplayName': APP_NAME,
             'CFBundleIdentifier': BUNDLE_ID, 'CFBundlePackageType': 'APPL',
             'CFBundleExecutable': APP_NAME, 'CFBundleIconFile': 'AppIcon.icns',

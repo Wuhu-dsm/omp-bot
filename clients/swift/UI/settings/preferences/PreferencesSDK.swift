@@ -38,7 +38,6 @@ extension SettingRow {
             case "advisor.enabled": return "已设置顾问策略。每次发送时核对主模型、顾问角色和授权，实际调用单独计量。"
             case "advisor.reviewMode", "advisor.syncBacklog": return "仅在本次请求获准调用顾问时使用。"
             case "retry.usageReservePct": return "采用操作员的账号默认预留比例。账号另有规定时以该账号为准。"
-            case "secrets.enabled": return "授权保护输入时按会话规则遮蔽。插入命名密钥仍需单独确认。"
             default: break
             }
         }
@@ -73,6 +72,10 @@ extension SettingRow {
             if id == "compaction.thresholdTokens" { return number.formatted() + " 词元" }
             return number.formatted()
         case .option(let option):
+            if id == ComposerPermission.setting {
+                guard let mode = ComposerPermission.Mode(rawValue: option) else { return "未知模式" }
+                return mode == .remember ? "确认并记住许可" : mode.title
+            }
             if id == "advisor.reviewMode" && option == "agent-end" { return "最终回复后" }
             if id == "advisor.reviewMode" && option == "turn" { return "每轮结束后" }
             if id == "advisor.syncBacklog" && option == "strict" { return "等待全部复核" }
@@ -89,12 +92,12 @@ extension SettingRow {
 
     static let words = [
         "off": "关闭", "minimal": "极低", "low": "低", "medium": "中", "high": "高", "xhigh": "极高",
-        "max": "最高", "auto": "自动", "default": "默认", "inherit": "继承", "always-ask": "逐次确认",
-        "always-ask-cached": "询问并记住", "one-at-a-time": "逐个处理", "after-gap": "间隔后重复",
+        "max": "最高", "auto": "自动", "default": "默认", "inherit": "继承",
+        "one-at-a-time": "逐个处理", "after-gap": "间隔后重复",
         "always": "始终", "never": "从不", "on": "开启", "none": "无", "manual": "手动",
         "local": "本机", "all": "全部", "enabled": "启用", "disabled": "关闭", "steer": "插话",
         "aside": "侧问", "discard": "丢弃", "keep": "保留", "once": "仅一次", "unset": "未指定",
-        "yolo": "无需确认", "write": "写入时询问", "notify": "通知", "assistant": "助手", "idle": "空闲时",
+        "notify": "通知", "assistant": "助手", "idle": "空闲时",
         "inline": "行内", "global": "全局", "fallback": "备用", "capped": "受限", "blob": "数据块",
         "catalog": "目录", "branches": "分支", "centered": "居中", "classic": "经典", "collapsed": "折叠",
         "detailed": "详细", "embedded": "内嵌", "fork": "分支", "full": "完整", "generic": "通用",
@@ -150,13 +153,13 @@ extension SettingsContent {
                     chip("\(visible.count) 项 · 仅查看")
                 }
                 Spacer()
-                Button("配置来源 ›") { form.navigate(.access, access: .layers) }.buttonStyle(.borderless)
+                Button("配置来源 ›") { form.navigate(.access, access: .layers) }.buttonStyle(.borderless).buttonPointer()
             }
             if form.tab == "appearance" {
                 HStack {
                     detail("终端主题与本机外观分开管理。")
                     Spacer()
-                    Button("本机外观 ›") { form.navigate(.appearance) }.buttonStyle(.borderless)
+                    Button("本机外观 ›") { form.navigate(.appearance) }.buttonStyle(.borderless).buttonPointer()
                 }
             } else if writable > 0 {
                 detail("应用后仅覆盖本机当前配置。")
@@ -222,7 +225,7 @@ extension SettingsContent {
                             control(item, title)
                             reset(title, enabled: listing.canReset(item)) { form.set(item, value: nil) }
                         }
-                        .disabled(form.busy || !form.writable || form.secretTicket != nil)
+                        .disabled(form.busy || !form.writable)
                         if form.changed(item) { chip("待应用") } else if item.stored { detail("本机覆盖") }
                     } else {
                         if let effective = item.effective { detail(item.display(effective)) }
@@ -238,7 +241,7 @@ extension SettingsContent {
         if item.kind == .boolean {
             Toggle(label, isOn: Binding(get: { item.configured == .flag(true) }, set: { value in
                 form.set(item, value: .flag(value))
-            })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            })).buttonPointer().toggleStyle(.switch).labelsHidden().controlSize(.small)
         } else if let choices = item.choices, !choices.isEmpty {
             Menu(item.display(item.configured)) {
                 ForEach(choices, id: \.self) { choice in
@@ -250,7 +253,7 @@ extension SettingsContent {
                         Text("此选项仅可查看")
                     }
                 }
-            }.accessibilityLabel(label)
+            }.buttonPointer().accessibilityLabel(label)
         } else { detail(item.display(item.configured)) }
     }
 
@@ -281,15 +284,13 @@ extension SettingsContent {
     @ViewBuilder func dedicated(_ item: SettingRow) -> some View {
         Group {
             if item.id.hasPrefix("tools.approval") {
-                Button("查看工具权限 ›") { form.navigate(.access) }
+                Button("查看审批设置 ›") { form.navigate(.access) }.buttonPointer()
             } else if ["modelRoles", "modelPreset", "modelPresets", "cycleOrder"].contains(item.id) {
-                Button("角色与预设 ›") { form.leave(.roles) }.disabled(!form.canOpen(.roles))
-            } else if item.id == "secrets.enabled" {
-                Button("命名密钥 ›") { form.navigate(.access, access: .secrets) }
+                Button("角色与预设 ›") { form.leave(.roles) }.buttonPointer().disabled(!form.canOpen(.roles))
             } else if ["auth.accountPolicies", "auth.unpausedProviders"].contains(item.id) {
-                Button("查看账号 ›") { form.navigate(.accounts) }.disabled(!form.canOpen(.accounts))
+                Button("查看账号 ›") { form.navigate(.accounts) }.buttonPointer().disabled(!form.canOpen(.accounts))
             } else if item.id == "retry.fallbackChains" {
-                Button("查看备用方案 ›") { form.navigate(.models) }.disabled(!form.canOpen(.models))
+                Button("查看备用方案 ›") { form.navigate(.models) }.buttonPointer().disabled(!form.canOpen(.models))
             }
         }.buttonStyle(.borderless)
     }

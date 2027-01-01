@@ -41,7 +41,6 @@ struct AppearanceControls: View {
     @ObservedObject var look: DesktopAppearance
     let palette: Palette
     let dark, motion: Bool
-    private var preview = State<NianGaoCoat?>(initialValue: nil)
 
     init(_ look: DesktopAppearance) {
         self.look = look
@@ -80,13 +79,23 @@ struct AppearanceControls: View {
 
     private func outfit(_ coat: NianGaoCoat) -> some View {
         let selected = coat == look.coat
-        let inside = preview.wrappedValue == coat
+        let fabric: Color
+        switch coat {
+        case .milk: fabric = Color(red: 0.94, green: 0.89, blue: 0.81)
+        case .blue: fabric = Color(red: 0.60, green: 0.69, blue: 0.76)
+        case .cocoa: fabric = Color(red: 0.64, green: 0.49, blue: 0.41)
+        }
         return Button {
             if !selected { look.coat = coat }
         } label: {
             VStack(spacing: 5) {
-                NianGaoAvatar(look, pose: inside ? .wave : .idle, size: 56,
-                              coat: coat, animated: motion && inside)
+                RoundedRectangle(cornerRadius: 7).fill(fabric)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(Color(nsColor: palette.ink).opacity(0.12))
+                    }
+                    .frame(width: 28, height: 24)
+                    .accessibilityHidden(true)
                 Text(coat.title).font(.desktop(selected ? .labelStrong : .label))
             }
             .padding(.vertical, 10)
@@ -99,10 +108,6 @@ struct AppearanceControls: View {
             }
         }
         .buttonStyle(DesktopPress(motion: motion, radius: 16, palette: palette))
-        .onHover { hovering in
-            if hovering { preview.wrappedValue = coat }
-            else if preview.wrappedValue == coat { preview.wrappedValue = nil }
-        }
         .accessibilityLabel(coat.title + "睡衣")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

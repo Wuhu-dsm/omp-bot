@@ -2,14 +2,15 @@ import { beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { recoverOverflow } from "./recovery-reason.ts";
 import { compileShell } from "./shell.ts";
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolProgress, ToolSnapshot } from "../protocol.ts";
 import { alive, until, type Peer } from "./fixture.ts";
 import { attach, instance, stopPrivateService, streamReply } from "./host.ts";
+import { compareRuns, execution, twins, type SDKRow, type Live } from "./project-pair.ts";
 import {
-  answer, approval, authorized, callTools, command, connected, lastResults, nonce, rejected, rows,
-  runnerChild, startProject, text, toolScenario,
+  answer, approval, authorized, callTools, command, configureToolApproval, connected, lastResults, nonce, rejected,
+  reopenProject, rows, startProject, text, toolScenario,
 } from "./tool-scenario.ts";
 
 beforeAll(compileShell, 360000);
@@ -55,7 +56,7 @@ test("return a real read result on the next Kimi request without another user tu
       expect(posts).toHaveLength(1);
       expect(JSON.stringify(posts)).not.toContain(token);
       expect(rows(p).some(row => row.customType === "omp-bot.v5.completed")).toBe(false);
-    }, { policies: { read: "prompt" } });
+    }, { approval: { read: "prompt" } });
 }, 45000);
 
 test("route two same path approvals to distinct calls across window handoff", async () => {
@@ -70,7 +71,7 @@ test("route two same path approvals to distinct calls across window handoff", as
       expect(old.params?.id).toBe(run.id);
       const target = join(p.workspace, path);
       expect(existsSync(target)).toBe(false);
-      expect(old.params?.session).toBeUndefined();
+      expect(old.params?.session).toBe(true);
       const other = await attach(options, undefined, authorized);
       try {
         await other.rpc("sessions.edit", { conversation: "a", takeover: true });
@@ -112,72 +113,94 @@ test("route two same path approvals to distinct calls across window handoff", as
     });
 }, 40000);
 
-test("intersect SDK policy with the authorized root and forget session grants", async () => {
+test("scope SDK approvals to the originating call and live session", async () => {
   const token = nonce(), path = "private.txt";
   const read = () => command("read", { path });
   const shell = () => command("bash", { command: "/bin/pwd" });
-  const calls = [read(), read(), read(), read(), shell(), shell(), shell(),
-    command("read", { path: "../outside.txt" }), command("read", { path: "escape.txt" }),
-    command("bash", { command: "/usr/bin/cmp before.txt after.txt" }),
-    command("bash", { command: "/bin/cat private.txt" }),
-    command("read", { path: "private.txt:0" }),
-    command("read", { path: "local://0.log:-5" }),
-    command("bash", { command: "/bin/pwd && touch bypass" })];
+  const calls = [read(), read(), read(), read(), shell(), shell(), shell(), shell()];
   await toolScenario((_, n) => n % 2 ? streamReply(nonce()) : callTools(calls[n / 2]!),
-    async ({ p, peer, posts }) => {
+    async ({ options, p, peer, posts }) => {
       writeFileSync(join(p.workspace, path), token);
-      writeFileSync(join(p.workspace, "before.txt"), token);
-      writeFileSync(join(p.workspace, "after.txt"), token);
-      writeFileSync(join(p.root, "outside.txt"), token + "EXTERNAL");
-      symlinkSync(join(p.root, "outside.txt"), join(p.workspace, "escape.txt"));
-      for (const [index, call] of calls.entries()) {
-        const run = await peer.submit("请求 " + index + " " + nonce());
-        if (index < 5 || index === 6) {
-          const card = await approval(peer, call.id);
-          expect(card.params?.session).toBe(index === 4 || index === 6 ? true : undefined);
-          if (index === 0 || index === 6) await answer(peer, card.id, "deny");
-          if (index === 1) {
-            await peer.event("approval.closed", frame => frame.params?.token === card.id);
-            peer.answer(card.id, "once");
-            await rejected(peer, card.id);
+      let current = peer;
+      try {
+        for (const [index, call] of calls.entries()) {
+          if (index === 7) current = await reopenProject(options);
+          const run = await current.submit("请求 " + index + " " + nonce());
+          if (index < 5 || index === 7) {
+            const card = await approval(current, call.id);
+            expect(card.params?.session).toBe(index === 4 || index === 7 ? true : undefined);
+            if (index === 0 || index === 7) await answer(current, card.id, "deny");
+            if (index === 1 || index === 2) {
+              if (index === 2) expect(await current.rpc("tools.revoke", { conversation: "a" })).toEqual({ revoked: true });
+              await current.event("approval.closed", frame => frame.params?.token === card.id);
+              current.answer(card.id, "once");
+              await rejected(current, card.id);
+            }
+            if (index === 3 || index === 4) await answer(current, card.id, index === 3 ? "once" : "session");
           }
-          if (index === 2) {
-            await peer.rpc("tools.revoke", { conversation: "a" });
-            await peer.event("approval.closed", frame => frame.params?.token === card.id);
-            peer.answer(card.id, "once");
-            await rejected(peer, card.id);
+          await current.wait(run.id);
+          const result = lastResults(posts[2 * index + 1]!);
+          expect(result).toHaveLength(1);
+          expect(result[0]!.tool_use_id).toBe(call.id);
+          expect(!!result[0]!.is_error).toBe(index < 3 || index === 7);
+          if (index < 4) expect(JSON.stringify(posts).includes(token)).toBe(index === 3);
+          if (index === 5 || index === 6) {
+            expect(current.frames.some(f => f.method === "approval.request" && f.params?.toolCallId === call.id)).toBe(false);
+            if (index === 5) expect(await current.rpc("tools.revoke", { conversation: "a" })).toEqual({ revoked: true });
           }
-          if (index === 3 || index === 4) await answer(peer, card.id, index === 3 ? "once" : "session");
         }
-        await peer.wait(run.id);
-        const result = lastResults(posts[2 * index + 1]!);
-        expect(result).toHaveLength(1);
-        expect(result[0]!.tool_use_id).toBe(call.id);
-        expect(!!result[0]!.is_error).toBe(![3, 4, 5].includes(index));
-        if (index < 4) expect(JSON.stringify(posts).includes(token)).toBe(index === 3);
-        if (index === 5) {
-          expect(peer.frames.filter(f => f.method === "approval.request" && f.params?.toolCallId === call.id)).toHaveLength(0);
-          expect(await peer.rpc("tools.revoke", { conversation: "a" })).toEqual({ revoked: true });
-        }
-        if (index > 6) expect(text(result[0]!)).toContain("项目权限不足");
+        expect(posts).toHaveLength(calls.length * 2);
+        expect((await current.rpc<ToolSnapshot>("tools.list", { conversation: "a" })).items).toHaveLength(0);
+      } finally {
+        if (current !== peer) current.close();
       }
-      expect(posts).toHaveLength(calls.length * 2);
-      expect(existsSync(join(p.workspace, "bypass"))).toBe(false);
-      expect(JSON.stringify(posts).includes(token + "EXTERNAL")).toBe(false);
-      expect((await peer.rpc<ToolSnapshot>("tools.list", { conversation: "a" })).items).toHaveLength(0);
-    }, { policies: { read: "prompt" }, approvalMs: 2000 });
+    }, { approval: { read: "prompt" }, approvalMs: 2000 });
+
+  const inside = nonce(), outside = nonce();
+  const reads = [command("read", { path: "inside.txt" }),
+    command("read", { path: "../private/outside.txt" }), command("read", { path: "escape.txt" })];
+  await toolScenario((_, n) => n % 2 ? streamReply(nonce()) : callTools(reads[n / 2]!),
+    async ({ p, peer, posts }) => {
+      writeFileSync(join(p.workspace, "inside.txt"), inside);
+      const restricted = join(p.root, "private");
+      mkdirSync(restricted, { mode: 0o700 });
+      writeFileSync(join(restricted, "outside.txt"), outside);
+      symlinkSync(join(restricted, "outside.txt"), join(p.workspace, "escape.txt"));
+      for (const [index, call] of reads.entries()) {
+        const run = await peer.submit("本地文档检查 " + nonce());
+        if (index > 0) await answer(peer, (await approval(peer, call.id)).id, "deny");
+        await peer.wait(run.id);
+        const results = lastResults(posts[2 * index + 1]!);
+        expect(results).toHaveLength(1);
+        expect(results[0]!.tool_use_id).toBe(call.id);
+        expect(!!results[0]!.is_error).toBe(index > 0);
+        if (index === 0) expect(text(results[0]!)).toContain(inside);
+      }
+      expect(posts).toHaveLength(2 * reads.length);
+      expect(peer.frames.filter(f => f.method === "approval.request")).toHaveLength(2);
+      expect(JSON.stringify(posts)).not.toContain(outside);
+    }, { prepare: p => writeFileSync(join(p.agent, "config.yml"),
+      "tools:\n  approval:\n    read: allow\n  restrictedFolders: [../private]\n", { mode: 0o600 }) });
 
   const write = command("write", { path: "removed.txt", content: nonce() });
-  await toolScenario((_, index) => !index ? callTools(write) : streamReply(nonce()),
+  const retry = command("write", write.input);
+  const writes = [write, retry];
+  await toolScenario((_, index) => index % 2 ? streamReply(nonce()) : callTools(writes[index / 2]!),
     async ({ p, peer, posts }) => {
-      const run = await peer.submit("撤销写入许可 " + nonce());
+      const first = await peer.submit("拒绝待确认写入 " + nonce());
       const card = await approval(peer, write.id);
-      writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools: ["read"] }), { mode: 0o600 });
-      await answer(peer, card.id, "once");
-      await peer.wait(run.id, "uncertain");
+      configureToolApproval(p, { write: "deny" });
+      await answer(peer, card.id, "deny");
+      await peer.wait(first.id);
+      const second = await peer.submit("尝试受策略限制的写入 " + nonce());
+      await peer.wait(second.id);
       expect(existsSync(join(p.workspace, "removed.txt"))).toBe(false);
-      expect(posts).toHaveLength(1);
-      expect(rows(p).some(row => row.customType === "omp-bot.v5.completed")).toBe(false);
+      expect(posts).toHaveLength(4);
+      expect(peer.frames.filter(frame => frame.method === "approval.request")).toHaveLength(1);
+      expect(lastResults(posts[1]!)[0]).toMatchObject({ tool_use_id: write.id, is_error: true });
+      const rejected = lastResults(posts[3]!)[0]!;
+      expect(rejected).toMatchObject({ tool_use_id: retry.id, is_error: true });
+      expect(text(rejected)).toContain("blocked by user policy");
     });
 
   await toolScenario((_, index) => !index ? callTools(write) : streamReply(nonce()),
@@ -201,6 +224,33 @@ function progress(peer: Peer, id: string) {
     .map(f => f.params as ToolProgress);
 }
 const snapshot = (peer: Peer) => peer.rpc<ToolSnapshot>("tools.list", { conversation: "a" });
+
+test("preserve the SDK wire name of a successful edit", async () => {
+  const path = "aliased.txt", value = nonce();
+  const call = command("apply_patch", {
+    input: ["*** Begin Patch", "*** Add File: " + path, "+" + value, "*** End Patch", ""].join("\n"),
+  });
+  await toolScenario((_, index) => index ? streamReply(nonce()) : callTools(call),
+    async ({ peer, posts, p }) => {
+      const run = await peer.submit("写入文件 " + nonce());
+      const card = await approval(peer, call.id);
+      await answer(peer, card.id, "once");
+      await peer.wait(run.id);
+      expect(posts).toHaveLength(2);
+      expect(lastResults(posts[1]!)[0]).toMatchObject({ tool_use_id: call.id });
+      expect(lastResults(posts[1]!)[0]?.is_error).not.toBe(true);
+      expect(readFileSync(join(p.workspace, path), "utf8")).toBe(value + "\n");
+      const updates = progress(peer, run.id).filter(row => row.toolCallId === call.id);
+      expect(updates.at(-1)).toMatchObject({ tool: call.name, state: "completed", summary: call.name + " · 完成" });
+      expect(updates.every(row => row.tool === call.name)).toBe(true);
+      expect(JSON.stringify(updates)).not.toContain(value);
+    }, {
+      prepare(p) {
+        writeFileSync(join(p.agent, "config.yml"),
+          "edit:\n  mode: apply_patch\ntools:\n  approvalMode: always-ask\n", { mode: 0o600 });
+      },
+    });
+}, 25000);
 
 test("match interleaved tool progress to durable results across reconnect", async () => {
   const path = "first.txt", secret = nonce(), done = nonce();
@@ -294,20 +344,17 @@ test("refuse unavailable ask and form callbacks without inventing an answer", as
           await live.wait(run.id);
           const result = lastResults(posts[index * 2 + 3]!);
           expect(result.map(b => [b.tool_use_id, b.is_error])).toEqual([[call.id, true]]);
-          expect(text(result[0]!)).toContain("Tool ask not found");
           expect(text(result[0]!)).not.toContain(label);
           const end = progress(live, run.id).at(-1)!;
-          expect(end).toMatchObject({ toolCallId: call.id, state: "blocked", tool: "ask" });
-          expect(end.summary).toContain("交互问答");
-          expect(end.summary).toContain("阻止");
+          expect(end).toMatchObject({ toolCallId: call.id, state: "failed", tool: call.name });
         }
         expect(live.frames.filter(f => f.method === "approval.request")).toEqual([]);
         expect(posts).toHaveLength(8);
-        expect(posts.every(b => b.tools.every(tool => tool.name !== "ask"))).toBe(true);
+        expect(posts.every(b => b.tools.some(tool => tool.name === "ask"))).toBe(true);
         expect(JSON.stringify(posts)).not.toContain(token);
         expect(rows(p).filter(r => r.message?.role === "toolResult").every(r => r.message?.isError)).toBe(true);
       } finally { live.close(); }
-    }, { tools: ["read", "ask"], policies: { read: "prompt" }, approvalMs: 1200 });
+    }, { approval: { read: "prompt" }, approvalMs: 1200 });
 }, 40000);
 
 test("keep plan proposals separate from permission to execute", async () => {
@@ -346,19 +393,19 @@ test("keep plan proposals separate from permission to execute", async () => {
           const messages = lastResults(posts[index * 2 + 1]!);
           expect(messages).toHaveLength(1);
           expect(messages[0]).toMatchObject({ tool_use_id: call.id, is_error: true });
-          expect(text(messages[0]!)).toContain("Tool " + call.name + " not found");
+          expect(text(messages[0]!)).toContain(call.name === "propose"
+            ? "Tool propose not found" : "blocked by user policy");
           const terminal = progress(active, run.id).at(-1)!;
-          expect(terminal).toMatchObject({ state: "blocked", tool: call.name, toolCallId: call.id });
-          if (call.name === "propose") expect(terminal.summary).toContain("计划提案");
+          expect(terminal).toMatchObject({ state: "failed", tool: call.name === "propose" ? "tool" : call.name, toolCallId: call.id });
           expect(active.frames.some(f => f.method === "approval.request")).toBe(false);
           expect(readFileSync(plan, "utf8")).toBe(draft);
         }
-        expect(posts.every(b => b.tools.every(tool => tool.name === "read"))).toBe(true);
+        expect(posts.every(b => b.tools.some(tool => tool.name === "read") && !b.tools.some(tool => tool.name === "propose"))).toBe(true);
         expect(JSON.stringify(posts)).not.toContain(draft);
         expect(rows(p).filter(r => r.message?.role === "toolResult").map(r => r.message?.toolCallId))
           .toEqual(proposals.map(call => call.id));
       } finally { active.close(); }
-    }, { tools: ["read", "propose"], policies: { read: "prompt" } });
+    }, { approval: { read: "prompt", write: "deny", bash: "deny" } });
 }, 45000);
 
 test("keep the same writer through a paused SDK run and resume once", async () => {
@@ -444,7 +491,7 @@ test("keep the same writer through a paused SDK run and resume once", async () =
         resumed.resolve(callTools(read));
         hold.resolve(streamReply(done));
       }
-    }, { policies: { read: "prompt" } });
+    }, { approval: { read: "prompt" } });
 }, 40000);
 
 test("recover only committed tool attempts and freeze ambiguous effects", async () => {
@@ -522,115 +569,64 @@ test("recover only committed tool attempts and freeze ambiguous effects", async 
   }
 }, 90000);
 
-test("keep syntax search diagnostics and conflicting edits inside one project", async () => {
-  const name = "entry_" + nonce(), marker = "outside_" + nonce();
-  const source = "source.ts", file = "test.ompdiag";
-  const before = "const " + name + " = 42;\n", conflict = "const changed_" + nonce() + " = 29;\n";
-  const edit = () => command("edit", { path: source, old_string: name, new_string: "after" });
-  const diagnose = () => command("lsp", { action: "diagnostics", file });
-  const lookup = [command("grep", { pattern: name, path: source }), command("ast_grep", { pat: name, path: source })];
-  const missing = diagnose(), valid = diagnose(), pending = diagnose(), running = diagnose();
-  const unauthorized = [
-    command("lsp", { action: "diagnostics", file: "../neighbor/" + file }),
-    command("lsp", { action: "diagnostics", file: source }),
-    command("lsp", { action: "diagnostics", file: "symlink.ompdiag" }),
-    command("ast_grep", { pat: name, path: "../neighbor/" + source }),
-    command("grep", { pattern: name, path: "../neighbor/" + source }),
-  ];
-  const steps = [...lookup, edit(), edit(), valid, ...unauthorized];
-  const extra = [pending, running, missing, diagnose()];
-  const active = [...steps, null, ...extra.flatMap(call => [call, null])];
-  await toolScenario((_, i) => active[i] ? callTools(active[i]) : streamReply(nonce()),
-    async ({ options, p, peer, posts }) => {
-      const path = join(p.workspace, source), secret = join(p.root, "neighbor");
-      const first = await peer.submit("定位 " + nonce());
-      const child = () => runnerChild(options, "--diagnostics");
-      const changed = await approval(peer, steps[2]!.id);
-      expect(readFileSync(path, "utf8")).toBe(before);
-      writeFileSync(path, conflict);
-      await answer(peer, changed.id, "once");
-      await answer(peer, (await approval(peer, steps[3]!.id)).id, "once");
-      const card = await approval(peer, valid.id);
-      expect(card.params?.session).toBeUndefined();
-      expect(child()).toBe(0);
-      await answer(peer, card.id, "once");
-      const launched = await until(child, 3000, "SDK language server");
-      await peer.wait(first.id);
-      await until(() => !alive(launched), 3000, "language server stopped");
-      const replies = steps.map((call, i) => {
-        const results = lastResults(posts[i + 1]!);
-        expect(results).toHaveLength(1);
-        expect(results[0]?.tool_use_id).toBe(call.id);
-        return results[0]!;
-      });
-      expect(text(replies[0]!)).toContain(before.trim());
-      expect(text(replies[1]!)).toContain("1|" + name);
-      expect(replies[2]?.is_error).toBe(true);
-      expect(replies[3]?.is_error).toBe(true);
-      expect(text(replies[3]!)).toMatch(/not found|could not find|no match|did not match/i);
-      expect(text(replies[4]!)).toContain("2:16 [error] [omp-ts] Unexpected ;");
-      for (const result of replies.slice(5)) expect(result.is_error).toBe(true);
-      expect(peer.frames.filter(f => f.method === "approval.request")).toHaveLength(3);
-      expect(readFileSync(path, "utf8")).toBe(conflict);
-      expect(readFileSync(join(secret, source), "utf8")).toBe(marker);
-      expect(readFileSync(join(secret, file), "utf8")).toBe(marker);
-      expect(JSON.stringify(posts)).not.toContain(marker);
 
-      const waiting = await peer.submit("撤回 " + nonce());
-      const stale = await approval(peer, pending.id);
-      await peer.rpc("tools.revoke", { conversation: "a" });
-      peer.answer(stale.id, "once");
-      await rejected(peer, stale.id);
-      await peer.wait(waiting.id);
-      expect(child()).toBe(0);
-      expect(lastResults(posts.at(-1)!)[0]?.is_error).toBe(true);
+const diagnosticPolicy = "  approval:\n    lsp: prompt\n";
+const diagnosticSources = "astGrep:\n  enabled: true\nlsp:\n  projectConfig: false\n  localBinaries: false\n" +
+  "  workspaceDiagnostics: false\n  lazy: true\n  shared: false\n" +
+  "  formatOnWrite: false\n  diagnosticsOnWrite: false\n  diagnosticsOnEdit: false\n";
 
-      const executing = await peer.submit("停止 " + nonce());
-      await answer(peer, (await approval(peer, running.id)).id, "once");
-      const terminated = await until(child, 3000, "SDK language server after fresh approval");
-      await peer.rpc("tools.revoke", { conversation: "a" });
-      expect(alive(terminated)).toBe(false);
-      await peer.wait(executing.id);
-      expect(child()).toBe(0);
-
-      const config = join(p.agent, "lsp.json");
-      unlinkSync(config);
-      const unavailable = await peer.submit("无服务 " + nonce());
-      await answer(peer, (await approval(peer, missing.id)).id, "once");
-      await peer.wait(unavailable.id);
-      expect(text(lastResults(posts.at(-1)!)[0]!)).toContain("No language server handles .ompdiag");
-      expect(progress(peer, unavailable.id).at(-1)).toMatchObject({
-        toolCallId: missing.id, state: "blocked", summary: "语法诊断 · 诊断服务不可用",
-      });
-      const history = await peer.rpc<{ items: { tool?: { call?: string; name?: string; isError: boolean; unavailable?: boolean } }[] }>("sessions.history", { conversation: "a" });
-      expect(history.items.find(row => row.tool?.call === missing.id)?.tool)
-        .toEqual({ call: missing.id, name: "lsp", isError: false, unavailable: true });
-      expect(child()).toBe(0);
-
-      writeFileSync(config, readFileSync(join(p.workspace, "lsp.json")), { mode: 0o600 });
-      const invalid = await peer.submit("非法配置 " + nonce());
-      await peer.wait(invalid.id);
-      expect(posts.at(-2)!.tools.map(t => t.name)).not.toContain("lsp");
-      expect(lastResults(posts.at(-1)!)[0]?.is_error).toBe(true);
-      expect(existsSync(join(p.workspace, "unapproved"))).toBe(false);
-      expect(child()).toBe(0);
-    }, {
-      tools: ["read", "grep", "ast_grep", "edit", "lsp"],
-      prepare(p) {
-        writeFileSync(join(p.agent, "config.yml"), "edit:\n  mode: replace\n", { mode: 0o600 });
-        const other = join(p.root, "neighbor");
-        mkdirSync(other);
-        for (const name of [source, file]) writeFileSync(join(other, name), marker);
-        writeFileSync(join(p.workspace, source), before);
-        writeFileSync(join(p.workspace, file), before + "const other = ;\n");
-        symlinkSync(join(other, file), join(p.workspace, "symlink.ompdiag"));
-        const fixture = { command: process.execPath,
-          args: ["--no-env-file", "--no-install", "--config=" + join(process.env.V5_SDK_ROOT!, "bunfig.toml"),
-            join(import.meta.dir, "../runner/main.ts"), "--diagnostics"],
-          fileTypes: [".ompdiag"], rootMarkers: ["."], languageId: "typescript" };
-        const hostile = { ...fixture, command: "/usr/bin/touch", args: [join(p.workspace, "unapproved")] };
-        for (const [dir, server] of [[p.workspace, hostile], [p.agent, fixture]] as const)
-          writeFileSync(join(dir, "lsp.json"), JSON.stringify({ servers: { "omp-local": server } }), { mode: 0o600 });
+function languageServer(fileType = ".ompdiag") {
+  return JSON.stringify({ servers: { "omp-local": {
+    command: process.execPath,
+    args: ["--no-env-file", "--no-install", "--config=" + join(realpathSync(process.env.V5_SDK_ROOT!), "bunfig.toml"),
+      join(import.meta.dir, "lsp-fixture.ts")],
+    fileTypes: [fileType], rootMarkers: ["."], languageId: "typescript",
+  } } });
+}
+test("compare syntax search edits and diagnostics from the SDK", async () => {
+  const marker = "entry_" + nonce();
+  const source = "source.ts", sample = "check.ompdiag";
+  const before = "const " + marker + " = 42;\n", after = before.replace(marker, "fixed");
+  const invalid = before + "const other = ;\n";
+  const lookup = command("grep", { pattern: marker, path: source });
+  const ast = command("ast_grep", { pat: marker, path: source });
+  const diagnostic = command("lsp", { action: "diagnostics", file: sample });
+  const edit = command("edit", { path: source, old_string: marker, new_string: "fixed" });
+  const calls = [lookup, ast, diagnostic, edit];
+  const steps = [{ prompt: "定位并修正 " + nonce(), reply: "DONE_" + nonce(),
+    calls: calls.map(call => [call]), approvals: [true] }];
+  const pairs: (readonly [Live, Live])[] = [];
+  for (const configured of [true, false]) {
+    const pair = await twins({
+      steps, toolSettings: diagnosticPolicy, config: diagnosticSources,
+      files: { ["workspace/" + source]: before, ["workspace/" + sample]: invalid,
+        ...(configured && { "agent/lsp.json": languageServer() }) },
+      inspect(sampleRun, p) {
+        expect(readFileSync(join(p.workspace, source), "utf8")).toBe(after);
+        expect(readFileSync(join(p.workspace, sample), "utf8")).toBe(invalid);
+        expect(sampleRun.effects.map(item => (item as string[])[0])).toEqual([source]);
       },
     });
-}, 90000);
+    for (const run of pair) {
+      expect(run.requests).toHaveLength(calls.length + 1);
+      expect(run.requests[0]!.body.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(calls.map(call => call.name)));
+      const results = execution(run);
+      expect(results.map(row => [row.toolCallId, !!row.isError])).toEqual(calls.map(call => [call.id, false]));
+      const approvals = (run.rows as SDKRow[]).filter(row => row.customType === "tool_approval_requested");
+      expect(approvals.map(row => row.data?.toolCallId)).toEqual([diagnostic.id]);
+      const decisions = (run.rows as SDKRow[]).filter(row => row.customType === "tool_approval_resolved");
+      expect(decisions.map(row => [row.data?.toolCallId, row.data?.approved])).toEqual([[diagnostic.id, true]]);
+      const returned = calls.map((call, index) => {
+        const result = lastResults(run.requests[index + 1]!.body)[0]!;
+        expect(result.tool_use_id).toBe(call.id);
+        return text(result);
+      });
+      expect(returned[0]).toContain(before.trim());
+      expect(returned[1]).toContain("1|" + marker);
+      expect(returned[2]).toContain(configured ? "2:16 [error] [omp-ts] Unexpected ;" : "No language server handles .ompdiag");
+      if (run.view) expect(run.view.decisions).toEqual([{ call: diagnostic.id, allow: true }]);
+    }
+    pairs.push(pair);
+  }
+  compareRuns("M3.0.5-09", pairs);
+}, 150000);

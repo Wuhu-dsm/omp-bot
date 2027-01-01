@@ -21,13 +21,13 @@ func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []
 @MainActor
 func checkComposerBar(_ editor: Composer, main: Bool) throws {
     let bar = editor.bar.rootView
-    let choose: (() -> Void)? = bar.choose, steer: (() -> Void)? = bar.steer
+    let choose: (() -> Void)? = bar.choose
     let usage: UsageState? = bar.usage
     try check(!bar.model.isEmpty && (choose != nil) == main, "misleading model action")
     try check((usage != nil) == main && (!main || usage?.onContext != nil), "wrong context entry")
-    try check((steer != nil) == (main && editor.interruptible), "wrong queue entry")
-    let label = "添加附件或插入示例提问"
-    try check(bar.examples.accessibilityLabel() == label && bar.examples.toolTip == label, "incorrect plus label")
+    try check(bar.addFile.menu == nil && bar.addFile === editor.addFile, "plus retained a secondary menu")
+    let label = "添加图片或文本文件…"
+    try check(bar.addFile.accessibilityLabel() == label && bar.addFile.toolTip == label, "incorrect plus label")
 }
 
 @main @MainActor
@@ -54,7 +54,7 @@ struct ShellChecks {
             case "session-control": result = try await sessionControl(root, assets)
             case let project where project.hasPrefix("journey-project-"):
                 result = try await projectJourney(project, root: root, assets: assets)
-            case "project-panels", "project-quick", "project-choice", "project-vision", "project-reply", "project-usage", "project-usage-details", "personal-usage-details":
+            case "project-panels", "project-quick", "project-choice", "project-vision", "project-reply", "project-usage", "usage-details":
                 result = try await projectWindow(args[2], root: root, assets: assets)
             case let action where action.hasPrefix("input-"):
                 result = try await journey(action, root: root, assets: assets)
@@ -82,7 +82,7 @@ struct ShellChecks {
         let body = Workspace(theme, workspace: path, branch: String(repeating: "修复/分支", count: 24))
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 680)
         let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
-        let window: NSWindow = ["btw-command", "badges", "project-shell", "editor-size"].contains(action)
+        let window: NSWindow = ["btw-command", "badges", "project-shell", "editor-size", "stage"].contains(action)
             ? FocusedWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
             : AppWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.contentView = body
@@ -103,7 +103,7 @@ struct ShellChecks {
         case "usage", "stall": return try await usageChecks(body, action)
         case "rails": return try await materials(body)
         case "drawer": return try await appearanceDrawer(body)
-        case "personal": return try localLaunch(root, body)
+        case "workspace-launch": return try localLaunch(root, body)
         case "session-owner": return try inspectSessionOwner(body)
         case "session-reading": return try await inspectSessionReading(body)
         case "project-shell": return try await inspectProjectShell(body, root: root)
@@ -133,6 +133,8 @@ struct ShellChecks {
         case "tool-guard": return try inspectToolGuard(body)
         case "tool-scope": return try inspectToolScope(body)
         case "tool-progress": return try await inspectToolProgress(body, root: root)
+        case "tool-presentation": return try await inspectToolPresentation(body)
+        case "long-tool-history": return try await inspectLongToolHistory(body, root: root)
         case "guard": return try approval(body)
         case "review": return try review(body)
         case "panels": return try await panels(body)
@@ -206,6 +208,7 @@ struct ShellChecks {
         view.update(try state())
         try check(view.card.isHidden && view.editor.send.isEnabled, "no response to readiness")
         try check(view.editor.bar.rootView.model == "loopback", "connected model label")
+        try checkFloatingHeader(view)
         return labels
     }
 
@@ -219,11 +222,7 @@ struct ShellChecks {
         view.layoutSubtreeIfNeeded()
         let input = view.editor
         let panels = { input.subviews.compactMap { $0 as? Panel }.filter { !$0.isHidden } }
-        func expectedSurface() -> NSRect {
-            let top: CGFloat = input.location.isHidden ? 0 : 36
-            return NSRect(x: 0, y: top, width: input.bounds.width, height: input.bounds.height - top)
-        }
-        try check(panels().count == 1 && panels().first?.frame == expectedSurface(), "incorrect composer surface")
+        try check(panels().count == 1 && panels().first?.frame == input.bounds, "incorrect composer surface")
         for mode: DesktopTheme.Mode in [.light, .dark] {
             view.look.setTheme(mode)
             view.layoutSubtreeIfNeeded()
@@ -232,8 +231,7 @@ struct ShellChecks {
                       "welcome surface stacked, stale or absent")
             guard let layout = input.input.layoutManager, let scroll = input.input.enclosingScrollView,
                   let editor = scroll.superview else { throw InspectionFailure("editor absent") }
-            let project = input.workspace.subviews.compactMap { $0 as? NSTextField }.first
-            try check(project?.font == view.look.font(.label), "workspace in welcome tray has the wrong font")
+            try checkPath(view)
             let placeholder = editor.subviews.compactMap { $0 as? NSTextField }.first
             try check(placeholder.map { abs($0.frame.midY - scroll.frame.midY) <= 0.5 &&
                           abs($0.frame.height - $0.intrinsicContentSize.height) <= 1 } == true,
@@ -241,21 +239,22 @@ struct ShellChecks {
             try check(!(editor is Panel) && (editor.layer?.shadowOpacity ?? 0) == 0 &&
                       !editor.subviews.contains { $0 is DesktopHost || $0 is Panel },
                       "a second outline surrounds the draft within the welcome surface")
-            try check(editor.frame.minX == 0 && editor.frame.maxX == input.bounds.maxX &&
-                      editor.frame.maxY == input.bounds.maxY && editor.frame.minY == input.location.frame.maxY + 8,
-                      "editor overlaps the project strip: \(editor.frame) in \(input.bounds)")
-            try check(!input.send.isEnabled && !input.sendVisible, "empty send visible")
+            try check(editor.frame == input.bounds && input.frame.height == 112 &&
+                      !input.location.isDescendant(of: input), "workspace consumed draft space: \(editor.frame)")
+            try check(!input.send.isEnabled && input.sendVisible, "empty draft lost its inactive send button")
             input.replace("可发送")
             view.layoutSubtreeIfNeeded()
             let bar = input.bar
             let send = input.send.convert(input.send.bounds, to: bar)
-            let plus = bar.rootView.examples.convert(bar.rootView.examples.bounds, to: bar)
+            let draft = scroll.convert(scroll.bounds, to: bar)
+            let plus = bar.rootView.addFile.convert(bar.rootView.addFile.bounds, to: bar)
             try check(scroll.contentSize.height == 32 && !bar.isHiddenOrHasHiddenAncestor &&
-                      input.send.isDescendant(of: bar) && bar.rootView.examples.isDescendant(of: bar) &&
+                      input.send.isDescendant(of: bar) && bar.rootView.addFile.isDescendant(of: bar) &&
                       bar.bounds.contains(send) && bar.bounds.contains(plus) && send.width >= 32 &&
                       abs(send.midY - bar.bounds.midY) <= 1 && abs(send.midY - plus.midY) <= 1 &&
-                      send.minX - plus.maxX >= 180 && bar.frame.minY > scroll.frame.maxY,
-                      "single-line editor and controls out of alignment \(plus) \(send) \(bar.frame)")
+                      abs(draft.midY - send.midY) >= 54 && draft.minX == 21 &&
+                      abs(bar.bounds.maxX - draft.maxX - 21) <= 1 && draft.width >= 180,
+                      "editor and pinned controls out of alignment \(plus) \(send) \(bar.frame)")
             input.replace("Hello")
             view.layoutSubtreeIfNeeded()
             try check(matchesFace(input.input.font, expected: NSFont.systemFont(ofSize: 15), sample: "H"),
@@ -265,18 +264,14 @@ struct ShellChecks {
             let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
             try check(matchesFace(input.input.font, expected: NSFont.systemFont(ofSize: 15), sample: "编") && line.height == 24,
                       "draft font or line height \(String(describing: input.input.font)) \(line.height)")
-            try check(scroll.contentSize.height >= 100 && scroll.contentSize.height <= min(192, floor(view.bounds.height * 0.24)),
+            try check(scroll.contentSize.height == floor(view.bounds.height * 0.15) &&
+                      input.frame.maxY < view.status.frame.minY,
                       "long draft covered the conversation")
             resize(view, 1100, 1200)
             try check((180...192).contains(scroll.contentSize.height), "long draft ignored tall viewport cap")
             input.replace("")
             resize(view, 640, 480)
         }
-        try check(input.workspace.superview === input.location && input.branch.superview === input.location &&
-                  input.workspace.frame.maxX < input.branch.frame.minX &&
-                  input.branch.frame.maxX <= input.location.bounds.maxX &&
-                  input.location.frame.height == 28 && abs(input.location.frame.midX - input.bounds.midX) <= 0.5,
-                  "long project and branch labels did not share a centered 28 pt group")
         try check(!input.send.isEnabled && input.send.pointer == NSCursor.arrow, "disabled cursor")
         input.replace("光标停在发送上")
         view.update(try state(false))
@@ -285,28 +280,25 @@ struct ShellChecks {
                   "unavailable draft lost its disabled send action")
         let ready = try state()
         try checkHover(input.send) { view.update(ready) }
-        try checkHover(input.bar.rootView.examples)
+        try checkHover(input.bar.rootView.addFile)
         try check(view.error.frame.minX == 16 && view.error.frame.maxX == 624 &&
                   view.error.frame.maxY < input.frame.minY, "banner margin")
         view.error.dismiss.performClick(nil)
         try check(view.error.isHidden, "dismiss")
-        let button = input.bar.rootView.examples
-        let label = "添加附件或插入示例提问"
+        let button = input.bar.rootView.addFile
+        let label = "添加图片或文本文件…"
         try check(button.accessibilityLabel() == label, "plus button omits attachments from accessibility")
         try check(button.toolTip == label, "plus button omits attachments on hover")
-        guard button.isDescendant(of: input.bar),
-              let menu = button.menu, menu.numberOfItems == 5 else { throw InspectionFailure("missing prompt menu") }
+        try check(button.isDescendant(of: input.bar) && button.menu == nil, "plus still opens a menu")
+        let starters = view.starters.subviews.compactMap { $0 as? Action }
         let examples = ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"]
-        try check(menu.items.prefix(3).map(\.title) == examples && menu.items[3].isSeparatorItem, "changed examples")
-        let files = menu.items[4]
-        try check(files.isEnabled && files.target === input && files.action == #selector(Composer.chooseAttachments)
-                  && files.title.contains("添加图片"), "missing file action")
+        try check(starters.map { $0.accessibilityLabel() } == examples, "changed examples")
         var sent = false
         input.onSubmit = { _ in sent = true }
         for (index, example) in examples.enumerated() {
             input.replace("甲乙丙")
             input.input.setSelectedRange(NSRange(location: 1, length: 1))
-            menu.performActionForItem(at: index)
+            starters[index].perform?()
             let text = "甲" + example + "丙"
             try check(input.input.string == text && !sent, "example overwrote draft or auto-submitted")
         }
@@ -319,10 +311,10 @@ struct ShellChecks {
         }
         func stableSurface() throws {
             view.layoutSubtreeIfNeeded()
-            try check(panels().first === original && !original.isHidden && original.frame == expectedSurface() &&
+            try check(panels().first === original && !original.isHidden && original.frame == input.bounds &&
                       original.subviews == [backing] && !backing.isHidden && backing.frame == original.bounds &&
                       backing.paintedColor?.matches(view.look.palette.composer) == true &&
-                      original.layer?.cornerRadius == 32 && backing.radius == 32,
+                      original.layer?.cornerRadius == 26 && backing.radius == 26,
                       "restoring a session replaced or detached the editor backing")
             try check(input.input.string == "可以发送" && window.firstResponder === input.input,
                       "surface switch reset the draft or insertion focus")
@@ -343,13 +335,14 @@ struct ShellChecks {
         try stableSurface()
         view.update(chat)
         try stableSurface()
-        try check(panels().count == 1 && input.location.isHidden, "second layer in conversation")
+        try check(panels().count == 1 && input.location.isHidden && !view.strip.openSide.isHidden,
+                  "conversation retained a second layer or the welcome location")
         let sources = panels().flatMap(\.subviews).compactMap { $0 as? DesktopHost }.filter { !$0.isHidden }
         try check(sources.count == 1 && sources.first?.paintedColor?.matches(view.look.palette.composer) == true,
                   "chat lost single composer surface or retained the wrong theme")
         chat.rights = .observe
         view.update(chat)
-        menu.performActionForItem(at: 1)
+        starters[1].perform?()
         try check(!button.isEnabled && input.input.string == "可以发送" && !sent, "read-only example insertion")
         try check(input.sendVisible && input.sendPresentation == .locked && !input.send.isEnabled,
                   "a read-only draft must remain visibly locked")
@@ -689,34 +682,25 @@ struct ShellChecks {
         try FileManager.default.createDirectory(at: lab, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let isolated = try ServiceLaunch.current([], environment: ["HOME": lab.path])
-        try check(regular.mode == .oauth && isolated.mode == regular.mode &&
-                  isolated.root != regular.root && isolated.workspace != regular.workspace,
-                  "a different home changed the personal login mode")
-
-        let profile = regular.root.deletingLastPathComponent().appendingPathComponent("kimi", isDirectory: true)
-        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        let selector = "kimi-code/k3.2-flash"
-        let personal = try ServiceLaunch.local(home: home, project: nil, selection: selector, profileName: profile.lastPathComponent)
-        let reopened = try ServiceLaunch.current([], environment: environment)
-        try check(personal.mode == .personal(selector) && personal.root == profile && reopened.root == regular.root &&
-                  reopened.mode == regular.mode, "the legacy profile changed the default personal launch")
+        try check(isolated.root != regular.root && isolated.workspace != regular.workspace,
+                  "a different home reused the original data")
         let external = try ServiceLaunch.current(["--workspace", isolated.workspace.path], environment: environment)
-        try check(external.mode == .browse && external.root != regular.root && external.root != isolated.root &&
-                  external.workspace == isolated.workspace, "an explicit workspace inherited a personal provider")
-        let loop = try ServiceLaunch(root: home, workspace: regular.workspace, mode: .loopback(12345))
-        try check(loop.mode == .loopback(12345) && loop.root == home && loop.root != personal.root, "loopback changed profile")
+        let picked = try regular.selectingWorkspace(isolated.workspace)
+        let withSeparator = try ServiceLaunch.current(["--workspace", isolated.workspace.path + "/"], environment: environment)
+        try check(external.root != regular.root && external.root != isolated.root && external.workspace == isolated.workspace &&
+                  picked.root == external.root && picked.workspace == external.workspace &&
+                  withSeparator.root == external.root && withSeparator.workspace == external.workspace,
+                  "explicit directory and folder picker disagree on the workspace")
         var live = try state()
-        let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","project":true}"#
+        let service = #"{"configured":true,"running":false,"stopping":false,"active":0,"model":"测试模型","workspace":"/workspace"}"#
         live.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(service.utf8))
-        for (status, label) in [(live, "本地项目"), (try state(), "需确认")] {
+        for status in [live, try state()] {
             view.update(status)
             view.layoutSubtreeIfNeeded()
             let bar = view.editor.bar
             try check(!bar.isHiddenOrHasHiddenAncestor, "missing model bar")
-            try check(bar.rootView.permission == label, "wrong capability, expected \(label)")
             try check(bar.rootView.model == status.service?.model, "service title replaced with \(bar.rootView.model)")
-            if status.service?.project == true && status.service?.model == "测试模型" {
+            if status.service?.model == "测试模型" {
                 let menu = view.completions.modelsMenu
                 view.editor.input.insertText("保留草稿", replacementRange: NSRange(location: 0, length: 0))
                 try check(menu.selected == nil && menu.options.isEmpty && !bar.rootView.canChoose,
@@ -734,8 +718,8 @@ struct ShellChecks {
         view.update(longName)
         view.layoutSubtreeIfNeeded()
         let editor = view.editor, bar = editor.bar
-        let plus = bar.rootView.examples, send = editor.send
-        try check(bar.rootView.model == title && !editor.sendVisible && !send.isEnabled && plus.isEnabled,
+        let plus = bar.rootView.addFile, send = editor.send
+        try check(bar.rootView.model == title && editor.sendVisible && !send.isEnabled && plus.isEnabled,
                   "long model changed the empty narrow toolbar")
         let draft = "保留草稿"
         editor.replace(draft)
@@ -762,19 +746,19 @@ struct ShellChecks {
                   editor.input.string == draft && bar.rootView.model == title,
                   "closing the profile lost the model title, toolbar state or draft")
         let away = home.appendingPathComponent("away")
-        try FileManager.default.moveItem(at: profile, to: away)
-        try FileManager.default.createSymbolicLink(at: profile, withDestinationURL: away)
+        try FileManager.default.moveItem(at: external.root, to: away)
+        try FileManager.default.createSymbolicLink(at: external.root, withDestinationURL: away)
         do {
-            _ = try ServiceLaunch.local(home: home, project: nil, selection: selector, profileName: profile.lastPathComponent)
-            throw InspectionFailure("followed redirected model directory")
+            _ = try ServiceLaunch.current(["--workspace", isolated.workspace.path], environment: environment)
+            throw InspectionFailure("followed redirected workspace storage")
         } catch ClientError.unsafeProfile {}
-        for name in [nil, "absent", "../away"] {
+        for flags in [["--personal", "retired"], ["--browse"], ["--loopback"], ["--loopback", "--project"]] {
             do {
-                _ = try ServiceLaunch.local(home: home, project: nil, selection: "unavailable", profileName: name)
-                throw InspectionFailure("explicit model selection fell back to another profile")
+                _ = try ServiceLaunch.current(flags, environment: environment)
+                throw InspectionFailure("accepted a retired session launch flag")
             } catch ClientError.unsafeProfile {}
         }
-        return [regular.root.lastPathComponent, isolated.root.lastPathComponent, personal.root.lastPathComponent,
-                personal.workspace.lastPathComponent]
+        return [regular.root.lastPathComponent, isolated.root.lastPathComponent, external.workspace.lastPathComponent,
+                picked.workspace.lastPathComponent]
     }
 }

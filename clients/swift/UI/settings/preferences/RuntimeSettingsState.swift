@@ -14,7 +14,7 @@ enum PreferenceSection: String, CaseIterable, Identifiable {
         case .accounts: ("供应商与账号", "person.2", "连接服务、切换或固定身份")
         case .models: ("模型", "cpu", "默认角色、本轮选择与回退")
         case .usage: ("用量与额度", "chart.bar", "查看余额、预算和请求明细")
-        case .access: ("权限与信任", "checkmark.shield", "查看项目授权、收紧工具权限和管理命名密钥")
+        case .access: ("权限与信任", "checkmark.shield", "查看审批设置与配置来源")
         case .omp: ("omp 设置", "slider.horizontal.3", "检查运行设置及其生效范围")
         case .config: ("配置来源", "doc.text", "核对本机偏好、会话选择与项目配置")
         }
@@ -53,12 +53,12 @@ enum PreferenceSection: String, CaseIterable, Identifiable {
 }
 
 enum TrustSection: String, CaseIterable, Identifiable {
-    case tools = "工具权限", layers = "配置来源", paths = "内部标识", secrets = "命名密钥"
+    case tools = "审批设置", layers = "配置来源", paths = "内部标识"
     var id: String { rawValue }
 }
 
 enum PreferenceDecision: Equatable {
-    case discard(SettingsRoute?), domains, policy, secret(SecretAction)
+    case discard(SettingsRoute?), domains
 }
 
 @MainActor
@@ -71,20 +71,18 @@ final class RuntimeSettings: ObservableObject {
     let draft: DesktopDefaults.Draft?
     var look: DesktopAppearance { context.look }
     var options: DesktopOptions { draft?.preview ?? look.savedOptions }
-    var project: Bool { context.session.service?.project == true }
     var active: Bool {
         !disposed && client === context.connection && context.conversation == conversation && client?.connected == true
     }
     var writable: Bool { loaded && active && context.editable && browser?.current?.writable == true }
-    var canEditLocal: Bool { writable && draft != nil && !busy && secretTicket == nil }
+    var canEditLocal: Bool { writable && draft != nil && !busy }
     var listing: SettingsListing? { active ? browser?.listing : nil }
     var changedLocal: Bool { draft?.current != draft?.preview }
     var changedSDK: Bool { browser?.preview != nil }
-    var changedPolicy: Bool { browser?.edits.contains { $0.tool != nil } == true }
-    var dirty: Bool { changedLocal || changedSDK || secretTicket != nil }
+    var dirty: Bool { changedLocal || changedSDK }
     var canApply: Bool {
         writable && dirty && !busy && !expired && recorder?.recording == nil && recorder?.validating != true &&
-            recorder?.preview.canApply != false && (secretTicket == nil || context.session.focused) &&
+            recorder?.preview.canApply != false &&
             (!changedSDK || browser?.canApply == true)
     }
     var model: ModelOption? { catalog?.items.first { $0.id == catalog?.model } }
@@ -110,10 +108,6 @@ final class RuntimeSettings: ObservableObject {
     var keyGeneration = 0
     @Published var catalog: ModelCatalog?
     @Published var providers: ProviderDirectory?
-    @Published var aliases: SecretList?
-    @Published var secretTicket: SecretTicket?
-    @Published var reference: ProtectedEntry?
-    @Published var secretNotice: String?
     @Published var loaded = false
     @Published var expired = false
     private var started = false
@@ -168,7 +162,6 @@ final class RuntimeSettings: ObservableObject {
             self.catalog = client.supportsModels ? try? await client.models(self.conversation) : nil
             self.providers = client.supportsProviders ? try? await client.providers(self.conversation) : nil
             try self.check()
-            if self.section == .access && self.access == .secrets { await self.readSecrets() }
         }
     }
 
@@ -187,9 +180,6 @@ final class RuntimeSettings: ObservableObject {
             do { try await operation() }
             catch {
                 guard !self.disposed else { return }
-                self.aliases = nil
-                self.reference = nil
-                self.secretTicket = nil
                 self.decision = nil
                 self.notice = Self.explain(error)
                 if !self.active || self.browser?.current == nil || error as? ClientError == .service("stale_version") ||
@@ -233,9 +223,6 @@ final class RuntimeSettings: ObservableObject {
         pathFilter = nil
         section = destination
         access = target
-        if destination == .access && target == .secrets && !busy {
-            perform { await self.readSecrets() }
-        }
     }
 
     func reveal(_ row: SettingRow) {
@@ -302,14 +289,8 @@ final class RuntimeSettings: ObservableObject {
         recorder?.cancel()
         draft?.cancel()
         look.endPreview(owner: owner)
-        let ticket = secretTicket, client = client, browser = browser
-        aliases = nil
-        reference = nil
-        secretTicket = nil
-        Task {
-            if let ticket { _ = try? await client?.finishNamedSecret(ticket, confirm: false) }
-            try? await browser?.cancel()
-        }
+        let browser = browser
+        Task { try? await browser?.cancel() }
     }
 
     func scheduleExpiry(_ expires: Int?) {

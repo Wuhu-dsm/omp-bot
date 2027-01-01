@@ -11,15 +11,15 @@ struct ProjectDriver {
     var input: InputText { editor.input }
     var models: ModelMenu { body.completions.modelsMenu }
 
-    init(root: URL, assets: URL, workspace: URL? = nil, requireCurrent: Bool = true) async throws {
+    init(root: URL, assets: URL, workspace: URL? = nil) async throws {
         self.root = root
         let defaults = DesktopDefaults(root: root)
         let look = try DesktopAppearance(directory: assets, defaults: defaults)
         client = ChatWindow(look: look, root: root, defaults: defaults,
                             workspace: workspace ?? root.appendingPathComponent("workspace"),
-                            branch: "合成项目", project: true, prepare: {})
+                            branch: "合成项目", requiresWorkspace: true, prepare: {})
         try await client.open()
-        try await wait { !models.options.isEmpty && (!requireCurrent || editor.modelReady) }
+        try await wait { !models.options.isEmpty && editor.modelReady }
         try check(!client.window.isVisible && client.window.makeFirstResponder(input), "project editor unavailable")
     }
 
@@ -84,15 +84,13 @@ func projectJourney(_ action: String, root: URL, assets: URL) async throws -> An
     if action.hasPrefix("journey-project-task-") && action != "journey-project-task-choice" {
         return try await projectTask(action, root: root, assets: assets)
     }
-    let absent = action == "journey-project-missing-default"
-    let driver = try await ProjectDriver(root: root, assets: assets, requireCurrent: !absent)
+    let driver = try await ProjectDriver(root: root, assets: assets)
     defer { driver.client.window.close() }
-    if action.hasPrefix("journey-project-window-") { return try await driver.settingsJourney(action) }
     if action == "journey-project-welcome-pin" { return try await driver.pinWelcome() }
     if action == "journey-project-task-choice" { return try await driver.taskOverride() }
     if action == "journey-project-selector-effort" { return try await driver.selectorEffort() }
-    if absent || action == "journey-project-selector" {
-        return try await driver.checkSelector(missing: absent)
+    if action == "journey-project-selector" {
+        return try await driver.checkSelector()
     }
     let body = driver.body, editor = body.editor, session = driver.session
     let pro = "k3.1-pro", standard = "k3.2-flash"
@@ -178,6 +176,7 @@ func projectJourney(_ action: String, root: URL, assets: URL) async throws -> An
         try check(session.selection == nil && session.conversations.isEmpty, "welcome choice created a conversation")
         try driver.submit("仅首轮", once: pro, direction: 123)
         try await wait { session.streaming == "首段" && editor.interruptible }
+        try check(editor.input.accessibilityLabel() == "还想补充什么？", "active draft uses the idle placeholder")
         try check(session.active?.model == pro && session.active?.effort == "low" &&
                   body.status.usageButton.toolTip?.contains("Pro") == true && body.status.usageButton.toolTip?.contains("低") == true, "active target hidden")
         driver.client.window.makeFirstResponder(driver.input)
@@ -454,7 +453,6 @@ extension ProjectDriver {
 
 private struct ProjectAction: Decodable {
     let workspace: URL
-    let port: UInt16
     let file: String
 }
 
@@ -465,17 +463,15 @@ private func projectTask(_ action: String, root: URL, assets: URL) async throws 
     if action.hasSuffix("picker") {
         let driver = try await ProjectDriver(root: root, assets: assets)
         defer { driver.client.window.close() }
-        let grant = try ServiceLaunch(root: root, workspace: root.appendingPathComponent("workspace"),
-                                      mode: .project(selection.port))
+        let launch = try ServiceLaunch(root: root, workspace: root.appendingPathComponent("workspace"))
         driver.type("留在原窗口的草稿")
         var target: ServiceLaunch?
-        driver.body.bindProjectPicker(grant, choose: { _, directory, choose in
-            if directory == grant.workspace { choose(selection.workspace) }
+        driver.body.bindWorkspacePicker(launch, choose: { _, directory, choose in
+            if directory == launch.workspace { choose(selection.workspace) }
         }) { target = $0 }
         let button = try projectChild(driver.editor.workspace, Action.self)
         button.performClick(nil)
-        guard let target, target.isProject, target.projectPort == selection.port,
-              target.workspace == selection.workspace, driver.input.string == "留在原窗口的草稿",
+        guard let target, target.workspace == selection.workspace, driver.input.string == "留在原窗口的草稿",
               driver.session.selection == nil else { throw InspectionFailure("opening a project lost its origin") }
         return [target.root.path, target.workspace.path]
     }

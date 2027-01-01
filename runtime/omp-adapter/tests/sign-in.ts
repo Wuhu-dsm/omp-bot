@@ -1,5 +1,4 @@
 // No access to user profiles, real credentials, browsers or the network.
-import { isolatedSessionOptions } from "../src/session-setup.ts";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 
@@ -38,12 +37,11 @@ if (process.argv[2] === "directory") {
   const modelRegistry = new ModelRegistry(auth, join(agent, "models.yml"),
     { ignoreLocalModelConfig: true, cacheDbPath: ":memory:", settings });
   await modelRegistry.refresh("offline");
-  const model = modelRegistry.find(process.argv[3], process.argv[4]);
-  if (!model) throw Error("missing_authorized_model");
+  const [model] = modelRegistry.getAll();
+  if (!model) throw Error("missing_sdk_model");
   const { session } = await createAgentSession({
     model, deferInteractiveStartupWork: true,
     cwd, agentDir: agent, settings, modelRegistry, sessionManager: SessionManager.inMemory(cwd),
-    ...isolatedSessionOptions(),
   });
   try {
     const marker = crypto.randomUUID();

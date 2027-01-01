@@ -11,6 +11,7 @@ final class StatusBar: Plane {
     weak var contextAnchor: NSView?
     private(set) var overlay: UsageOverlay?
     private var conversation: String?
+    private var selection: NSRange?
     let memory = ActionLabel()
     private var hostNotice = false
 
@@ -41,12 +42,13 @@ final class StatusBar: Plane {
         }
         if usage.report != report {
             usage.report = report
-            overlay?.needsLayout = true
+            overlay?.reportChanged()
         }
     }
 
     func showUsage(_ section: UsageState.Section = .overview) {
         guard let workspace = window?.contentView as? Workspace, workspace.state.approval == nil,
+              section != .context || !workspace.editor.holdingSessionTools && !workspace.editor.input.hasMarkedText(),
               workspace.state.review == nil, !workspace.backdrop.coveredByPanel else { return }
         workspace.completions.dismiss()
         usage.section = section
@@ -56,7 +58,10 @@ final class StatusBar: Plane {
             closeUsage()
         }
         overlay = panel
-        if section == .context { workspace.editor.anchor = panel }
+        if section == .context {
+            selection = workspace.editor.input.selectedRange()
+            workspace.editor.anchor = panel
+        }
         panel.frame = workspace.bounds
         panel.autoresizingMask = [.width, .height]
         workspace.addSubview(panel)
@@ -64,6 +69,11 @@ final class StatusBar: Plane {
         window?.makeFirstResponder(nil)
         usage.isPresented = true
         usage.load()
+    }
+
+    func escapeUsage() {
+        if let overlay, let expanded = overlay.expanded { overlay.toggle(expanded) }
+        else { closeUsage() }
     }
 
     func closeUsage(restoreFocus: Bool = true) {
@@ -77,8 +87,11 @@ final class StatusBar: Plane {
         panel.removeFromSuperview()
         if restoreFocus, let window, let workspace = window.contentView as? Workspace,
            workspace.editor.input.isEditable, !workspace.editor.input.isHiddenOrHasHiddenAncestor {
-            window.makeFirstResponder(workspace.editor.input)
+            let input = workspace.editor.input
+            window.makeFirstResponder(input)
+            if let selection, NSMaxRange(selection) <= input.string.utf16.count { input.setSelectedRange(selection) }
         }
+        selection = nil
     }
 
     func apply() {

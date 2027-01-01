@@ -22,5 +22,4 @@ if (
   hook !== "afterFinish"
 )
   throw Error("bad hook");
-serve({ diagnostics: true, ...(hook !== "none" && { [hook]: barrier }) },
-  process.argv.includes("--project") ? loadOptions(["--loopback", "--project"]) : undefined);
+serve({ diagnostics: true, ...(hook !== "none" && { [hook]: barrier }) }, loadOptions());

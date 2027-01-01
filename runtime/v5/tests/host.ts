@@ -9,22 +9,24 @@ import { Peer, run, until, alive, type Lab } from "./fixture.ts";
 export const localOnly = "(version 1)(allow default)(deny network-outbound (remote ip \"*:*\"))" +
   "(allow network-outbound (remote ip \"localhost:*\"))";
 
-export function launch(options: Options, args: string[] = ["--browse"], env: Record<string, string> = {}) {
-  const personal = args.length === 0 || args.includes("--personal");
+export type FixtureOptions = Options & { port: number };
+
+export function launch(options: Options | FixtureOptions, env: Record<string, string> = {}) {
+  const fixture = "port" in options && options.port ? options : undefined;
+  const sdkRoot = fixture ? fixtureSdkRoot(fixture) : options.sdkRoot;
   return Bun.spawn(
     [
-      ...(personal ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
+      ...(!fixture ? ["/usr/bin/sandbox-exec", "-p", localOnly] : []),
       process.execPath,
       "--no-env-file",
       join(import.meta.dir, "../host/main.ts"),
-      ...args,
     ],
-    { cwd: options.p.workspace, env: { ...childEnv(options), ...env }, stdout: "pipe", stderr: "pipe" },
+    { cwd: options.p.workspace, env: { ...childEnv({ ...options, sdkRoot }), ...env }, stdout: "pipe", stderr: "pipe" },
   );
 }
 
-export async function start(options: Options, loopback = false) {
-  const child = launch(options, loopback ? ["--loopback"] : ["--browse"]);
+export async function start(options: Options | FixtureOptions) {
+  const child = launch(options);
   if ((await child.exited) !== 0) throw Error(await new Response(child.stderr).text());
   return JSON.parse(await new Response(child.stdout).text()) as { epoch: number; version: number };
 }
@@ -38,7 +40,7 @@ export function instance(options: Options, role = "server") {
   };
 }
 
-export async function attach(options: Options, conversation?: string, capabilities = ["desktop"]) {
+export async function attach(options: Options, conversation?: string, capabilities = ["desktop", "tools"]) {
   const s = connect(options.p.api);
   await new Promise<void>((ok, fail) => s.once("connect", ok).once("error", fail));
   const peer = new Peer(s);
@@ -51,15 +53,24 @@ export async function attach(options: Options, conversation?: string, capabiliti
   return peer;
 }
 
-export async function withPrivateProfile<T>(testBody: (opts: Options & { port: number }) => Promise<T>, { desktop = false } = {}) {
+export async function withPrivateProfile<T>(testBody: (opts: FixtureOptions) => Promise<T>, { desktop = false } = {}) {
   const root = mkdtempSync(desktop ? "/Users/Shared/ob-host-" : "/private/tmp/ob-host-");
   const p = profile(desktop ? join(root, "Library", "Application Support", "omp-bot", "default") : root);
-  const options = { p, sdkRoot: process.env.V5_SDK_ROOT!, port: 17238, approvalMs: 5000, idleMs: 1000 };
+  const options = { p, sdkRoot: process.env.V5_SDK_ROOT!, port: 0, approvalMs: 5000, idleMs: 1000 };
+  let failed = false;
   try {
     return await testBody(options);
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    if (existsSync(p.api) && existsSync(join(p.bot, "server.instance"))) await stopPrivateService(options);
-    rmSync(root, { recursive: true, force: true });
+    try {
+      if (existsSync(p.api) && existsSync(join(p.bot, "server.instance"))) await stopPrivateService(options);
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      if (!failed) throw error;
+      console.error("fixture shutdown", error);
+    }
   }
 }
 
@@ -75,7 +86,7 @@ export async function withModel(body: Parameters<typeof run>[0], setup?: (lab: L
   return run(async (lab) => {
     lab.options.idleMs = 1500;
     await setup?.(lab);
-    await start(lab.options, true);
+    await start(lab.options);
     try {
       await body(lab);
     } catch (error) {
@@ -105,42 +116,76 @@ export function preloadSdk(opts: Options, script: string) {
   const sdkRoot = mkdtempSync(join(opts.p.root, "sdk-"));
   symlinkSync(join(opts.sdkRoot, "packages"), join(sdkRoot, "packages"));
   const preload = join(sdkRoot, "preload.ts");
-  writeFileSync(preload, script);
+  const inherited = join(opts.sdkRoot, "preload.ts");
+  const inheritedLine = "preload = [" + JSON.stringify(inherited) + "]\n";
+  const config = readFileSync(join(opts.sdkRoot, "bunfig.toml"), "utf8");
+  const layered = config.startsWith(inheritedLine);
+  writeFileSync(preload, (layered ? "await import(" + JSON.stringify(inherited) + ");\n" : "") + script);
   writeFileSync(join(sdkRoot, "bunfig.toml"),
-    "preload = [" + JSON.stringify(preload) + "]\n" + readFileSync(join(opts.sdkRoot, "bunfig.toml"), "utf8"));
+    "preload = [" + JSON.stringify(preload) + "]\n" + (layered ? config.slice(inheritedLine.length) : config));
   return sdkRoot;
 }
 
-export function redirectSdk(opts: Options, url: URL, pauseRegistration = true, reads: readonly string[] = []) {
-  return preloadSdk(opts, `
-    import { promises, writeFileSync, existsSync } from "node:fs";
-    const write = promises.writeFile;
-    const hold = import.meta.dir + "/registration";
-    promises.writeFile = async (path, ...rest) => {
-      if (${pauseRegistration} && String(path).endsWith("/secret-placeholder.key")) {
-        promises.writeFile = write;
-        writeFileSync(hold, "");
-        const timeout = AbortSignal.timeout(12000);
-        while (existsSync(hold)) {
-          timeout.throwIfAborted();
-          await Bun.sleep(10);
-        }
+export const loopbackModelRole = "modelRoles:\n  default: kimi-code/k3.2-flash\n";
+
+export function seedLoopbackModels({ agent }: Options["p"]) {
+  const models = join(agent, "models.yml");
+  if (!existsSync(models) && !existsSync(join(agent, "models.yaml")) && !existsSync(join(agent, "models.json"))) {
+    writeFileSync(models, "providers:\n  kimi-code:\n    auth: none\n  openai:\n    auth: none\n", { mode: 0o600 });
+  }
+}
+
+const fixtureRoots = new Map<string, string>();
+
+export function fixtureSdkRoot(options: FixtureOptions, local = new URL("http://127.0.0.1:" + options.port)) {
+  if (local.protocol !== "http:" || local.hostname !== "127.0.0.1" || !Number(local.port) ||
+      local.username || local.password)
+    throw Error("SDK transport fixture requires a local HTTP service");
+  const key = JSON.stringify([options.p.root, options.sdkRoot, local.origin]);
+  const existing = fixtureRoots.get(key);
+  if (existing) return existing;
+  const sdkRoot = preloadSdk(options, `
+    const send = globalThis.fetch;
+    const local = ${JSON.stringify(local.origin)};
+    const endpoints = new Map([
+      ["https://api.kimi.com/coding/v1/messages", "/v1/messages"],
+      ["https://api.openai.com/v1/responses", "/v1/responses"],
+    ]);
+    globalThis.fetch = (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      const endpoint = request.method === "POST" && endpoints.get(url.origin + url.pathname);
+      if (endpoint) return send(local + endpoint, {
+        method: request.method, redirect: "error", body: request.body, signal: request.signal,
+        headers: { source: url.origin + url.pathname, "content-type": "application/json" },
+      });
+      if (url.origin === local && url.pathname.startsWith("/v1/default/banks/")) {
+        const headers = new Headers(request.headers);
+        headers.delete("authorization");
+        headers.delete("x-api-key");
+        return send(request, { headers, redirect: "error" });
       }
-      return write(path, ...rest);
+      return Promise.resolve(new Response(null, { status: 403 }));
     };
+  `);
+  fixtureRoots.set(key, sdkRoot);
+  return sdkRoot;
+}
+
+export function redirectSdk(opts: Options, url: URL, reads: readonly string[] = []) {
+  return preloadSdk(opts, `
     const send = globalThis.fetch;
     const readEndpoints = new Set(${JSON.stringify(reads)});
     globalThis.fetch = (input, init) => {
       const request = new Request(input, init);
       const expected = request.method === "POST" || request.method === "GET" && readEndpoints.has(request.url);
       const address = new URL(request.url);
-      const source = request.redirect === "error" && expected ? request.url :
+      const source = expected ? request.url :
         request.method + " " + address.origin + address.pathname + " [" + request.redirect + "]";
       const headers = { source, auth: Bun.hash(request.headers.get("authorization") ?? "").toString() };
       const encoding = request.headers.get("content-encoding");
       if (encoding) headers["content-encoding"] = encoding;
-      return send("${url}", { method: "POST", redirect: request.redirect, body: request.body,
-        headers });
+      return send("${url}", { method: "POST", redirect: request.redirect, body: request.body, headers });
     };
   `);
 }
@@ -190,16 +235,21 @@ export function errorReply(type: string, token: string, status?: number) {
 }
 
 export async function seedCredentials(options: Options,
-  credentials: ({ provider: string } & ({ access: string } | { key: string }))[]) {
+  credentials: ({ provider: string } & ({ access: string } | { key: string }))[], replaceProvider?: string) {
+  if (replaceProvider && credentials.some(row => row.provider !== replaceProvider))
+    throw Error("SDK fixture credential has a different provider");
   const storage = join(options.sdkRoot, "packages/ai/src/auth/sqlite-credential-store.ts");
   const child = Bun.spawn([process.execPath, "--no-env-file", "--no-install", "-e", `
     import { SqliteAuthCredentialStore } from ${JSON.stringify(storage)};
     const store = await SqliteAuthCredentialStore.open(${JSON.stringify(oauthStore(options.p, true))});
     try {
-      for (const { provider, ...entry } of ${JSON.stringify(credentials)})
-        await store.upsertAuthCredential(provider, "key" in entry ? { type: "api_key", key: entry.key, source: "login" } : {
-          type: "oauth", access: entry.access, refresh: entry.access, expires: Date.now() + 3600000,
-        });
+      const entries = ${JSON.stringify(credentials)};
+      const replaceProvider = ${JSON.stringify(replaceProvider)};
+      const credential = entry => "key" in entry ? { type: "api_key", key: entry.key, source: "login" } : {
+        type: "oauth", access: entry.access, refresh: entry.access, expires: Date.now() + 3600000,
+      };
+      if (replaceProvider) await store.replaceAuthCredentials(replaceProvider, entries.map(credential));
+      else for (const entry of entries) await store.upsertAuthCredential(entry.provider, credential(entry));
     } finally { store.close(); }
   `], { env: childEnv(options), cwd: options.p.home, stderr: "pipe" });
   expect(await child.exited, await new Response(child.stderr).text()).toBe(0);

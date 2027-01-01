@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>年糕 B · 会话组件资产</title>
+<link rel="stylesheet" href="NianGao.css">
+</head>
+<body>
+<main>
+<header><h1>会话组件</h1><button type="button" id="theme" aria-pressed="false">深色外观</button></header>
+<section aria-labelledby="progressTitle">
+  <div class="section-head"><h2 id="progressTitle">年糕进度</h2><button type="button" id="next">切换阶段</button></div>
+  <div class="stage">
+    <div class="presence">
+      <div class="actor"><img id="actor" alt="" src="../../../../assets/desktop/niangao/work.webp"></div>
+      <div class="capsule">
+        <strong>年糕</strong>
+        <div class="progress" id="progress" data-state="running">
+          <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="phase" role="status">查找计时入口</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="section-head"><h2>会话行</h2></div>
+  <div class="session-list">
+    <div class="session picked"><img src="clock.svg" alt=""><span>专注钟后台校准</span><span class="progress" data-state="running" aria-label="执行中" role="img"><span class="mark"><i></i><i></i><i></i></span></span></div>
+    <div class="session"><img src="landscape.svg" alt=""><span>西湖散步手记</span></div>
+    <div class="session"><img src="checklist.svg" alt=""><span>整理本周周报</span></div>
+  </div>
+</section>
+<section>
+  <div class="section-head"><h2>输入工具</h2></div>
+  <div class="composer" aria-label="输入框空闲示例">
+    <div class="placeholder">想让年糕做点什么？</div>
+    <div class="tools">
+      <img class="icon" src="../../../../assets/desktop/niangao/composer-plus.svg" width="18" height="18" alt="上传附件">
+      <span class="model"><img src="../../../../assets/desktop/providers/provider-openai-codex.svg" width="18" height="18" alt="OpenAI Codex">GPT-6.2 Sol</span>
+      <span class="space"></span>
+      <span>免确认</span><span class="context">◔ 25%</span>
+      <span class="send" aria-label="发送">↑</span>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="section-head"><h2>年糕资料</h2><button type="button" id="placement" aria-pressed="false">查看分屏浮层</button></div>
+  <div class="profile-sample" id="profile">
+    <div class="veil-sample" aria-hidden="true"></div>
+    <div class="preview-sample">预览保留在右侧</div>
+    <div class="sheet">
+      <img class="sheet-close icon" src="../../../../assets/desktop/niangao/i-close.svg" width="20" height="20" alt="">
+      <div class="sheet-actor">
+        <img src="../../../../assets/desktop/niangao/idle.webp" alt="" width="128" height="128">
+        <span class="sheet-edit"><img class="icon" src="../../../../assets/desktop/niangao/i-pr-pen.svg" alt="编辑外观" width="16" height="16"></span>
+      </div>
+      <strong>年糕</strong>
+      <div class="online"><img src="../../../../assets/desktop/niangao/i-pr-bolt.svg" alt="" width="14" height="14">已连接</div>
+      <div class="sheet-tabs" aria-label="资料页签">
+        <span class="chosen"><img class="icon" src="../../../../assets/desktop/niangao/i-pr-list.svg" width="16" height="16" alt="动态"></span>
+        <span><img class="icon" src="../../../../assets/desktop/niangao/i-pr-shield.svg" width="16" height="16" alt="权限"></span>
+        <span><svg class="line-icon" width="16" height="16" viewBox="0 0 24 24" role="img" aria-label="会话信息"><path d="M5 6c3-5 11-5 14 0M3 12c2-9 15-10 18 0M6 20c-3-7-.2-13 6-13 6 0 7 8 9 10M10 22c-4-6-3-12 2-12 4 0 3 7 7 10M14 22c-3-4-4-9-2-9 2 0 2 5 5 8"/></svg></span>
+        <span><svg class="line-icon" width="16" height="16" viewBox="0 0 24 24" role="img" aria-label="消息"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m3 6 7 6a3 3 0 0 0 4 0l7-6"/></svg></span>
+      </div>
+      <div class="sheet-feed"><b>今天</b><div class="sheet-row"><img class="icon" src="../../../../assets/desktop/niangao/i-pr-done.svg" alt="" width="18" height="18"><span>创建西湖散步手记<small>断桥、白堤和孤山</small></span></div></div>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="section-head"><h2>协作小像</h2></div>
+  <div class="portraits">
+       <figure><img src="Portraits/01-奶盖.svg" alt="" width="32" height="32"><figcaption>奶盖</figcaption></figure>
+       <figure><img src="Portraits/02-焦糖.svg" alt="" width="32" height="32"><figcaption>焦糖</figcaption></figure>
+       <figure><img src="Portraits/03-竹团.svg" alt="" width="32" height="32"><figcaption>竹团</figcaption></figure>
+       <figure><img src="Portraits/04-棉花.svg" alt="" width="32" height="32"><figcaption>棉花</figcaption></figure>
+       <figure><img src="Portraits/05-松塔.svg" alt="" width="32" height="32"><figcaption>松塔</figcaption></figure>
+       <figure><img src="Portraits/06-蓝莓.svg" alt="" width="32" height="32"><figcaption>蓝莓</figcaption></figure>
+       <figure><img src="Portraits/07-青豆.svg" alt="" width="32" height="32"><figcaption>青豆</figcaption></figure>
+       <figure><img src="Portraits/08-饭团.svg" alt="" width="32" height="32"><figcaption>饭团</figcaption></figure>
+       <figure><img src="Portraits/09-橘子.svg" alt="" width="32" height="32"><figcaption>橘子</figcaption></figure>
+       <figure><img src="Portraits/10-脆梨.svg" alt="" width="32" height="32"><figcaption>脆梨</figcaption></figure>
+       <figure><img src="Portraits/11-可可.svg" alt="" width="32" height="32"><figcaption>可可</figcaption></figure>
+       <figure><img src="Portraits/12-小蕈.svg" alt="" width="32" height="32"><figcaption>小蕈</figcaption></figure>
+       <figure><img src="Portraits/13-小莓.svg" alt="" width="32" height="32"><figcaption>小莓</figcaption></figure>
+       <figure><img src="Portraits/14-晴葵.svg" alt="" width="32" height="32"><figcaption>晴葵</figcaption></figure>
+       <figure><img src="Portraits/15-绣球.svg" alt="" width="32" height="32"><figcaption>绣球</figcaption></figure>
+       <figure><img src="Portraits/16-芽芽.svg" alt="" width="32" height="32"><figcaption>芽芽</figcaption></figure>
+       <figure><img src="Portraits/17-星糖.svg" alt="" width="32" height="32"><figcaption>星糖</figcaption></figure>
+       <figure><img src="Portraits/18-朵朵.svg" alt="" width="32" height="32"><figcaption>朵朵</figcaption></figure>
+       <figure><img src="Portraits/19-晚安.svg" alt="" width="32" height="32"><figcaption>晚安</figcaption></figure>
+       <figure><img src="Portraits/20-水母.svg" alt="" width="32" height="32"><figcaption>水母</figcaption></figure>
+       <figure><img src="Portraits/21-鲸鱼.svg" alt="" width="32" height="32"><figcaption>鲸鱼</figcaption></figure>
+       <figure><img src="Portraits/22-小丸.svg" alt="" width="32" height="32"><figcaption>小丸</figcaption></figure>
+       <figure><img src="Portraits/23-河豚.svg" alt="" width="32" height="32"><figcaption>河豚</figcaption></figure>
+       <figure><img src="Portraits/24-泡泡.svg" alt="" width="32" height="32"><figcaption>泡泡</figcaption></figure>
+       <figure><img src="Portraits/25-吐司.svg" alt="" width="32" height="32"><figcaption>吐司</figcaption></figure>
+       <figure><img src="Portraits/26-抹茶.svg" alt="" width="32" height="32"><figcaption>抹茶</figcaption></figure>
+       <figure><img src="Portraits/27-信使.svg" alt="" width="32" height="32"><figcaption>信使</figcaption></figure>
+       <figure><img src="Portraits/28-相机.svg" alt="" width="32" height="32"><figcaption>相机</figcaption></figure>
+       <figure><img src="Portraits/29-耳机.svg" alt="" width="32" height="32"><figcaption>耳机</figcaption></figure>
+       <figure><img src="Portraits/30-布丁.svg" alt="" width="32" height="32"><figcaption>布丁</figcaption></figure>
+       <figure><img src="Portraits/31-积木.svg" alt="" width="32" height="32"><figcaption>积木</figcaption></figure>
+       <figure><img src="Portraits/32-小电.svg" alt="" width="32" height="32"><figcaption>小电</figcaption></figure>
+  </div>
+</section>
+</main>
+<script>
+const stages = [
+  {label:"查找计时入口", state:"running"},
+  {label:"核对计时规则", state:"running"},
+  {label:"汇报修复结果", state:"running"},
+  {label:"已完成", state:"complete"}
+]
+const progress = document.getElementById("progress")
+const phase = document.getElementById("phase")
+const actor = document.getElementById("actor")
+let index = 0
+let transition
+document.getElementById("next").addEventListener("click", () => {
+  index = (index + 1) % stages.length
+  const stage = stages[index]
+  phase.textContent = stage.label
+  progress.dataset.state = stage.state
+  const pose = stage.state === "complete" ? "idle" : "work"
+  const next = "../../../../assets/desktop/niangao/" + pose + ".webp"
+  if (actor.getAttribute("src") !== next) actor.setAttribute("src", next)
+  transition?.cancel()
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  transition = phase.animate([{opacity:0, transform:"translateY(3px)"}, {opacity:1, transform:"none"}],
+    {duration:260, easing:"cubic-bezier(.21,.79,.18,1)"})
+})
+document.getElementById("placement").addEventListener("click", event => {
+  const floating = document.getElementById("profile").classList.toggle("floating")
+  event.currentTarget.setAttribute("aria-pressed", String(floating))
+  event.currentTarget.textContent = floating ? "查看右侧资料" : "查看分屏浮层"
+})
+document.getElementById("theme").addEventListener("click", event => {
+  const dark = document.documentElement.classList.toggle("dark")
+  event.currentTarget.setAttribute("aria-pressed", String(dark))
+  event.currentTarget.textContent = dark ? "浅色外观" : "深色外观"
+})
+</script>
+</body>
+</html>

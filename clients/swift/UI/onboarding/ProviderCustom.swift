@@ -71,10 +71,10 @@ struct CustomProviderForm: View {
                         if draft.api.isEmpty || !draft.adding { Text("沿用当前协议").tag("") }
                         if !draft.api.isEmpty, !apis.contains(draft.api) { Text(draft.api).tag(draft.api) }
                         ForEach(apis, id: \.self) { Text($0).tag($0) }
-                    }
+                    }.buttonPointer()
                     Spacer(minLength: 0)
                     Toggle("无需 API 密钥", isOn: $draft.anonymous)
-                        .toggleStyle(.switch).controlSize(.small).fixedSize()
+                        .buttonPointer().toggleStyle(.switch).controlSize(.small).fixedSize()
                 }.frame(minHeight: 32)
                 if !draft.anonymous {
                     input("API 密钥", .key, inline: true) {

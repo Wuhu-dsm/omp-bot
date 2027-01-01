@@ -129,11 +129,11 @@ extension ChatWindow {
             return present(value == "/login" ? .login : .accounts)
         default: break
         }
-        guard session.service?.project == true, session.connection?.supportsSessionActions == true,
+        guard session.service?.workspace != nil, session.connection?.supportsSessionActions == true,
               session.canSend, let name = session.selection, session.access == .edit,
               let version = session.snapshot.version, body.editor.attachments.items.isEmpty,
               !body.backdrop.coveredByPanel else {
-            body.error.present("请在空闲的项目会话中单独执行此命令。")
+            body.error.present("请在空闲的可编辑会话中单独执行此命令。")
             return false
         }
         if value == "/new", argument.isEmpty {
@@ -207,5 +207,39 @@ extension ChatWindow {
         panel.autoresizingMask = [.width, .height]
         body.install(panel)
         window.makeFirstResponder(panel.search)
+    }
+}
+
+extension ChatWindow {
+    // An empty welcome editor has no owner yet. Carry exactly this draft
+    // across the first successful selection, as for opening a new side topic.
+    func claimDraft(keepingModel: Bool = true) async throws {
+        guard session.selection == nil else { return }
+        let parent = UUID().uuidString, editor = body.editor
+        let draft = editor.input.string, range = editor.input.selectedRange()
+        let files = editor.attachments.items
+        let menu = body.completions.modelsMenu
+        let choice = keepingModel ? menu.initial : nil
+        let temporary = menu.once, task = menu.taskModel, link = session.connection
+        editor.onEdit?("")
+        editor.attachments.items = []
+        defer {
+            if (session.selection == parent || session.selection == nil) &&
+                (editor.input.string.isEmpty || editor.input.string == draft) && editor.attachments.items.isEmpty {
+                editor.attachments.items = files
+                editor.replace(draft)
+                if let temporary, session.connection === link { menu.setOnce(temporary) }
+                editor.onEdit?(draft)
+                editor.input.setSelectedRange(range)
+            }
+        }
+        draftOwner = parent
+        try await session.select(parent)
+        guard session.selection == parent, session.connection === link,
+              editor.input.string.isEmpty, editor.attachments.items.isEmpty else {
+            throw ClientError.staleSelection
+        }
+        if let choice { try await menu.applyInitial(choice, to: parent) }
+        menu.moveTaskChoice(task, to: parent)
     }
 }

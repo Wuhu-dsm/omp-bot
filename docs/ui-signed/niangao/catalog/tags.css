@@ -1,0 +1,179 @@
+:root {
+ --paper: #f4f4f5; --label-fill: #eeeff1; --inside: #ece6e7;
+ --lock-ink: #805922; --lock-fill: #f6eddb;
+ --file-ink: #46688a; --file-fill: #e2eaf3;
+ --error-ink: #993b30; --error-fill: #fbeeea;
+ --chip-radius: 6px; --item-radius: 15px;
+}
+:root[data-mode=dark] {
+ --paper: #414142; --label-fill: #484849; --inside: #756366;
+ --lock-ink: #f3d39d; --lock-fill: #564937;
+ --file-ink: #c9dff7; --file-fill: #384f65;
+ --error-ink: #ffbdb5; --error-fill: #513834;
+}
+#workspace {display:flex;flex-direction:column;align-items:center;padding:12px 0}
+#inspect header, #problem {display:flex;align-items:center}
+#workspace .circle {width:34px;height:34px}
+.glyph,.ic {width:17px;height:17px;flex:none;display:block;pointer-events:none}
+.glyph {opacity:.85}
+[data-mode=dark] .glyph {filter:invert(1)}
+#conversation {
+ flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;
+ width:min(768px,100% - 32px);container-type:inline-size;
+}
+#thread {
+ min-height:0;flex:1;display:flex;flex-direction:column;justify-content:safe center;overflow:auto;
+ scrollbar-width:thin;overscroll-behavior:contain;gap:26px;
+ padding:8px clamp(4px,calc(50% - 360px),24px) 12px;
+}
+#thread .exchange {gap:8px;flex:none}
+#thread .ask, #thread .bubble {line-height:25px;padding:10px 15px}
+#thread .ask {white-space:pre-wrap;unicode-bidi:plaintext}
+#thread .bubble {flex:none;align-self:flex-start;text-wrap:pretty;font:400 16px/25px var(--text)}
+#thread .media {align-self:flex-end;display:flex;flex-wrap:wrap;justify-content:end;gap:6px;max-width:100%}
+#thread .photo {
+ background:var(--plate);overflow:hidden;border-radius:19px;outline-offset:2px;
+ width:clamp(95px,20cqi,146px);aspect-ratio:1.22;
+}
+.art {display:block;width:100%;height:100%;object-fit:contain;background:var(--plate);pointer-events:none}
+.cream {--plate:#f3e9df}
+.blue {--plate:#e3eaf2}
+.cocoa {--plate:#ede5df}
+[data-mode=dark] .cream {--plate:#645a50}
+[data-mode=dark] .blue {--plate:#424d5e}
+[data-mode=dark] .cocoa {--plate:#594e4a}
+#pending {padding:6px 14px 12px;background:var(--panel);border-radius:20px}
+#workspace #disclose {font:500 12px/16px var(--label);height:30px;color:var(--sub)}
+#disclose .glyph {width:13px;height:13px}
+#disclose[aria-expanded=false] img {transform:rotate(-90deg)}
+#queued {font:400 14px/24px var(--text);overflow-wrap:anywhere}
+
+/* Retain the B tray and the editor line box. Attachment details stay out of the text flow. */
+#workspace #tray {flex:none;min-width:0;gap:0}
+#workspace #tray.expanded #entry {
+ margin:4px 6px 50px;white-space:pre-wrap;overflow-wrap:anywhere;
+ caret-color:var(--ink);min-height:32px;max-height:min(24dvh,192px);
+}
+#entry[data-empty]::before {content:attr(aria-placeholder);color:var(--muted);pointer-events:none}
+#workspace #entry:focus-visible {outline:0}
+#workspace #tray:has(#entry:focus-visible) #traySkin {box-shadow:var(--shade),0 3px 18px #11111208}
+#entryActions .gap {flex:1}
+.toolExample {display:flex;height:32px;align-items:center;gap:6px;padding:0 7px;font:400 12.5px/18px var(--ui);color:var(--sub)}
+#workspace #tray #send {background:var(--accent)}
+#send .glyph,#plus .glyph {opacity:1;width:18px;height:18px}
+#workspace #plus {anchor-name:--add}
+#workspace #plus[aria-expanded=true] img {transform:rotate(45deg)}
+#shelf {display:flex;gap:8px;overflow:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:4px 6px 9px;cursor:default}
+.attachment {
+ position:relative;display:flex;align-items:center;gap:2px;flex:none;
+ background:var(--paper);border-radius:var(--item-radius);padding:5px;
+}
+#workspace .openItem {display:flex;align-items:center;gap:9px;justify-content:start;text-align:left;border-radius:10px;min-height:40px}
+.attachment .art,.fileArt {width:42px;height:42px;border-radius:10px;flex:none}
+.fileArt {display:grid;place-items:center;background:var(--file-fill);color:var(--file-ink)}
+.fileArt svg {width:24px;height:24px}
+.fileArt.paste {background:var(--surface);color:var(--sub)}
+.attachment strong,.attachment small {display:block;font-variant-numeric:tabular-nums}
+.attachment strong {font:500 13px/19px var(--label);max-width:min(161px,41cqi);white-space:nowrap}
+.attachment strong.fileTitle, #workspace .token .fileTitle {display:flex}
+.fileTitle span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileTitle span + span {flex:none}
+.attachment small {font:400 12px/17px var(--ui);margin-top:1px;color:var(--sub)}
+#workspace .remove {height:28px;width:28px;border-radius:50%;margin-left:4px;color:var(--sub)}
+.remove .glyph {width:13px;height:13px;opacity:.65}
+#problem {justify-content:space-between;color:var(--error-ink);padding-inline:7px;font:500 12px/18px var(--ui)}
+#workspace #clearFailed {height:26px;text-decoration:underline;text-underline-offset:3px}
+.attachment.failed {background:var(--error-fill)}
+.failed .fileArt {color:var(--error-ink);background:none}
+.failed small {color:var(--error-ink)}
+.failed strong {max-width:130px}
+
+/* Use the caption's baseline for every icon and align the whole chip to the text box. */
+#queued {--token-lift:1.5px}
+#workspace .token {
+ display:inline-flex;vertical-align:var(--token-lift,2px);align-items:center;gap:4px;
+ height:20px;max-width:min(220px,100% - 6px);margin:0 3px;padding:0 6px;
+ color:var(--ink);background:var(--label-fill);border-radius:var(--chip-radius);
+ white-space:nowrap;font:500 12.5px/16px var(--label);font-variant-numeric:tabular-nums;
+ cursor:inherit;user-select:all;-webkit-user-select:all;
+}
+#workspace .token .caption {overflow:hidden;text-overflow:ellipsis;align-self:baseline;margin-top:2px}
+#workspace button.token {cursor:pointer}
+#workspace .ask .token {background:var(--inside)}
+#workspace .token.secret {background:var(--lock-fill);color:var(--lock-ink)}
+#workspace .token.picture {padding-left:2px}
+.token .glyph,.token svg {width:14px;height:14px;flex:none}
+.token .art {width:16px;height:16px;object-fit:cover;border-radius:4px;flex:none}
+.token.code .caption {font-family:var(--code);font-size:12px}
+.token .number {margin-left:3px;font-weight:400}
+#workspace :is(.token,.attachment,.photo).related {box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 46%,transparent)}
+#workspace button:is(.photo,.token,.openItem,.remove):active {filter:brightness(var(--hover-light))}
+@media(hover:hover) {
+ #workspace :is(.remove,#dismiss,#choices button):hover {background:var(--hover);color:var(--ink)}
+ #workspace .remove:hover img {opacity:1}
+ #workspace #clearFailed:hover {text-decoration-thickness:2px}
+}
+@media(prefers-reduced-motion:no-preference) and (hover:hover) {
+ :root:not(.reduce) #workspace :is(.token,.attachment,.photo) {transition:box-shadow .12s ease-out}
+}
+
+#samples,#inspect {color:var(--ink);background:var(--popup);border:0;box-shadow:var(--modal)}
+#samples {
+ position:fixed;position-anchor:--add;inset:auto auto 0 0;
+ left:anchor(left,16px);bottom:calc(anchor(top,72px) + 8px);
+ width:min(252px,100% - 32px);max-height:calc(100dvh - 110px);overflow:auto;
+ margin:0;border-radius:20px;padding:7px;
+}
+#samples h2 {font:500 12px/16px var(--label);color:var(--muted);padding:7px 10px}
+#workspace #choices button {height:42px;width:100%;justify-content:start;padding:0 10px;gap:10px;border-radius:12px;text-align:left}
+#choices .art,#choices .fileArt {width:28px;height:28px;border-radius:7px}
+#choices .fileArt svg {width:17px;height:17px}
+#inspect {width:min(410px,100vw - 32px);padding:14px;border-radius:24px;max-height:calc(100dvh - 32px)}
+#inspect::backdrop {background:var(--veil)}
+#inspect header {justify-content:space-between;gap:8px;padding:0 0 10px 5px}
+#inspect h2 {font:500 15px/22px var(--label);overflow-wrap:anywhere}
+#detail .art {border-radius:14px;height:min(52dvh,360px)}
+#detail pre {font:400 14px/22px var(--code);white-space:pre-wrap;padding:12px;background:var(--panel);border-radius:13px}
+@container(max-width:500px) {
+ #entryActions .toolExample:nth-of-type(3),#entryActions .toolExample:nth-of-type(4) {display:none}
+ #thread {gap:17px;padding-block:0}
+ #thread .ask {max-width:95%}
+ #workspace #tray.expanded #entry {margin-bottom:42px}
+ #thread .photo {width:29cqi}
+}
+@container(max-width:660px) {
+ #shelf:has(.failed) {flex-wrap:wrap;max-height:140px}
+ #shelf .attachment.failed {order:-1;width:100%;justify-content:space-between}
+ #shelf:has(.failed) .attachment:not(.failed) strong {max-width:min(161px,100cqi - 285px)}
+}
+@container(max-width:400px) {
+ #shelf {padding-inline:2px;gap:6px}
+ #workspace .openItem {gap:6px}
+ .attachment .art,.fileArt {width:34px;height:36px}
+ #workspace .remove {width:22px;height:24px;margin-left:0}
+ .attachment {border-radius:13px}
+ .attachment strong {font-size:12px}
+ .attachment small {font-size:11px}
+ .failed .fileArt {width:25px}
+ #shelf:has(.failed) .attachment:not(.failed) strong {max-width:calc(100cqi - 248px)}
+}
+@container(max-width:335px) {
+ #shelf:has(.failed) .attachment:not(.failed) strong {max-width:72px}
+ #shelf {gap:4px}
+ #shelf .attachment {padding:3px;gap:0}
+ #shelf .attachment .art, #shelf .fileArt {width:26px;height:30px;border-radius:8px}
+ #workspace .openItem {gap:4px}
+ #shelf .attachment small {font-size:10px}
+}
+@media(max-height:620px) {
+ #workspace {padding-block:8px;gap:8px}
+ #conversation {gap:9px}
+ #thread {gap:12px;padding-block:2px}
+ #thread .photo {width:clamp(76px,22dvh,106px)}
+ #workspace #tray.expanded #entry {margin:2px 5px 40px}
+}
+@media(prefers-contrast:more) {
+ #workspace :is(.token,.attachment,#traySkin,#samples,#inspect) {box-shadow:inset 0 0 0 1px var(--ink)}
+ #workspace #tray:has(#entry:focus-visible) #traySkin {box-shadow:inset 0 0 0 2px var(--ink)}
+ .attachment small {color:var(--ink)}
+}

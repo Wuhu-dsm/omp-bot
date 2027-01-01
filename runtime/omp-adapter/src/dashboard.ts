@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { quotas, policies, oauthQuotas, type QuotaAccess, type ProviderSDK, type AccountScope, type OAuthUsageScope } from "./usage-provider.ts";
+import { oauthQuotas, type ProviderSDK, type OAuthUsageScope } from "./usage-provider.ts";
 import type { guardedOAuthRefresh } from "./personal-oauth.ts";
 import { confirmedAnswer, completeType } from "./history.ts";
-import { publicUsage, advisorId } from "./usage.ts";
+import { advisorId } from "./usage.ts";
 import { advisorJournal, current, scan, sessionPath, stamp, type Binding } from "./journal.ts";
 
 type Point = { day: string; requests: number; cost: number };
@@ -17,6 +17,7 @@ type Calendar = {
 type Sample = {
   stopReason?: string;
   provider?: string;
+  credentialId?: number;
   model?: string;
   timestamp?: number;
   role?: string;
@@ -74,16 +75,14 @@ async function forkRequests(sdk: DashboardSDK, path: string, journal: Journal) {
 // A completed native aside appends the user and a display copy of the
 // final reply immediately after the SDK's settled requests. Only the exact
 // receipt and its own branch can join that copy to the final request.
-function receipts(source: Binding, journal: Journal, rows: Entry[], attributed: boolean) {
-  const accounts = new Map<string, string | undefined>();
+function receipts(source: Binding, journal: Journal, rows: Entry[]) {
+  const accounts = new Map<string, number | undefined>();
   const displays = new Set<string>();
   for (const row of rows) {
-    if (row.type !== "custom" || row.customType !== completeType || !attributed && !row.data?.side) continue;
+    if (row.type !== "custom" || row.customType !== completeType || !row.data?.side) continue;
     const proof = confirmedAnswer(source, journal, row.id);
     if (!proof) continue;
     if (proof.side?.answer === proof.answer) displays.add(proof.answer);
-    const account = publicUsage(proof.usage)?.account;
-    accounts.set(proof.answer, accounts.has(proof.answer) ? undefined : account);
   }
   if (displays.size) {
     for (const [i, row] of rows.entries()) {
@@ -96,7 +95,7 @@ function receipts(source: Binding, journal: Journal, rows: Entry[], attributed: 
         displays.delete(row.id);
         continue;
       }
-      accounts.set(request.id, accounts.get(row.id));
+      accounts.set(request.id, row.message?.credentialId);
     }
   }
   return { accounts, displays };
@@ -115,7 +114,7 @@ async function activity(sdk: DashboardSDK, directory: string, sources: Binding[]
     try {
       const journal = await scan(directory, source);
       const rows = sdk.parseAllSessionEntries(journal.bytes);
-      const { accounts, displays } = receipts(source, journal, rows, attributed);
+      const { accounts, displays } = receipts(source, journal, rows);
       const own = rows.some(row => row.type === "session" && row.parentSession)
         ? await forkRequests(sdk, sessionPath(directory, source), journal) : undefined;
       let review: Entry[] = [];
@@ -169,8 +168,9 @@ async function activity(sdk: DashboardSDK, directory: string, sources: Binding[]
             group.total += total;
           } else { group.missing++; partial = true; }
         }
-        const account = advisor ? undefined : accounts.get(row.id);
-        if (account) {
+        const credentialId = sample.credentialId ?? accounts.get(row.id);
+        if (!advisor && attributed && credentialId !== undefined) {
+          const account = String(credentialId);
           const key = account + "\0" + id;
           const entry = totals.get(key) ?? { provider, account, model, requests: 0, tokens: 0, cost: 0,
             input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -208,24 +208,19 @@ async function activity(sdk: DashboardSDK, directory: string, sources: Binding[]
 }
 
 export async function dashboard(sdk: DashboardSDK, directory: string, sources: Binding[],
-  access?: QuotaAccess, scope?: AccountScope, oauth?: OAuthUsageScope, authorization?: ReturnType<typeof guardedOAuthRefresh>) {
+  oauth?: OAuthUsageScope, authorization?: ReturnType<typeof guardedOAuthRefresh>) {
   const generatedAt = Date.now();
-  const [local, remote, policy, personal] = await Promise.all([
-    activity(sdk, directory, sources, generatedAt, !!(scope?.accounts.length || oauth)),
-    access ? quotas(sdk, access).catch(() => null) : undefined,
-    scope ? policies(sdk, scope) : undefined,
+  const [local, accountUsage] = await Promise.all([
+    activity(sdk, directory, sources, generatedAt, !!oauth),
     oauth ? oauthQuotas(sdk, oauth, authorization).catch(() => null) : undefined,
   ]);
   const { totals, advisors, ...summary } = local;
-  if (policy) policy.accounts = policy.accounts.filter(a => a.expiresAt === undefined || a.expiresAt > Date.now());
-  const attribution = policy ? [...totals.values()].filter(row =>
-    policy.accounts.some(a => a.id === row.account && a.provider === row.provider)) : personal?.accountQuotas &&
-    [...totals.values()].filter(row => personal.accountQuotas.some(a => a.account === row.account && a.provider === row.provider));
-  const quotaStatus = personal === null ? "unavailable" : personal
-    ? !personal.reportable ? "unsupported" : personal.accountQuotas.some(row => row.report) ? "available" : "unavailable"
-    : remote === undefined ? "unsupported" : remote === null ? "unavailable" : "available";
-  return { generatedAt, ...summary, providers: personal?.providers ?? remote?.providers ?? [], quotaStatus,
-    details: { advisors, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, quota: remote?.quota, policy,
-      attribution, accountQuotas: personal?.accountQuotas },
+  const attribution = accountUsage && [...totals.values()].filter(row =>
+    accountUsage.accountQuotas.some(account => account.account === row.account && account.provider === row.provider));
+  const quotaStatus = accountUsage === null ? "unavailable" : !accountUsage?.reportable ? "unsupported" :
+    accountUsage.accountQuotas.some(row => row.report) ? "available" : "unavailable";
+  return { generatedAt, ...summary, providers: accountUsage?.providers ?? [], quotaStatus,
+    details: { advisors, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      attribution: attribution ?? undefined, accountQuotas: accountUsage?.accountQuotas },
   };
 }

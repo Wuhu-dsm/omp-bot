@@ -118,9 +118,9 @@ func inspectProjectReading(_ body: Workspace, root: URL) async throws -> [Any] {
 @MainActor
 private final class MenuProbe: NSObject, WindowMenuTarget {
     var events = [String]()
-    var onProject: (() -> Void)?
+    var onWorkspace: (() -> Void)?
     func another() { events.append("window") }
-    func openProject() { events.append("project"); onProject?() }
+    func openWorkspace() { events.append("project"); onWorkspace?() }
     func stop() { events.append("stop") }
     func show() { events.append("show") }
     func service() { events.append("service") }
@@ -133,17 +133,17 @@ func inspectProjectShell(_ body: Workspace, root: URL) async throws -> [Any] {
     let input = body.editor.input, editor = body.editor
     let space = root.appendingPathComponent("workspace", isDirectory: true)
     try FileManager.default.createDirectory(at: space, withIntermediateDirectories: true)
-    let grant = try ServiceLaunch(root: root, workspace: space, mode: .loopback(5127))
+    let launch = try ServiceLaunch(root: root, workspace: space)
     var calls = [URL]()
-    body.bindProjectPicker(grant, choose: { _, directory, finish in
+    body.bindWorkspacePicker(launch, choose: { _, directory, finish in
         calls.append(directory)
         finish(nil)
     }) { _ in calls.append(root) }
     let target = MenuProbe()
-    target.onProject = body.sidebar.onProject
-    let normal = WindowMenus(target, projects: false), menus = WindowMenus(target, projects: true)
-    let title = "打开本地回环项目…"
-    try check(normal.main.item(withTitle: title) == nil && menus.main.item(withTitle: title)?.keyEquivalent == "o" &&
+    target.onWorkspace = body.sidebar.onWorkspace
+    let menus = WindowMenus(target)
+    let title = "打开工作区…"
+    try check(menus.main.item(withTitle: title)?.keyEquivalent == "o" &&
               menus.bar.items.map(\.submenu) == [menus.main, menus.edit, menus.window] &&
               menus.edit.items.filter { !$0.isSeparatorItem }.map(\.keyEquivalent) == ["z", "Z", "x", "c", "v", "a"] &&
               menus.tray.items.filter { !$0.isSeparatorItem }.map(\.title) ==
@@ -152,12 +152,14 @@ func inspectProjectShell(_ body: Workspace, root: URL) async throws -> [Any] {
     state.focused = true
     body.update(state)
     ShellChecks.resize(body, 1160, 760)
-    try check(!editor.send.isEnabled && !body.cat.isHidden && !body.status.usageButton.isHiddenOrHasHiddenAncestor &&
+    try check(!editor.send.isEnabled && !body.cat.isHidden && !body.strip.more.isHiddenOrHasHiddenAncestor &&
+              body.sidebar.optionsMenu().item(withTitle: "查看用量")?.action != nil &&
               body.status.usageButton.toolTip?.contains("loopback") == true, "welcome controls")
     try check(window.makeFirstResponder(input), "welcome focus")
     let motion = body.look.motion
     if motion { body.look.toggleMotion() }
-    try check(!editor.sendVisible && editor.sendPresentation == .hidden, "empty composer offered to send")
+    try check(editor.sendVisible && editor.sendPresentation == .send && !editor.send.isEnabled,
+              "empty composer lost its inactive send button")
     editor.replace("编辑草稿")
     body.layoutSubtreeIfNeeded()
     try check(editor.sendVisible && editor.sendPresentation == .send, "send did not appear")

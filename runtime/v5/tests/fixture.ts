@@ -96,13 +96,13 @@ export class Peer {
       },
     );
   }
-  rpc<T>(method: string, params: object = {}): Promise<T> {
+  rpc<T>(method: string, params: object = {}, timeoutMs = 5000): Promise<T> {
     const id = ++this.seq;
     return new Promise<T>((pass, fail) => {
       const timer = setTimeout(() => {
         this.calls.delete(id);
         fail(Error("timeout " + method));
-      }, 5000);
+      }, timeoutMs);
       this.calls.set(id, {
         pass: (v) => {
           clearTimeout(timer);
@@ -177,7 +177,7 @@ export class Lab {
   readonly sdkRoot = resolve(process.env.V5_SDK_ROOT ?? join(import.meta.dir, "../../../vendor/oh-my-pi"));
   readonly options = {
     p: this.p,
-    port: this.model.port,
+    port: 0,
     sdkRoot: this.sdkRoot,
     approvalMs: 10000,
     idleMs: 60000,
@@ -226,7 +226,7 @@ export class Lab {
   async connect() {
     const peer = new Peer(await open(this.p.api));
     this.clients.push(peer);
-    await peer.rpc("hello", { version: 1, token: this.secret });
+    await peer.rpc("hello", { version: 1, token: this.secret, capabilities: ["tools"] });
     return peer;
   }
   async runnerPid(peer: Peer) {

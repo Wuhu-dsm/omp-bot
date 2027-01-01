@@ -37,8 +37,8 @@ enum HubConfirm {
 
 enum HubStrip {
     case name(save: Bool), groups, help, compact(ModelCenter.Item)
-    case assign(ModelCenter.Item, protect: Bool)
-    case effort(ModelCenter.Item, HubTask, current: String?, assigned: Bool)
+    case backupPlan(ModelCenter.Item, protect: Bool)
+    case effort(ModelCenter.Item, HubTask, current: String?)
     case confirm(HubConfirm)
 }
 
@@ -49,6 +49,7 @@ enum HubField: Hashable { case search, name }
 final class ModelWorkspace: ObservableObject {
     let context: SettingsContext
     let requestedName: String
+    let managesRoles: Bool
     private weak var client: Connection?
     private let conversation: String?
     private let epoch: Int?
@@ -83,6 +84,7 @@ final class ModelWorkspace: ObservableObject {
     }
     @Published var row = HubRow.role("default")
     @Published var strip: HubStrip?
+    @Published var assignment: HubAssignment?
     @Published var cursor = 0
     @Published var name = ""
     @Published var presetMode: PresetAction?
@@ -92,9 +94,11 @@ final class ModelWorkspace: ObservableObject {
     var returning: (scope: HubScope, row: HubRow, selected: String, query: String, kind: String?, ability: HubAbility)?
     var lastPreset: String?
     var narrow = false
+    var pageStep = 1
 
     init(context: SettingsContext, roles: Bool = false, action: PresetAction? = nil, name: String = "") {
         self.context = context
+        managesRoles = roles
         self.scope = roles ? .roles : .all
         client = context.connection
         conversation = context.conversation
@@ -105,6 +109,7 @@ final class ModelWorkspace: ObservableObject {
     }
 
     var look: DesktopAppearance { context.look }
+    var currentModel: String { conversation == nil ? context.welcomeModel ?? appliedModel : appliedModel }
     var valid: Bool {
         presented && client != nil && client === context.connection && epoch == context.session.connectedEpoch
             && context.conversation == conversation && context.session.connected
@@ -154,6 +159,7 @@ final class ModelWorkspace: ObservableObject {
         loading = true
         message = nil
         strip = nil
+        assignment = nil
         target = nil
         readTask = Task { [weak self, conversation] in
             do {
@@ -167,7 +173,7 @@ final class ModelWorkspace: ObservableObject {
                 self.results = directory
                 self.providers = providers?.providers ?? []
                 self.appliedModel = selection.model
-                self.selected = directory.items.first { $0.id == selection.model }?.selector ?? ""
+                self.selected = directory.items.first { $0.id == self.currentModel }?.selector ?? ""
                 self.query = ""
                 self.kind = nil
                 self.ability = .all
@@ -191,6 +197,7 @@ final class ModelWorkspace: ObservableObject {
     func invalidate(_ text: String = "设置或编辑权限已变化，请刷新后重试") {
         stopBrowsing()
         strip = nil
+        assignment = nil
         stale = true
         advisor = nil
         message = text
@@ -270,7 +277,7 @@ final class ModelWorkspace: ObservableObject {
     }
 
     func apply(confirmed: Bool = false) {
-        guard let page, editable, draft.dirty, strip == nil, target == nil else { return }
+        guard let page, editable, draft.dirty, strip == nil, assignment == nil, target == nil else { return }
         if !confirmed, let next = primary(.init(.role, "default")), next.id != appliedModel,
            let used = context.session.snapshot.usage?.used, used > next.context {
             strip = .confirm(.capacity)

@@ -14,6 +14,7 @@ V5 = 'runtime/v5'
 WORKSPACES = {ADAPTER_DIR, V5}
 SOURCES = ('.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.tsx', '.jsx', '.swift')
 RETIRED = ('crates/', 'runtime/omp-worker/', 'runtime/omp-compat/', 'scripts/pack/',
+           'ui-reference/', 'docs/ui-signed/M5-models/',
            'scripts/bench/', 'docs/proposals/pi-roam/', '.agents/skills/omp-bot-ui-qa/e2e/')
 RETIRED_FILES = {'Cargo.toml', 'Cargo.lock', 'scripts/setup.py', 'scripts/bench_4_0.py',
                  'scripts/gate_lib/rust_strip.py'}
@@ -170,8 +171,6 @@ def import_boundaries(path: str, source: str):
 
 
 def repository_rules(path: str, source: str = '') -> list[str]:
-    if path.startswith('ui-reference/'):
-        return []
     require(not path.startswith(RETIRED) and path not in RETIRED_FILES, f'retired path: {path}')
     require(not path.startswith('experiments/') and not path.endswith(('.patch', '.diff')),
             f'unexpected experiment or patch: {path}')

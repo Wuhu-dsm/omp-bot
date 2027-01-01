@@ -3,8 +3,6 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attach, streamReply } from "./host.ts";
-import { childEnv, type Options } from "../profile.ts";
-import { isolatedCommand } from "../project.ts";
 import { capabilities, projectHost } from "./project-host.ts";
 import { compileShell, windowCase } from "./shell.ts";
 import { nonce } from "./tool-scenario.ts";
@@ -50,7 +48,7 @@ test("M5.2 inherit the current SDK effort across quick role picks and temporary 
     "      default: kimi-code/k3.2-flash:low", "      reviewer: kimi-code/k3.1-pro", "      slow: kimi-code/k3.1-pro:high",
     "cycleOrder: [default, reviewer, slow]", "",
   ].join("\n");
-  await projectHost({ conversation: "", config, grant: { models: [flash, pro] },
+  await projectHost({ conversation: "", config,
     answer: () => streamReply("首次发送时保留角色") }, async ({ p, options, posts, restart }) => {
     const path = join(p.agent, "config.yml"), original = readFileSync(path);
     let writer = await attach(options, "a", access);
@@ -106,26 +104,23 @@ test("M5.2 inherit the current SDK effort across quick role picks and temporary 
 
 test("M5.2 preserve the implicit SDK default slot across restart until reset", async () => {
   const config = "modelRoles:\n  reviewer: kimi-code/k3.1-pro:low\ncycleOrder: [default, reviewer]\n";
-  const conversation = "a", provider = "kimi-code", account = "primary";
-  const grant = { models: [flash, pro], accounts: [{ provider, id: account }, { provider, id: "other" }] };
-  await projectHost({ conversation: "", config, grant }, async ({ p, options, posts, restart }) => {
-    const connect = () => attach(options, conversation, [...access, "providers"]);
+  const conversation = "a";
+  await projectHost({ conversation: "", config }, async ({ p, options, posts, restart }) => {
+    const connect = () => attach(options, conversation, access);
     let writer = await connect();
     let a = menu(writer);
-    const chosen = { model: pro, effort: "low" };
+    const chosen = { model: "kimi-code/k3.1-pro", effort: "low" };
     const pick = (role: string) => writer.rpc("models.choose", { conversation, role, ...chosen });
     const reopen = async () => {
       writer.close();
       await restart();
       writer = await connect();
       a = menu(writer);
-      expect(await writer.rpc("providers.list", { conversation })).toMatchObject({ provider, account });
     };
     try {
       const original = await writer.rpc<{ model: string; effort: string }>("models.list", { conversation });
-      expect(original.model).toBe(flash);
+      expect(original.model).toBe("kimi-code/kimi-for-coding");
       expect(await pick("reviewer")).toMatchObject(chosen);
-      expect(await writer.rpc("providers.choose", { conversation, provider, account })).toMatchObject({ account });
       await a.deliver();
       expect(await writer.rpc("models.cycle", { conversation, direction: "forward" })).toMatchObject(chosen);
       await a.deliver();
@@ -138,7 +133,7 @@ test("M5.2 preserve the implicit SDK default slot across restart until reset", a
       expect((await a.page()).roles.find(r => r.id === "default")).toMatchObject({ automatic: true, quick: chosen });
       await a.deliver();
       expect(switches()).toEqual(before);
-      const temporary = { model: flash, effort: "max" };
+      const temporary = { model: "kimi-code/k3.2-flash", effort: "max" };
       await a.deliver(temporary);
       expect(switches().at(-1)).toMatchObject(active);
       expect(await a.list()).toMatchObject(chosen);
@@ -153,9 +148,10 @@ test("M5.2 preserve the implicit SDK default slot across restart until reset", a
       await reopen();
       expect(await a.list()).toMatchObject(base);
       await a.deliver();
-      expect(posts.map(post => ({ model: post.model, effort: post.output_config?.effort })))
-        .toEqual([chosen, chosen, chosen, temporary, chosen, base, base]);
-      expect(await writer.rpc("sessions.snapshot", { conversation })).toMatchObject({ usage: { account } });
+      expect(posts.map(post => post.model)).toEqual([pro, pro, pro, flash, pro, "kimi-for-coding", "kimi-for-coding"]);
+      expect(posts.map(post => post.output_config?.effort)).toEqual([
+        chosen.effort, chosen.effort, chosen.effort, temporary.effort, chosen.effort, base.effort, base.effort,
+      ]);
     } finally { writer.close(); }
   });
 }, 90000);
@@ -268,7 +264,7 @@ test("M5.2 isolate conversation role edits and preset switches until SDK deliver
 
 test("M5.2 inspect and protect named model presets before applying", async () => {
   await compileShell();
-  await projectHost({ conversation: "", config }, async ({ p, options, posts, restart, grant }) => {
+  await projectHost({ conversation: "", config }, async ({ p, options, posts, restart }) => {
     const original = readFileSync(join(p.agent, "config.yml"));
     let writer = await attach(options, "a", access);
     try {
@@ -388,11 +384,6 @@ test("M5.2 inspect and protect named model presets before applying", async () =>
       expect(delivered.currentRole).toBe("reviewer");
       expect(delivered.roles).toEqual(previous.roles);
       await a.configure(delivered.revision, use());
-      grant({ models: [flash] });
-      const revoked = await a.page("First");
-      expect(revoked.detail?.available).toBeFalse();
-      await expect(a.configure(revoked.revision, use("First"))).rejects.toThrow("invalid_query");
-      expect(await a.list()).toMatchObject({ model: flash, effort: "low" });
       expect(readFileSync(join(p.agent, "config.yml"))).toEqual(original);
       expect(posts).toHaveLength(6);
     } finally { writer.close(); }
@@ -401,7 +392,7 @@ test("M5.2 inspect and protect named model presets before applying", async () =>
 
 test("M5.3 apply negotiated settings to native chat controls and actual delivery", async () => {
   await compileShell();
-  await projectHost({ conversation: "", config, grant: { models: [flash, pro] },
+  await projectHost({ conversation: "", config,
     answer: () => streamReply("正文 Example **重点**") },
     async ({ p, posts }) => {
       const expected = ["settings", "login", "accounts", "usage", "models", "temporary", "quick", "send"];
@@ -415,26 +406,11 @@ test("M5.3 apply negotiated settings to native chat controls and actual delivery
     });
 }, 90000);
 
-test("M5.2 recover a selectable project without reviving the withdrawn default", async () => {
-  await compileShell();
-  await projectHost({ config, grant: { models: [pro] }, conversation: "" }, async ({ p, peer, posts }) => {
-    const listed = await peer.rpc("models.list");
-    expect(listed).toMatchObject({ model: "", items: [{ id: pro }] });
-    const state = await peer.rpc<{ configured: boolean; model?: string }>("service.info");
-    expect(state.model).toBeUndefined();
-    expect(state.configured).toBeTrue();
-    expect(posts).toHaveLength(0);
-    expect(await windowCase("journey-project-missing-default", p.root)).toEqual([pro, true]);
-    expect(posts.map(post => post.model)).toEqual([pro]);
-    expect(await peer.rpc("models.list")).toEqual(listed);
-  });
-}, 60000);
-
 test("M5.2 resolve typed selectors against the scoped SDK without submitting the command", async () => {
   await compileShell();
   const mini = "gpt-5.4-mini", frozen = "gpt-4.1-nano";
   const config = "modelRoles:\n  default: kimi-code/k3.2-flash:low\n  slow: kimi-code/k3.1-pro:high\n  reviewer: kimi-code/k3.1-pro\n";
-  await projectHost({ config, grant: { models: [flash, pro, mini, frozen] }, conversation: "",
+  await projectHost({ config, conversation: "",
     answer: (_, index) => streamReply(index ? "保留会话档位" : "按角色指定模型") }, async ({ p, options, posts }) => {
     const writer = await attach(options, undefined, access);
     const match = async (selector: string) =>
@@ -461,44 +437,10 @@ test("M5.2 resolve typed selectors against the scoped SDK without submitting the
   });
 }, 90000);
 
-// Inspect the SDK's own runtime setting after a real prepare. No additional
-// capabilities, identity reports or diagnostic switches on the product IPC.
-async function taskSettings(options: Options) {
-  const { p, sdkRoot } = options;
-  const source = `
-    const { options, root, taskModel } = JSON.parse(await Bun.stdin.text());
-    const { p, sdkRoot, port, project } = options;
-    const { OmpAdapter } = await import(root + "/../omp-adapter/src/index.ts");
-    const { permittedProviders } = await import(root + "/runner/access.ts");
-    const { projectGrant } = await import(root + "/project.ts");
-    const providers = await permittedProviders(options, OmpAdapter.modelFormatter);
-    const adapter = new OmpAdapter({ ...p, sdkRoot, project, offsets() {}, sessions: p.temp + "/task-probe",
-      authorization: () => projectGrant(p), model: { port, project, providers } });
-    const result = [];
-    try {
-      for (const key of [taskModel, undefined]) {
-        await adapter.prepare("example", null, undefined, { taskModel: key });
-        const { session } = adapter.sessions.get("example");
-        const { cfgTaskAgentModelOverrides } = await import(sdkRoot + "/packages/coding-agent/src/task/settings.ts");
-        result.push(cfgTaskAgentModelOverrides.get(session.settings).task ?? null);
-      }
-    } finally { await adapter.dispose(); }
-    await Bun.write(Bun.stdout, JSON.stringify(result));
-  `;
-  const probe = Bun.spawn([...isolatedCommand(options), "--no-env-file", "--no-install",
-    "--config=" + join(sdkRoot, "bunfig.toml"), "--eval", source], {
-      env: childEnv(options), cwd: p.home, stderr: "inherit", stdout: "pipe",
-      stdin: Buffer.from(JSON.stringify({ options, root: join(import.meta.dir, ".."), taskModel: pro })),
-    });
-  const output = await new Response(probe.stdout).text();
-  expect(await probe.exited).toBe(0);
-  return JSON.parse(output);
-}
-
-test("M5.2 scope the Task picker to an authorized session without enabling delegation", async () => {
+test("M5.2 carry the SDK task model while preserving the main turn", async () => {
   await compileShell();
   const pending: (string | undefined)[] = [], text = "只验证任务选择";
-  await projectHost({ config, grant: { models: [flash, pro] }, conversation: "",
+  await projectHost({ config, conversation: "",
     answer: (_post, _index, p) => {
       const db = new Database(p.db, { readonly: true });
       try {
@@ -506,7 +448,7 @@ test("M5.2 scope the Task picker to an authorized session without enabling deleg
         pending.push(typeof row.input === "string" ? undefined : JSON.parse(Buffer.from(row.input).toString()).taskModel);
       } finally { db.close(); }
       return streamReply(text);
-    } }, async ({ p, options, posts, grant }) => {
+    } }, async ({ p, options, posts }) => {
     const file = join(p.agent, "config.yml"), before = readFileSync(file);
     const params = { conversation: "unrelated", request: nonce(), text, taskModel: pro };
     const legacy = await attach(options, params.conversation, capabilities);
@@ -520,19 +462,15 @@ test("M5.2 scope the Task picker to an authorized session without enabling deleg
       await expect(editor.rpc("runs.submit", { ...intent, taskModel: "missing" })).rejects.toThrow("not_configured");
       await expect(editor.rpc("queue.add", { ...intent, mode: "steer" })).rejects.toThrow("request_conflict");
       expect(posts).toHaveLength(0);
-      expect(await taskSettings(options)).toEqual(["kimi-code/k3.1-pro", null]);
       expect(await windowCase("journey-project-task-choice", p.root)).toEqual([flash, pro]);
       expect(pending).toEqual([pro]);
       expect(posts.map(post => post.model)).toEqual([flash]);
-      expect(posts.flatMap(post => post.tools?.map(tool => tool.name) ?? [])).not.toContain("task");
       expect(JSON.stringify(posts[0]!.messages)).not.toContain(pro);
       expect(readFileSync(file)).toEqual(before);
       expect(existsSync(join(p.agent, "desktop/config.yml"))).toBeFalse();
       const accepted = await editor.rpc<{ id: string }>("runs.submit", intent);
       await editor.wait(accepted.id);
       await expect(editor.rpc("runs.submit", { ...intent, taskModel: flash })).rejects.toThrow("request_conflict");
-      grant({ models: [flash] });
-      await expect(editor.rpc("runs.submit", { ...intent, request: nonce() })).rejects.toThrow("not_configured");
       expect(await editor.rpc("runs.submit", intent)).toMatchObject({ id: accepted.id, duplicate: true });
       expect(posts.map(post => post.model)).toEqual([flash, flash]);
       expect(pending).toEqual([pro, pro]);
@@ -542,9 +480,10 @@ test("M5.2 scope the Task picker to an authorized session without enabling deleg
 
 test("M5.2 restrict discovery selection and dispatch to the SDK model scope", async () => {
   const path = "workspace/.omp/config.yml";
-  await projectHost({ conversation: "", grant: { models: [flash, pro] },
-    config: "modelRoles:\n  slow: kimi-code/k3.1-pro:high\n",
-    files: { [path]: 'enabledModels: ["kimi-code/k3.1-*:high", "openai/*"]\n' } },
+  const selected = "kimi-code/k3.1-pro", initial = "kimi-code/k3.2-flash";
+  await projectHost({ conversation: "",
+    config: "modelRoles:\n  default: kimi-code/k3.2-flash\n  slow: kimi-code/k3.1-pro:high\n",
+    files: { [path]: 'enabledModels: ["kimi-code/k3.1-*:high"]\n' } },
     async ({ p, options, posts }) => {
       const writer = await attach(options, "a", access);
       const { list, page, deliver } = menu(writer);
@@ -557,19 +496,24 @@ test("M5.2 restrict discovery selection and dispatch to the SDK model scope", as
         expect(await writer.rpc("runs.lookup", { request })).toBeNull();
       };
       try {
-        expect(await list()).toMatchObject({ model: pro, items: [{ id: pro }] });
-        expect((await page()).items.map(row => row.id)).toEqual([pro]);
-        await denied(flash);
+        const matched = [selected, "kimi-code/k3.1-pro-highspeed"];
+        expect(await list()).toMatchObject({ model: "", items: matched.map(id => ({ id })) });
+        expect((await page()).items.map(row => row.id)).toEqual(matched);
+        await denied(initial);
+        expect(await writer.rpc("models.choose", { conversation: "a", model: selected })).toMatchObject({ model: selected });
         await deliver();
         expect(posts.map(post => post.model)).toEqual([pro]);
         writeFileSync(file, 'enabledModels: ["no-match/*"]\n');
         expect(await list()).toMatchObject({ model: "", items: [] });
-        await denied(pro);
+        await denied(selected);
         expect(posts).toHaveLength(1);
         writeFileSync(file, 'enabledModels: ["@slow"]\n');
-        expect(await list()).toMatchObject({ model: pro, items: [{ id: pro }] });
+        expect(await list()).toMatchObject({ model: selected, items: [{ id: selected }] });
         unlinkSync(file);
-        expect(await list()).toMatchObject({ model: flash, items: [{ id: flash }, { id: pro }] });
+        expect(await list()).toMatchObject({ items: expect.arrayContaining([
+          expect.objectContaining({ id: initial }), expect.objectContaining({ id: selected }),
+        ]) });
+        expect(await writer.rpc("models.reset", { conversation: "a" })).toMatchObject({ model: initial });
         await deliver();
         expect(posts.map(post => post.model)).toEqual([pro, flash]);
       } finally { writer.close(); }

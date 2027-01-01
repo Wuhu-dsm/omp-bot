@@ -14,7 +14,7 @@ const key = (prefix = "") => "V5_" + prefix + crypto.randomUUID().slice(0, 8).to
 const prepare = (lab: Lab) => { lab.options.idleMs = 60000; };
 async function reopen(lab: Lab) {
   await stopPrivateService(lab.options);
-  await start(lab.options, true);
+  await start(lab.options);
   const reader = await attach(lab.options);
   expect(await reader.rpc("service.info")).toMatchObject({ running: false });
   return reader;
@@ -107,16 +107,16 @@ test("restore older image names across a queued copy and two conversations", () 
       lab.model.release(tags[0]!);
     };
     const [owners] = await Promise.all([windowCase<[string, string]>("input-titles", p.root), drive()]);
-    const legacy = await attach(lab.options, "legacy");
+    const unkeyed = await attach(lab.options, "unkeyed");
     try {
-      const data = upload(two, "legacy");
-      await legacy.rpc("attachments.put", data);
-      const added = await legacy.rpc<{ id: string }>("runs.submit", {
+      const data = upload(two, "unkeyed");
+      await unkeyed.rpc("attachments.put", data);
+      const added = await unkeyed.rpc<{ id: string }>("runs.submit", {
         request: data.request, conversation: data.conversation, images: [data.sha256], text: tags[1],
       });
-      await legacy.wait(added.id);
-    } finally { legacy.close(); }
-    const conversations = [...owners, "legacy"];
+      await unkeyed.wait(added.id);
+    } finally { unkeyed.close(); }
+    const conversations = [...owners, "unkeyed"];
     writeFileSync(join(p.root, "input.json"), JSON.stringify(conversations));
     for (let i = 0; i < 2; i++) {
       const reader = await reopen(lab);

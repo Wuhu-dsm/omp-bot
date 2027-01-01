@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { childEnv, modelArgs, type Options } from "../profile.ts";
+import { childEnv, type Options } from "../profile.ts";
 import type { Request, PromptChip, LocalCatalog } from "../protocol.ts";
 import type { Ledger } from "./ledger.ts";
-import { isolatedCommand } from "../project.ts";
 
 type Query = { before: string; prefix: string };
 type Hint = Query & { suffix: string; ticket: string };
@@ -12,16 +11,16 @@ type Feedback = { ticket: string; accepted: boolean };
 
 type Mode = "--catalog" | "--mentions" | "--predict" | "--preferences-reader";
 function worker(options: Options, mode: Mode, reply: (data: { id: string; value?: unknown }) => void) {
-  const env = childEnv(mode === "--predict" ? { ...options, port: 0 } : options);
+  const env = childEnv(options);
   const sandbox = mode === "--mentions" ? mkdtempSync(join(options.p.temp, "mentions-")) : undefined;
   if (sandbox) env.PI_CODING_AGENT_DIR = sandbox;
   const read = mode === "--preferences-reader" ? "preferences" : mode === "--catalog";
-  const command = read ? isolatedCommand(options, read) : [process.execPath];
+  const cwd = options.p.workspace;
   const proc = Bun.spawn([
-    ...command, "--no-env-file", "--no-install",
+    process.execPath, "--no-env-file", "--no-install",
     ...(read ? ["--config=" + join(options.sdkRoot, "bunfig.toml")] : []),
-    join(import.meta.dir, "../runner/main.ts"), mode, ...(mode === "--predict" ? [] : modelArgs(options)),
-  ], { env, cwd: options.p.home,
+    join(import.meta.dir, "../runner/main.ts"), mode,
+  ], { env, cwd,
     stdin: "ignore", stdout: "ignore", stderr: "ignore", ipc: reply });
   if (sandbox) void proc.exited.finally(() => rmSync(sandbox, { force: true, recursive: true }));
   return proc;
@@ -136,7 +135,6 @@ type Page = {
   scope: string;
   typed?: string;
   items: { kind: string; value: string; path?: string; directory: boolean }[];
-  protection?: { input: string; id: string };
 };
 
 export class Mentions extends LocalWorker {
@@ -155,7 +153,7 @@ export class Mentions extends LocalWorker {
     const sdk = scope === "chat" ? this.ledger.chatReference(query) : undefined;
     if (!sdk && scope === "chat") return { items: [] };
     const page = await this.request<Page>({ scope, query: sdk ? "" : query, token: "@",
-      sessions: sdk ? [{ sdk, title: "会话" }] : [], aliases: [] });
+      sessions: sdk ? [{ sdk, title: "会话" }] : [] });
     return { items: page.items.filter(item => !item.directory).map(item => item.path ?? item.value) };
   }
 
@@ -163,7 +161,7 @@ export class Mentions extends LocalWorker {
     const verify = chips?.flatMap(({ offset, length, reference: ref }) =>
       ref ?
         [{ ...ref, value: text.slice(offset, offset + length) }] : []);
-    if (verify?.length && !await this.request<boolean>({ verify, sessions: [], aliases: [], resources }))
+    if (verify?.length && !await this.request<boolean>({ verify, sessions: [], resources }))
       throw Error("attachment_unavailable");
   }
 }

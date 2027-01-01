@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, run, until } from "./fixture.ts";
-import { attach, heldReply, instance, launch, preloadSdk, redirectSdk, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, heldReply, instance, launch, preloadSdk, streamReply, withPrivateProfile, seedCredentials } from "./host.ts";
 import { photo, upload } from "./photo.ts";
 import { nonce, rows, startProject, toolScenario } from "./tool-scenario.ts";
 import { windowCase } from "./shell.ts";
@@ -111,8 +111,7 @@ export async function restartImageQueue() {
 }
 
 export async function cancelPending() {
-  // Suspend only the first private SDK key registration, before prompt
-  // admission. The credential below is unique, synthetic and never printed.
+  // Hold the SDK credential store open before the execution Runner submits input.
   const key = crypto.randomUUID(), accepted = nonce(), abandoned = nonce();
   const posts: string[] = [];
   const local = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
@@ -122,15 +121,40 @@ export async function cancelPending() {
   try {
     await withPrivateProfile(async options => {
       const { p } = options;
-      const sdkRoot = redirectSdk(options, local.url);
-      const hold = join(sdkRoot, "registration");
-      writeFileSync(join(p.root, "kimi.key"), key, { mode: 0o600 });
-      expect(await launch({ ...options, port: 0, sdkRoot }, ["--personal"]).exited).toBe(0);
+      const hold = join(p.root, "credential-open");
+      const storage = join(options.sdkRoot, "packages/ai/src/auth/sqlite-credential-store.ts");
+      const sdkRoot = preloadSdk(options, `
+        import { existsSync, writeFileSync } from "node:fs";
+        import { SqliteAuthCredentialStore } from ${JSON.stringify(storage)};
+        if (process.argv[1]?.endsWith("/runner/main.ts") && process.argv.length === 2) {
+          const open = SqliteAuthCredentialStore.open;
+          SqliteAuthCredentialStore.open = async function (...args) {
+            SqliteAuthCredentialStore.open = open;
+            const marker = ${JSON.stringify(hold)};
+            writeFileSync(marker, "");
+            const deadline = AbortSignal.timeout(12000);
+            while (existsSync(marker)) {
+              deadline.throwIfAborted();
+              await Bun.sleep(10);
+            }
+            return open.apply(this, args);
+          };
+        }
+        const send = globalThis.fetch;
+        globalThis.fetch = (input, init) => {
+          const request = new Request(input, init);
+          if (request.url !== "https://api.kimi.com/coding/v1/messages" || request.method !== "POST")
+            throw Error("unexpected SDK request");
+          return send(${JSON.stringify(String(local.url))}, { method: "POST", body: request.body, signal: request.signal });
+        };
+      `);
+      await seedCredentials(options, [{ provider: "kimi-code", key }]);
+      expect(await launch({ ...options, port: 0, sdkRoot }).exited).toBe(0);
       const client = await attach(options, "a");
       try {
         const pending = await client.submit(abandoned);
-        await until(() => existsSync(hold), 12000, "SDK pre-admission registration");
-        expect((await client.get(pending.id)).state).toBe("running");
+        await until(() => existsSync(hold), 12000, "SDK credential store open");
+        expect(posts).toHaveLength(0);
         expect(await client.rpc("runs.cancel", { id: pending.id })).toMatchObject({ state: "cancelling" });
         unlinkSync(hold);
         await client.wait(pending.id, "cancelled");
@@ -449,7 +473,7 @@ export async function rejectedWhileStreaming() {
         db.close();
         active.close();
       }
-    }, { tools: ["read"], prepare: p => writeFileSync(join(p.workspace, missing), nonce()) });
+    }, { prepare: p => writeFileSync(join(p.workspace, missing), nonce()) });
 }
 
 // The SDK checks streaming after asynchronous input preparation. Delay only

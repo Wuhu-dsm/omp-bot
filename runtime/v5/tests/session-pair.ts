@@ -1,9 +1,9 @@
 import { expect } from "bun:test";
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { profile, type Options, type Profile } from "../profile.ts";
-import { alive, until } from "./fixture.ts";
-import { attach, instance, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { profile, type Profile } from "../profile.ts";
+import { alive, until, type Peer } from "./fixture.ts";
+import { attach, instance, stopPrivateService, streamReply, withPrivateProfile, type FixtureOptions } from "./host.ts";
 import { pasteImage } from "./input-pty.ts";
 import { approveCalls, chooseEffort, seed, interceptProject, changes, observeWorkspace, type Live, type Script, type Step } from "./project-pair.ts";
 import { openTUI } from "./tui.ts";
@@ -35,6 +35,7 @@ export type Plan = Omit<Script, "steps" | "inspect"> & {
   answer?: (request: Wire, n: number, lane: Live["lane"], p: Profile, signal: AbortSignal) => Promise<Response> | Response;
 };
 type TTY = Awaited<ReturnType<typeof openTUI>>;
+type ApprovalDriver = { tui(tty: TTY): Promise<void>; ipc(peer: Peer): Promise<void> };
 const historyTypes = new Set(["message", "compaction", "reset_boundary", "branch_summary"]);
 function skillEntry(row: SessionRow) {
   return row.type === "custom_message" && row.customType === "skill-prompt" && row.attribution === "user";
@@ -97,6 +98,7 @@ function pathHistory(rows: SessionRow[]) {
 
 export class SessionRun {
   private tty?: TTY;
+  private ipc?: { peer: Peer; conversation: string };
   private config?: string;
   private draft: string[] = [];
   private events: unknown[] = [];
@@ -105,13 +107,13 @@ export class SessionRun {
   private entries: number[] = [];
   private runs: string[] = [];
   readonly sessions = new Map<string, string>();
-  constructor(readonly lane: Live["lane"], readonly options: Options, readonly plan: Plan, readonly requests: Wire[]) {}
+  constructor(readonly lane: Live["lane"], readonly options: FixtureOptions, readonly plan: Plan, readonly requests: Wire[]) {}
   get p() { return this.options.p; }
   get root() { return this.p.root; }
 
   smallWindow = false;
   async open(resume?: { name: string; reply: string }, smallWindow = false,
-             grant = this.plan.grant, flags = this.plan.flags ?? []) {
+             flags = this.plan.flags ?? []) {
     this.smallWindow = smallWindow;
     if (this.lane === "desktop") {
       await startProject(this.options);
@@ -122,9 +124,8 @@ export class SessionRun {
     if (resume && !previous) throw Error("resume target missing");
     const extra = previous ? ["--session", previous.path] : [];
     this.tty = await openTUI(this.options, this.config!, [
-      ...grant?.tools?.length ? ["--tools", grant.tools.join(",")] : [],
       ...flags, ...extra, ...smallWindow ? ["--provider", "openai", "--model", "gpt-4"] : [],
-    ], false, { none: grant?.tools?.length === 0, commands: grant?.commands || grant?.memory || grant?.reviewHook });
+    ]);
     if (resume) {
       // The model bar and typed text can paint while the SDK still disables
       // submission. Wait for the caller's retained reply on the resumed branch.
@@ -137,6 +138,7 @@ export class SessionRun {
   }
 
   async release() {
+    this.closeIPC();
     if (this.tty) {
       const tty = this.tty;
       this.tty = undefined;
@@ -151,13 +153,19 @@ export class SessionRun {
   }
 
   async start(address: URL) {
-    if (this.lane === "tui") this.config = interceptProject(this.options, address, !!this.plan.recall);
+    if (this.lane === "tui") this.config = interceptProject(this.options, address);
     await this.open();
   }
 
   async cleanup() {
+    this.closeIPC();
     if (this.tty) await this.tty.dispose();
     if (existsSync(this.p.api)) await stopPrivateService(this.options);
+  }
+
+  private closeIPC() {
+    this.ipc?.peer.close();
+    this.ipc = undefined;
   }
 
   async type(prompt: string, image?: string) {
@@ -274,7 +282,7 @@ export class SessionRun {
     return added[0];
   }
 
-  async ask(index: number) {
+  async ask(index: number, approval?: ApprovalDriver) {
     const step = this.plan.steps[index]!;
     const { prompt, conversation = "a", image, model, effort, reply } = step;
     const offset = this.requests.length;
@@ -285,9 +293,34 @@ export class SessionRun {
       }
       if (effort) await chooseEffort(this.tty, effort, this.requests[0]?.body.output_config?.effort);
       this.draft.push(await this.type(prompt, image));
-      await approveCalls(this.tty, step.approvals);
+      if (approval) await approval.tui(this.tty);
+      else await approveCalls(this.tty, step.approvals);
       if (step.overflow) await this.tty.paint("Context overflow detected", "overflow reason");
       this.events.push(await this.tty.paint(reply, "live reply " + index));
+    } else if (approval) {
+      try {
+        if (this.ipc?.conversation !== conversation) {
+          this.closeIPC();
+          const peer = await attach(this.options, conversation, ["desktop", "tools", "models"]);
+          this.ipc = { peer, conversation };
+          expect((await peer.rpc<{ model: string }>("models.list", { conversation }, 15000)).model).toBeTruthy();
+        }
+        const peer = this.ipc.peer;
+        const run = await peer.rpc<{ id: string }>("runs.submit",
+          { text: prompt, conversation, request: crypto.randomUUID() }, 15000);
+        await approval.ipc(peer);
+        await peer.wait(run.id);
+        const output = (await peer.page(conversation)).items.at(-1);
+        expect(output).toMatchObject({ role: "assistant", text: reply });
+        this.runs.push(run.id);
+        this.entries.push(instance(this.options).pid);
+        this.draft.push(prompt);
+        this.events.push(output!.text);
+      } catch (cause) {
+        const log = join(this.p.bot, "runner.log");
+        if (existsSync(log)) console.error(readFileSync(log, "utf8").slice(-1600));
+        throw Error("Desktop IPC approval step " + (index + 1) + " in conversation " + conversation, { cause });
+      }
     } else if (step.command === "/new") {
       const view = await this.control(step.command, { prompt });
       expect(view.typed).toBe(prompt);
@@ -418,9 +451,8 @@ export class SessionRun {
   }
 }
 
-type Local = Options & { port: number };
-async function lane(lane: Live["lane"], plan: Plan, act: (run: SessionRun) => Promise<void>, parent?: Local) {
-  async function exercise(base: Local) {
+async function lane(lane: Live["lane"], plan: Plan, act: (run: SessionRun) => Promise<void>, parent?: FixtureOptions) {
+  async function exercise(base: FixtureOptions) {
     const requests: Wire[] = [];
     const rounds = plan.steps.flatMap(s => [...(s.calls ?? []).map(calls => ({ reply: s.reply, calls })),
       { reply: s.reply, calls: undefined }]);
@@ -449,7 +481,7 @@ async function lane(lane: Live["lane"], plan: Plan, act: (run: SessionRun) => Pr
         return round!.calls ? callTools(...round!.calls) : streamReply(round!.reply);
       },
     });
-    const options = { ...base, port: server.port!, project: true as const, idleMs: 90000 };
+    const options = { ...base, port: server.port!, idleMs: 90000 };
     const run = new SessionRun(lane, options, plan, requests);
     try {
       const files = seed(options, plan);
@@ -460,7 +492,7 @@ async function lane(lane: Live["lane"], plan: Plan, act: (run: SessionRun) => Pr
       await act(run);
       await run.release();
       if (failure) throw Error(failure);
-      return run.finish({ files, before: [...before], steps: plan.steps, grant: plan.grant }, before);
+      return run.finish({ files, before: [...before], steps: plan.steps }, before);
     } catch (error) {
       if (failure) throw Error(lane + " " + failure);
       throw error;
@@ -479,7 +511,7 @@ async function lane(lane: Live["lane"], plan: Plan, act: (run: SessionRun) => Pr
 }
 
 export async function sessionPair(plan: Plan, act: (run: SessionRun) => Promise<void>) {
-  const run = (parent?: Local) => Promise.allSettled([lane("tui", plan, act, parent), lane("desktop", plan, act, parent)]);
+  const run = (parent?: FixtureOptions) => Promise.allSettled([lane("tui", plan, act, parent), lane("desktop", plan, act, parent)]);
   if (plan.alignProjectPaths && process.platform === "darwin")
     expect(realpathSync("/tmp")).toBe(realpathSync("/private/tmp"));
   const [t, d] = plan.alignProjectPaths ? await withPrivateProfile(run) : await run();

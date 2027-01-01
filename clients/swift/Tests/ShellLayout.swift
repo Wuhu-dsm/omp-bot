@@ -3,6 +3,14 @@ import SwiftUI
 import OmpClient
 
 extension ShellChecks {
+    static func performSidebarOption(_ title: String, in view: Workspace) throws {
+        let menu = view.sidebar.optionsMenu()
+        guard let item = menu.item(withTitle: title), let action = item.action, item.isEnabled else {
+            throw InspectionFailure("missing accessible menu item \(title)")
+        }
+        try check(NSApp.sendAction(action, to: item.target, from: item), "menu item dropped \(title)")
+    }
+
     static func checkHeading(_ view: Workspace, expanded: Bool) throws {
         let rail = view.rail
         let narrow = view.bounds.width < 840
@@ -14,16 +22,17 @@ extension ShellChecks {
                       opener.accessibilityLabel()?.isEmpty == false, "narrow window lost its navigation button")
             return
         }
-        try check(rail.frame.width == 78 && rail.avatar.bounds.size == NSSize(width: 48, height: 48) &&
-                  rail.frame.maxY == view.status.frame.minY, "missing navigation rail or portrait")
+        try check(rail.frame.width == 78 && rail.portraitFrame.size == NSSize(width: 48, height: 48) &&
+                  rail.frame.maxY == view.status.frame.minY && !rail.subviews.contains { $0 is CatboyView },
+                  "missing navigation rail or duplicate portrait")
         let palette = view.look.palette
         try check(rail.layer?.backgroundColor == palette.stock.cgColor && palette.stock != palette.panel,
                   "rail selection indistinguishable from canvas")
-        let icons = [rail.chat, rail.aside].compactMap { control in
+        let icons = [rail.chat, rail.search, rail.activity].compactMap { control in
             control.subviews.compactMap { ($0 as? NianGaoRailIcon)?.icon }.first
         }
-        try check(icons == [.chat, .prChat], "conversation and side chat must have distinct glyphs")
-        let controls: [NSView] = [rail.avatar, rail.chat, rail.search, rail.activity, rail.aside, rail.compose, rail.settings]
+        try check(icons == [.chat, .search, .activity], "navigation no longer matches the conversation controls")
+        let controls: [NSView] = [rail.chat, rail.search, rail.activity, rail.theme, rail.more]
         for control in controls {
             let rect = control.convert(control.bounds, to: rail)
             let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: view.superview)
@@ -56,38 +65,47 @@ extension ShellChecks {
     }
 
     static func checkPath(_ view: Workspace) throws {
-        let strip = view.strip, path = strip.breadcrumb
-        guard !path.isHiddenOrHasHiddenAncestor, path.toolTip?.contains(" / ") == true else {
-            throw InspectionFailure("missing workspace and conversation title")
+        let strip = view.strip
+        let editor = view.editor, location = editor.location
+        if view.state.welcome {
+            let project = editor.workspace, branch = editor.branch
+            let label = project.subviews.compactMap { $0 as? NSTextField }.first
+            let controls = strip.subviews.filter { $0 is NSButton && !$0.isHidden }
+            let full = "工作位置，本机，\(project.value)，\(branch.value)"
+            try check(location.superview === strip && !location.isHiddenOrHasHiddenAncestor &&
+                      location.frame.height == 36 && abs(location.frame.midY - strip.bounds.midY) <= 0.5 &&
+                      strip.bounds.contains(location.frame) && controls.allSatisfy { !location.frame.intersects($0.frame) },
+                      "missing, duplicate or clipped welcome location \(location.frame) in \(strip.bounds)")
+            try check(project.superview === location && !project.isHidden && project.bounds.width > 22 &&
+                      location.bounds.contains(project.frame) && label?.lineBreakMode == .byTruncatingMiddle &&
+                      label?.font == view.look.font(strip.bounds.width > 590 ? .bodyStrong : .labelStrong) &&
+                      location.disclosure.accessibilityLabel() == full, "lost project title or full work location")
+            if strip.bounds.width >= 410 {
+                try check(branch.superview === location && !branch.isHidden && project.frame.maxX < branch.frame.minX &&
+                          location.bounds.contains(branch.frame), "project collided with branch or hid it")
+                if strip.bounds.width >= 760 && project.idealWidth + branch.idealWidth <= 380 {
+                    try check(project.bounds.width >= project.idealWidth && branch.bounds.width >= branch.idealWidth,
+                              "short workspace or branch truncated despite available title space")
+                }
+            }
+            return
         }
+        try check(location.isHidden && !location.isExpanded, "welcome controls survived in the conversation")
         if let selected = view.state.selected {
-            try check(path.stringValue.hasSuffix("夜雨 \(selected)") && path.toolTip?.hasSuffix(" / 夜雨 \(selected)") == true &&
-                      path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
+            try check(view.window?.title == "catboy · 夜雨 \(selected)", "lost the native window title")
         }
-        let label = path.attributedStringValue
-        if strip.bounds.width >= 600 && strip.bounds.height >= 48 && view.bounds.width >= 840 {
-            try check(path.stringValue.contains("   /   "), "wide title lost its workspace")
-        }
-        try check(label.length > 0, "empty conversation title")
-        for offset in [0, label.length - 1] {
-            let font = label.attribute(.font, at: offset, effectiveRange: nil) as? NSFont
-            try check(font == NSFont.systemFont(ofSize: 13), "missing breadcrumb type")
-        }
-        let box = path.convert(path.bounds, to: view)
-        let controls = strip.subviews.filter { $0 is NSButton && !$0.isHidden }
-        try check(controls.allSatisfy { !box.intersects($0.convert($0.bounds, to: view)) } &&
-                  strip.bounds.contains(path.frame) && box.height >= path.intrinsicContentSize.height &&
-                  box.width > 0 && !box.intersects(view.cat.frame), "overlapping or clipped title \(box)")
-        if view.bounds.width >= 840 {
-            try check(box.minX >= view.sidebar.frame.maxX, "title under moving sidebar \(box)")
-        }
-        if path.intrinsicContentSize.width <= path.bounds.width {
-            let ink = try inkBounds(path, in: path.bounds)
-            try check(!ink.isNull && abs(ink.midY - path.bounds.midY) <= 3, "empty or off-center title \(ink)")
-        }
-        if !view.transcript.isHidden {
-            try check(box.maxY <= view.transcript.frame.minY, "title covered conversation")
-        }
+        let menu = strip.more
+        let opener = strip.openSide
+        try check(!opener.isHidden && !menu.isHidden && strip.bounds.contains(opener.frame) &&
+                  strip.bounds.contains(menu.frame) && !opener.frame.intersects(menu.frame),
+                  "conversation lost the sidebar or menu button")
+        try check(!strip.subviews.contains { $0 is NSTextField && !$0.isHidden },
+                  "window title was repeated in the conversation")
+        let options = view.sidebar.optionsMenu()
+        try check(options.items.contains { $0.title == "查看用量" && $0.action != nil } &&
+                  options.items.contains { $0.title == "会话动态" && $0.action != nil },
+                  "secondary controls missing from the native menu")
+
     }
 
     static func size(_ view: Workspace) async throws -> [Int] {
@@ -101,29 +119,19 @@ extension ShellChecks {
             for _ in 0..<2 {
                 try checkPath(view)
                 let floor = view.status
-                try check(floor.frame == NSRect(x: 0, y: h - 30, width: w, height: 30), "status strip")
-                let palette = view.look.palette
-                guard let layer = floor.layer, let layers = layer.sublayers else {
-                    throw InspectionFailure("missing status surface")
-                }
-                try check(layer.backgroundColor == palette.statusBar.cgColor && floor.subviews.count == 2 &&
-                          layers.contains { $0.frame.width == floor.bounds.width && $0.frame.height == 1 &&
-                              $0.backgroundColor == palette.line.cgColor } &&
-                          layers.contains { $0.frame.width == 1 && $0.frame.height > 8 &&
-                              $0.frame.minX > floor.model.frame.maxX && $0.frame.maxX < floor.memory.frame.minX },
-                          "stale status strip or missing separator")
-                try check(floor.model.frame.minX == 14 && floor.memory.frame.maxX < CGFloat(w), "strip alignment")
+                try check(floor.isHidden && floor.frame.minY == CGFloat(h) && floor.frame.height == 0,
+                          "diagnostics unexpectedly reserve a footer")
                 try check(!view.cat.isHidden && view.cat.frame.height >= 44 && view.cat.frame.maxY < view.editor.frame.minY,
                           "cat overlap \(view.cat.frame) / \(view.editor.frame)")
                 try check(view.editor.frame.maxY <= view.card.frame.minY && view.card.frame.maxY <= floor.frame.minY,
                           "composer overlap")
-                try check(view.sidebar.frame.maxX == (w < 840 ? 0 : 318), "automatic sidebar at \(w): \(view.sidebar.frame)")
+                try check(view.sidebar.frame.maxX == (w < 840 ? 0 : 320), "automatic sidebar at \(w): \(view.sidebar.frame)")
                 view.toggleInspector()
                 view.layoutSubtreeIfNeeded()
             }
             try check(view.handle(key(11, "b", .control)), "Ctrl+B")
             view.layoutSubtreeIfNeeded()
-            try check(view.sidebar.frame.maxX == (w < 840 ? 318 : 78), "sidebar toggle")
+            try check(view.sidebar.frame.maxX == (w < 840 ? 320 : 78), "sidebar toggle")
             if w >= 840 { try checkPath(view) }
             try checkHeading(view, expanded: w < 840)
             view.rail.chat.performClick(nil)
@@ -135,8 +143,8 @@ extension ShellChecks {
                 view.layoutSubtreeIfNeeded()
                 try checkHeading(view, expanded: true)
             }
-            view.sidebar.host.rootView.create()
-            if w >= 840 { view.sidebar.host.rootView.newWindow() }
+            try performSidebarOption("新建会话", in: view)
+            if w >= 840 { try performSidebarOption("新建窗口", in: view) }
             if w < 840 && !view.sidebar.isHidden {
                 view.dismissOverlay()
                 view.layoutSubtreeIfNeeded()
@@ -152,23 +160,30 @@ extension ShellChecks {
         view.update(chat)
         view.list([], titles: ["A": "夜雨 A"])
         resize(view, 1160, 760)
-        try check(view.transcript.frame.width == view.editor.frame.width &&
-                  view.transcript.frame.minX == view.editor.frame.minX, "transcript and editor columns are not aligned")
-        let bar = view.status
-        for mode: DesktopTheme.Mode in [.light, .dark] {
-            view.look.setTheme(mode)
-            view.layoutSubtreeIfNeeded()
-            for item in [bar.model, bar.memory] {
-                guard let text = item.subviews.compactMap({ $0 as? NSTextField }).first else {
-                    throw InspectionFailure("missing status label")
-                }
-                try check(text.font == NSFont.systemFont(ofSize: item === bar.memory ? 12 : 13), "status face")
-                try check(item.frame.width == item.idealWidth && text.bounds.width >= text.intrinsicContentSize.width,
-                          "status truncated after theme change: \(item.frame.width) vs \(item.idealWidth)")
-            }
-            try check(bar.model.frame.maxX < bar.memory.frame.minX && bar.memory.frame.maxX <= bar.bounds.width,
-                      "status labels collided")
-        }
+        let inset = DesktopMetrics.transcriptSideInset
+        try check(view.transcript.frame.width == view.editor.frame.width - 2 * inset &&
+                  view.transcript.frame.minX == view.editor.frame.minX + inset,
+                  "transcript does not share the composer's center and reference inset")
+        try check(view.editor.frame.maxY == view.bounds.height - 16,
+                  "composer does not float 16 points above the window edge")
+        try performSidebarOption("查看用量", in: view)
+        try check(view.status.overlay != nil, "native submenu did not open usage")
+        view.status.closeUsage()
+        let stop = view.strip.stop
+        var cancelled = 0
+        view.editor.onCancel = { cancelled += 1 }
+        chat.active = try JSONDecoder().decode(Run.self, from: Data(
+            #"{"id":"open-stop","conversation":"A","seq":1,"state":"running"}"#.utf8))
+        view.update(chat)
+        view.layoutSubtreeIfNeeded()
+        try check(!stop.isHidden && stop.accessibilityPerformPress() && cancelled == 1,
+                  "top button did not use the current run's stop action")
+        chat.active = nil
+        view.update(chat)
+        view.layoutSubtreeIfNeeded()
+        try check(stop.isHidden && !stop.accessibilityPerformPress() && cancelled == 1,
+                  "top button still exposes a finished run")
+        view.editor.onCancel = nil
         for mode: DesktopTheme.Mode in [.light, .dark] {
             view.look.setTheme(mode)
             for width in [1440, 1160, 840, 839, 640] {
@@ -246,8 +261,8 @@ extension ShellChecks {
         resize(view, 1280, 820)
         view.update(try state())
         view.layoutSubtreeIfNeeded()
-        try check(view.sidebar.frame.minX == 78 && view.sidebar.frame.width == 240,
-                  "expected 78 pt rail followed by 240 pt sessions, got \(view.sidebar.frame)")
+        try check(view.sidebar.frame.minX == 78 && view.sidebar.frame.width == 242,
+                  "expected 78 pt rail followed by 242 pt sessions, got \(view.sidebar.frame)")
         try checkDivider(view)
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
@@ -321,13 +336,13 @@ extension ShellChecks {
     static func checkNavigation(_ view: Workspace) throws {
         let palette = view.look.palette
         try checkHeading(view, expanded: !view.sidebar.isHidden)
-        try check(view.status.layer?.backgroundColor == palette.statusBar.cgColor && palette.statusBar.alphaComponent == 1,
-                  "missing footer fill")
+        try check(view.status.isHidden && view.status.frame.minY == view.bounds.height,
+                  "diagnostics should not occupy the workspace")
         if view.sidebar.isHidden {
             try check(view.sidebar.frame.maxX == (view.bounds.width < 840 ? 0 : 78), "collapsed sidebar remnant")
         } else {
             try check(view.sidebar.frame.minX == view.rail.frame.maxX && view.sidebar.frame.maxY == view.status.frame.minY &&
-                      view.sidebar.host.rootView.palette.chrome == palette.chrome && palette.chrome.alphaComponent == 1,
+                      view.sidebar.layer?.backgroundColor == palette.stock.cgColor && palette.stock.alphaComponent == 1,
                       "stale or separated navigation")
         }
     }
@@ -361,19 +376,18 @@ extension ShellChecks {
         let buttons = strip.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
         try check(buttons.allSatisfy { !$0.bounds.isEmpty && strip.bounds.contains($0.frame) &&
                   $0.accessibilityLabel()?.isEmpty == false }, "missing control label or frame")
-        guard let theme = buttons.first(where: { $0.accessibilityLabel() == "切换明暗主题" }) else {
-            throw InspectionFailure("missing theme toggle")
-        }
-        try check(theme.image != nil && theme.toolTip == "切换明暗主题", "missing theme icon or help")
+        let theme = view.rail.theme
+        try check(theme.image != nil && theme.toolTip == "切换明暗主题" && !theme.isHiddenOrHasHiddenAncestor,
+                  "missing rail theme icon or help")
         let area = list.convert(list.bounds, to: host)
-        try check(area.minY >= 60 && area.maxY <= host.bounds.maxY && area.height >= 72,
+        try check(area.minY == 0 && area.maxY <= host.bounds.maxY && area.height >= 72,
                   "session list overlaps search or is clipped")
         let scale = CGFloat(empty.pixelsWide) / host.bounds.width
         func pixel(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> SIMD4<Float> {
             image.colorAt(x: Int(CGFloat(x) * scale), y: Int(CGFloat(y) * scale))?.rgba ?? .zero
         }
         func visible(_ image: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Bool {
-            let background = view.look.palette.chrome.rgba
+            let background = view.look.palette.stock.rgba
             for x in x {
                 for y in y {
                     let sample = pixel(image, x, y)
@@ -384,9 +398,8 @@ extension ShellChecks {
             return false
         }
         let first = Int(area.minY) + 18
-        try check(visible(empty, x: 12..<220, y: 0..<Int(area.minY)) &&
-                  visible(empty, x: 14..<218, y: Int(area.minY)..<Int(area.maxY)),
-                  "missing search control or empty state")
+        try check(visible(empty, x: 14..<218, y: Int(area.minY)..<Int(area.maxY)),
+                  "missing conversation empty state")
         try checkHeading(view, expanded: true)
         view.list([], titles: [:])
         try check(view.window?.title.hasPrefix("catboy · ") == true, "window brand")
@@ -404,7 +417,6 @@ extension ShellChecks {
         let original = (sidebar.onSelect, sidebar.onTitle, sidebar.onSettings)
         defer {
             (sidebar.onSelect, sidebar.onTitle, sidebar.onSettings) = original
-            sidebar.settingsSelected = false
             view.list([], titles: [:])
             host.layoutSubtreeIfNeeded()
             if motion { view.look.toggleMotion() }
@@ -418,19 +430,20 @@ extension ShellChecks {
         var requests = [String]()
         sidebar.onTitle = { requests.append($0) }
         sidebar.onSelect = { sidebar.update(rows, current: $0, names: names) }
-        sidebar.onSettings = { sidebar.settingsSelected = true }
+        var settingsOpened = false
+        sidebar.onSettings = { settingsOpened = true }
         sidebar.isHidden = true
         sidebar.update(rows, current: "q0", names: names)
         host.layoutSubtreeIfNeeded()
         try check(requests.isEmpty, "read titles while collapsed")
         sidebar.isHidden = false
         let a = try image()
-        try check(host.rootView.detail(for: "q2") == "q2" && host.rootView.detail(for: "q3") == "q3" &&
-                  host.rootView.detail(for: "q1") == nil && host.rootView.detail(for: "q4") == nil,
-                  "duplicate conversation names must be distinguishable without relabeling other rows")
+        try check(host.rootView.rowTitle(for: "q2") == "你好" && host.rootView.rowTitle(for: "q3") == "你好" &&
+                  host.rootView.rowTitle(for: "q1") == "第二个会话" && host.rootView.rowTitle(for: "q4") == "会话",
+                  "a session label exposed a technical identifier")
         let before = requests
         host.rootView.select("q1")
-        host.rootView.settings()
+        try performSidebarOption("外观设置", in: view)
         let b = try image()
         let content = host.rootView
         try check(content.filtered("你好").map(\.conversation) == ["q2", "q3"] &&
@@ -438,12 +451,12 @@ extension ShellChecks {
                   content.filtered("没有这样的会话").isEmpty && content.filtered("").count == 80,
                   "loaded session search confused titles, identifiers or empty results")
         let mark = Int(area.maxX) - 23
-        try check(sidebar.host === host && findList(host) === list && content.settingsSelected &&
+        try check(sidebar.host === host && findList(host) === list && settingsOpened &&
                   content.current == "q1" && pixel(a, 18, first) != pixel(b, 18, first) &&
-                  pixel(a, 18, first + 37) != pixel(b, 18, first + 37) &&
+                  pixel(a, 18, first + 48) != pixel(b, 18, first + 48) &&
                   visible(a, x: (mark - 16)..<(mark + 12), y: (first - 9)..<(first + 9)),
                   "lost list, settings, selected row or run state with long title")
-        let missing = Set(rows.prefix(Int(ceil(area.height / 37))).map(\.conversation)).subtracting(names.keys)
+        let missing = Set(rows.prefix(Int(ceil(area.height / 48))).map(\.conversation)).subtracting(names.keys)
         try check(Set(before) == missing && before.count == missing.count && before == requests,
                   "unexpected title requests \(before) -> \(requests)")
         guard let doc = list.documentView else { throw InspectionFailure("missing conversation scroll content") }
@@ -499,10 +512,10 @@ extension ShellChecks {
                   view.handle(key(36, "\r", repeated: true)) && chosen.isEmpty, "repeated return selected a session")
         try check(view.handle(key(36, "\r")) && chosen == ["q3"], "duplicate title routed to the wrong session")
         try check(view.handle(key(53, "")) && host.rootView.query.isEmpty, "Escape did not clear the filter")
-        host.rootView.toggleGroup()
+        try performSidebarOption("折叠会话列表", in: view)
         try check(!host.rootView.expanded && host.rootView.visibleRuns.isEmpty &&
                   view.handle(key(36, "\r")) && chosen == ["q3"], "Return selected a hidden session")
-        host.rootView.toggleGroup()
+        try performSidebarOption("展开会话列表", in: view)
         try search("你好")
         try check(view.handle(key(125, "")), "cannot select filtered row")
         sidebar.update(rows.filter { $0.conversation != "q2" }, current: nil, names: names)
@@ -623,28 +636,31 @@ extension ShellChecks {
         view.update(try state())
         view.editor.replace("保留我的草稿")
         view.toggleSidebar()
-        view.sidebar.host.rootView.settings()
+        try performSidebarOption("外观设置", in: view)
         view.layoutSubtreeIfNeeded()
         guard let inspector = view.sidebar.superview?.subviews.compactMap({ $0 as? Inspector }).first,
               !inspector.isHidden else { throw InspectionFailure("settings did not open") }
         func descendants(_ parent: NSView) -> [NSView] {
             parent.subviews + parent.subviews.flatMap(descendants)
         }
-        guard let scroll = descendants(inspector.host).compactMap({ $0 as? NSScrollView }).first,
-              let document = scroll.documentView, !scroll.isHiddenOrHasHiddenAncestor,
-              document.frame.width <= scroll.contentSize.width + 1,
-              let strip = view.backdrop.subviews.compactMap({ $0 as? ConversationHeading }).first,
-              let theme = strip.subviews.compactMap({ $0 as? NSButton }).first(where: {
-                  $0.accessibilityLabel() == "切换明暗主题"
-              }) else {
-            throw InspectionFailure("missing drawer, title action or clipped controls")
-        }
-        var modes = [String]()
-        func switches() -> [NSSwitch] {
-            descendants(document).compactMap { $0 as? NSSwitch }.sorted {
+        func switches(in scroll: NSScrollView) -> [NSSwitch] {
+            guard let document = scroll.documentView else { return [] }
+            return descendants(document).compactMap { $0 as? NSSwitch }.sorted {
                 $0.convert($0.bounds, to: document).minY < $1.convert($1.bounds, to: document).minY
             }
         }
+        func appearanceScroll() throws -> NSScrollView {
+            guard let scroll = descendants(inspector.host).compactMap({ $0 as? NSScrollView }).first(where: {
+                !$0.isHiddenOrHasHiddenAncestor && switches(in: $0).count == 2
+            }), let doc = scroll.documentView, doc.frame.width <= scroll.contentSize.width + 1 else {
+                throw InspectionFailure("missing appearance viewport or clipped controls")
+            }
+            return scroll
+        }
+        try await frame(view, "native appearance controls did not mount") { (try? appearanceScroll()) != nil }
+        let theme = view.rail.theme
+        let options = view.strip.more
+        var modes = [String]()
         func inspectTheme(_ dark: Bool) throws {
             view.layoutSubtreeIfNeeded()
             let content = inspector.host.rootView
@@ -652,7 +668,9 @@ extension ShellChecks {
                       "open drawer selection did not follow theme")
             try check(view.look.isDark == dark && content.appearance.palette.stock == view.look.palette.stock,
                       "stale drawer palette")
-            try check(theme.accessibilityValue() as? String == (dark ? "深色" : "浅色"), "stale title theme value")
+            try check(theme.accessibilityValue() as? String == (dark ? "深色" : "浅色") &&
+                      view.sidebar.optionsMenu().item(withTitle: dark ? "切换到浅色" : "切换到深色")?.action != nil,
+                      "stale theme value or missing compact menu action")
             try checkBase(view)
             try check(view.editor.input.string == "保留我的草稿", "theme change discarded draft")
             modes.append(view.look.isDark ? "dark" : "light")
@@ -660,7 +678,7 @@ extension ShellChecks {
         try inspectTheme(true)
         inspector.host.rootView.appearance.buttons.select(.light)
         try inspectTheme(false)
-        theme.performClick(nil)
+        try performSidebarOption("切换到深色", in: view)
         try inspectTheme(true)
         do {
             // Hidden windows have no system AX client. Enable the tree locally for the
@@ -680,10 +698,12 @@ extension ShellChecks {
                           "reachable outfit did not change the avatar " + label)
             }
         }
-        let toggles = switches()
-        let edges = toggles.map { $0.convert($0.bounds, to: document).maxX }
+        try await frame(view, "appearance viewport did not settle after theme changes") { (try? appearanceScroll()) != nil }
+        let viewport = try appearanceScroll()
+        let toggles = switches(in: viewport)
+        let edges = toggles.map { $0.convert($0.bounds, to: viewport.documentView).maxX }
         try check(toggles.count == 2 && edges.allSatisfy { abs($0 - edges[0]) <= 1 },
-                  "missing or misaligned switches")
+                  "appearance switches: \(toggles.count), edges \(edges), viewport \(viewport.contentSize)")
         toggles[0].scrollToVisible(toggles[0].bounds)
         try check(view.window?.makeFirstResponder(inspector.host) == true && !view.handle(key(49, " "))
                   && !view.handle(key(124, "\u{f703}")), "workspace intercepted drawer keys")
@@ -691,9 +711,9 @@ extension ShellChecks {
                   "cannot focus a drawer switch")
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
                   && view.look.isDark, "drawer navigation changed theme")
-        guard view.window?.makeFirstResponder(theme) == true,
+        guard view.window?.makeFirstResponder(options) == true,
               let focus = view.window?.firstResponder as? NSView,
-              focus === theme || focus.isDescendant(of: theme) else {
+              focus === options || focus.isDescendant(of: options) else {
             throw InspectionFailure("no heading focus \(String(describing: view.window?.firstResponder))")
         }
         try check(!view.handle(key(49, " ")) && !view.handle(key(124, "\u{f703}")) && view.look.motion
@@ -704,7 +724,8 @@ extension ShellChecks {
             try check(!view.handle(event), "obsolete workspace shortcut \(event.keyCode)")
         }
         for i in [0, 1] {
-            let controls = switches()
+            let scroll = try appearanceScroll()
+            let controls = switches(in: scroll)
             try check(controls.count == 2, "missing native switches")
             let toggle = controls[i]
             toggle.scrollToVisible(toggle.bounds)
@@ -724,19 +745,18 @@ extension ShellChecks {
         view.layoutSubtreeIfNeeded()
         try check(!inspector.host.rootView.showingAppearance && !inspector.isHidden &&
                   !descendants(inspector.host).contains(where: { $0 is NSSwitch }), "drawer overlap")
-        let run = try JSONDecoder().decode(Run.self, from: Data(
-            #"{"id":"r1","conversation":"other","seq":1,"state":"waiting"}"#.utf8))
-        view.list([run], titles: ["other": "另一会话"])
+        let line = TranscriptLine(id: "visible", role: "user", text: "本会话里的问题", thinking: nil)
+        inspector.updateActivity(lines: [line], usage: nil, provider: nil)
         var selected = [String]()
-        let old = inspector.onSelect
-        inspector.onSelect = { selected.append($0) }
+        let old = inspector.onReveal
+        inspector.onReveal = { selected.append($0) }
         inspector.host.rootView.navigate(.sessions)
         let history = inspector.host.rootView
-        try check(inspector.page == .sessions && history.runs.map(\.conversation) == ["other"] &&
-                  history.names["other"] == "另一会话", "inspector history disconnected from session list")
-        history.select("other")
-        inspector.onSelect = old
-        try check(selected == ["other"], "inspector selected an unrelated conversation")
+        try check(inspector.page == .sessions && history.feed.messages.map(\.entry) == [line.id],
+                  "profiles should show only the current conversation's messages")
+        history.reveal(line.id)
+        inspector.onReveal = old
+        try check(selected == [line.id], "inspector dropped the message destination")
         inspector.host.rootView.navigate(.approval)
         var offline = try state()
         offline.connected = false

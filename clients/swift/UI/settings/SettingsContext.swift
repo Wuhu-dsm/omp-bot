@@ -21,6 +21,5 @@ struct SettingsContext {
     var editable: Bool { session.connected && (session.selection == nil || session.access == .edit) }
     var welcomeModel: String? = nil
     var peek: ((Bool) -> Void)? = nil
-    var insertSecret: ((ProtectedEntry, String) -> Void)? = nil
     var settingsKeys: ((@escaping (NSEvent) -> Bool) -> Void)? = nil
 }

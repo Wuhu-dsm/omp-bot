@@ -591,12 +591,11 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         let second = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }.first { $0.rootView.title == "图片 2" }
         try check(second?.accessibilityPerformPress() == true && partialIndex == 0 && view.selectedImageNumbers == [2],
                   "partial image preview opened a neighbor")
-        var mixed = TranscriptLine(id: "mixed", role: "user", text: "前📎文档段落session://abc@s:sample后", thinking: nil)
+        var mixed = TranscriptLine(id: "mixed", role: "user", text: "前📎文档段落session://abc后", thinking: nil)
         mixed.chips = [
             PromptChip(range: .init(location: 3, length: 2), label: "〔文档 #1〕"),
             PromptChip(range: .init(location: 5, length: 2), label: "〔粘贴 #2〕"),
             PromptChip(range: .init(location: 7, length: 13), label: "〔引用 #3〕", reference: .init(kind: "chat", title: "设计")),
-            PromptChip(range: .init(location: 20, length: 9), label: "〔引用 #4〕", reference: .init(kind: "s", title: "sample"))
         ]
         var opened = [String]()
         doc.badges.present = { panel, _ in
@@ -606,15 +605,15 @@ func inspectRich(_ action: String, _ theme: DesktopAppearance) throws -> Any {
         }
         show([mixed])
         let tags = doc.subviews.compactMap { $0 as? NSHostingView<DesktopBadge> }
-        try check(tags.map { $0.rootView.title } == ["文档 1", "粘贴 2", "设计", "sample"], "mixed badges changed")
+        try check(tags.map { $0.rootView.title } == ["文档 1", "粘贴 2", "设计"], "mixed badges changed")
         for tag in tags {
             try checkBadgeBaseline(tag, at: offset("前"))
             let point = NSPoint(x: tag.frame.midX, y: tag.frame.midY)
             try check(tag.hitTest(point) === tag && tag.accessibilityPerformPress(), "badge activation missing")
         }
-        try check(opened == ["文档", "段落", "设计", "sample"], "wrong excerpt or leaked reference data")
+        try check(opened == ["文档", "段落", "设计"], "wrong excerpt or leaked reference data")
         show([], name: "two")
-        try check(!tags[0].accessibilityPerformPress() && opened.count == 4, "detached badge still active")
+        try check(!tags[0].accessibilityPerformPress() && opened.count == 3, "detached badge still active")
         try check(cells.allSatisfy { $0.superview == nil }, "stale thumbnails")
         view.render([question], conversation: "two", streamingID: nil, submitted: question.id)
         view.layoutSubtreeIfNeeded()

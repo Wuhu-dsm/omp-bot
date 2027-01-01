@@ -64,7 +64,7 @@ async function task(accept: boolean) {
   const report = checks.length + 2, reduction = report + 1, cold = report + 2;
   const failures = new Map<string, string>();
   const skillPaths = new Map<string, string>();
-  const pair = await sessionPair({ files, steps, alignProjectPaths: true, config: thresholdConfig + "images:\n  noAutoResize: true\n",
+  const pair = await sessionPair({ files, steps, alignProjectPaths: true, toolSettings: "  approvalMode: always-ask\n", config: thresholdConfig + "images:\n  noAutoResize: true\n",
     prepare(p) { writeFileSync(join(p.root, image), png, { mode: 0o600 }); },
     answer({ body }, n, lane, p) {
       const reject = (reason: string) => {

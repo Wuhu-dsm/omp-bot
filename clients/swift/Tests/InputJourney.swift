@@ -16,7 +16,6 @@ func inputJourney(_ client: ChatWindow, action: String, root: URL) async throws 
     case "input-documents": return try await journey.inputDocuments()
     case "input-references": return try await journey.references()
     case "input-prediction": return try await journey.prediction()
-    case "input-protection": return try await journey.protection()
     case "input-route": return try await journey.routeJourney()
     case "input-aside": return try await journey.asidePair()
     case "input-transfer": return try await journey.transferSide()
@@ -257,6 +256,16 @@ extension InputJourney {
                 try check(turn.images == originals, "image bytes or order changed")
                 try check(!turn.text.contains("不可用"), "stored image reported missing")
             }
+            if i == 2, let turn = records.first {
+                let preferences = client.defaults
+                let stale: [[String: Any]] = [["conversation": id, "entry": turn.id, "names": ["过期标注.png"]]]
+                preferences.set(try JSONSerialization.data(withJSONObject: stale), forKey: "desktop.imageTitles")
+                defer { preferences.removeObject(forKey: "desktop.imageTitles") }
+                client.transcript.restoreTitles(preferences)
+                client.transcript.render(session, in: body.transcript)
+                let current = client.transcript.lines.first { $0.id == turn.id }
+                try check(current?.imageNames.isEmpty == true, "applied an old transcript name without an image key")
+            }
             observed.append(records.map(\.imageNames))
         }
         return observed
@@ -274,7 +283,7 @@ extension InputJourney {
 
     func sigils() async throws -> Any {
         let input = editor.input
-        try await wait { session.canSend && editor.modelReady && body.state.service?.project == true }
+        try await wait { session.canSend && editor.modelReady && body.state.service?.workspace != nil }
         for value in values.prefix(4) {
             body.error.present(nil)
             try write(value)

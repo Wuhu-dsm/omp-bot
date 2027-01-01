@@ -22,7 +22,7 @@ from gate_lib.deps_checks import require
 
 def key(run, *, library_only=False):
     drivers = {'runtime/v5/tests/shell.ts', 'runtime/v5/tests/desktop.ts', 'runtime/v5/tests/desktop.json',
-               'runtime/v5/profile.ts', 'runtime/v5/authorizations.json', 'runtime/v5/channel.ts', 'bun.lock'}
+               'runtime/v5/profile.ts', 'runtime/v5/channel.ts', 'bun.lock'}
     swift = 'clients/swift/Sources/OmpClient/' if library_only else ''
     inputs = {p for p in paths(run.root) if p in drivers or (p.startswith(swift) and p.endswith('.swift')) or
               p.startswith('scripts/') or Path(p).name in ('bunfig.toml', 'package.json', 'tsconfig.json')}

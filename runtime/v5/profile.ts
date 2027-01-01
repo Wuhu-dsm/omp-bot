@@ -1,8 +1,7 @@
-import authorization from "./authorizations.json";
 import { Database } from "bun:sqlite";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 function privateDir(dir: string) {
   mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -32,7 +31,7 @@ export function profile(root: string, workspace?: string) {
     temp = dir("tmp");
   if (workspace && (!isAbsolute(workspace) || !lstatSync(workspace).isDirectory()))
     throw Error("invalid_workspace");
-  const project = workspace ? realpathSync(workspace) : dir("workspace");
+  const directory = workspace ? realpathSync(workspace) : dir("workspace");
   const tag = createHash("sha256").update(root).digest("hex").slice(0, 24);
   function address(role: "server" | "runner") {
     if (process.platform === "win32") return "\\\\.\\pipe\\omp-v5-" + tag + "-" + role;
@@ -47,7 +46,7 @@ export function profile(root: string, workspace?: string) {
     daemon,
     home,
     temp,
-    workspace: project,
+    workspace: directory,
     sessions: join(agent, "sessions", "v5"),
     db: join(bot, "product.db"),
     api: address("server"),
@@ -56,17 +55,6 @@ export function profile(root: string, workspace?: string) {
 }
 export type Profile = ReturnType<typeof profile>;
 export type Role = "server" | "runner";
-
-export function isDesktopPersonalProfile(p: Profile) {
-  const parent = basename(dirname(p.root));
-  return basename(p.root) === "default" && (parent === "omp-bot" || parent === ".omp-bot");
-}
-
-// Daily personal, OAuth and authorized project launches share the same SDK
-// session capabilities. Directories only choose which data is read.
-export function usesAgent(options: { project?: boolean; personal?: unknown }) {
-  return !!(options.project || options.personal);
-}
 
 export function credential(p: Profile, role: Role, create = true) {
   const file = join(p.bot, role + ".token");
@@ -79,42 +67,7 @@ export function credential(p: Profile, role: Role, create = true) {
   return key;
 }
 
-export type Target =
-  { port: number; project?: true; personal?: never; oauth?: never } |
-  { personal: string; oauth?: never; port?: never; project?: never } |
-  { personal: true; oauth: true; port?: never; project?: never };
-export type Options = Target & { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
-
-function target(args: string[], portValue?: string): Target {
-  if (!args.length && portValue === undefined) return { personal: true, oauth: true };
-  if (args.length === 1 && args[0] === "--browse") return { port: 0 };
-  if (args[0] === "--personal" && args.length <= 2 && portValue === undefined) {
-    const personal = args[1] ?? authorization.personal.targets[0];
-    if (!personal || !authorization.personal.targets.includes(personal)) throw Error("not_configured");
-    return { personal };
-  }
-  const project = args.length === 2 && args[1] === "--project";
-  if (args.length === 1 || project && args[0] === "--loopback") {
-    const port = Number(portValue);
-    if (args[0] === "--loopback" && Number.isInteger(port) && port >= 1 && port <= 65535) return project ? { port, project: true } : { port };
-  }
-  throw Error("invalid_options");
-}
-
-export function modelArgs({ port, personal, project }: Target) {
-  if (project) return ["--loopback", "--project"];
-  if (personal === true) return [];
-  return personal ? ["--personal", personal] : port ? ["--loopback"] : ["--browse"];
-}
-
-export function privateKeyFile(st: Stats | undefined) {
-  return !!st && st.isFile() && st.uid === process.getuid?.() && (st.mode & 0o7777) === 0o600 &&
-    st.nlink === 1 && st.size >= 16 && st.size <= 513;
-}
-
-export function personalKeyPath(p: Profile) {
-  return join(p.root, authorization.personal.credential);
-}
+export type Options = { p: Profile; sdkRoot: string; approvalMs: number; idleMs: number };
 
 export const oauthDirectory = (p: Profile) => join(p.root, "oauth");
 export const oauthRevision = (p: Profile) => join(p.bot, "oauth.revision");
@@ -138,45 +91,36 @@ export function oauthStamp(p: Profile) {
   return [changed.dev, changed.ino, changed.ctimeNs].join(":");
 }
 
-export function personalModelsFile({ agent }: Pick<Profile, "agent">) {
+export function modelsFile({ agent }: Pick<Profile, "agent">) {
   // Resolve only files in the current App-owned SDK directory. The registry
   // still owns parsing, validation, and the model/credential projection.
   const paths = ["models.yml", "models.yaml", "models.json"].map(name => join(agent, name));
   return paths.filter(path => privateFile(path))[0];
 }
 
-export function hasModelSource({ p, personal, port, oauth }: Options) {
-  if (oauth) return !!oauthStore(p) || personal === true && !!personalModelsFile(p);
-  return personal ? privateKeyFile(lstatSync(personalKeyPath(p), { throwIfNoEntry: false })) : !!port;
+export function hasModelSource({ p }: Options) {
+  return !!oauthStore(p) || !!modelsFile(p);
 }
 
 export function loadOptions(args: string[] = []): Options {
+  if (args.length) throw Error("invalid_options");
   process.umask(0o077);
   const env = process.env;
+  const approvalMs = Number(env.V5_APPROVAL_MS ?? 60000);
+  const idleMs = Number(env.V5_IDLE_MS ?? 60000);
+  if (![approvalMs, idleMs].every(v => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647))
+    throw Error("invalid_options");
   const p = profile(env.V5_ROOT ?? "", env.V5_WORKSPACE);
   if (!env.V5_SDK_ROOT || !isAbsolute(env.V5_SDK_ROOT)) throw Error("invalid_sdk_root");
   const sdkRoot = realpathSync(env.V5_SDK_ROOT);
-  const approvalMs = Number(env.V5_APPROVAL_MS ?? 60000);
-  const idleMs = Number(env.V5_IDLE_MS ?? 60000);
-  if (![approvalMs, idleMs].every((v) => Number.isSafeInteger(v) && v >= 1000 && v <= 2147483647))
-    throw Error("invalid_options");
-  const selection = target(args, env.V5_MODEL_PORT);
-  if (selection.personal && (!p.workspace || p.workspace === "/")) throw Error("invalid_workspace");
-  const temporary = ["/private/tmp/", "/private/var/folders/"].some(root => p.root.startsWith(root));
-  if (selection.oauth && (process.platform !== "darwin" ||
-      !temporary && !isDesktopPersonalProfile(p))) throw Error("insecure_profile");
-  if (selection.project) {
-    const directory = env.V5_WORKSPACE;
-    if (!directory || resolve(directory) !== p.workspace || p.workspace === "/" ||
-        p.workspace === p.root || p.root.startsWith(p.workspace + "/") ||
-        [p.home, p.bot, p.agent, p.daemon, p.temp, sdkRoot].some(x =>
-          p.workspace === x || p.workspace.startsWith(x + "/"))) throw Error("invalid_workspace");
-  }
-  return { p, sdkRoot, ...selection, approvalMs, idleMs };
+  if (p.workspace === "/" || p.workspace === p.root || p.root.startsWith(p.workspace + "/") ||
+      [p.home, p.bot, p.agent, p.daemon, p.temp, sdkRoot].some(dir =>
+        p.workspace === dir || p.workspace.startsWith(dir + "/"))) throw Error("invalid_workspace");
+  return { p, sdkRoot, approvalMs, idleMs };
 }
 
-export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }:
-  Pick<Options, "p" | "sdkRoot" | "port" | "approvalMs" | "idleMs">): Record<string, string> {
+export function childEnv({ p, sdkRoot, approvalMs, idleMs }:
+  Pick<Options, "p" | "sdkRoot" | "approvalMs" | "idleMs">): Record<string, string> {
   const os: Record<string, string> = {};
   for (const key of ["PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "PATHEXT", "WINDIR", "SHELL"]) {
     if (process.env[key]) os[key] = process.env[key]!;
@@ -210,7 +154,6 @@ export function childEnv({ p, sdkRoot, port, approvalMs, idleMs }:
     V5_ROOT: p.root,
     V5_WORKSPACE: p.workspace,
     V5_SDK_ROOT: sdkRoot,
-    ...(port && { V5_MODEL_PORT: String(port) }),
     V5_APPROVAL_MS: String(approvalMs),
     V5_IDLE_MS: String(idleMs),
   };

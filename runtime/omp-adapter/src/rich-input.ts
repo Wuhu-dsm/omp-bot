@@ -1,14 +1,12 @@
 import type { ReferenceAPI } from "./references.ts";
-import type { Secret, ProtectedAPI } from "./protected-input.ts";
 import type { AsideAPI } from "./aside.ts";
 import type { InputAPI } from "./submission.ts";
 import type { PromptChip } from "./prompt-chips.ts";
 import type { PromptImage } from "./model.ts";
-import { scan, type Binding } from "./journal.ts";
 
 type Mention = { type: "mention"; category: string; label: string; url: string };
 type Model = { type: "model"; selector: string; name: string };
-type Part = string | Secret | Mention | Model | { type: "image"; n: number; dims?: { w: number; h: number } }
+type Part = string | Mention | Model | { type: "image"; n: number; dims?: { w: number; h: number } }
   | { type: "paste"; n: number; content: string[]; wrapped: boolean };
 type Block = { type: "text"; text: string } | PromptImage;
 export type User = {
@@ -16,7 +14,7 @@ export type User = {
   ompBotPromptChips?: PromptChip[]; ompBotAside?: true;
 };
 type Branch = { getBranch(): unknown[] };
-export type RichSDK = AsideAPI & InputAPI & ProtectedAPI & ReferenceAPI & {
+export type RichSDK = AsideAPI & InputAPI & ReferenceAPI & {
   buildSessionContext(entries: unknown[], leaf?: string | null): { messages: Turn[] };
   SessionAtomRefs: new () => {
     syncFromBranch(entries: unknown[]): void;
@@ -26,6 +24,7 @@ export type RichSDK = AsideAPI & InputAPI & ProtectedAPI & ReferenceAPI & {
     mentionHost: { sessionTitle(): string };
     resolveModel(selector: string): Omit<Model, "type">;
   }): { from: number; to: number; atom: Mention | Model }[];
+  compactImageAtoms(parts: Part[], images: PromptImage[]): { richText: Part[]; keep: number[] } | null;
   richTextToPlainCopy(parts: Part[]): string;
   readImageHeaderDimensions(bytes: Uint8Array): { width: number; height: number } | undefined;
   btwPromptMessage(question: string, images: PromptImage[], flags: { inject: boolean; working?: boolean }, timestamp: number): User;
@@ -36,20 +35,16 @@ export type RichSDK = AsideAPI & InputAPI & ProtectedAPI & ReferenceAPI & {
 // Preserve selection order, chip ranges and unbound rich atoms. The session
 // allocates refs once, after applying its normal input policy. In private
 // chat, unwrapped paste protects literal text from shortcut parsing.
-export function draft(sdk: RichSDK, text: string, images: PromptImage[] = [], chips: PromptChip[] = [], literalText = false, secrets?: Map<string, Secret>) {
-  const parts: Part[] = [], ordered: PromptImage[] = [];
-  // In partially tagged legacy records keep the original image slots.
-  const partial = chips.filter(c => c.imageIndex !== undefined).length < images.length;
-  if (partial) ordered.push(...images);
+export function draft(sdk: RichSDK, text: string, images: PromptImage[] = [], chips: PromptChip[] = [], literalText = false) {
+  const parts: Part[] = [];
   const used = new Set<number>();
   let cursor = 0, pastes = 0, gap = "";
   const literal = (s: string) => { if (s) parts.push(literalText ? { type: "paste", n: ++pastes, content: [s], wrapped: false } : s); };
   const local = chips.map(chip => {
     // A selected document is ordinary inline text. Only a collapsed paste has ATT semantics.
     const index = chip.imageIndex;
-    const protectedRef = chip.reference?.kind === "s" && chip.reference.grant ? chip.reference : undefined;
-    const ref = chip.reference?.kind !== "file" && chip.reference?.kind !== "s" ? chip.reference : undefined;
-    if (index === undefined && !ref && !protectedRef && !chip.label.startsWith("〔粘贴 #")) return chip;
+    const ref = chip.reference?.kind !== "file" ? chip.reference : undefined;
+    if (index === undefined && !ref && !chip.label.startsWith("〔粘贴 #")) return chip;
     literal(gap + text.slice(cursor, chip.offset));
     cursor = chip.offset + chip.length;
     gap = " "; // The TUI composer leaves one separator after an inserted atom.
@@ -57,16 +52,6 @@ export function draft(sdk: RichSDK, text: string, images: PromptImage[] = [], ch
       parts.push({ type: "paste", n: ++pastes, content: [text.slice(chip.offset, cursor)], wrapped: false });
       gap = "";
       return chip;
-    }
-    if (protectedRef) {
-      const atom = secrets?.get(protectedRef.grant!);
-      if (!atom) throw Error("attachment_unavailable");
-      parts.push(atom);
-      gap = "";
-      // Admission checked the full SDK replacement. Keep its separator outside the ephemeral atom.
-      const alias = text.slice(chip.offset, cursor);
-      cursor = chip.offset + alias.trimEnd().length;
-      return { ...chip, reference: { kind: "s" as const, title: protectedRef.title }, alias };
     }
     if (ref) {
       // Only the selected span is parsed. The completion suffix remains literal.
@@ -80,7 +65,7 @@ export function draft(sdk: RichSDK, text: string, images: PromptImage[] = [], ch
       parts.push(match.atom);
       cursor = chip.offset + match.to;
       gap = "";
-      return { ...chip, reference: { kind: ref.kind, title: ref.title }, ...(ref.kind === "chat" && { exactChatText: true }) };
+      return { ...chip, reference: { kind: ref.kind, title: ref.title } };
     }
     if (index === undefined) {
       parts.push({ type: "paste", n: ++pastes, content: [text.slice(chip.offset, cursor)], wrapped: true });
@@ -90,22 +75,27 @@ export function draft(sdk: RichSDK, text: string, images: PromptImage[] = [], ch
     if (!image || used.has(index)) throw Error("attachment_unavailable");
     used.add(index);
     const size = sdk.readImageHeaderDimensions(Buffer.from(image.data, "base64"));
-    const n = partial ? index + 1 : ordered.push(image);
-    parts.push({ type: "image", n, ...(size && { dims: { w: size.width, h: size.height } }) });
-    return { ...chip, imageIndex: n - 1 };
+    parts.push({ type: "image", n: index + 1, ...(size && { dims: { w: size.width, h: size.height } }) });
+    return chip;
   });
   const rich = parts.length > 0 || literalText;
   if (rich) literal(gap + text.slice(cursor));
-  const visible = local.filter(c => !c.verbatim);
-  return { richText: rich ? parts : undefined, images: ordered, chips: visible.length ? visible : undefined };
+  const compact = rich && images.length ? sdk.compactImageAtoms(parts, images) : undefined;
+  const visible = local.filter(c => !c.verbatim).map(chip => compact && chip.imageIndex !== undefined
+    ? { ...chip, imageIndex: compact.keep.indexOf(chip.imageIndex) }
+    : chip);
+  return {
+    richText: rich ? compact?.richText ?? parts : undefined,
+    images: compact ? compact.keep.map(index => images[index]!) : images,
+    chips: visible.length ? visible : undefined,
+  };
 }
 
-// Literal-only legacy chat cannot use prompt(): it auto-reads @files. Let
-// the SDK bind this turn from the active branch, including after a rewind.
-export function composeTurn(sdk: RichSDK, store: Branch, aside = false, secrets?: Map<string, Secret>) {
+// Bind the turn from the active SDK branch, including after a rewind.
+export function composeTurn(sdk: RichSDK, store: Branch, aside = false) {
   let refs: InstanceType<RichSDK["SessionAtomRefs"]> | undefined;
   const prepare = (text: string, images: PromptImage[] = [], chips?: PromptChip[], literal = false) => {
-    const value = draft(sdk, text, images, chips?.filter(c => !c.verbatim), literal, secrets);
+    const value = draft(sdk, text, images, chips?.filter(c => !c.verbatim), literal);
     if (value.richText) {
       if (!refs) {
         refs = new sdk.SessionAtomRefs();
@@ -150,54 +140,3 @@ type Turn = { role: string; timestamp: number; content: string | Block[]; ompBot
 
 // Resolve the SDK's active model branch without opening a writer. Only a running
 // parent needs its in-memory branch: its first prompt may still be unflushed.
-type Active = { busy: boolean; invalid: boolean; binding: Binding; store: Branch };
-export async function mainContext(sdk: RichSDK, directory: string, binding: Binding | null, active?: Active) {
-  if (!binding) return [];
-  const entries = active?.busy && !active.invalid && active.binding.sdk === binding.sdk &&
-    active.binding.file === binding.file ? active.store.getBranch() : undefined;
-  const build = async () => {
-    const { bytes, graph, leaf } = await scan(directory, binding);
-    const rows = Array.from(graph.values(), p => JSON.parse(bytes.toString("utf8", p.offset, p.end)));
-    return sdk.buildSessionContext(rows, leaf);
-  };
-  const { messages } = entries ? sdk.buildSessionContext(entries) : await build();
-  const result: Turn[] = [];
-  for (const m of messages) {
-    if ((m.role !== "user" && m.role !== "assistant") || sdk.isDateCwdReminderControl(m)) continue;
-    const content: Block[] = typeof m.content === "string" ? [{ type: "text", text: m.content }]
-      : m.content.filter(b => b.type === "text" && b.text.length > 0);
-    if (content.length) result.push({ role: m.role, timestamp: m.timestamp, content });
-  }
-  return result;
-}
-
-// The SDK has already projected richText via convertToLlm. Never send local display
-// annotations or the SDK's journaled workspace reminder through the provider boundary.
-export type AsideView = { main?: Turn[] };
-export function providerProjection(sdk: RichSDK, store: Branch, view: AsideView, project = false) {
-  const journal = sdk.createSessionDateCwdReminderJournal(store);
-  return (input: unknown) => {
-    const context = input as { messages: Turn[] };
-    if (project && !view.main) {
-      const messages = context.messages.map(m => {
-        if (m.ompBotPromptChips === undefined) return m;
-        const { ompBotPromptChips: _chips, ...rest } = m;
-        return rest;
-      });
-      return { ...context, messages };
-    }
-    const reminders = new Set(journal.load().map(p => p.reminder));
-    const messages = context.messages.filter(m => !sdk.isDateCwdReminderControl(m)).map(m => {
-      if (m.role !== "user") return m;
-      const { ompBotAside, ompBotPromptChips: _chips, ...turn } = m;
-      const blocks: Block[] = typeof turn.content === "string" ? [{ type: "text", text: turn.content }] : turn.content;
-      const head = blocks[0];
-      if (blocks.length > 1 && head?.type === "text" && reminders.has(head.text)) turn.content = blocks.slice(1);
-      if (!ompBotAside) return turn;
-      if (!Array.isArray(turn.content) || turn.content[0]?.type !== "text") throw Error("invalid_side_turn");
-      const images = turn.content.filter((b): b is PromptImage => b.type === "image");
-      return sdk.btwPromptMessage(turn.content[0].text, images, { inject: true }, turn.timestamp);
-    });
-    return view.main ? { ...context, tools: [], messages: [...view.main, ...messages] } : { ...context, messages };
-  };
-}

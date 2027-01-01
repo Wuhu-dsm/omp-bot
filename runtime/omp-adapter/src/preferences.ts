@@ -1,6 +1,18 @@
-import { settingsView, type SettingsSource, type Domain, type Settings } from "./configuration.ts";
-import { preferenceAllowed, publicValue, type Control, type Switch } from "./preference-layer.ts";
-import { projectBuiltins } from "./project-tools.ts";
+import { settingsView, type SettingsSource, type Domain, type Setting, type Settings } from "./configuration.ts";
+type Scalar = string | number | boolean;
+type Switch = { key: string; value?: Scalar; reset?: true };
+type Control = Setting & {
+  type: string; enumValues?: readonly string[]; isCredential: boolean;
+  set(host: Settings, value: Scalar): void;
+  unset(host: Settings): void;
+};
+
+function publicValue(key: Control, value: unknown): Scalar | undefined {
+  if (key.isCredential) return;
+  if (typeof value === "boolean" && key.type === "boolean") return value;
+  if (typeof value === "number" && key.type === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && key.type === "enum" && key.enumValues?.includes(value)) return value;
+}
 
 type Definition = {
   path: string; type: string; label: string; description: string; warning?: string; group?: string; condition?: () => boolean;
@@ -26,14 +38,12 @@ export type PreferencesQuery = { bindings?: Record<string, string>; query?: stri
 type View = Awaited<ReturnType<typeof settingsView>>;
 type Metadata = View["inventory"][number];
 
-function scope(api: PanelAPI, key: Control, item: Metadata, def: Definition | undefined, domain: Domain) {
+function scope(api: PanelAPI, key: Control, item: Metadata, def: Definition | undefined) {
   if (key.isCredential || /^(?:auth\.|secrets\.|modelRoles$|cycleOrder$|modelPreset|providers\.maxInFlightRequests)/.test(key.id))
     return "dedicated";
-  if (item.consumer === "policy" || key.id.startsWith("tools.approval")) return "policy";
-  if (key.id === "setupVersion" || item.consumer === "terminal") return "readonly";
+  if (key.id === "setupVersion" || item.consumer === "terminal" || api.cfgTiers.sources.includes(key)) return "readonly";
   if (!def || key.type === "record" || key.type === "array") return "file";
-  if (preferenceAllowed(api, domain, key) && item.reload === "next" &&
-      (key.type === "boolean" || key.type === "enum" || key.type === "number")) return "setting";
+  if (key.type === "boolean" || key.type === "enum" || key.type === "number") return "setting";
   return "readonly";
 }
 
@@ -43,28 +53,21 @@ function options(api: PanelAPI, def?: Definition) {
   return def.values ?? def.options?.map(option => option.value);
 }
 
-function item(api: PanelAPI, view: View, domain: Domain, key: Control, info: Metadata, tab: string, def?: Definition) {
-  const access = scope(api, key, info, def, domain), visible = !def?.condition || def.condition();
-  const active = info.consumer !== "disabled" && info.consumer !== "terminal";
-  const stored = Object.hasOwn(view.desktop.values, key.id);
+function item(api: PanelAPI, view: View, key: Control, info: Metadata, tab: string, def?: Definition) {
+  const access = scope(api, key, info, def), visible = !def?.condition || def.condition();
+  const active = info.consumer !== "terminal";
+  const stored = view.active.globalValue(key) !== undefined;
   const scalar = !key.isCredential && ["boolean", "enum", "number"].includes(key.type);
   return {
     id: key.id, tab, label: def?.label, group: def?.group, kind: key.type, source: info.source, visible, access,
     consumer: info.consumer, reason: info.reason, reload: info.reload, stored,
     choices: visible && !key.isCredential ? options(api, def) : undefined,
     initial: publicValue(key, key.default),
-    configured: scalar ? publicValue(key, key.get(view.active)) : undefined,
-    effective: scalar && active ? publicValue(key, view.effective(key)) : undefined,
+    configured: scalar ? publicValue(key, key.layered(view.active)) : undefined,
+    effective: scalar && active ? publicValue(key, key.get(view.settings)) : undefined,
   };
 }
 type Row = ReturnType<typeof item>;
-
-function trust(view: View, domain: Domain) {
-  if (!domain.project) return [];
-  return projectBuiltins(domain.grant?.tools).map(tool => ({
-    tool, restriction: view.desktop.policy[tool], effective: view.policy[tool] ?? "inherit",
-  }));
-}
 
 // The SDK owns key aliases, case and modifier order. Native keys are
 // represented separately to avoid reimplementing the SDK parser in Swift.
@@ -87,25 +90,20 @@ function shortcuts(api: PanelAPI, recorded: Record<string, string>) {
 
 // Build one list of SDK operations. Never pass through a caller-supplied
 // path, raw record, ungranted tool or a model-centre/secret operation.
-function operations(api: PanelAPI, keys: Map<string, Control>, domain: Domain, edits: Switch[]) {
-  const tools = domain.project ? projectBuiltins(domain.grant?.tools) : [];
+function operations(keys: Map<string, Control>, edits: Switch[]) {
   const seen = new Set<string>();
   if (!edits.length || edits.length > 64) throw Error("invalid_query");
   const checked = edits.map(edit => {
-    const key = keys.get(edit.key), target = edit.key + ":" + (edit.tool ?? "");
-    if (!key || seen.has(target) || !!edit.reset === (edit.value !== undefined)) throw Error("invalid_query");
-    seen.add(target);
-    if (edit.tool) {
-      if (key.id !== "tools.approval" || !tools.includes(edit.tool) ||
-          (!edit.reset && edit.value !== "deny" && edit.value !== "prompt")) throw Error("read_only");
-    } else if (!preferenceAllowed(api, domain, key) || key.isCredential ||
-        (!edit.reset && publicValue(key, edit.value) === undefined)) throw Error("read_only");
+    const key = keys.get(edit.key);
+    if (!key || seen.has(edit.key) || !!edit.reset === (edit.value !== undefined)) throw Error("invalid_query");
+    seen.add(edit.key);
+    if (key.isCredential || (!edit.reset && publicValue(key, edit.value) === undefined))
+      throw Error("read_only");
     return { key, edit };
   });
   return (copy: Settings) => {
     for (const { key, edit } of checked) {
-      if (edit.tool) key.setEntry(copy, edit.tool, edit.reset ? undefined : String(edit.value));
-      else if (edit.reset) key.unset(copy);
+      if (edit.reset) key.unset(copy);
       else key.set(copy, edit.value!);
     }
   };
@@ -117,7 +115,7 @@ export async function preferences(api: PanelAPI, domain: Domain, input: Omit<Pre
   persist?: (apply: (copy: Settings) => void) => Promise<void>) {
   if (input.bindings) return shortcuts(api, input.bindings);
   const keys = new Map((api.orderedSettings() as readonly Control[]).map(key => [key.id, key]));
-  const apply = input.edits && operations(api, keys, domain, input.edits);
+  const apply = input.edits && operations(keys, input.edits);
   const view = await settingsView(api, domain, apply);
   const deny = () => { throw Error("read_only"); };
   type Instance = Settings & { mirrorState(): object; overlayParent(): Instance | undefined };
@@ -130,7 +128,6 @@ export async function preferences(api: PanelAPI, domain: Domain, input: Omit<Pre
   const inventory = new Map(view.inventory.map(entry => [entry.id, entry]));
   const classified = new Set<string>();
   const groups: { score: number; page: Row[] }[] = [];
-  const restrictions = trust(view, domain);
   const tabs = api.SETTING_TABS;
   for (const tab of [...tabs, "internal"]) {
     const defs = tab === "internal" ? Array.from(keys.keys()).filter(id => !classified.has(id))
@@ -139,7 +136,7 @@ export async function preferences(api: PanelAPI, domain: Domain, input: Omit<Pre
     const rows = defs.map(([id, def]) => {
       if (classified.has(id)) throw Error("invalid_schema");
       classified.add(id);
-      const row = item(api, view, domain, keys.get(id)!, inventory.get(id)!, tab, def);
+      const row = item(api, view, keys.get(id)!, inventory.get(id)!, tab, def);
       if (input.query && row.visible) {
         // Follow toItem/searchText, except the live, untrusted text/array
         // contents. Descriptions and warnings are SDK declarations only.
@@ -161,12 +158,12 @@ export async function preferences(api: PanelAPI, domain: Domain, input: Omit<Pre
     for (const edit of input.edits!) {
       const row = items.find(entry => entry.id === edit.key);
       const initial = row?.kind === "number" && row.choices?.includes("default") && edit.value === row.initial;
-      if (!row || (edit.tool ? row.access !== "policy" : row.access !== "setting") ||
+      if (!row || row.access !== "setting" ||
           (!edit.reset && (!row.visible || row.choices && !initial && !row.choices.includes(String(edit.value)))))
         throw Error("read_only");
     }
     await persist(apply);
     return { saved: true };
   }
-  return { tabs, items, restrictions };
+  return { tabs, items };
 }

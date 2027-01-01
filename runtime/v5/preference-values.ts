@@ -1,10 +1,8 @@
 import { z } from "zod";
 
 const key = z.string().regex(/^[a-zA-Z0-9_.-]{1,160}$/);
-const tool = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const code = z.string().regex(/^[a-zA-Z0-9_.+:-]{1,80}(?:\/[a-zA-Z0-9_.-]{1,80})?$/);
 const scalar = z.union([z.boolean(), z.number(), code]);
-const restriction = z.enum(["deny", "prompt"]);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const tab = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const title = z.string().min(1).max(96).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u);
@@ -28,15 +26,12 @@ const row = z.strictObject({
 });
 export const settingsProjection = z.strictObject({
   tabs: z.array(tab).max(32), items: z.array(row).max(2048),
-  restrictions: z.array(z.strictObject({
-    tool, restriction: restriction.optional(), effective: z.enum(["deny", "prompt", "inherit"]),
-  })).max(32),
 });
 export const settingsQuery = {
   tab: tab.optional(), query: z.string().max(100).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u).optional(),
   offset: z.number().int().min(0).max(2048).optional(), revision: revision.optional(), preview: z.uuidv4().optional(),
 };
-const change = z.strictObject({ key, tool: tool.optional(), value: scalar.optional(), reset: z.literal(true).optional() })
+const change = z.strictObject({ key, value: scalar.optional(), reset: z.literal(true).optional() })
   .refine(item => (item.value !== undefined) !== !!item.reset);
 const edits = z.array(change).min(1).max(64);
 export const settingsEdit = { revision, edits };

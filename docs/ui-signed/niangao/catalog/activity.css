@@ -1,0 +1,166 @@
+/* The profile stays above the reading area, including while details are open. */
+#workspace.responding {padding-top:12px}
+#workspace.responding #conversation {gap:10px}
+#broadcast {flex:none;display:flex;align-items:center;flex-direction:column}
+#character {width:56px;height:56px;object-fit:contain;z-index:1;pointer-events:none}
+#workspace #current {
+ flex-direction:column;max-width:min(320px,100%);gap:0;margin-top:-6px;
+ padding:6px 13px;border-radius:18px;background:var(--profile);box-shadow:var(--shade);
+}
+#current strong {font:500 13px/18px var(--label)}
+.now {max-width:100%;display:flex;align-items:center;gap:6px;color:var(--sub);font:500 12px/17px var(--label)}
+#stage {min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#workspace.responding #thread {gap:18px;justify-content:safe center;padding-block:4px 8px;overflow-anchor:none;scroll-padding-bottom:8px}
+#workspace.responding #thread.scrolled {mask-image:linear-gradient(transparent,#000 15px)}
+#workspace.responding #thread .ask,#workspace.responding #thread .bubble {padding:11px 15px;line-height:22px}
+#workspace.responding #thread .prose {padding:14px 17px;border-radius:22px;max-width:min(100%,666px)}
+.prose p,.prose li {line-height:26px;text-wrap:pretty}
+#thread .prose p+p {margin-top:7px!important}
+#thread code {
+ font:400 15px/1.4 var(--code);color:var(--ink);background:var(--code-bg);
+ padding-inline:2px;border-radius:3px;white-space:pre-wrap;overflow-wrap:anywhere;
+ -webkit-box-decoration-break:clone;box-decoration-break:clone;
+}
+[data-mode=dark] #thread code {color:#d1d3d5;background:var(--surface)}
+.prose ul {margin:2px 0 0;padding-inline-start:20px;list-style:none}
+.prose li {position:relative;padding-inline-start:4px}
+.prose li::before {
+ content:"";position:absolute;inset-inline-start:-8px;top:12px;
+ width:3px;height:3px;border-radius:50%;background:currentColor;
+}
+.prose li code {margin-inline-end:4px}
+#thread .answer {flex:none;display:flex;flex-direction:column;align-items:start;gap:6px;max-width:100%}
+#live {max-width:100%;width:fit-content;min-width:0}
+#live:has(#steps:not([hidden])) {width:100%}
+#workspace #statusLine {
+ display:flex;justify-content:start;min-height:34px;max-width:100%;gap:9px;
+ text-align:left;white-space:normal;color:var(--sub);padding:1px 11px;border-radius:14px;
+ font:400 14px/20px var(--label);font-variant-numeric:tabular-nums;
+}
+#headline {min-width:0;overflow-wrap:anywhere;font-weight:500}
+#workspace.working #headline {color:var(--ink)}
+#count,#elapsed {color:var(--muted);white-space:nowrap;font:400 12px/17px var(--label);font-variant-numeric:tabular-nums}
+#count:not(:empty)::before {content:"·";margin-right:9px}
+#count:empty {display:none}
+#statusLine .glyph, .call summary>.glyph {width:13px;height:13px;opacity:.62}
+#statusLine[aria-expanded=true] img, .call[open] summary>.glyph {transform:rotate(90deg)}
+#statusLine:disabled img {display:none}
+#steps {max-width:540px;font:400 14px/22px var(--text);color:var(--sub)}
+#thought {padding:2px 10px 10px 34px}
+#thought h3 {margin:2px 0;font:500 13px/18px var(--label);color:var(--ink)}
+#calls:not(:empty) {
+ width:min(384px,100%);max-width:100%;padding:6px;background:var(--panel);
+ border-radius:20px;margin-top:3px;
+}
+.call summary {
+ display:flex;align-items:center;gap:9px;min-height:36px;padding:6px 10px;
+ font:400 14px/20px var(--label);cursor:pointer;border-radius:14px;list-style:none;
+}
+.call summary::-webkit-details-marker {display:none}
+.call summary:focus-visible {outline:2px solid var(--focus)}
+.symbol {width:18px;height:18px;flex:none;display:grid;place-items:center}
+.symbol .glyph {width:16px;height:16px}
+.call .action {overflow-wrap:anywhere;flex:none;max-width:74%}
+.call .target {
+ min-width:0;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ font:400 12px/17px var(--label);color:var(--muted);
+}
+.call p {margin:0 12px 7px 37px!important;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.call.running .action,.call[open] .action {font-weight:500;color:var(--ink)}
+.running .symbol {position:relative;color:var(--link)}
+.running .symbol .glyph {opacity:1;filter:invert(32%) sepia(87%) saturate(1685%) hue-rotate(196deg)}
+[data-mode=dark] .running .symbol .glyph {filter:invert(78%) sepia(57%) saturate(2548%) hue-rotate(184deg)}
+.running .symbol.pencil::after {
+ content:"";position:absolute;left:1px;bottom:2px;width:11px;height:1.5px;
+ transform-origin:left;border-radius:1px;background:currentColor;
+}
+.call.failed, .call.failed .action, #workspace.problem #headline, #workspace.problem .now {color:var(--error-ink)}
+.wave {flex:none;display:inline-flex;gap:2px;align-items:center;justify-content:center;height:15px}
+.wave i {height:9px;width:2px;background:currentColor;border-radius:2px}
+.wave i:nth-child(2) {height:12px}
+.spinner {
+ display:block;flex:none;width:14px;height:14px;border-radius:50%;
+ border:2px solid var(--line);border-top-color:currentColor;border-right-color:currentColor;
+}
+.working .spinner {color:var(--link)}
+.settled :is(.wave,.spinner) {display:none}
+#workspace.settled #statusLine::before {content:'✓';font-weight:500}
+#workspace.problem #statusLine::before {content:'!';color:var(--error-ink)}
+#workspace.stopped #statusLine::before {content:'Ⅱ'}
+#workspace #tray #stop {background:var(--accent);color:var(--ink)}
+#workspace .glyph {user-select:none}
+#stop .glyph {width:18px;height:18px;opacity:1}
+#workspace.responding #tray:has(#entry[data-empty]:not(:focus)):has(#shelf[hidden]) #entry {
+ margin:0 40px;min-height:32px;max-height:32px;overflow:hidden;
+}
+#workspace.responding #tray:has(#entry[data-empty]:not(:focus)):has(#shelf[hidden]) .toolExample {
+ visibility:hidden;opacity:0;transition:none;
+}
+@media(hover:hover) {
+ #workspace #statusLine:enabled:hover, .call summary:hover {background:var(--hover);color:var(--ink)}
+ #workspace #current:hover, #workspace #stop:hover {filter:brightness(var(--hover-light))}
+}
+@media(prefers-reduced-motion:no-preference) {
+ :root:not(.reduce) .responding .toolExample {transition:opacity .13s ease-out .15s}
+ :root:not(.reduce) .wave i {animation:equalize .94s ease-in-out infinite alternate}
+ :root:not(.reduce) .wave i:nth-child(2) {animation-delay:-.8s}
+ :root:not(.reduce) .wave i:nth-child(3) {animation-delay:-.4s}
+ :root:not(.reduce) .spinner {animation:turn .82s linear infinite}
+ :root:not(.reduce) .running .symbol .glyph {animation:inspect 1.6s ease-in-out infinite}
+ :root:not(.reduce) .running .pencil .glyph {animation:sketch 1.5s ease-in-out infinite}
+ :root:not(.reduce) .running .pencil::after {animation:stroke 1.5s ease-in-out infinite}
+ :root:not(.reduce) .running .action {
+  mask-image:linear-gradient(100deg,#000 30%,#0008 50%,#000 70%);mask-size:260% 100%;
+  animation:reading 2.4s linear infinite;
+ }
+ :root:not(.reduce) .paused :is(.spinner,.wave i,.action,.running .symbol .glyph),
+ :root:not(.reduce) .paused .running .pencil::after {animation-play-state:paused}
+}
+@keyframes equalize {0% {transform:scaleY(.48)} 50% {transform:scaleY(1)} 100% {transform:scaleY(.67)}}
+@keyframes turn {to {transform:rotate(1turn)}}
+@keyframes inspect {0%,100% {transform:translateY(1px)} 50% {transform:translateY(-2px)}}
+@keyframes sketch {
+ 0%,100% {transform:translate(-5px,2px)}
+ 28% {transform:translate(-2px,0) rotate(10deg)}
+ 42% {transform:translate(1px,2px)}
+ 68% {transform:translate(5px,1px)}
+ 85% {transform:translateY(-2px)}
+}
+@keyframes stroke {0%,100% {transform:scaleX(.05);opacity:0} 68%,78% {transform:scaleX(1);opacity:1}}
+@keyframes reading {from {mask-position:100% 0} to {mask-position:0 0}}
+@media(max-height:740px) {
+ #workspace.responding {padding-block:8px;gap:7px}
+ #broadcast {position:relative}
+ #character {height:44px;width:44px}
+ #workspace #current {margin-top:-4px;padding-block:4px}
+ #workspace.responding #thread {gap:14px}
+}
+@media(max-height:645px) {
+ #broadcast {flex-direction:row;justify-content:center;gap:3px}
+ #workspace #current {margin:0;gap:6px;flex-direction:row;max-width:calc(100% - 52px);min-height:34px}
+ #workspace.responding #thread {gap:11px}
+}
+@media(max-height:570px) {
+ #workspace.responding #thread {gap:8px;padding-block:2px}
+ #workspace.responding #thread .prose {padding-block:10px}
+}
+@container(max-width:500px) {
+ #workspace.responding #thread .prose {padding:12px 14px}
+ .prose ul {padding-inline-start:15px}
+ .call summary {gap:7px;padding-inline:7px}
+ .call p {margin-left:32px!important}
+ #workspace #statusLine {padding-inline:6px;gap:6px;flex-wrap:wrap}
+ #headline {max-width:100%}
+ #thought {padding-left:26px}
+ .now {max-width:100%}
+}
+@container(max-width:365px) {
+ .call summary {font-size:13px}
+ .call .target {font-size:11px}
+}
+@container(max-width:330px) {
+ #workspace:not(.settled) #count {display:none}
+}
+@media(prefers-contrast:more) {
+ #workspace #current,#workspace #statusLine:enabled {box-shadow:inset 0 0 0 1px var(--ink)}
+}

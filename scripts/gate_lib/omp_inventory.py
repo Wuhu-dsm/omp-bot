@@ -132,6 +132,12 @@ def probe(catalog: str, export: Path, env: dict[str, str]) -> dict:
     return registered(expected, process.stdout)
 
 
+def model_selectors(checkout: Path) -> set[str]:
+    catalog = json.loads((checkout / 'packages/catalog/src/models.json').read_text(encoding='utf-8'))
+    # The SDK's compact catalog lists each provider and its registered model keys.
+    return {f'{provider}/{model}' for provider, _, models in catalog['providers'] for model, *_ in models}
+
+
 def extract(checkout: Path) -> dict[str, list[str]]:
     src = checkout / 'packages/coding-agent/src'
 

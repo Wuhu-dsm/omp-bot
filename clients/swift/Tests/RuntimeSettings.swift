@@ -7,15 +7,12 @@ func runtimeSettingsCase(_ root: URL, _ assets: URL, _ action: String) async thr
     try await probe.session.connect(root: root)
     defer { probe.finish() }
     let mode = String(action.dropFirst("runtime-settings-".count))
-    if mode.hasPrefix("secret") { try await probe.session.select("a") }
     switch mode {
     case "options": return try await probe.options()
     case "record": return try await probe.shortcuts()
     case "layout": return try await probe.layout()
     case "browse", "publish", "reopen", "stale": return try await probe.browse(mode)
-    case "policy", "policy-reopen", "readonly", "personal": return try await probe.policy(mode)
-    case "secret-add", "secret-insert", "secret-revoke", "secret-remove", "secret-readonly", "secret-denied":
-        return try await probe.secrets(mode)
+    case "sources": return try await probe.sources()
     default: throw InspectionFailure("unknown settings check")
     }
 }
@@ -30,7 +27,6 @@ private final class SettingsProbe {
     private var keyboard: ((NSEvent) -> Bool)?
     private var closed = 0, refreshed = 0, appearances = 0
     private var routes = [SettingsRoute](), peek = [Bool]()
-    private var references = [(ProtectedEntry, String)]()
 
     init(_ root: URL, _ assets: URL) throws {
         self.root = root
@@ -55,7 +51,6 @@ private final class SettingsProbe {
             editing: { throw InspectionFailure("reading settings claimed editing rights") },
             show: { [weak self] route in self?.routes.append(route) },
             close: { [weak self] in self?.closed += 1 }, refresh: { [weak self] in self?.refreshed += 1 })
-        context.insertSecret = { [weak self] item, conversation in self?.references.append((item, conversation)) }
         context.peek = { [weak self] pressed in self?.peek.append(pressed) }
         context.settingsKeys = { [weak self] handler in self?.keyboard = handler }
         let form = RuntimeSettings(context: context, access: access)
@@ -257,9 +252,8 @@ extension SettingsProbe {
         form.selectTab(main.tab)
         if mode == "browse" {
             let review = try item(form, "advisor.enabled")
-            try check(review.access == .policy && review.effective == nil &&
-                      review.category == "按请求核对" && review.explanation.contains("单独计量"), "advisor activity inferred")
-            try check(main.configured == .option("high") && main.source == .project && !child.visible, "project conditions")
+            try check(review.effective == .flag(true) && review.source == .global, "SDK advisor configuration")
+            try check(main.configured == .option("high") && main.source == .global && !child.visible, "SDK conditions")
             try send(3, "f", .command)
             form.query = "默认思考档位"
             try await wait { form.results?.contains(main) == true }
@@ -309,11 +303,11 @@ extension SettingsProbe {
             return ["applied": refreshed, "size": look.savedOptions.controls.size]
         }
         if mode == "reopen" {
-            try check(steering.stored && steering.effective == .option("aside") && steering.source == .runtime, "runtime source")
+            try check(steering.stored && steering.effective == .option("aside") && steering.source == .global, "SDK global source")
             form.set(steering, value: nil)
             try await settled(form)
             let reset = try item(form, steering.id)
-            try check(!reset.stored && reset.source == .project && reset.effective == .option("steer"), "reset backup")
+            try check(!reset.stored && reset.source == .default && reset.effective == .option("steer"), "reset backup")
             form.apply()
             try await settled(form)
             try check(refreshed == 1 && closed == 1 && look.options.controls.size == 18, "reset crossed domains")
@@ -329,23 +323,17 @@ extension SettingsProbe {
         form.reload()
         try await settled(form)
         let current = try item(form, steering.id)
-        try check(!form.writable && !current.stored && current.effective == .option("steer"), "revoked re-read")
+        try check(form.writable && !current.stored && current.effective == .option("steer"), "stale revision re-read")
         session.disconnect()
         form.apply()
         try check(!form.canApply && form.listing == nil && refreshed == 0, "disconnected write")
         return ["applied": refreshed, "closed": closed]
     }
 
-    func policy(_ mode: String) async throws -> Any {
+    func sources() async throws -> Any {
         let form = try await open(true)
-        if mode == "personal" {
-            try check(!form.project && form.listing?.restrictions.isEmpty == true, "project tools in personal")
-            let editable = form.listing?.items.filter { $0.access == .setting }.map(\.id)
-            try check(editable == ["steeringTarget"], "personal write scope")
-            return ["tools": form.listing?.restrictions.count ?? -1]
-        }
         form.navigate(.access, access: .layers)
-        try check(form.access == .layers && form.localItems.isEmpty, "local items")
+        try check(form.localItems.contains { $0.id == "tools.approvalMode" }, "missing SDK global setting")
         form.navigate(.access, access: .paths)
         try check(form.internalItems.count == 218, "internal count")
         form.pathFilter = .dedicated
@@ -354,118 +342,10 @@ extension SettingsProbe {
         try check(form.internalItems.allSatisfy { $0.access == .dedicated && $0.id.lowercased().contains("model") }, "bad filter")
         form.set(dedicated, value: .option("bad"))
         try check(!form.busy && !form.dirty, "dedicated routed through generic editor")
-        form.navigate(.access)
-        guard let rules = form.listing?.restrictions, let read = rules.first(where: { $0.tool == "read" }),
-              let locked = rules.first(where: { $0.tool == "bash" }) else { throw InspectionFailure("policy unavailable") }
-        try check(locked.effective == .deny && locked.choices.isEmpty, "denied tool exposed")
-        form.restrict(locked, to: .prompt)
-        try check(!form.busy && !form.dirty, "upper limit loosened")
-        if mode == "readonly" {
-            form.restrict(read, to: .deny)
-            form.change { $0.controls.size = 19 }
-            try check(!form.writable && !form.canEditLocal && !form.dirty && !form.busy, "read-only changed")
-            return ["writable": form.writable]
-        }
-        if mode == "policy-reopen" {
-            try check(read.restriction == .deny && read.effective == .deny, "uncommitted policy")
-            form.restrict(read, to: .inherit)
-            try await settled(form)
-            try check(form.listing?.restrictions.first(where: { $0.tool == "read" })?.effective == .inherit, "inherit")
-            form.apply()
-            try check(form.decision == .policy, "missing reset confirmation")
-            try await revoke()
-            form.applyRuntime(confirmed: true)
-            try await wait { !form.busy }
-            try check(form.notice != nil && !form.canApply && refreshed == 0, "revoked policy published")
-            return ["written": refreshed]
-        }
-        form.restrict(read, to: .deny)
-        try await settled(form)
-        let affected = form.listing?.restrictions.filter { $0.effective == .deny }.map(\.tool) ?? []
-        try check(Set(affected) == ["read", "glob", "grep", "bash"] && form.changedPolicy, "read cascade")
-        form.apply()
-        try check(form.decision == .policy && form.policySummary.contains("搜索文件名") && refreshed == 0, "missing warning")
-        form.dismissDecision()
-        form.applyRuntime(confirmed: true)
-        try check(form.canApply && form.changedPolicy && !form.busy && refreshed == 0, "cancelled confirmation saved")
-        form.apply()
-        form.applyRuntime(confirmed: true)
-        try await settled(form)
-        try check(refreshed == 1 && closed == 1, "approval not committed")
-        return ["denied": affected.sorted(), "writes": refreshed] as [String: Any]
-    }
-
-    func secrets(_ mode: String) async throws -> Any {
-        let form = try await open(true)
-        form.navigate(.access, access: .secrets)
-        try await settled(form)
-        if mode == "secret-readonly" || mode == "secret-denied" {
-            try check(form.aliases?.items.isEmpty != false && form.reference == nil && !form.canApply, "unauthorized alias")
-            return ["inserts": references.count]
-        }
-        guard let alias = form.aliases?.items.first, form.aliases?.items.count == 1, form.canManage else {
-            throw InspectionFailure("wrong alias scope \(form.secretNotice ?? form.footer)")
-        }
-        if mode == "secret-add" || mode == "secret-remove" {
-            let action: SecretAction = mode == "secret-add" ? .add : .remove
-            try check(alias.manage && alias.stored == (action == .remove), "alias storage state")
-            form.stageSecret(alias, action: action)
-            try await settled(form)
-            form.apply()
-            try check(form.decision == .secret(action) && refreshed == 0 && references.isEmpty, "implicit secret write")
-            form.dismissDecision()
-            form.cancelSecret()
-            try await settled(form)
-            try check(!form.dirty && form.aliases?.items.first?.stored == alias.stored && refreshed == 0, "secret cancel")
-            form.stageSecret(alias, action: action)
-            try await settled(form)
-            form.apply()
-            form.confirmSecret()
-            try await settled(form)
-            try check(form.aliases?.items.first?.stored == !alias.stored && refreshed == 1 && references.isEmpty,
-                      "secret not changed")
-            return ["writes": refreshed, "inserts": references.count]
-        }
-        try check(alias.stored && alias.delegate && !alias.manage, "delegation granted management")
-        form.stageSecret(alias, action: .delegate)
-        try await settled(form)
-        try check(form.decision == .secret(.delegate) && form.reference == nil, "automatic delegation")
-        try send(53, "")
-        try await settled(form)
-        try check(!form.dirty && form.reference == nil && references.isEmpty, "cancelled grant")
-        form.stageSecret(alias, action: .delegate)
-        try await settled(form)
-        form.scheduleExpiry(0)
-        try await wait { form.expired }
-        form.confirmSecret()
-        try check(form.reference == nil && !form.canApply, "expired confirmation")
-        form.cancelSecret()
-        try await settled(form)
-        form.stageSecret(alias, action: .delegate)
-        try await settled(form)
-        form.confirmSecret()
-        try await settled(form)
-        guard let granted = form.reference else { throw InspectionFailure("delegation missing") }
-        try check(references.isEmpty && !form.dirty && granted.title == alias.title, "auto-insertion")
-        if mode == "secret-revoke" { try await revoke() }
-        form.insertSecret()
-        try await wait { !form.busy }
-        if mode == "secret-insert" {
-            try check(closed == 1 && references.count == 1 && references.first?.1 == "a" &&
-                      references.first?.0.grant == granted.grant && refreshed == 0, "wrong insert")
-            let next = try await open(true)
-            next.navigate(.access, access: .secrets)
-            try await settled(next)
-            next.stageSecret(alias, action: .delegate)
-            try await settled(next)
-            try await session.select("b")
-            next.confirmSecret()
-            next.insertSecret()
-            try check(!next.canManage && !next.canApply && references.count == 1, "wrong conversation")
-        } else {
-            try check(references.isEmpty && closed == 0 && form.reference == nil && form.notice != nil, "revoked insertion")
-        }
-        return ["inserts": references.count, "writes": refreshed]
+        let approval = try item(form, "tools.approvalMode")
+        try check(approval.source == .global && approval.effective == .option("yolo"), "approval SDK value")
+        return ["internal": form.listing?.items.filter { $0.tab == "internal" }.count ?? -1,
+                "approvalMode": approval.source.rawValue]
     }
 }
 

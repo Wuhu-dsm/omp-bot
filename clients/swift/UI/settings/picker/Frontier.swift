@@ -1,127 +1,171 @@
 import SwiftUI
 import OmpClient
 
-/// Points, routes, and prices come from the SDK. The plot only lays them out.
+/// Draw the SDK's points. A chart point can cover several routes, but a click
+/// may only browse a route currently offered by the surrounding list.
 struct ModelFrontier: View {
     let page: ModelCenter
     let selected: String?
     let palette: Palette
+    var compact = false
+    var selectors: Set<String>?
+    var visible: Set<String>?
+    var motion = false
+    var onSelect: ((String) -> Void)?
 
-    private var current: ModelCenter.Point? {
-        page.points.first { $0.selector == selected || $0.routes.contains(selected ?? "") }
+    private var hover = State(initialValue: String?.none)
+
+    private struct Dot: Identifiable {
+        let point: ModelCenter.Point
+        let model: ModelCenter.Item
+        let current, assigned: Bool
+        var id: String { point.id }
+        var title: String {
+            let price = point.price.formatted(.number.precision(.fractionLength(0...3)))
+            return "\(model.title) · \(point.intelligence.formatted()) · $\(price)/M"
+        }
     }
 
-    private func label(_ point: ModelCenter.Point) -> String {
-        page.items.first { $0.selector == point.selector }?.title ?? point.selector
-    }
-
-    private func number(_ n: Double) -> String {
-        n.formatted(.number.precision(.fractionLength(0...3)))
+    private var dots: [Dot] {
+        let models = Dictionary(uniqueKeysWithValues: page.items.map { ($0.selector, $0) })
+        let assigned = Set(page.roles.compactMap(\.selector))
+        return page.points.compactMap { point in
+            guard point.price > 0 else { return nil }
+            let routes = point.routes.filter { selectors?.contains($0) != false }
+            let current = routes.first { $0 == selected }
+            let target = routes.first { visible?.contains($0) != false }
+            guard let route = current ?? target ?? routes.first, let model = models[route] else { return nil }
+            return Dot(point: point, model: model, current: current != nil, assigned: !assigned.isDisjoint(with: routes))
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("模型前沿").font(.desktop(.panelTitle))
-                Spacer(minLength: 6)
-                if let current {
-                    Text("智能 \(number(current.intelligence)) · $\(number(current.price))")
-                        .monospacedDigit()
-                } else if !page.points.isEmpty {
-                    Text("当前模型无评分")
-                }
+        let points = dots
+        VStack(spacing: 3) {
+            HStack {
+                Text("智能")
+                Spacer()
+                Text("$/M")
             }
-            .lineLimit(1).minimumScaleFactor(0.85)
-            if page.points.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "chart.dots.scatter").font(.title2)
-                    Text("暂无完整的价格和智能评分")
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if points.isEmpty {
+                Text("暂无完整的价格和智能评分")
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Canvas { context, size in draw(&context, in: size) }
-                    .accessibilityElement()
-                    .accessibilityLabel("每百万 token 价格与智能评分")
-                    .accessibilityValue(page.points.map {
-                        "\(label($0)) \(number($0.price)) 美元，\(number($0.intelligence)) 分"
-                    }.joined(separator: "。"))
-                HStack(spacing: 5) {
-                    Circle().fill(Color(nsColor: palette.accent)).frame(width: 7, height: 7)
-                    Text(current.map(label) ?? "可比较模型").lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("美元 / 百万 token").fixedSize()
+                GeometryReader { box in
+                    let chart = Plot(points: points, size: box.size)
+                    ZStack(alignment: .topLeading) {
+                        Canvas { context, _ in chart.axes(&context, palette: palette) }
+                        ForEach(points) { dot in
+                            Button { onSelect?(dot.model.selector) } label: {
+                                mark(dot)
+                            }
+                            .buttonStyle(.plain).buttonPointer()
+                            .disabled(onSelect == nil || visible?.contains(dot.model.selector) == false)
+                            .onHover { inside in
+                                if inside { hover.wrappedValue = dot.id }
+                                else if hover.wrappedValue == dot.id { hover.wrappedValue = nil }
+                            }
+                            .accessibilityLabel(dot.title)
+                            .accessibilityAddTraits(dot.current ? .isSelected : [])
+                            .help(dot.title)
+                            .position(chart.position(dot))
+                            .zIndex(dot.current ? 1 : 0)
+                        }
+                    }
+                }
+                if !compact {
+                    HStack(spacing: 10) {
+                        key("当前候选", palette.accent)
+                        key("已分配", palette.success)
+                        key("其他", palette.muted)
+                    }
+                    .padding(.top, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .font(.desktop(.caption))
-        .foregroundStyle(Color(nsColor: palette.ink))
-        .padding(16)
-        .allowsHitTesting(false)
+        .font(.desktop(.micro))
+        .foregroundStyle(Color(nsColor: palette.secondary))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("每百万词元价格与智能评分")
     }
 
-    private func draw(_ context: inout GraphicsContext, in size: CGSize) {
-        guard size.width > 90, size.height > 75,
-              let minPrice = page.points.map(\.price).min(), let maxPrice = page.points.map(\.price).max(),
-              let low = page.points.map(\.intelligence).min(), let high = page.points.map(\.intelligence).max() else { return }
-        let secondary = Color(nsColor: palette.secondary)
-        let accent = Color(nsColor: palette.accent)
-        let ink = Color(nsColor: palette.ink)
-        let grid = CGRect(x: 32, y: 16, width: size.width - 41, height: size.height - 40)
-        let bottom = max(0, (floor(low / 5) - 1) * 5)
-        let top = (floor(high / 5) + 1) * 5
-        let minX = floor(log2(max(minPrice, 0.001))) - 0.5
-        let maxX = max(minX + 2, ceil(log2(max(maxPrice, 0.001))) + 0.5)
-        func x(_ cost: Double) -> CGFloat {
-            grid.minX + (log2(max(0.001, cost)) - minX) / (maxX - minX) * grid.width
+    private func key(_ title: String, _ color: NSColor) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color(nsColor: color)).frame(width: 7, height: 7)
+            Text(title)
+        }.lineLimit(1)
+    }
+
+    private func mark(_ dot: Dot) -> some View {
+        let color = Color(nsColor: dot.current ? palette.accent : dot.assigned ? palette.success : palette.muted)
+        let size: CGFloat = dot.current ? 11 : 8.5
+        return Circle().fill(color).frame(width: size, height: size)
+            .scaleEffect(hover.wrappedValue == dot.id ? 1.35 : 1)
+            .animation(motion ? DesktopMotion.hover : nil, value: hover.wrappedValue)
+            .frame(width: 17, height: 17)
+            .background(dot.current ? color.opacity(0.2) : .clear, in: Circle())
+            .overlay {
+                if dot.current && palette.highContrast {
+                    Circle().strokeBorder(Color(nsColor: palette.ink), lineWidth: DesktopStroke.contrast)
+                }
+            }
+            .contentShape(Circle())
+    }
+
+    private struct Plot {
+        let points: [Dot]
+        let grid: CGRect
+        let low, high, bottom, top: Double
+
+        init(points: [Dot], size: CGSize) {
+            self.points = points
+            grid = CGRect(x: 20, y: 11, width: max(1, size.width - 33), height: max(1, size.height - 32))
+            let costs = points.map { log10($0.point.price) }
+            let scores = points.map(\.point.intelligence)
+            low = min(-0.5, costs.min() ?? 0) - 0.16
+            high = max(1.08, costs.max() ?? 0) + 0.18
+            bottom = max(0, min(36, scores.min() ?? 0) - 4)
+            top = max(62, scores.max() ?? 0) + 3
         }
-        func y(_ score: Double) -> CGFloat {
+
+        private func x(_ cost: Double) -> CGFloat {
+            grid.minX + (log10(cost) - low) / (high - low) * grid.width
+        }
+        private func y(_ score: Double) -> CGFloat {
             grid.maxY - (score - bottom) / (top - bottom) * grid.height
         }
-        func rule(_ start: CGPoint, _ end: CGPoint, axis: Bool = false) {
-            var line = Path()
-            line.move(to: start)
-            line.addLine(to: end)
-            context.stroke(line, with: .color(secondary.opacity(axis ? 0.4 : 0.22)),
-                           style: StrokeStyle(lineWidth: DesktopStroke.separator, dash: axis ? [] : [3, 3]))
+        func position(_ dot: Dot) -> CGPoint {
+            CGPoint(x: x(dot.point.price), y: y(dot.point.intelligence))
         }
-        func caption(_ title: String, _ pt: CGPoint, _ anchor: UnitPoint) {
-            context.draw(Text(title).font(.desktop(.micro)).foregroundColor(palette.highContrast ? ink : secondary),
-                         at: pt, anchor: anchor)
-        }
-        let strideX = max(1, ceil((maxX - minX) * 44 / grid.width))
-        for tick in stride(from: ceil(minX), to: maxX, by: strideX) {
-            let cost = pow(2, tick), xpos = x(cost)
-            rule(.init(x: xpos, y: grid.minY), .init(x: xpos, y: grid.maxY))
-            caption("$" + number(cost), .init(x: xpos, y: grid.maxY + 6), .top)
-        }
-        let strideY = max(5, ceil((top - bottom) * 24 / grid.height / 5) * 5)
-        for tick in stride(from: bottom, through: top, by: strideY) {
-            rule(.init(x: grid.minX, y: y(tick)), .init(x: grid.maxX, y: y(tick)))
-            caption(number(tick), .init(x: grid.minX - 5, y: y(tick)), .trailing)
-        }
-        rule(.init(x: grid.minX, y: grid.minY), .init(x: grid.minX, y: grid.maxY), axis: true)
-        rule(.init(x: grid.minX, y: grid.maxY), .init(x: grid.maxX, y: grid.maxY), axis: true)
-        caption("智能", .init(x: 0, y: 0), .topLeading)
-        let active = current?.selector
-        var occupied = [CGRect]()
-        for point in page.points.sorted(by: { $0.selector == active && $1.selector != active }) {
-            let on = point.selector == active, center = CGPoint(x: x(point.price), y: y(point.intelligence))
-            let dot = CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)
-            if on {
-                context.fill(Path(ellipseIn: dot.insetBy(dx: -9, dy: -9)), with: .color(accent.opacity(0.16)))
-                context.stroke(Path(ellipseIn: dot.insetBy(dx: -4, dy: -4)), with: .color(accent), lineWidth: DesktopStroke.focus)
+
+        func axes(_ context: inout GraphicsContext, palette: Palette) {
+            let label = Color(nsColor: palette.secondary)
+            let font = Font.desktop(.micro, size: 9.5)
+            var gridlines = Path()
+            for tick in [0.1, 1, 10, 100] where x(tick) > grid.minX + 7 && x(tick) < grid.maxX - 1 {
+                gridlines.move(to: CGPoint(x: x(tick), y: grid.minY))
+                gridlines.addLine(to: CGPoint(x: x(tick), y: grid.maxY))
+                context.draw(Text("$" + tick.formatted()).font(font).foregroundColor(label),
+                             at: CGPoint(x: x(tick), y: grid.maxY + 6), anchor: .top)
             }
-            context.fill(Path(ellipseIn: dot), with: .color(accent.opacity(on ? 1 : 0.82)))
-            context.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: palette.stock)), lineWidth: DesktopStroke.hairline)
-            let text = context.resolve(Text(label(point)).font(.desktop(.micro))
-                .foregroundColor(ink))
-            let width = min(grid.width, text.measure(in: CGSize(width: grid.width, height: 16)).width + 8)
-            let box = CGRect(x: min(grid.maxX - width, max(grid.minX, center.x - width / 2)),
-                             y: center.y + 32 > grid.maxY ? center.y - 31 : center.y + 13, width: width, height: 16)
-            if !occupied.contains(where: { $0.intersects(box) }) {
-                context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(Color(nsColor: palette.stock).opacity(0.82)))
-                context.draw(text, in: box.insetBy(dx: 4, dy: 1))
-                occupied.append(box.insetBy(dx: -2, dy: -2))
+            for tick: Double in [20, 40, 50, 60] where y(tick) >= grid.minY && y(tick) <= grid.maxY {
+                gridlines.move(to: CGPoint(x: grid.minX, y: y(tick)))
+                gridlines.addLine(to: CGPoint(x: grid.maxX, y: y(tick)))
+                context.draw(Text(tick.formatted()).font(font).foregroundColor(label),
+                             at: CGPoint(x: grid.minX - 5, y: y(tick)), anchor: .trailing)
             }
+            context.stroke(gridlines, with: .color(Color(nsColor: palette.line)),
+                           style: StrokeStyle(lineWidth: 0.8, dash: [2, 2]))
+            // Outline the upper left edge of the plotted coordinates.
+            let locations = points.map(position).sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+            var edge = Path()
+            for point in locations where point.y < (edge.currentPoint?.y ?? .infinity) {
+                if edge.isEmpty { edge.move(to: point) }
+                else { edge.addLine(to: point) }
+            }
+            context.stroke(edge, with: .color(Color(nsColor: palette.muted)), lineWidth: 1)
         }
     }
 }

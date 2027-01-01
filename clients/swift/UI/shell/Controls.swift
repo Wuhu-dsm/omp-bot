@@ -121,7 +121,7 @@ class Action: MotionButton {
         return sendAction(action, to: target)
     }
 
-    private func colors(_ p: Palette) -> (ink: NSColor, fill: NSColor) {
+    func colors(_ p: Palette) -> (ink: NSColor, fill: NSColor) {
         if !isEnabled {
             let filled = style == .primary || style == .subtle || style == .send
             return (p.highContrast ? p.ink : p.muted, filled ? p.action : .clear)
@@ -150,7 +150,7 @@ class Action: MotionButton {
             tint.setFill()
             shape.fill()
         }
-        if p.highContrast && (style != .plain || isHighlighted || rollover > 0) {
+        if p.highContrast && (style != .plain || background.alphaComponent > 0 || isHighlighted || rollover > 0) {
             let w = DesktopStroke.contrast
             let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: w / 2, dy: w / 2),
                                        xRadius: radius, yRadius: radius)

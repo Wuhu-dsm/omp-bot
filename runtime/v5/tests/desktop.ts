@@ -12,7 +12,7 @@ export const desktopBinary = process.env.OMP_TEST_DESKTOP ?? join(swiftWork, "de
 const swiftModuleCache = process.env.SWIFT_MODULECACHE_PATH ?? join(swiftWork, "modules");
 
 function desktopEnvironment(root: string) {
-  const env = childEnv({ p: profile(root), port: 0, sdkRoot: root, idleMs: 0, approvalMs: 0 });
+  const env = childEnv({ p: profile(root), sdkRoot: root, idleMs: 0, approvalMs: 0 });
   for (const key of Object.keys(env)) {
     if (key.startsWith("V5_") || key === "PI_NATIVES_DIR") delete env[key];
   }
@@ -123,7 +123,6 @@ async function build() {
     join(import.meta.dir, "swift/Preferences.swift"),
     join(import.meta.dir, "swift/Providers.swift"),
     join(import.meta.dir, "swift/SignIn.swift"),
-    join(import.meta.dir, "swift/AccountJourney.swift"),
     join(import.meta.dir, "swift/ModelCenter.swift"),
     join(import.meta.dir, "swift/Desktop.swift"), "-o", desktopBinary,
   ]);

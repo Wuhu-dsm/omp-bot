@@ -1,8 +1,7 @@
 import { join } from "node:path";
 import { activeSelection, admittedSelection, current, sessionPath } from "@omp-bot/omp-adapter/history";
-import { childEnv, hasModelSource, modelArgs, usesAgent, type Options } from "../profile.ts";
-import { configurationKey, isolatedCommand } from "../project.ts";
-import authorization from "../authorizations.json";
+import { childEnv, hasModelSource, type Options } from "../profile.ts";
+import { configurationKey } from "../project.ts";
 import { catalog, commands, settingList, type Catalog } from "../protocol.ts";
 import { active, blocker } from "./migration.ts";
 import type { Preferences } from "./preferences.ts";
@@ -25,15 +24,15 @@ const empty: Catalog = { items: [], model: "" };
 type MenuRequest = Extract<Request, { method: `models.${string}` | "settings.list" | "commands.list"
   | "providers.choose" | "providers.list" }>;
 type SettingsCommand = { center?: true; change?: unknown; bindings?: Record<string, string>; query?: string; scratch?: string; edit?: unknown;
-  edits?: unknown; secrets?: unknown; customProviders?: true | ProviderChange };
+  edits?: unknown; customProviders?: true | ProviderChange };
 export async function projected(options: Options, query: SettingsCommand) {
-  const { p, sdkRoot } = options;
+  const { sdkRoot, p } = options;
   const child = Bun.spawn([
-    ...isolatedCommand(options, options.personal && (query.center || query.customProviders) ? true : "preferences"),
+    process.execPath,
     "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
-    join(import.meta.dir, "../runner/main.ts"), "--preferences", ...modelArgs(options),
+    join(import.meta.dir, "../runner/main.ts"), "--preferences",
   ], {
-    cwd: p.home, env: childEnv(options), stdin: Buffer.from(JSON.stringify(query)), stdout: "pipe", stderr: "ignore",
+    cwd: p.workspace, env: childEnv(options), stdin: Buffer.from(JSON.stringify(query)), stdout: "pipe", stderr: "ignore",
     timeout: 12000, killSignal: "SIGKILL",
   });
   const [status, bytes] = await Promise.all([child.exited, new Response(child.stdout).text()]);
@@ -42,17 +41,14 @@ export async function projected(options: Options, query: SettingsCommand) {
 }
 
 // A session pin belongs to a provider. When the saved model leaves the
-// filtered SDK catalog, its original authorization still identifies that
-// provider. Never use this lookup to make a withdrawn model selectable.
+// filtered SDK catalog, the SDK model selector still identifies its provider.
 function retainedAccount(items: Catalog["items"], target?: string, saved?: Choice, originalProvider?: string) {
   if (!saved?.account || !target) return;
   const provider = items.find(item => item.id === target)?.provider;
   if (!provider) throw Error("not_configured");
   const prior = items.find(item => item.id === saved.model)?.provider ?? originalProvider;
-  if (prior) return prior === provider ? saved.account : undefined;
-  const owners = authorization.providers.filter(row => saved.model && row.models.includes(saved.model));
-  if (owners.length !== 1) throw Error("not_configured");
-  return owners[0]!.id === provider ? saved.account : undefined;
+  if (!prior) throw Error("not_configured");
+  return prior === provider ? saved.account : undefined;
 }
 
 export class Models extends LocalWorker {
@@ -69,7 +65,7 @@ export class Models extends LocalWorker {
   }
 
   async receipt<T extends { id: string; conversation: string; state: string } | null>(task: T) {
-    if (!task || task.state !== "completed" || !usesAgent(this.options)) return task;
+    if (!task || task.state !== "completed") return task;
     const binding = this.ledger.binding(task.conversation);
     const key = this.ledger.db.query<{ id: string; attempt: string; receipt: string }, [string]>(`
       SELECT coalesce(owner.id,r.id) id, coalesce(owner.attempt,r.attempt) attempt,r.receipt
@@ -82,7 +78,7 @@ export class Models extends LocalWorker {
   }
 
   private revision(conversation?: string) {
-    const key = configurationKey(this.options.p, usesAgent(this.options), this.options.oauth);
+    const key = configurationKey(this.options);
     if (!conversation) return key;
     const edit = pendingEdit(this.ledger.db, conversation), binding = this.ledger.binding(conversation);
     if (!edit && !binding) return key;
@@ -198,16 +194,14 @@ export class Models extends LocalWorker {
   }
 
   info() {
-    const { p } = this.options;
-    const project = usesAgent(this.options) || undefined;
+    const workspace = this.options.p.workspace;
     const configured = hasModelSource(this.options);
     const model = configured ? this.current : undefined;
     // A lost default must not lock the user out of choosing a remaining
     // authorized model. Selection still fails closed in select().
     return {
-      configured: !!model || !!(project && configured && this.directory?.items.length),
-      model: model?.title, vision: model?.vision, project,
-      workspace: project ? p.workspace : undefined,
+      configured: !!model || !!(workspace && configured && this.directory?.items.length),
+      model: model?.title, vision: model?.vision, workspace,
     };
   }
 
@@ -216,7 +210,7 @@ export class Models extends LocalWorker {
     const edit = pendingEdit(db, conversation);
     if (edit) return edit.model ? edit : undefined;
     const binding = this.ledger.binding(conversation);
-    if (!binding || !usesAgent(this.options)) return;
+    if (!binding) return;
     const active = await activeSelection(this.options.p.sessions, binding, (id, attempt, receipt) =>
       !!db.query("SELECT 1 FROM runs WHERE id=? AND conversation=? AND attempt=? AND receipt=? AND state='completed'")
         .get(id, conversation, attempt, receipt));
@@ -246,7 +240,7 @@ export class Models extends LocalWorker {
     }
     const { items, model, effort, roleSource, providers } = await this.inspect();
     if (!existing) {
-      if (this.options.oauth && !items.length) return { catalog: empty, providers };
+      if (!items.length) return { catalog: empty, providers };
       return { catalog: { items, model, effort, source: roleSource }, providers };
     }
     const current = items.find(item => item.id === existing.model);
@@ -290,14 +284,14 @@ export class Models extends LocalWorker {
       const next = this.adjusted(catalog, target.fromEffort, effort);
       // A pending direct assignment must still install the default selector.
       // Otherwise keep the active SDK slot without editing the preset.
-      const role = saved?.role ?? ((this.options.project || this.options.personal) && (!saved || saved.session !== undefined) ? "default" : undefined);
+      const role = saved?.role ?? ((!saved || saved.session !== undefined) ? "default" : undefined);
       this.writeChoice(conversation, model, next, saved?.account, saved?.session, role);
       return { ...catalog, effort: next, source: "session" as const };
     }
     // Resetting a role must not unpin its provider. Resolve the restored
     // default before deciding which account and other roles still apply.
     const retain = saved?.account || Object.keys(saved?.session?.roles ?? {}).some(key => key !== "default");
-    if ((this.options.project || this.options.personal) && saved && (model ? saved.session !== undefined || saved.role : retain)) {
+    if (saved && (model ? saved.session !== undefined || saved.role : retain)) {
       check();
       if (pin && model === saved.model) {
         this.writeChoice(conversation, model, saved.effort, pin.account, saved.session, saved.role);
@@ -316,7 +310,7 @@ export class Models extends LocalWorker {
   }
 
   private async accountFor(items: Catalog["items"], model?: string, saved?: Choice) {
-    const originalProvider = model && saved?.account && saved.model && this.options.personal === true &&
+    const originalProvider = model && saved?.account && saved.model &&
         !items.some(item => item.id === saved.model)
       ? providerHandle.nullable().parse(await this.browseSDK({ modelOwner: saved.model })) ?? undefined
       : undefined;
@@ -367,14 +361,11 @@ export class Models extends LocalWorker {
   }
 
   async resolve(intent: Target, selectable: boolean): Promise<Choice | undefined> {
-    if (!selectable && (intent.taskModel || intent.effort || intent.model && this.options.project)) throw Error("capability_required");
+    if (!selectable && (intent.taskModel || intent.effort || intent.model)) throw Error("capability_required");
     // The ledger checks the original intent even if that model has since been revoked.
     if (this.ledger.lookup(intent.request)) return;
-    if (!this.options.personal && !this.options.project && !intent.model && !intent.effort && !intent.images) return;
     const { conversation, images } = intent;
     const { catalog: available, providers, account } = await this.context(conversation);
-    // The original v1 field constrains the single configured non-project model.
-    if (!selectable && intent.model && intent.model !== this.current?.title) throw Error("not_configured");
     if (intent.taskModel) {
       if (intent.mode === "steer") throw Error("request_conflict");
       if (!available.items.some(item => item.id === intent.taskModel)) throw Error("not_configured");
@@ -399,7 +390,6 @@ export class Models extends LocalWorker {
       if (!actual?.accounts.some(a => a.id === pinned && a.state === "available")) throw Error("not_configured");
       choice.account = pinned;
     }
-    if (!this.options.personal && !this.options.project && !intent.model && !intent.effort) return;
     return choice;
   }
 }

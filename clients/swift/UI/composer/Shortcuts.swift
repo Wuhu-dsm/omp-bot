@@ -304,18 +304,20 @@ extension Workspace {
     func handle(_ event: NSEvent) -> Bool {
         if event.type == .keyDown && divider.dragging { return divider.handle(event) }
         guard event.type == .keyDown, !editor.input.hasMarkedText(), window?.attachedSheet == nil else { return false }
+        if editor.location.handle(event) { return true }
         if let sessionSheet { return sessionSheet.handle(event) }
         if card.confirmingTakeover { return card.key(event) }
         if let settingsPanel { return settingsPanel.handle(event) }
         if let quickPicker { return quickPicker.handle(event) }
         if let composerPopup { return composerPopup.handle(event) }
         if status.usage.isPresented {
-            if event.keyCode == 53 { status.closeUsage(); return true }
+            if event.keyCode == 53 { status.escapeUsage(); return true }
             // Leave standard controls and window shortcuts to AppKit, without rerouting them to chat.
             return false
         }
+        if handleProfileKeys(event) { return true }
         if !backdrop.coveredByPanel && !coverRight && sidebar.filtering { return sidebar.handleFilter(event) }
-        if event.keyCode == 53 && completions.handle(event) { return true }
+        if event.keyCode == 53 && (completions.handle(event) || editor.handleTools(event)) { return true }
         if aside.presented {
             if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return false }
             if event.keyCode == 53 { aside.close(); return true }
@@ -332,10 +334,11 @@ extension Workspace {
         }
         if !shielded, card.state?.token == nil, state.review == nil {
             if outbox.handle(event) || reading.handle(event) { return true }
-            if handleConfiguredKey(event) || completions.handle(event) || handleEditing(event) { return true }
+            if handleConfiguredKey(event) || completions.handle(event) || editor.handleTools(event) ||
+                handleEditing(event) { return true }
         }
-        if event.keyCode == 53, showInspector, inspector.showingAppearance || !state.interruptible {
-            inspector.onClose?()
+        if event.keyCode == 53, showInspector {
+            if !inspector.slideBack() { inspector.onClose?() }
             return true
         }
         if !card.covered && card.key(event) { return true }

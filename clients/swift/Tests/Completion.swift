@@ -99,7 +99,7 @@ extension ShellChecks {
                                       "reference controls overlap the list or collapse at width \(w)")
                             let initialHeight = bar.frame.height
                             try tap(48, .shift)
-                            try check(bar.rootView.selected == 6 && panel.scope == "s" &&
+                            try check(bar.rootView.selected == ReferenceTabs.keys.count - 1 && panel.scope == "ssh" &&
                                       body.window?.firstResponder === input, "scope button and keyboard focus diverged")
                             body.layoutSubtreeIfNeeded()
                             try check(bar.frame.height == initialHeight &&
@@ -361,7 +361,7 @@ extension ShellChecks {
             body.editor.replace("")
             var restricted = try state()
             restricted.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(
-                #"{"configured":false,"running":false,"active":0,"stopping":false,"project":true,"model":"test"}"#.utf8))
+                #"{"configured":false,"running":false,"active":0,"stopping":false,"workspace":"/workspace","model":"test"}"#.utf8))
             body.update(restricted)
             type("/p")
             try tap(36)
@@ -372,8 +372,8 @@ extension ShellChecks {
         case "references":
             panel.resolve = { token, lock in
                 try? await Task.sleep(for: .milliseconds(15))
-                if lock == "s" || token == "@s:工作" { return try page("s", [("工作", "", "@s:工作")]) }
-                if token == "@s:未配置" { return try page("s", [], typed: "未配置") }
+                if token == "@ssh:未配置" { return try page("ssh", [], typed: "未配置") }
+                if lock == "ssh" || token == "@ssh:工作" { return try page("ssh", [("工作", "", "ssh://work/")]) }
                 if token == "@doc" {
                     return try page("file", [("doc1", "", "@doc1"), ("doc2", "", "@doc2")], typed: "doc")
                 }
@@ -384,15 +384,15 @@ extension ShellChecks {
             input.setSelectedRange(.init(location: 3, length: 0))
             type("@")
             var scopes = [String]()
-            for _ in 0..<7 {
+            for _ in ReferenceTabs.keys {
                 scopes.append(panel.scope)
-                if panel.scope == "s" {
-                    try await frame(body, "secret reference") { panel.rows.map(\.value) == ["@s:工作"] }
+                if panel.scope == "ssh" {
+                    try await frame(body, "SSH reference") { panel.rows.map(\.value) == ["ssh://work/"] }
                 }
                 try tap(48)
             }
             try tap(48, .shift)
-            try check(panel.scope == "s", "reverse traversal")
+            try check(panel.scope == "ssh", "reverse traversal")
             try tap(48)
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try tap(36)
@@ -407,11 +407,11 @@ extension ShellChecks {
             input.deleteBackward(nil)
             try check(input.string == "前文  后文" && input.chipRanges().isEmpty, "reference removed its neighbors")
             body.editor.replace("")
-            type("@s:工作")
+            type("@ssh:工作")
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
             try tap(36)
             type("后")
-            try check(input.string == "@s:工作 后" && panel.isHidden && input.chipRanges().count == 1,
+            try check(input.string == "ssh://work/ 后" && panel.isHidden && input.chipRanges().count == 1,
                       "accepted reference reopened or split")
             body.editor.replace("")
             type("@")
@@ -426,9 +426,9 @@ extension ShellChecks {
             try tap(48, .shift)
             type("工")
             try await frame(body, "missing reference response") { !panel.rows.isEmpty }
-            try check(panel.scope == "s" && panel.rows.map(\.value) == ["@s:工作"], "typing after Tab lost the selected scope")
+            try check(panel.scope == "ssh" && panel.rows.map(\.value) == ["ssh://work/"], "typing after Tab lost the selected scope")
             input.deleteBackward(nil)
-            try check(panel.scope == "s", "backspace reset the selected scope")
+            try check(panel.scope == "ssh", "backspace reset the selected scope")
             let stale = panel.list.rootView
             try tap(48)
             stale.action(0, false)
@@ -464,17 +464,17 @@ extension ShellChecks {
             try check(bar.rootView.highlighted?.title == "doc1" && input.string == "@doc", "preview did not wrap down")
             try tap(53)
             body.editor.replace("")
-            type("@s:未配置")
+            type("@ssh:未配置")
             try await frame(body, "no empty state") { panel.list.rootView.feedback.contains("没有可用") }
             try tap(48)
-            try check(bar.rootView.typed == "未配置" && panel.scope == "s" && !panel.list.rootView.feedback.contains("文件"),
+            try check(bar.rootView.typed == "未配置" && panel.scope == "ssh" && !panel.list.rootView.feedback.contains("文件"),
                       "empty search changed scope or blamed Files")
             try tap(36)
             body.editor.send.perform?()
             try check(sends == 0 && !panel.isHidden && panel.rows.isEmpty &&
                       panel.list.rootView.feedback.contains("Esc"), "empty reference has no way out")
             try tap(53)
-            try check(panel.isHidden && input.string == "@s:未配置", "dismiss lost reference draft")
+            try check(panel.isHidden && input.string == "@ssh:未配置", "dismiss lost reference draft")
             return scopes
         default:
             var feedback = [String]()

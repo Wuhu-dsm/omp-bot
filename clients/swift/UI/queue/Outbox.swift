@@ -41,8 +41,6 @@ final class Outbox: Plane {
         surface = Panel(owner.look, .notice)
         super.init(frame: .zero)
         isHidden = true
-        owner.editor.onFollowUp = { [weak self] in self?.change(.add) }
-        owner.editor.onSteer = { [weak self] in self?.change(.add, mode: .steer) }
         install(surface)
         host.matchContainer()
         surface.install(host)
@@ -127,12 +125,9 @@ final class Outbox: Plane {
         editing = item
         let field = Composer(body.look, workspace: URL(fileURLWithPath: "/"), branch: "")
         let capability = body.completions.modelsMenu.vision(item.model)
-        field.protectPaste = body.editor.protectPaste
-        field.attachments.project = body.state.service?.project == true
+        field.attachments.workspace = body.state.service?.workspace
         field.attachments.visionUnknown = capability == nil
         field.attachments.vision = capability == true
-        field.resolveAlias = body.editor.resolveAlias
-        field.aliasError = body.editor.aliasError
         field.update(welcome: false, editable: true, ready: true, active: false, stopping: false,
                      model: "保存到待发消息", placeholder: "编辑消息…")
         field.useParentSurface()
@@ -150,7 +145,6 @@ final class Outbox: Plane {
     func endEdit(focus: Bool = true) {
         guard let draft else { return }
         draft.pendingRead?.cancel()
-        draft.pendingAlias?.cancel()
         draft.removeFromSuperview()
         self.draft = nil
         editing = nil
@@ -243,11 +237,6 @@ final class Outbox: Plane {
             guard !kept.isEmpty || !intent.images.isEmpty || !intent.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             guard intent.text.utf16.count <= 32768 else {
                 body.error.present("消息太长，请分段发送。")
-                return
-            }
-            if (kind == .edit ? editing?.mode : mode) == .steer,
-               content.chips.contains(where: { $0.reference?.grant != nil }) {
-                body.error.present("保护引用只用于独立轮次，请改用轮后发送。")
                 return
             }
             imageTitles?.record(editor.attachments.items.orderedImages.map(\.name), conversation: conversation,

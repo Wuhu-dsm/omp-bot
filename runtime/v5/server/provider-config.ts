@@ -1,7 +1,7 @@
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkedFile, folder } from "../preference-files.ts";
-import { personalModelsFile, type Options } from "../profile.ts";
+import { modelsFile, type Options } from "../profile.ts";
 import { configurationKey } from "../project.ts";
 import { customProviderProjection, type ProviderChange } from "../provider-config.ts";
 import { projected } from "./models.ts";
@@ -13,9 +13,8 @@ function projection(value: unknown) {
 
 export async function customProviders(options: Options, writable: () => boolean,
   edit?: { revision: string; change: ProviderChange }) {
-  if (!options.oauth) throw Error("capability_required");
   const { p } = options;
-  const revision = () => configurationKey(p, undefined, true);
+  const revision = () => configurationKey(options);
   const before = revision();
   const unchanged = () => {
     if (before !== revision()) throw Error("stale_version");
@@ -32,7 +31,7 @@ export async function customProviders(options: Options, writable: () => boolean,
   };
   check();
   if (!folder(p.agent) || !folder(p.temp)) throw Error("read_only");
-  const file = personalModelsFile(p) ?? join(p.agent, "models.yml");
+  const file = modelsFile(p) ?? join(p.agent, "models.yml");
   const staging = mkdtempSync(join(p.temp, "prefs-"));
   try {
     const data = projection(await projected(options, { scratch: staging, customProviders: edit.change }));

@@ -9,9 +9,8 @@ import { compileShell, windowCase } from "./shell.ts";
 
 beforeAll(compileShell, 360000);
 
-async function modelWindow(mode: "project-panels" | "project-quick" | "project-choice" | "project-vision" | "project-reply" | "project-usage" | "project-usage-details" | "personal-usage-details") {
-  const personal = mode === "personal-usage-details";
-  const details = personal || mode === "project-usage-details";
+async function modelWindow(mode: "project-panels" | "project-quick" | "project-choice" | "project-vision" | "project-reply" | "project-usage" | "usage-details") {
+  const details = mode === "usage-details";
   const choices: string[] = [], submitted: string[] = [];
   const provider = "local", context = 32768;
   const items = [
@@ -35,7 +34,7 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
     switch (query.method) {
       case "sessions.page": return reply({ items: [], revision: 0, next: null });
       case "service.info": return reply({ configured: true, model: "星河", vision: true,
-        project: true, workspace,
+        workspace,
         active: 0, running: false, stopping: false });
       case "sessions.edit": return reply({ conversation, access: conversation ? "edit" : "observe" });
       case "approvals.focus": return reply({ conversation });
@@ -51,12 +50,12 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
             const day = new Date(generatedAt - (370 - i) * 86400000).toISOString().slice(0, 10);
             return i === 370 ? { day, level: 4, requests: 4, cost: 0.25 } : { day, level: 0, requests: 0, cost: 0 };
           });
-          const available = personal && !refresh;
+          const available = !refresh;
           const quota = { provider, fetchedAt: generatedAt, limits: [
             { label: "monthly", unit: "credits", remaining: 17, durationMs: 18000000, resetAt },
           ] };
           return reply(dashboard.parse({ generatedAt, partial: true, priced: true, days,
-            quotaStatus: !personal ? "unsupported" : refresh ? "unavailable" : "available",
+            quotaStatus: refresh ? "unavailable" : "available",
             providers: available ? [{ provider, name: provider, windows: [{ label: "monthly", resetAt }] }] : [],
             activeDays: 1, longestStreak: 1, totalRequests: 4, monthRequests: 4, totalCost: 0.25, monthCost: 0.25,
             models: [
@@ -64,11 +63,8 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
               { ...counters, provider, model: "mixed", requests: 2, missing: 1 },
               { provider, model: "unknown", requests: 1, missing: 1,
                 input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 },
-            ], details: { timeZone: "Asia/Shanghai", quota: available ? quota : undefined,
-              ...(!personal && {
-                policy: { defaultReservePct: 11, accounts: [{ provider, id: "synthetic", priority: 12 }] },
-                budgets: [{ model, limit: 1, remaining: 0, unit: "turns", paused: true }],
-              }) },
+            ], details: { timeZone: "Asia/Shanghai",
+              accountQuotas: [{ provider, account: "101", report: available ? quota : undefined }] },
           }));
         }
         return reply({ generatedAt: 123456, partial: true, quotaStatus: "unsupported", priced: true,
@@ -170,10 +166,7 @@ async function modelWindow(mode: "project-panels" | "project-quick" | "project-c
 }
 
 test("M5.5 refresh negotiated usage details without carrying missing balances forward", async () => {
-  expect(await modelWindow("project-usage-details")).toEqual({
-    ui: ["Asia/Shanghai", 12, true, "unsupported"], choices: [], submitted: ["true:false"],
-  });
-  expect(await modelWindow("personal-usage-details")).toEqual({
+  expect(await modelWindow("usage-details")).toEqual({
     ui: ["Asia/Shanghai", "credits", 17, 18000000, Date.parse("2025-01-04T05:00:00Z"), "unavailable",
       true, [["200", "0", "50", "1"], ["—", "—", "—", "2"], ["—", "—", "—", "1"]], "—"],
     choices: [], submitted: ["true:false", "true:true", "true:false", "true:true"],

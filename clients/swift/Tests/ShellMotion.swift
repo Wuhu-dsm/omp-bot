@@ -8,8 +8,8 @@ extension ShellChecks {
         live.focused = true
         view.update(live)
         resize(view, 1280, 807)
-        let avatar = view.rail.avatar
-        let regular = avatar.frame.minY
+        let rail = view.rail
+        let regular = rail.portraitFrame.minY
         guard let window = view.window, let zoom = window.standardWindowButton(.zoomButton) else {
             throw InspectionFailure("missing window controls")
         }
@@ -18,38 +18,38 @@ extension ShellChecks {
         view.update(live)
         view.setFullScreen(true)
         try await frame(view, "full screen skipped intermediate frames") {
-            (27..<regular).contains(avatar.frame.minY)
+            (27..<regular).contains(rail.portraitFrame.minY)
         }
         live.focused = true
         view.update(live)
-        try await frame(view, "full screen avatar did not settle") { avatar.frame.minY == 26 }
+        try await frame(view, "full screen avatar did not settle") { rail.portraitFrame.minY == 26 }
         try checkHeading(view, expanded: true)
         view.setFullScreen(false)
         try await frame(view, "return skipped intermediate frames") {
-            (27..<regular).contains(avatar.frame.minY)
+            (27..<regular).contains(rail.portraitFrame.minY)
         }
-        let midExit = avatar.frame.minY
+        let midExit = rail.portraitFrame.minY
         live.focused = false
         view.update(live)
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == midExit, "focus transition snapped title")
+        try check(rail.portraitFrame.minY == midExit, "focus transition snapped title")
         live.focused = true
         view.update(live)
-        try await frame(view, "return did not clear lights") { avatar.frame.minY == regular }
+        try await frame(view, "return did not clear lights") { rail.portraitFrame.minY == regular }
         view.setFullScreen(true)
-        try await frame(view, "missed second full-screen entry") { avatar.frame.minY == 26 }
+        try await frame(view, "missed second full-screen entry") { rail.portraitFrame.minY == 26 }
         view.changingSpace = true
         view.setFullScreen(false)
         view.restoreWindowedTitle()
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == regular && !view.changingSpace, "stalled display link left title on lights")
+        try check(rail.portraitFrame.minY == regular && !view.changingSpace, "stalled display link left title on lights")
         let left = view.sidebar
         guard let right = left.superview?.subviews.first(where: { $0 is Inspector }) else {
             throw InspectionFailure("missing inspector")
         }
         try check(view.handle(key(11, "b", .control)), "Ctrl+B")
         try await frame(view, "left panel skipped intermediate frames") {
-            left.frame.maxX > 78 && left.frame.maxX < 318 && !left.isHidden
+            left.frame.maxX > 78 && left.frame.maxX < 320 && !left.isHidden
         }
         try checkPath(view)
         let pivot = left.frame.maxX
@@ -57,13 +57,13 @@ extension ShellChecks {
         view.toggleSidebar()
         view.layoutSubtreeIfNeeded()
         try check(abs(left.frame.maxX - pivot) <= 1, "reversal jumped")
-        try await frame(view, "sidebar did not reopen") { left.frame.maxX == 318 && !left.isHidden }
+        try await frame(view, "sidebar did not reopen") { left.frame.maxX == 320 && !left.isHidden }
         var edges = [Int(left.frame.maxX)]
         view.toggleInspector()
         try await frame(view, "right panel skipped intermediate frames") {
             right.frame.minX > 920 && right.frame.minX < 1280 && !right.isHidden
         }
-        try check(right.frame.width == 360 && abs(view.editor.frame.midX - (318 + right.frame.minX) / 2) <= 1,
+        try check(right.frame.width == 360 && abs(view.editor.frame.midX - (320 + right.frame.minX) / 2) <= 1,
                   "inspector shrank or overlapped editor")
         view.look.toggleMotion()
         view.layoutSubtreeIfNeeded()
@@ -74,12 +74,12 @@ extension ShellChecks {
         try check(left.isHidden && right.isHidden && view.editor.frame.midX == 679, "paused panels stayed visible")
         view.setFullScreen(true)
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == 26, "paused title did not settle")
+        try check(rail.portraitFrame.minY == 26, "paused title did not settle")
         try checkPath(view)
         try checkHeading(view, expanded: false)
         view.setFullScreen(false)
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == regular, "paused title did not restore")
+        try check(rail.portraitFrame.minY == regular, "paused title did not restore")
         let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
         // The title bar may detach before the desktop space transition completes.
         view.setFullScreen(true)
@@ -88,7 +88,7 @@ extension ShellChecks {
         for lamp in lights { lamp.isHidden = true }
         view.setFullScreen(false)
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == regular, "lost window clearance while leaving full screen")
+        try check(rail.portraitFrame.minY == regular, "lost window clearance while leaving full screen")
         view.changingSpace = false
         for lamp in lights { lamp.isHidden = false }
         // Titlebar fades can temporarily set alpha to zero, without removing its controls.
@@ -96,12 +96,12 @@ extension ShellChecks {
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         for lamp in lights { lamp.alphaValue = 1 }
-        try check(avatar.frame.minY == regular,
-                  "title under traffic lights after fade: \(avatar.frame.minY), expected \(regular)")
+        try check(rail.portraitFrame.minY == regular,
+                  "title under traffic lights after fade: \(rail.portraitFrame.minY), expected \(regular)")
         for lamp in lights { lamp.isHidden = true }
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
-        try check(avatar.frame.minY == 26, "phantom traffic-light gap with sidebar collapsed")
+        try check(rail.portraitFrame.minY == 26, "phantom traffic-light gap with sidebar collapsed")
         for lamp in lights { lamp.isHidden = false }
         view.look.toggleMotion()
         resize(view, 640, 480)
@@ -119,7 +119,7 @@ extension ShellChecks {
         view.editor.input.setSelectedRange(selection)
         view.toggleSidebar()
         try check(card.covered && !card.buttons[0].isEnabled, "opening overlay left approval enabled")
-        try await frame(view, "overlay did not unfold") { left.frame.maxX == 318 }
+        try await frame(view, "overlay did not unfold") { left.frame.maxX == 320 }
         view.window?.sendEvent(key(51, "\u{7f}"))
         view.window?.sendEvent(key(36, "\r"))
         try check(view.window?.firstResponder !== view.editor.input && view.editor.input.string == "保留",
@@ -139,6 +139,7 @@ extension ShellChecks {
         try check(view.editor.input.string == "留", "editor did not receive Delete")
         edges.append(Int(left.frame.maxX))
         try await panelReflow(view)
+        try await portraitContinuity(view)
         return edges
     }
 
@@ -149,6 +150,134 @@ extension ShellChecks {
                 count += 1
             }
         }
+    }
+
+    private static func portraitContinuity(_ view: Workspace) async throws {
+        var chat = try state()
+        chat.selected = "portrait"
+        chat.rights = .edit
+        chat.focused = true
+        chat.active = try JSONDecoder().decode(Run.self, from: Data(
+            #"{"id":"turn","conversation":"portrait","seq":1,"state":"running"}"#.utf8))
+        view.update(chat)
+        resize(view, 1440, 900)
+        view.layoutSubtreeIfNeeded()
+        let actor = view.cat
+        // Exercise a fresh four-character stage, the foreground truncation case.
+        view.updateActivity(active: chat.active, tools: [], bytes: 3, sequence: 1)
+        view.layoutSubtreeIfNeeded()
+        let broadcast = view.nameplate.broadcast
+        guard let stageLabel = broadcast.subviews.compactMap({ $0 as? NSTextField }).first,
+              let font = stageLabel.font else { throw InspectionFailure("missing broadcast label") }
+        let width = (stageLabel.stringValue as NSString).size(withAttributes: [.font: font]).width
+        try check(stageLabel.stringValue == "正在回复" && stageLabel.frame.width >= ceil(width) + 6,
+                  "short Chinese broadcast clipped to \(stageLabel.frame.width) pt for \(width) pt of text")
+        let running = Data(#"{"id":"turn","conversation":"portrait","toolCallId":"one","tool":"read","summary":"read · 处理中","seq":1,"state":"running"}"#.utf8)
+        let event = try JSONDecoder().decode(ToolProgress.self, from: running)
+        view.updateActivity(active: chat.active, tools: [event], bytes: 0, sequence: 0)
+        try check(broadcast.stage?.text == event.summary && broadcast.stage?.tone == .active,
+                  "broadcast ignored the public tool stage")
+        if view.look.animatesControls {
+            let started = CACurrentMediaTime()
+            broadcast.tick(at: started)
+            let before = broadcast.layer?.opacity
+            broadcast.tick(at: started + 0.05)
+            let middle = broadcast.layer?.opacity
+            try check(before.map { start in middle.map { $0 > start && $0 < 1 } ?? false } == true,
+                      "broadcast stage skipped the entering frame")
+            view.updateActivity(active: chat.active, tools: [event], bytes: 0, sequence: 0)
+            try check(broadcast.layer?.opacity == middle, "same call restarted broadcast")
+            broadcast.pause()
+            broadcast.tick(at: started + 0.4)
+            try check(broadcast.layer?.opacity == 1, "active pulse restarted the completed transition")
+        }
+
+        func actors(in parent: NSView) -> [CatboyView] {
+            parent.subviews.flatMap { child -> [CatboyView] in
+                if let live = child as? CatboyView { return [live] }
+                return actors(in: child)
+            }
+        }
+        view.toggleInspector()
+        if view.look.animatesControls {
+            try await frame(view, "portrait teleported into the inspector") {
+                actor.frame.width > 56 && actor.frame.width < 128
+            }
+            let progress = view.drawer
+            view.drawer = 0.9
+            view.layoutSubtreeIfNeeded()
+            let edit = view.inspector.profileEdit
+            try check(!edit.isHidden && abs(edit.frame.midX - actor.frame.midX - actor.frame.width * 0.4) <= 1 &&
+                      abs(edit.frame.midY - actor.frame.minY - actor.frame.height * 0.9) <= 1,
+                      "appearance button detached from the moving portrait")
+            view.drawer = progress
+        }
+        try await frame(view, "portrait did not reach the inspector") { view.drawer == 1 }
+        try check(actors(in: view) == [actor] && actor.frame.width == 128 &&
+                  abs(actor.frame.midX - view.inspector.frame.midX) <= 1,
+                  "more than one portrait or wrong inspector position")
+        view.activatePortrait()
+        try await frame(view, "inspector did not close") { view.drawer == 0 }
+
+        guard let url = URL(string: "local://picked-portrait/guide.md") else {
+            throw InspectionFailure("invalid preview fixture")
+        }
+        let original = view.reading.localText
+        view.reading.localText = { target in target == url ? "会话资料预览\n保持原阅览位置" : original?(target) }
+        defer { view.reading.localText = original }
+        view.openReadingURL(url)
+        let reader = view.reading.drawer
+        try await frame(view, "preview failed to split") { view.exposure == 1 }
+        try check(reader.presented && !reader.coversInput && !reader.text.string.isEmpty &&
+                  actor.frame.width == 56, "split preview lost its chat portrait")
+        try check(view.window?.makeFirstResponder(reader.text) == true, "right reader did not accept focus")
+        reader.text.setSelectedRange(.init(location: 1, length: 1))
+        let before = reader.frame
+        let selected = reader.text.selectedRange()
+        let scroll = reader.text.enclosingScrollView?.contentView.bounds.origin
+        view.activatePortrait()
+        try await frame(view, "preview profile did not float") { view.drawer == 1 }
+        try check(view.profileIsFloating && view.inspector.frame.width == 444 &&
+                  view.inspector.frame.maxX < reader.frame.minX && view.profileVeil.frame.maxX == reader.frame.minX &&
+                  actors(in: view) == [actor] && actor.frame.width == 128 &&
+                  reader.frame == before && reader.text.selectedRange() == selected &&
+                  view.window?.firstResponder === reader.text,
+                  "floating profile took focus, reflowed or replaced the right preview")
+        try check(view.window?.makeFirstResponder(view.inspector.host) == true, "profile did not accept focus")
+        try check(view.handle(key(53, "")), "Escape did not shut the profile")
+        if view.look.animatesControls {
+            try await frame(view, "profile did not animate closed") { view.drawer > 0 && view.drawer < 1 }
+            view.activatePortrait()
+            try await frame(view, "profile did not reverse opening") { view.showInspector && view.drawer == 1 }
+            try check(view.handle(key(53, "")), "Escape did not shut the reopened profile")
+        }
+        try await frame(view, "profile remained visible") { view.drawer == 0 }
+        try check(reader.presented && reader.frame == before && reader.text.selectedRange() == selected &&
+                  reader.text.enclosingScrollView?.contentView.bounds.origin == scroll &&
+                  view.window?.firstResponder === reader.text, "preview lost focus or reading state")
+
+        reader.zoom.performClick(nil)
+        try await frame(view, "full preview did not rehome the portrait") { view.enlargement == 1 }
+        try check(actors(in: view) == [actor] && actor.frame.width == 48 &&
+                  actor.frame.midX == view.rail.frame.midX && view.nameplate.isHidden, "full preview left the portrait in chat")
+        view.activatePortrait()
+        try await frame(view, "portrait did not restore the split preview") { view.enlargement == 0 }
+        try check(reader.presented && actors(in: view) == [actor], "restoring split opened a new pane")
+        view.reading.close()
+        try await frame(view, "closing reader did not return the portrait") { view.exposure == 0 }
+
+        chat.active = try JSONDecoder().decode(Run.self, from: Data(
+            #"{"id":"turn","conversation":"portrait","seq":2,"state":"completed"}"#.utf8))
+        view.update(chat)
+        try check(broadcast.stage?.tone == .complete, "received terminal run did not complete the broadcast")
+        broadcast.tick(at: CACurrentMediaTime())
+        broadcast.tick(at: CACurrentMediaTime() + 1)
+        try check(!broadcast.isMoving, "completion kept the running loop")
+        chat.selected = "other"
+        chat.active = nil
+        view.update(chat)
+        view.updateActivity(active: nil, tools: [event], bytes: 0, sequence: 0)
+        try check(broadcast.stage == nil, "previous conversation's tool leaked into the new stage")
     }
 
     private static func panelReflow(_ view: Workspace) async throws {
@@ -172,9 +301,30 @@ extension ShellChecks {
               let doc = pane.documentView as? TranscriptDocument, let storage = doc.textStorage,
               let row = doc.blocks.first(where: { $0.id == "12" }), let anchor = transcript.readingID
         else { throw InspectionFailure("missing panel transcript or reading anchor") }
+        guard let jump = transcript.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.toolTip == "回到底部" })
+        else { throw InspectionFailure("missing return to latest action") }
+        let tray = view.editor.frame, history = pane.documentVisibleRect.minY
+        let reader = transcript.frame, jumpY = jump.frame.minY
+        try check(view.window?.makeFirstResponder(view.editor.input) == true && view.handle(key(48, "\t")),
+                  "cannot visit conversation tools while reading")
+        try check(view.editor.toolFocus == .model, "model not focused")
+        try check(view.editor.frame == tray && transcript.frame == reader &&
+                  jump.frame.minY == jumpY && !jump.isHidden, "tools covered the return to latest action")
+        try check(transcript.readingID == anchor && abs(pane.documentVisibleRect.minY - history) <= 1,
+                  "tool focus jumped away from history")
+        jump.performClick(nil)
+        try check(transcript.readingID == nil && abs(pane.documentVisibleRect.maxY - doc.bounds.maxY) <= 1,
+                  "return to latest missed the tail while browsing tools")
+        try check(view.handle(key(53, "\u{1b}")) && view.window?.firstResponder === view.editor.input,
+                  "Escape failed to return to the draft")
+        try check(view.editor.toolFocus == nil, "Escape left toolbar focused")
+        try check(transcript.frame == reader && view.editor.frame == tray && transcript.readingID == nil &&
+                  abs(pane.documentVisibleRect.maxY - doc.bounds.maxY) <= 1, "leaving tools lost the pinned tail")
+        transcript.reveal("12")
         let selection = NSRange(location: row.range.location, length: 3)
         doc.setSelectedRange(selection)
         let observer = ReflowCounter()
+        let profileColumn: CGFloat = 430
         NotificationCenter.default.addObserver(observer, selector: #selector(ReflowCounter.edited),
                                                name: NSTextStorage.willProcessEditingNotification, object: storage)
         defer { NotificationCenter.default.removeObserver(observer) }
@@ -186,13 +336,13 @@ extension ShellChecks {
             observer.count = 0
             toggle()
             try await frame(view, "missing middle column") {
-                transcript.frame.width != start && (side ? !view.sidebar.isHidden : transcript.frame.width > 450)
+                transcript.frame.width != start && (side ? !view.sidebar.isHidden : transcript.frame.width > profileColumn)
             }
-            try check(transcript.frame.width == view.editor.frame.width && pane.frame.width <= transcript.bounds.width &&
+            try check(transcript.frame.width == view.editor.frame.width - 18 && pane.frame.width <= transcript.bounds.width &&
                       abs(view.editor.frame.midX - pane.convert(pane.bounds, to: view).midX) <= 1,
                       "reading column drifted from input")
             try await frame(view, "reading column did not settle") {
-                (side ? view.sidebar.isHidden : transcript.frame.width == 450) && pane.frame.width == transcript.bounds.width
+                (side ? view.sidebar.isHidden : transcript.frame.width == profileColumn) && pane.frame.width == transcript.bounds.width
             }
             try check(observer.count <= 1, "panel slide rewrote fixed history \(observer.count) times")
             try check(doc.selectedRange() == selection && transcript.readingID == anchor, "reflow lost selection or anchor")
@@ -200,10 +350,10 @@ extension ShellChecks {
             if !side {
                 toggle()
                 try await frame(view, "missed panel reversal") {
-                    transcript.frame.width > 450 && transcript.frame.width < start
+                    transcript.frame.width > profileColumn && transcript.frame.width < start
                 }
                 toggle()
-                try await frame(view, "reversal missed the narrow column") { transcript.frame.width == 450 }
+                try await frame(view, "reversal missed the narrow column") { transcript.frame.width == profileColumn }
                 try check(observer.count == 0, "reversal rebuilt an unchanged narrow column")
             }
             toggle()
@@ -224,12 +374,12 @@ extension ShellChecks {
             observer.count = 0
             view.toggleSidebar()
             try await frame(view, "missing intermediate drawer width") {
-                view.sidebar.frame.maxX > 78 && view.sidebar.frame.maxX < 318
+                view.sidebar.frame.maxX > 78 && view.sidebar.frame.maxX < 320
             }
             try check(pane.frame.width >= docked && drawer.coversInput && view.editor.covered,
                       "drawer over-compressed the transcript or left a covered editor active")
             try await frame(view, "drawer did not change modes with sidebar") {
-                (opening ? view.sidebar.frame.maxX == 318 : view.sidebar.isHidden) &&
+                (opening ? view.sidebar.frame.maxX == 320 : view.sidebar.isHidden) &&
                     drawer.coversInput == opening && pane.frame.width == transcript.bounds.width
             }
             try check(observer.count <= 1, "drawer threshold rewrote fixed history \(observer.count) times")
@@ -262,6 +412,48 @@ extension ShellChecks {
         try check(!view.card.buttons[0].isEnabled, "approval timer survived a moving drawer")
     }
 
+    private static func welcomeTools(_ view: Workspace, _ window: NSWindow) async throws {
+        let editor = view.editor, location = editor.location
+        let tray = editor.frame, title = view.greeting.frame, avatar = view.cat.frame
+        let over = NSPoint(x: tray.width - 20, y: tray.height / 2)
+        try check(window.makeFirstResponder(location.disclosure) && location.disclosure.accessibilityPerformPress(),
+                  "work location not keyboard or accessibility reachable")
+        view.layoutSubtreeIfNeeded()
+        guard let card = location.card else { throw InspectionFailure("missing work location details") }
+        try check(location.isExpanded && card.superview === view.backdrop && view.bounds.contains(card.frame) &&
+                  card.frame.minY >= location.convert(location.bounds, to: view).maxY,
+                  "work location escaped the title or window")
+        let fields = card.subviews.compactMap { $0 as? NSScrollView }.first?.documentView?.subviews
+            .compactMap { $0 as? NSTextField }.filter(\.isSelectable).map(\.stringValue)
+        try check(fields == ["本机", editor.workspace.value, editor.branch.value], "work location truncated its values")
+        try check(editor.toolFocus == nil && view.handle(key(53, "\u{1b}")) && !location.isExpanded &&
+                  window.firstResponder === location.disclosure, "location lost focus or activated the tools")
+        try check(view.handle(key(36, "\r")) && location.isExpanded, "Return did not reopen the work location")
+        guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: editor.convert(over, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1) else { throw InspectionFailure("outside click") }
+        location.dismissIfOutside(click)
+        try check(!location.isExpanded && window.makeFirstResponder(editor.input), "outside click kept location open")
+        let input = editor.input
+        let bar = editor.bar
+        let start = bar.frame
+        guard let scroll = input.enclosingScrollView else { throw InspectionFailure("missing editor scroll view") }
+        try check(start.minY == 67 && start.height == 32 && !bar.isHiddenOrHasHiddenAncestor &&
+                  scroll.frame.maxY < start.minY, "pinned actions overlap the text line")
+        try check(view.handle(key(48, "\t")) && editor.toolFocus == .model, "keyboard missed pinned model")
+        try await Task.sleep(for: .milliseconds(310))
+        view.layoutSubtreeIfNeeded()
+        try check(bar.frame == start && editor.frame == tray && view.greeting.frame == title && view.cat.frame == avatar,
+                  "toolbar focus moved welcome content")
+        try check(view.handle(key(53, "\u{1b}")) && window.firstResponder === input, "could not leave toolbar")
+        input.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: input.selectedRange())
+        try check(input.hasMarkedText() && editor.toolFocus == nil && !view.handle(key(48, "\t")), "tools captured IME")
+        input.endComposition()
+        view.layoutSubtreeIfNeeded()
+        try check(view.greeting.frame == title && view.cat.frame == avatar && editor.frame == tray &&
+                  bar.frame == start, "composition moved the toolbar")
+    }
+
     static func stage(_ view: Workspace) async throws -> [String] {
         var live = try state()
         view.look.setTheme(.dark)
@@ -273,7 +465,8 @@ extension ShellChecks {
         }
         for (w, h, width) in [(1280, 807, 720), (640, 480, 608)] {
             resize(view, w, h)
-            try check(editor.frame.size == NSSize(width: width, height: 148) &&
+            try checkPath(view)
+            try check(editor.frame.size == NSSize(width: width, height: 112) && !editor.bar.isHiddenOrHasHiddenAncestor &&
                       view.cat === avatar && avatar.frame.width == avatar.frame.height && !avatar.isHidden &&
                       (w == 1280 ? avatar.frame.width == 128 : (44...128).contains(avatar.frame.width)),
                       "welcome spacing at \(w): \(avatar.frame), \(editor.frame)")
@@ -283,21 +476,11 @@ extension ShellChecks {
         resize(view, 1280, 807)
         live.focused = true
         view.update(live)
+        try await welcomeTools(view, window)
         let single = editor.frame.height
-        let top = editor.frame.minY
-        try check(window.makeFirstResponder(nil), "cannot blur the welcome tray")
-        view.layoutSubtreeIfNeeded()
-        try await frame(view, "no intermediate frame while blurring") {
-            editor.frame.height > 94 && editor.frame.height < 148 && editor.frame.minY == top
-        }
-        try check(window.makeFirstResponder(editor.input), "cannot refocus the moving tray")
-        view.layoutSubtreeIfNeeded()
-        try await frame(view, "rapid reversal left a compact or displaced tray") {
-            editor.frame.height == single && editor.frame.minY == top && editor.bar.rootView.expanded
-        }
         editor.replace("首行\n次行")
         view.layoutSubtreeIfNeeded()
-        let target: CGFloat = 172
+        let target: CGFloat = 136
         try check(editor.preferredHeight == target && editor.frame.height == single, "missing multiline measurement")
         usleep(180_000)
         try await frame(view, "multiline editor jumped") {
@@ -375,6 +558,25 @@ extension ShellChecks {
         chat.waitingForReceipt = true
         view.update(chat)
         try check(transcript.alphaValue == 1, "new question inherited the previous conversation fade")
+        chat.waitingForReceipt = false
+        chat.approval = .approve(token: "pending", description: "需要确认")
+        view.update(chat)
+        resize(view, 640, 480)
+        let card = view.card
+        let tray = view.editor.frame, approval = card.frame
+        try check(tray.minY - approval.maxY == 12, "incorrect spacing above the pinned tools")
+        view.look.toggleMotion()
+        view.layoutSubtreeIfNeeded()
+        try check(!editor.bar.rootView.canInspect && editor.frame == tray && !editor.bar.isHiddenOrHasHiddenAncestor &&
+                  card.frame == approval && card.frame.maxY < editor.frame.minY,
+                  "pinned controls covered or shifted the approval")
+        try check(window.makeFirstResponder(editor.input), "approval draft could not take focus")
+        editor.input.insertText("字", replacementRange: editor.input.selectedRange())
+        view.layoutSubtreeIfNeeded()
+        try check(view.editor.toolFocus == nil && view.editor.frame == tray && card.frame == approval &&
+                  card.state == chat.approval && !card.buttons[0].isEnabled,
+                  "typing changed the approval with motion disabled")
+        view.look.toggleMotion()
         return results
     }
 
@@ -443,9 +645,9 @@ extension ShellChecks {
             if cancel { try check(view.handle(key(53, "")), "Escape ignored during resize") }
             divider.mouseUp(with: try event(.leftMouseUp, offsets.last ?? 0))
         }
-        try at(240)
+        try at(242)
         try drag([40, 100, 65])
-        try at(305)
+        try at(307)
         try drag([500])
         try at(420)
         resize(view, 840, 680)
@@ -455,43 +657,43 @@ extension ShellChecks {
         try drag([-160], cancel: true)
         try at(420)
         try drag([-195])
-        try at(240)
-        try drag([-221])
+        try at(242)
+        try drag([-223])
         try at(0)
         try drag([63])
         try at(0)
         try drag([64])
-        try at(240)
+        try at(242)
         try drag([2])
         try at(0)
         view.rail.chat.performClick(nil)
-        try at(240)
+        try at(242)
         try check(window.makeFirstResponder(divider), "resize handle cannot take focus")
         divider.keyDown(with: key(124, "\u{f703}"))
-        try at(264)
+        try at(266)
         divider.keyDown(with: key(124, "\u{f703}", .shift))
-        try at(360)
+        try at(362)
         divider.keyDown(with: key(115, "\u{f729}"))
-        try at(240)
+        try at(242)
         divider.keyDown(with: key(49, " "))
         try at(0)
         divider.keyDown(with: key(36, "\r"))
-        try at(240)
+        try at(242)
         try check(divider.accessibilityRole() == .splitter && divider.accessibilityPerformIncrement(),
                   "resize handle inaccessible to VoiceOver")
-        try at(264)
+        try at(266)
         try check(divider.accessibilityPerformDecrement(), "VoiceOver decrement unavailable")
-        try at(240)
+        try at(242)
         try check(divider.accessibilityPerformPress(), "VoiceOver collapse unavailable")
         try at(0)
         try check(divider.accessibilityPerformPress(), "VoiceOver expand unavailable")
-        try at(240)
+        try at(242)
         window.makeFirstResponder(nil)
         resize(view, 839, 680)
         try check(divider.isHidden && view.sidebar.isHidden && view.rail.isHidden, "narrow drag target blocked the editor")
         try check(!divider.accessibilityPerformIncrement(), "hidden splitter accepted resize")
         resize(view, 840, 680)
-        try at(240)
+        try at(242)
         resize(view, 1280, 820)
     }
 }

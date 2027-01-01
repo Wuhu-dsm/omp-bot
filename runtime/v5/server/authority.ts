@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { projectGrant } from "../project.ts";
 import { current, sessionPath, externalWriter } from "@omp-bot/omp-adapter/history";
-import { usesAgent, type Options } from "../profile.ts";
+import { type Options } from "../profile.ts";
 import { event, notify, type Request } from "../protocol.ts";
-import type { Key, Pending } from "../execution.ts";
+import { offeredDecision, type Key, type Pending } from "../execution.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Client } from "./review.ts";
 import type { Coordinator } from "./coordinator.ts";
 import type { Predictions } from "./completion.ts";
-import type { ProtectedInputs } from "./protected-input.ts";
 
 type Route = {
   key: Key;
@@ -22,14 +20,14 @@ type Route = {
 // One editor for each conversation. Moving focus or losing the connection
 // retires its prompt token before another editor can start the 500 ms wait.
 export function sessionAuthority(options: Options, db: Ledger, clients: Set<Client>, initiators: Map<string, Client>,
-    coordinator: Coordinator, predictions: Predictions, protectedInputs: ProtectedInputs) {
+    coordinator: Coordinator, predictions: Predictions) {
   const approvals = new Map<string, Route>();
 
   function route(r: Route) {
     if (r.owner || r.prompt.expires <= Date.now()) return;
     const editor = ownerOf(r.conversation);
     const matches = (c: Client) =>
-      (!usesAgent(options) || c.capabilities.includes("tools")) && (editor
+      c.capabilities.includes("tools") && (editor
         ? c === editor && c.focus === r.conversation
         : !c.desktop && (c.focus === undefined || c.focus === r.conversation));
     const initiator = initiators.get(r.key.id);
@@ -50,6 +48,7 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
           expires: r.prompt.expires,
           ...(r.prompt.toolCallId && { toolCallId: r.prompt.toolCallId }),
           ...(r.prompt.session && { session: true }),
+          ...(r.prompt.grants && { grants: r.prompt.grants }),
         },
       }),
     );
@@ -95,16 +94,9 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
     }
   }
 
-  function clearProtected(client: Client) {
-    protectedInputs.release(client, id => {
-      if (db.get(id)?.state === "running") coordinator.cancel(id);
-    });
-  }
-
   function revoke(client: Client, access: "observe" | "locked") {
     predictions.invalidate(client);
     client.uploads?.clear();
-    clearProtected(client);
     const conversation = client.editing;
     delete client.editing;
     client.blocked = conversation;
@@ -116,7 +108,6 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
     if ((client.editing ?? null) !== conversation) predictions.invalidate(client);
     if (client.editing && client.editing !== conversation) {
       client.uploads?.clear();
-      clearProtected(client);
       delete client.editing;
       focus(client, null);
     }
@@ -161,16 +152,15 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
 
   async function catalog(client: Client, conversation: string) {
     requireEdit(client, conversation);
-    if (!options.project) return { state: "disabled" as const, servers: [] };
     const result = await coordinator.localMcp(conversation, { action: "catalog" });
     requireEdit(client, conversation);
-    return projectGrant(options.p).mcp?.servers.length ? result : { state: "disabled" as const, servers: [] };
+    return result;
   }
 
   async function resources(client: Client, conversation?: string) {
-    if (!options.project || !conversation || !client.capabilities.includes("tools") || !projectGrant(options.p).mcp?.servers.length) return;
+    if (!conversation || !client.capabilities.includes("tools")) return;
     const data = await catalog(client, conversation);
-    if ("generation" in data && data.state === "ready" && data.generation) return data;
+    if ("generation" in data && data.generation) return data;
   }
 
   async function mcp(client: Client, q: Extract<Request, { method: `mcp.${string}` }>) {
@@ -178,7 +168,6 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
     const { conversation } = q.params;
     if (q.method === "mcp.catalog") return catalog(client, conversation);
     requireEdit(client, conversation);
-    if (!options.project) throw Error("forbidden");
     const { server, generation } = q.params;
     const response = await coordinator.localMcp(conversation, q.method === "mcp.prompt"
       ? { action: "prompt", server, generation, tokens: q.params.tokens, prompt: q.params.prompt }
@@ -192,7 +181,7 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
     if (
       !r ||
       r.visible === undefined ||
-      (q.result.decision === "session" && !r.prompt.session) ||
+      !offeredDecision(r.prompt, q.result.decision) ||
       (q.result.decision !== "deny" && performance.now() - r.visible < 500) ||
       r.prompt.expires <= Date.now() ||
       !coordinator.decide(r.key, r.prompt.call, q.result.decision)
@@ -203,7 +192,7 @@ export function sessionAuthority(options: Options, db: Ledger, clients: Set<Clie
   }
 
   return {
-    edit, requireEdit, focus, answer, clearProtected, validate, resources, mcp,
+    edit, requireEdit, focus, answer, validate, resources, mcp,
     pending(key: Key, prompt?: Pending) {
       if (!prompt) {
         clearApproval(key.id);

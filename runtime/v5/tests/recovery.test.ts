@@ -5,37 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Reviews } from "../server/review.ts";
 import { Ledger } from "../server/ledger.ts";
-import { profile } from "../profile.ts";
-import { projectGrant } from "../project.ts";
-
-test("M5.1 constrain account grants and release a cancelled reservation", () => {
-  const p = profile(mkdtempSync(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "v5-grants-")));
-  const db = new Ledger(p.db, undefined, id => projectGrant(p).limits?.[id]);
-  const first = { id: "team", provider: "kimi-code", expiresAt: Date.now() + 3600000 };
-  const second = { id: "work", provider: first.provider };
-  const allow = (accounts: object[]) => writeFileSync(join(p.root, "project.json"), JSON.stringify({
-    accounts, limits: { "k3.1-pro": 1 },
-  }), { mode: 0o600 });
-  try {
-    for (const bad of [first, { ...second, provider: "unknown" }, { ...second, apiKey: "private" },
-      { ...second, endpoint: "https://invalid.invalid" }, { ...second, expiresAt: -1 }]) {
-      allow([first, bad]);
-      expect(() => projectGrant(p)).toThrow();
-    }
-    allow([first, second]);
-    expect(projectGrant(p).accounts).toEqual([first, second]);
-    expect(db.remaining("k3.2-flash")).toBeUndefined();
-    const model = "k3.1-pro";
-    expect(db.remaining(model)).toBe(1);
-    const task = db.submit({ conversation: "a", request: "test", text: "a", model });
-    expect(db.remaining(model)).toBe(0);
-    db.cancel(task.id);
-    expect(db.remaining(model)).toBe(1);
-  } finally {
-    db.close();
-    rmSync(p.root, { recursive: true, force: true });
-  }
-});
 
 test("migrate prior decisions and atomically resolve only the reviewed attempt", () => {
   const root = mkdtempSync(join(tmpdir(), "v5-migration-")),

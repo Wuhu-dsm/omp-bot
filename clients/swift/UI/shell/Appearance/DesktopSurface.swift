@@ -8,6 +8,15 @@ struct DesktopShadow {
     static let menuContact = Self(radius: 8, offset: 6, opacity: 41 / 255)
     static let menuSoft = Self(radius: 16, offset: 8, opacity: 31 / 255)
 
+    static func command(modal: Bool, dark: Bool) -> (ambient: Self, contact: Self) {
+        switch (modal, dark) {
+        case (true, false): (menuSoft, Self(radius: 8, offset: 6, opacity: 36 / 255))
+        case (true, true): (Self(radius: 25, offset: 20, opacity: 1 / 3), Self(radius: 10, offset: 5, opacity: 4 / 15))
+        case (false, false): (Self(radius: 16, offset: 11, opacity: 32 / 255), Self(radius: 6, offset: 3, opacity: 16 / 255))
+        case (false, true): (Self(radius: 19, offset: 12, opacity: 0.4), Self(radius: 5, offset: 2, opacity: 2 / 15))
+        }
+    }
+
     @MainActor func apply(to layer: CALayer?, palette: Palette) {
         layer?.shadowColor = palette.shadow.cgColor
         layer?.shadowRadius = radius
@@ -91,8 +100,9 @@ private final class MenuBackground: NSVisualEffectView {
 
     required init?(coder: NSCoder) { nil }
 
-    func apply(_ palette: Palette) {
-        tint.layer?.backgroundColor = palette.menuTint.cgColor
+    func apply(_ palette: Palette, tool: Bool = false) {
+        let fill = palette.dark ? palette.dialog : palette.popover
+        tint.layer?.backgroundColor = (tool ? fill.withAlphaComponent(palette.dark ? 0.97 : 0.96) : palette.menuTint).cgColor
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -173,7 +183,7 @@ final class DesktopHost: NSView {
     required init?(coder: NSCoder) { nil }
 
     func apply(_ theme: DesktopAppearance, outlines: Bool = true,
-               role nextRole: DesktopSurfaceRole? = nil, radius nextRadius: CGFloat? = nil) {
+               role nextRole: DesktopSurfaceRole? = nil, radius nextRadius: CGFloat? = nil, tool: Bool = false) {
         if let nextRole { role = nextRole }
         if let nextRadius { radius = nextRadius }
         let palette = theme.palette
@@ -192,12 +202,12 @@ final class DesktopHost: NSView {
                 menuView = backdrop
             }
             menuView?.layer?.cornerRadius = radius
-            menuView?.apply(palette)
+            menuView?.apply(palette, tool: tool)
             layer?.backgroundColor = nil
         } else {
             menuView?.removeFromSuperview()
             menuView = nil
-            layer?.backgroundColor = palette.fill(role).cgColor
+            layer?.backgroundColor = (tool && palette.dark ? palette.dialog : palette.fill(role)).cgColor
         }
         layer?.borderColor = palette.ink.cgColor
         layer?.borderWidth = outlines && palette.highContrast ? DesktopStroke.contrast : DesktopStroke.none

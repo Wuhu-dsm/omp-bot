@@ -31,7 +31,7 @@ func pairedWindow(_ root: URL, _ assets: URL) async throws -> Any {
         let name = action.conversation ?? "a"
         if session.selection != name { try await session.select(name) }
         try await wait { session.canSend && session.access == .edit && editor.input.string.isEmpty &&
-                        (session.service?.project != true || menu.sessionModel != nil) }
+                        (session.service?.workspace == nil || menu.sessionModel != nil) }
         if action.smallWindow == true {
             let id = "gpt-4"
             if menu.sessionModel != id {
@@ -98,7 +98,13 @@ func pairedWindow(_ root: URL, _ assets: URL) async throws -> Any {
             try await session.answer(accept ? .once : .deny, token: prompt.token)
             decisions.append(["call": prompt.toolCallId ?? "", "allow": accept])
         }
-        try await wait { session.active?.id != previous && session.active?.state.inFlight == false }
+        try await wait {
+            session.approval != nil || (session.active?.id != previous && session.active?.state.inFlight == false)
+        }
+        if let prompt = session.approval {
+            if let run = session.active { try await session.cancel(run.id) }
+            throw InspectionFailure("unexpected SDK approval on call " + (prompt.toolCallId ?? "unknown"))
+        }
         guard let run = session.active, run.state == .completed else {
             throw InspectionFailure("unconfirmed turn " + (session.active?.state.rawValue ?? "none"))
         }

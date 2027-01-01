@@ -57,12 +57,11 @@ public struct Message: Decodable, Equatable, Sendable {
 
 public struct PromptReference: Codable, Hashable, Sendable {
     public let kind, title: String
-    public let grant, generation: String?
+    public let generation: String?
 
-    public init(kind: String, title: String, grant: String? = nil, generation: String? = nil) {
+    public init(kind: String, title: String, generation: String? = nil) {
         self.kind = kind
         self.title = title
-        self.grant = grant
         self.generation = generation
     }
 }
@@ -132,18 +131,34 @@ public struct ServiceInfo: Decodable, Sendable {
     public let stopping: Bool
     public let active: Int
     public let model: String?
-    public var canConfigureModels: Bool { project == true }
     public let vision: Bool?
-    public let project: Bool?
     public let workspace: String?
     public let memoryMiB: Int?
 }
 
 public enum Access: String, Decodable, Sendable { case edit, observe, locked }
-public enum ApprovalDecision: String, Codable, Sendable { case once, deny, session }
+
+public struct ApprovalDecision: RawRepresentable, Codable, Equatable, Sendable {
+    // Preserve the wire choice issued by the server when encoding an answer.
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public static let once = Self(rawValue: "once")
+    public static let deny = Self(rawValue: "deny")
+    public static let session = Self(rawValue: "session")
+}
+
 public enum ReviewAction: String, Codable, Sendable { case confirm, abandon, retry }
 
 public struct Approval: Sendable {
+    public struct Grant: Decodable, Equatable, Sendable {
+        public let label: String
+        public let decision: ApprovalDecision
+        public let alwaysLabel: String
+        public let alwaysDecision: ApprovalDecision
+    }
+
     public let token: String
     public let id: String
     public let conversation: String
@@ -151,6 +166,7 @@ public struct Approval: Sendable {
     public let expires: Int64
     public let toolCallId: String?
     public let session: Bool
+    public let grants: [Grant]
 
     public var expired: Bool { Date().timeIntervalSince1970 * 1_000 >= Double(expires) }
 
@@ -262,13 +278,15 @@ enum Incoming: Decodable {
                 let expires: Int64
                 let toolCallId: String?
                 let session: Bool?
+                let grants: [Approval.Grant]?
             }
             let token = try row.decode(String.self, forKey: .id)
             guard UUID(uuidString: token) != nil else { throw ClientError.invalidFrame }
             let p = try row.decode(Prompt.self, forKey: .params)
             self = .event(.approval(Approval(token: token, id: p.id, conversation: p.conversation,
                                              description: p.description, expires: p.expires,
-                                             toolCallId: p.toolCallId, session: p.session == true && p.toolCallId != nil)))
+                                             toolCallId: p.toolCallId, session: p.session == true && p.toolCallId != nil,
+                                             grants: p.grants ?? [])))
         case "approval.closed":
             struct Closed: Decodable { let id: String; let token: String }
             let p = try row.decode(Closed.self, forKey: .params)

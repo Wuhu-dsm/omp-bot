@@ -18,13 +18,13 @@
 | M4.1–M4.6 | 工作区、快速打开、树、多窗、上下文与导出 | 把列表、分支和多窗的必要子集提前。多工作区、工作树、外部写锁、导入导出、只读 Git 与 LSP 限制仍独立验收。 |
 | M5.1–M5.5 | 引导、账号、模型、设置、权限与用量 | M3.0.1 后由 [T24、T25](model-runtime.md) 统一交付并验收。按照[当前矩阵](../../ui-spec.md#原型状态矩阵prototype-gate)复核界面。旧版打包时写入授权的临时流程不继承。自动验证只用无认证回环。 |
 | M6.1–M6.5 | 代理、作业、目标、审阅与协作 | 持久任务可作为底座。代理隔离、定向发送、协作权限和取消范围需要新场景。首版不接 Bot。 |
-| M7.1–M7.5 | 命令、模板、技能、扩展、MCP 与动态工具 | 改用 SDK 适配层发现能力，Server 做权限和版本校验。当前验证域禁用扩展发现，不能视为已兼容。 |
+| M7.1–M7.5 | 命令、模板、技能、扩展、MCP 与动态工具 | 按锁定 SDK 与 TUI 发现扩展。内置审阅钩子的绑定与撤销按 [M77.3-02](../../manual-acceptance/m77.md) 核对。预演与登录关闭自动发现。Server 单独核对工具审批与 MCP 授权。 |
 | M8.1–M8.6 | 终端、编辑器、设备、语音、录制、统计及特殊媒体 | 利用两端原生能力逐项验证系统权限、撤销、传输、异常清理和降级。 |
 | M9.1–M9.3 | 回归、稳定性、安装、升级、回退与正式发布 | 当前准备 macOS 可分发构建。按平台和构建分别验收，旧版包的截图、内存和签收不作为新包证明。 |
 
 ## UI 稿的复用范围
 
-可见界面以[年糕 B](../../ui-signed/niangao/index.html?scene=send&accent=rose)和[原生组件手册](../../macos-components.md)为准。4.0 和此前各版 UI 原稿全部[只读封存](../../ui-spec.md#历史存档)，旧签收状态不得沿用。行为合同、原编号、真实验收记录和未通过的反例保留。
+可见界面以[年糕 B](../../ui-signed/niangao/index.html?scene=send&accent=rose)和[原生组件手册](../../macos-components.md)为准。4.0 和此前各版 UI 原稿仅留在 [Git 历史](../../ui-spec.md#历史存档)，旧签收状态不得沿用。行为合同、原编号、真实验收记录和未通过的反例保留。
 
 - [原型矩阵](../../ui-spec.md#原型状态矩阵prototype-gate)按原编号和 Swift 路径登记范围。`Signed` 指已确认的 B 原交互，`Inherited` 仅用于本轮已存在的模块迁移外观。[补充示例](../../ui-signed/niangao/library.html)展示如何组合公共组件，不能替代单独签收。
 - 新 UI 一律先制可交互稿，覆盖关键动作、失败回退和紧凑窗口，用户确认后再实施。未确认的新稿保留 `Draft`，未制稿的范围为 `Unprototyped`。两者不能新增可见模块。源码路径变化同步维护矩阵，按[测试规格](../../testing.md)核验。
@@ -41,7 +41,7 @@
 | M2.5、M2.6、M4.3 | 长列表、队列、消息节点和分支树 | 区分无索引慢加载、版本变化与历史损坏。预览不切换执行路径。用户消息回退需明确对应执行前节点，不能按相同文本定位。当前只能显式选定可导航节点。受理后编辑须另定变更语义。 |
 | 双端系统差异 | 品牌、配色、信息层次、简体中文和统一动效 | 原生标题栏、Cmd/Ctrl、菜单栏与托盘、IME、DPI、无障碍、权限提示和关闭行为分平台补对照。主界面禁止嵌入 HTML。 |
 
-可从[只读接管](../../ui-signed/niangao/library.html#readonly)、[附件](../../ui-signed/niangao/library.html#attachment)、[队列](../../ui-signed/niangao/library.html#queue)和[审批](../../ui-signed/niangao/library.html#approval)试用相应公共组件。断线、结果未知、核对无果和处理完成须用本机隔离回环验证真实状态。
+可从[只读接管](../../ui-signed/niangao/library.html#readonly)、[附件](../../ui-signed/niangao/library.html#tags)、[队列](../../ui-signed/niangao/library.html#queue)和[审批](../../ui-signed/niangao/library.html#approval)试用相应公共组件。断线、结果未知、核对无果和处理完成须用本机隔离回环验证真实状态。
 
 ## 旧版行为规格逐组对应
 

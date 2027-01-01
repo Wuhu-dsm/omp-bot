@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nonce } from "./tool-scenario.ts";
 import { attach, preloadSdk, streamReply } from "./host.ts";
 import { withoutRunner } from "./parity.ts";
-import { allowRecovery, capabilities, projectHost, rateLimit } from "./project-host.ts";
+import { allowRecovery, capabilities, projectHost, rateLimitWithReset } from "./project-host.ts";
 import { alive, until, type Peer } from "./fixture.ts";
 import type { Center } from "../model-center.ts";
 
@@ -13,15 +13,17 @@ const access = [...capabilities, "modelCenter"];
 const inspect = (client: Peer, filter: object = {}) => client.rpc<Center>("models.browse", { conversation, ...filter });
 
 test("M5.2 inspect SDK role assignments browser filters and frontier data", async () => {
-  const config = "modelRoles:\n  default: kimi-code/k3.1-pro:max\n  slow: kimi-code/k3.1-pro:high\n";
-  const files = { "workspace/.omp/config.yml": "tier:\n  openai: flex\n" };
+  const config = "modelRoles:\n  default: kimi-code/k3.1-pro:max\n  slow: kimi-code/k3.1-pro:high\n" +
+    "enabledModels: [kimi-code/k3.1-pro, kimi-code/k3.2-flash, openai/gpt-5.4-mini, openai/gpt-4.1-nano, openai/gpt-4]\n";
+  const workspace = "workspace/.omp/config.yml";
+  const files = { [workspace]: "tier:\n  openai: flex\nmodelPresets:\n  Ops:\n    modelRoles:\n      slow: kimi-code/k3.1-pro\n" };
   await projectHost({ conversation: "", files, before(options) {
     options.sdkRoot = preloadSdk(options, `
       import { appendFileSync } from "node:fs";
       if (process.argv.includes("--catalog"))
         appendFileSync(process.env.TMPDIR + "/catalog-starts", process.pid + "\\n");
     `);
-  }, config: config + "modelPresets:\n  Ops:\n    modelRoles:\n      slow: kimi-code/k3.1-pro\n" }, async ({ p, options, peer, posts, grant }) => {
+  }, config }, async ({ p, options, peer, posts }) => {
     await expect(inspect(peer)).rejects.toThrow("capability_required");
     const client = await attach(options, conversation, access);
     try {
@@ -47,7 +49,7 @@ test("M5.2 inspect SDK role assignments browser filters and frontier data", asyn
         expect(directory.items).toHaveLength(5);
         const current = directory.items.find(i => i.selector === "kimi-code/k3.1-pro")!;
         expect(current).toMatchObject({
-          provider: "kimi-code", id: "k3.1-pro", context: 1048576, kind: "chat", maximum: 131072,
+          provider: "kimi-code", id: "kimi-code/k3.1-pro", context: 1048576, kind: "chat", maximum: 131072,
           compact: 690000, vision: true, intelligence: 43, speed: 33, cost: { input: 2, output: 10, cacheRead: 0.2 },
         });
         expect(current.providerTitle).toBe("Kimi Code (China)");
@@ -59,16 +61,16 @@ test("M5.2 inspect SDK role assignments browser filters and frontier data", asyn
         expect(current.clamped).toEqual({ off: "low", medium: "low", xhigh: "high" });
         const other = await inspect(client, { provider: "openai" });
         expect(other.items.every(i => i.providerTitle === "OpenAI")).toBeTrue();
-        expect(other.items.find(i => i.id === "gpt-5.4-mini")).toMatchObject({
+        expect(other.items.find(i => i.id === "openai/gpt-5.4-mini")).toMatchObject({
           levels: ["auto", "off", "low", "medium", "high", "xhigh"], clamped: { max: "xhigh" },
         });
-        expect(other.items.find(i => i.id === "gpt-5.4-mini")?.tier).toBeUndefined();
-        const frozen = other.items.find(i => i.id === "gpt-4.1-nano")!;
+        expect(other.items.find(i => i.id === "openai/gpt-5.4-mini")?.tier).toBe("flex");
+        const frozen = other.items.find(i => i.id === "openai/gpt-4.1-nano")!;
         expect(frozen.levels).toEqual([]);
         expect(frozen.clamped).toBeUndefined();
         expect(frozen.defaultLevel).toBeUndefined();
-        expect(directory.items.find(i => i.id === "k3.2-flash")?.speed).toBeUndefined();
-        expect(directory.items.find(i => i.id === "gpt-4")?.intelligence).toBeUndefined();
+        expect(directory.items.find(i => i.id === "kimi-code/k3.2-flash")?.speed).toBeUndefined();
+        expect(directory.items.find(i => i.id === "openai/gpt-4")?.intelligence).toBeUndefined();
         expect(directory.points).toContainEqual(expect.objectContaining({ price: 4, intelligence: 43,
           selector: "kimi-code/k3.1-pro" }));
         expect(directory.points.every(p => p.selector.startsWith("kimi-code/"))).toBe(true);
@@ -76,21 +78,26 @@ test("M5.2 inspect SDK role assignments browser filters and frontier data", asyn
         expect((await inspect(client, { kind: "image" })).items).toEqual([]);
         expect((await inspect(client, { role: "image" })).items).toEqual([]);
         expect((await inspect(client, { provider: "openai", query: "nano" })).items.map(i => i.id))
-          .toEqual(["gpt-4.1-nano"]);
+          .toEqual(["openai/gpt-4.1-nano"]);
         const ranked = await inspect(client, { kind: "chat", query: "gpt-4" });
-        expect(ranked.items[0]?.id).toBe("gpt-4");
-        expect(ranked.items.slice(1).map(row => row.id)).toContain("gpt-4.1-nano");
+        expect(ranked.items[0]?.id).toBe("openai/gpt-4");
+        expect(ranked.items.slice(1).map(row => row.id)).toContain("openai/gpt-4.1-nano");
         const match = await inspect(client, { provider: "kimi-code", role: "slow", query: "pro" });
-        expect(match.items.map(i => i.id)).toEqual(["k3.1-pro"]);
+        expect(match.items.map(i => i.id)).toEqual(["kimi-code/k3.1-pro"]);
         expect(match.points).toHaveLength(1);
         expect(JSON.stringify(directory)).not.toMatch(/authorization|\\.omp|\/Users\/|Bearer |placeholder/);
-        // On this same service and project only the operator can change the tier.
+        // The SDK keeps the workspace value until that layer is removed.
         appendFileSync(join(p.agent, "config.yml"), "\ntier:\n  openai: priority\n");
+        const scoped = await inspect(client, { provider: "openai" });
+        expect(scoped.items.find(i => i.id === "openai/gpt-5.4-mini")?.tier).toBe("flex");
+        unlinkSync(join(p.root, workspace));
         const enabled = await inspect(client, { provider: "openai" });
-        expect(enabled.items.find(i => i.id === "gpt-4.1-nano")?.tier).toBe("priority");
-        grant({ models: ["k3.1-pro"] });
+        expect(enabled.items.find(i => i.id === "openai/gpt-4.1-nano")?.tier).toBe("priority");
+        const settings = join(p.agent, "config.yml");
+        writeFileSync(settings, readFileSync(settings, "utf8").replace(
+          /^enabledModels: .*$/m, "enabledModels: [kimi-code/k3.1-pro]"));
         const limited = await inspect(client);
-        expect(limited.items.map(i => i.id)).toEqual(["k3.1-pro"]);
+        expect(limited.items.map(i => i.id)).toEqual(["kimi-code/k3.1-pro"]);
         expect(limited.points.map(p => p.selector)).toEqual(["kimi-code/k3.1-pro"]);
         expect(starts()).toEqual(readers);
         expect(posts).toHaveLength(0);
@@ -110,11 +117,13 @@ const configure = async (client: Peer, revision: string, change: object, confirm
   expect(revision === result.revision).toBe(!confirm);
   return result.revision;
 };
-const flash = "k3.2-flash", pro = "k3.1-pro";
+const flash = "kimi-code/k3.2-flash", pro = "kimi-code/k3.1-pro";
 
 test("M5.2 apply session scoped role cycles and saved presets through the SDK", async () => {
-  await projectHost({ conversation: "" }, async ({ p, options, posts, restart }) => {
-    const original = readFileSync(join(p.agent, "config.yml"));
+  const workspace = "workspace/.omp/config.yml";
+  const workspaceSettings = "steeringTarget: aside\n";
+  await projectHost({ conversation: "", files: { [workspace]: workspaceSettings } },
+    async ({ p, options, posts, restart }) => {
     let client = await attach(options, conversation, access);
     const reader = await attach(options, undefined, access);
     try {
@@ -156,7 +165,7 @@ test("M5.2 apply session scoped role cycles and saved presets through the SDK", 
       expect(await client.rpc("models.list", { conversation })).toMatchObject({ model: pro, effort: "high" });
       expect(await cycle("backward")).toMatchObject({ model: flash, effort: "low" });
       await deliver();
-      expect(posts.map(p => [p.model, p.output_config?.effort])).toEqual([[flash, "low"], [pro, "high"], [flash, "low"]]);
+      expect(posts.map(p => [p.model, p.output_config?.effort])).toEqual([["k3.2-flash", "low"], ["k3.1-pro", "high"], ["k3.2-flash", "low"]]);
       const valid = (await inspect(client)).revision;
       await expect(configure(client, valid, { action: "delete", preset: "unknown" })).rejects.toThrow("invalid_query");
       await configure(client, valid, { action: "delete", preset: "Team" });
@@ -165,16 +174,20 @@ test("M5.2 apply session scoped role cycles and saved presets through the SDK", 
       expect(after.deletable).toEqual([]);
       expect(after.active).toBeUndefined();
       expect(await client.rpc("models.list")).toMatchObject({ model: pro });
-      expect(readFileSync(join(p.agent, "config.yml"))).toEqual(original);
+      const settings = Bun.YAML.parse(readFileSync(join(p.agent, "config.yml"), "utf8"));
+      expect(settings).toMatchObject({
+        modelRoles: { default: "kimi-code/k3.1-pro:low", reviewer: "kimi-code/k3.1-pro:high" },
+        cycleOrder: ["default", "reviewer"],
+      });
+      expect(readFileSync(join(p.root, workspace), "utf8")).toBe(workspaceSettings);
     } finally { reader.close(); client.close(); }
   });
 });
 
-test("M5.2 constrain fallback edits to the operator grant", async () => {
-  const authorized = { models: [flash, pro], fallback: { [flash]: [pro] } };
-  await projectHost({ grant: authorized, conversation: "", prepare: allowRecovery,
-    answer: post => post.model === pro ? streamReply(nonce()) : rateLimit() },
-  async ({ options, posts, grant }) => {
+test("M5.2 edit SDK fallback chains with current session revisions", async () => {
+  await projectHost({ conversation: "", prepare: p => allowRecovery(p, { [flash]: [pro] }),
+    answer: post => post.model === "k3.1-pro" ? streamReply(nonce()) : rateLimitWithReset() },
+  async ({ options, posts }) => {
     const client = await attach(options, conversation, access);
     try {
       const owner = { type: "model", id: flash };
@@ -184,12 +197,12 @@ test("M5.2 constrain fallback edits to the operator grant", async () => {
       const next = await configure(client, revision, { ...route, targets: [] });
       const disabled = (await inspect(client)).items.find(i => i.id === flash);
       expect(disabled?.fallbacks).toBeUndefined();
-      expect(disabled?.allowedFallbacks).toEqual([pro]);
       const refused = await client.submit(nonce());
-      await client.wait(refused.id, "failed");
+      expect(await client.wait(refused.id, "uncertain")).toMatchObject({ reason: "unconfirmed_turn" });
       expect(posts.length).toBeGreaterThan(0);
-      expect(posts.every(post => post.model === flash)).toBe(true);
-      await client.rpc("runs.forget", { id: refused.id });
+      expect(posts.every(post => post.model === "k3.2-flash")).toBe(true);
+      const review = await client.rpc<{ token: string }>("runs.review", { id: refused.id });
+      await client.rpc("runs.resolve", { id: refused.id, request: nonce(), token: review.token, action: "abandon" });
       const n = posts.length;
       // The failed turn created a session binding. Its pre-turn revision
       // cannot authorize editing the fallback chain in the new session.
@@ -198,16 +211,8 @@ test("M5.2 constrain fallback edits to the operator grant", async () => {
       expect(afterTurn.items.find(i => i.id === flash)?.fallbacks).toBeUndefined();
       await configure(client, afterTurn.revision, route);
       expect((await inspect(client)).items.find(i => i.id === flash)?.fallbacks).toEqual([{ model: pro }]);
-      const completed = await client.wait((await client.submit(nonce())).id);
-      expect(completed).toMatchObject({ reason: "model_fallback" });
-      expect(posts.slice(n).map(post => post.model)).toEqual([flash, pro]);
-      for (const nextGrant of [{ ...authorized, limits: { [pro]: 1 } }, { models: [flash] }]) {
-        grant(nextGrant);
-        const view = await inspect(client);
-        expect(view.items.find(i => i.id === flash)?.fallbacks).toBeUndefined();
-        expect(view.items.find(i => i.id === flash)?.allowedFallbacks).toBeUndefined();
-        await expect(configure(client, view.revision, route)).rejects.toThrow("invalid_query");
-      }
+      await client.wait((await client.submit(nonce())).id);
+      expect(posts.slice(n).map(post => post.model)).toEqual(["k3.2-flash", "k3.1-pro"]);
       expect(posts).toHaveLength(n + 2);
     } finally { client.close(); }
   });

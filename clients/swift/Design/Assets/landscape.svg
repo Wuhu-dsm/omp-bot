@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><defs><linearGradient id="skyGlass" x2=".7" y2=".85"><stop stop-color="#a2d9ec"/><stop offset="1" stop-color="#709de9"/></linearGradient><radialGradient id="mini-milk" cx=".36" cy=".19" r=".82" fx=".26" fy=".11"><stop stop-color="#ffffff"/><stop offset=".64" stop-color="#f7f4ed"/><stop offset=".89" stop-color="#f7f4ed"/><stop offset="1" stop-color="#cccbc7"/></radialGradient></defs><g transform="rotate(5 24 24)"><rect x="5" y="6" width="38" height="37" rx="7" fill="#b6bfc8"/>
+ <rect x="4" y="4" width="39" height="37.8" rx="7" fill="url(#mini-milk)" stroke="#bbc2c9" stroke-width=".6"/>
+ <rect x="7" y="7" width="33" height="31.5" rx="5" fill="url(#skyGlass)"/>
+ <circle cx="29.5" cy="14" r="4.6" fill="#fff2b0"/><path d="M7 23Q13 14 20 19T40 21V30H7Z" fill="#72a391"/>
+ <path d="M7 29Q13 22 21 26T40 24V34Q40 39 35 39H12Q7 39 7 34Z" fill="url(#skyGlass)"/>
+ <path d="M7 30Q14 28 19 32T40 30V34Q40 39 35 39H12Q7 39 7 34Z" fill="#6db8bf"/>
+ <path d="M16 29h12l-3 2.5h-6Z" fill="#87655a"/><path d="M22 20v8h-6Z" fill="#fff"/></g></svg>

@@ -33,7 +33,7 @@ test("M5.2 negotiate model identities and capabilities in both directions", asyn
   expect<unknown>(api.parse(calls[1])).toEqual({ ...frames.selection, id: calls[1]!.id });
 });
 
-test("classify pasted text and bind local captions to one entry", async () => {
+test("classify pasted text and bind local captions to image keys", async () => {
   const root = mkdtempSync("/private/tmp/omp-caption-");
   try {
     expect(await desktop(root, "attachment-policy")).toEqual({
@@ -43,7 +43,6 @@ test("classify pasted text and bind local captions to one entry", async () => {
       b: ["另一个.png"],
       repeat: ["新标题.png"],
       new: [],
-      legacy: ["旧图.png"],
       unknown: [],
     });
   } finally {
@@ -66,7 +65,7 @@ test("match command icons and availability in the native catalog", async () => {
 
 test("discard stale prediction feedback across replacement and release", async () => {
   const p = profile(mkdtempSync("/private/tmp/omp-hints-"));
-  const service = new Predictions({ p, port: 0, sdkRoot: p.root, idleMs: 0, approvalMs: 0 });
+  const service = new Predictions({ p, sdkRoot: p.root, idleMs: 0, approvalMs: 0 });
   const owner = {}, other = {};
   const offer = async (suffix: string) => service.complete(owner, { before: "", prefix: "" }, suffix);
   const save = async (ticket: string, id = owner) => (await service.feedback(id, { ticket, accepted: true })).saved;
@@ -420,11 +419,15 @@ test("drain recreated preview storage without touching sibling profiles", async 
 });
 
 test("M5.2 exchange model browser data and explicit role edits over Swift IPC", async () => {
-  const sample = frames.catalog.result, selector = "two/beta", revision = "5".repeat(64);
-  const owner = { type: "model", id: "beta" };
-  const targets = [{ model: "alpha", effort: "low" }];
+  const selector = "two/beta", backup = "one/alpha", revision = "5".repeat(64);
+  const catalog = frames.catalog.result;
+  const sample = { ...catalog, model: backup, items: [
+    { ...catalog.items[0], id: backup }, { ...catalog.items[1], id: selector },
+  ] };
+  const owner = { type: "model", id: selector };
+  const targets = [{ model: backup, effort: "low" }];
   const row = { ...sample.items[1], selector, kind: "chat", input: ["text"], maximum: 2048,
-    allowedFallbacks: ["alpha"], fallbacks: targets, clamped: { high: "low" },
+    providerPattern: "two/*", fallbacks: targets, clamped: { high: "low" },
     accepted: ["slow"], providerTitle: "第二个供应商",
     cost: { input: 1.25, output: 10, cacheRead: 0 }, speed: 36, intelligence: 47 };
   const role = { id: "slow", section: "chat", selector, automatic: false, effort: "low", cycle: 2 };
@@ -435,11 +438,11 @@ test("M5.2 exchange model browser data and explicit role edits over Swift IPC", 
     chains: [{ owner, targets }], fallbackEnabled: true,
     presets: ["Work"], deletable: ["Work"], active: "Work", points: [point], items: [row] };
   const actions = [
-    { action: "assign", role: "slow", model: "beta", effort: "low" }, { action: "assign", role: "slow" },
+    { action: "assign", role: "slow", model: selector, effort: "low" }, { action: "assign", role: "slow" },
     { action: "order", roles: ["default", "slow"] }, { action: "fallback", owner, targets },
     { action: "fallback", owner, targets: [] }, { action: "policy", enabled: false }, { action: "policy", enabled: true },
-    { action: "fallback", owner: { type: "provider", id: "two" }, targets: [{ model: "alpha" }] },
-    { action: "fallback", owner: { type: "role", id: "slow" }, targets: [{ model: "alpha" }, ...targets] },
+    { action: "fallback", owner: { type: "provider", id: "two" }, targets: [{ model: backup }] },
+    { action: "fallback", owner: { type: "role", id: "slow" }, targets: [{ model: backup }, ...targets] },
     { action: "save", preset: "Work" }, { action: "save", preset: "Work", overwrite: true },
     { action: "use", preset: "Work" }, { action: "use" }, { action: "delete", preset: "Work" },
   ];
@@ -454,7 +457,7 @@ test("M5.2 exchange model browser data and explicit role edits over Swift IPC", 
     expect(await peer("model-center", exchange, undefined, negotiated)).toEqual({ unavailable: true });
   expect(calls).toBeEmpty();
   const access = ["models", "modelCenter"];
-  expect(await peer("model-center", exchange, undefined, access)).toEqual({ selected: "alpha", revision, compact: null });
+  expect(await peer("model-center", exchange, undefined, access)).toEqual({ selected: backup, revision, compact: null });
   for (const q of calls) expect<unknown>(api.parse(q)).toEqual(q);
   expect<unknown>(calls.map(q => [q.method, q.params])).toEqual([
     ["models.browse", { conversation: "a", provider: "two", query: "同名", role: "slow", kind: "chat", preset: "Work" }],
@@ -467,8 +470,8 @@ test("M5.2 exchange model browser data and explicit role edits over Swift IPC", 
     { items: [{ ...row, compact: null }] }, { items: [{ ...row, cost: { ...row.cost, secret: "private" } }] },
     { detail: { ...detail, credential: "private" } }, { detail: { ...detail, roles: [{ ...role, token: "private" }] } },
     { chains: [{ owner: { ...owner, key: "private" }, targets }] }, { fallbackEnabled: 1 },
-    { chains: [{ owner, targets: [{ model: "alpha", endpoint: "private" }] }] },
-    { items: [{ ...row, fallbacks: [{ model: "alpha", account: "private" }] }] },
+    { chains: [{ owner, targets: [{ model: backup, endpoint: "private" }] }] },
+    { items: [{ ...row, fallbacks: [{ model: backup, account: "private" }] }] },
     { items: [{ ...row, accepted: ["invalid/role"] }] },
     { roles: [{ ...role, custom: "yes" }] },
     { detail: { ...detail, roles: [{ ...role, custom: 1 }] } },

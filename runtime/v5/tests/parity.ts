@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { childEnv, type Options, type Profile } from "../profile.ts";
 import { until } from "./fixture.ts";
-import { heldReply, instance, launch, preloadSdk, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { heldReply, instance, launch, preloadSdk, stopPrivateService, streamReply, withPrivateProfile, seedCredentials } from "./host.ts";
 import { hash } from "./rich-input.ts";
 import { windowCase } from "./shell.ts";
 import { tuiTurn } from "./tui.ts";
@@ -284,10 +284,10 @@ export async function drive(lane: Lane | "tui-context", fixture: Scenario) {
     } else {
       const key = crypto.randomUUID();
       secrets.push(key);
-      writeFileSync(join(p.root, "kimi.key"), key, { mode: 0o600 });
+      await seedCredentials(options, [{ provider: "kimi-code", key }]);
       writeFileSync(join(p.root, "input.json"), JSON.stringify(fixture.inputs));
       if (fixture.image) writeFileSync(join(p.root, "selected.png"), fixture.image);
-      expect(await launch({ ...options, sdkRoot }, ["--personal"]).exited).toBe(0);
+      expect(await launch({ ...options, sdkRoot }).exited).toBe(0);
       view = await windowCase<View>("baseline-chat", p.root);
       pid = view.pid;
       expect(new Set([pid, instance(options).pid, instance(options, "runner").pid]).size).toBe(3);
@@ -309,7 +309,7 @@ export async function drive(lane: Lane | "tui-context", fixture: Scenario) {
       await stopPrivateService(options);
       renameSync(join(p.root, "selected.png"), join(p.root, "expected.png"));
       const lines = await withoutRunner(p, async () => {
-        expect(await launch({ ...options, sdkRoot }, ["--personal"]).exited).toBe(0);
+        expect(await launch({ ...options, sdkRoot }).exited).toBe(0);
         return windowCase<string[]>("baseline-reopen", p.root);
       });
       expect(Bun.deepEquals(lines, view.lines)).toBe(true);

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><defs><linearGradient id="peach" x2=".75" y2="1"><stop stop-color="#ffe2b7"/><stop offset=".5" stop-color="#ffb681"/><stop offset="1" stop-color="#d67952"/></linearGradient></defs><g class="clockCase" transform="rotate(-7 24 24)">
+ <path d="m13 38-2 4m24-4 2 4" stroke="#85746f" stroke-width="4" stroke-linecap="round"/>
+ <path fill="url(#peach)" stroke="#d69877" stroke-width=".7" d="M4 18A10.6 10.6 0 0 1 20 5ZM28 5A10.6 10.6 0 0 1 44 18Z"/>
+ <circle cx="24" cy="25" r="18.7" fill="url(#peach)" stroke="#cf8466" stroke-width=".8"/><circle cx="24" cy="25" r="15.7" fill="#bd7456"/>
+ <circle cx="24" cy="25.4" r="14.8" fill="#fffaf1"/>
+ <path d="M24 13v1.5M24 36v1.5M12 25h1.5m21 0H36" stroke="#c3ae95" stroke-width="2" stroke-linecap="round"/>
+ <path d="M24 25l6 3" stroke="#65504b" stroke-width="3.1" stroke-linecap="round"/>
+ <path class="hand" d="M24 25V15.8" stroke="#493f43" stroke-width="2.6" stroke-linecap="round"/>
+ <circle cx="24" cy="25" r="2.4" fill="#f0956e"/>
+ <path d="M13 12Q17 7 28 8" fill="none" stroke="#fff8" stroke-width="1.6" stroke-linecap="round"/></g></svg>

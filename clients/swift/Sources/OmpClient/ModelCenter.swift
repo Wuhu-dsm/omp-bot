@@ -63,7 +63,6 @@ public struct ModelCenter: Decodable, Sendable, Equatable {
         public let clamped: [String: String]?
         public let defaultLevel, tier: String?
         public let fallbacks: [Target]?
-        public let allowedFallbacks: [String]?
         public let context: Int
         public let maximum, compact: Int?
         public let input: [String]?
@@ -176,7 +175,7 @@ private struct BrowserResult: Decodable {
         }
         try rows("points", ["selector", "price", "intelligence", "routes"])
         try rows("items", ["id", "title", "provider", "providerTitle", "providerPattern", "accepted", "selector", "kind", "input", "vision", "tools", "context",
-                           "levels", "clamped", "defaultLevel", "tier", "maximum", "compact", "speed", "intelligence", "cost", "priceLabel", "priceDetail", "fallbacks", "allowedFallbacks"]) { entry in
+                           "levels", "clamped", "defaultLevel", "tier", "maximum", "compact", "speed", "intelligence", "cost", "priceLabel", "priceDetail", "fallbacks"]) { entry in
             let item = try entry.container(keyedBy: WireKey.self)
             if item.contains(WireKey(stringValue: "fallbacks")!) {
                 try checkTargets("fallbacks", in: item)
@@ -205,7 +204,7 @@ private struct BrowserResult: Decodable {
         }
         for model in page.items {
             let amounts = [model.intelligence, model.speed]
-            guard (model.fallbacks?.count ?? 0) <= 32, (model.allowedFallbacks?.count ?? 0) <= 16,
+            guard (model.fallbacks?.count ?? 0) <= 32,
                   !model.id.isEmpty, !model.selector.isEmpty, model.context > 0, (model.maximum ?? 1) > 0,
                   (model.compact ?? 1) > 0, model.levels.count <= 32, (model.input?.count ?? 0) <= 16,
                   (1...128).contains(model.providerTitle?.count ?? 1),

@@ -83,7 +83,7 @@ final class ProviderFlow: ObservableObject {
     }
     var editable: Bool { current && context.editable }
     var canEditCustom: Bool { editable && !busy && customDirectory?.writable == true }
-    var supportsDefaults: Bool { link?.supportsModelCenter == true && context.session.service?.canConfigureModels == true }
+    var supportsDefaults: Bool { link?.supportsModelCenter == true && context.session.service?.workspace != nil }
     var group: LoginDirectory.Group? { setup?.group }
     var method: LoginDirectory.Method? { setup?.method }
     var allGroups: [LoginDirectory.Group] { setup?.directory?.groups ?? [] }
@@ -317,12 +317,6 @@ final class ProviderFlow: ObservableObject {
         }
     }
 
-    func pickLoginRow(_ id: String, on displayedPage: Page) {
-        guard page == displayedPage, loaded, current, !busy else { return }
-        if focus == id { proceed() }
-        else { focus = id }
-    }
-
     func proceed() {
         guard canContinue else { return }
         switch page {
@@ -330,10 +324,7 @@ final class ProviderFlow: ObservableObject {
         case .models: page = .review
         case .directory:
             guard let setup, (try? setup.choose(group: focus)) != nil, let group else { return }
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = group.methods.filter { $0.matches(term) }
-            let initial = matches.isEmpty ? group.methods : matches
-            focus = (initial.first { $0.loginRestriction == nil } ?? initial.first)?.id ?? ""
+            focus = preferredMethod(in: group)?.id ?? ""
             page = .methods
         case .methods:
             guard let setup, (try? setup.choose(method: focus)) != nil else { return }

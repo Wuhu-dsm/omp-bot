@@ -23,7 +23,7 @@
 #workspace #entryActions :is(#plus,#mic){color:var(--ink)}
 #workspace #entryActions button:focus-visible{outline:1.5px solid var(--ink);outline-offset:1px}
 #workspace #entryActions button:not(#send):is(:hover,[aria-expanded=true]){background:var(--action-bg);color:var(--ink)}
-#workspace #entryActions :is(#privacy,#modelButton){width:auto;min-width:32px;padding-inline:8px;font:400 13px/18px var(--ui)}
+#workspace #entryActions #modelButton{width:auto;min-width:32px;padding-inline:8px;font:400 13px/18px var(--ui)}
 #workspace #entryActions #modelButton{gap:4px;max-width:36%}
 #modelButton span{overflow:hidden;text-overflow:ellipsis}
 #entryActions .ic{width:18px;height:18px}
@@ -91,8 +91,6 @@
 [data-mode=light] #workspace .tray-card .dismiss:not(.circle):hover{background:#00000013}
 [data-mode=light] #workspace .tray-card .dismiss:not(.circle):active{background:#0000001a}
 @container(max-width:465px){
- #workspace #entryActions #privacy span{display:none}
- #workspace #entryActions #privacy{padding:0}
 }
 @container(max-width:390px){
  #workspace #entryActions #modelButton .ic[data-shape=down]{display:none}

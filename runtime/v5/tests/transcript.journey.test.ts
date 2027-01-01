@@ -441,7 +441,6 @@ test(
         )
         .map((t) => t.name);
       expect(tables).toEqual([
-        "allowance_usage",
         "aside_topics",
         "controller",
         "conversations",

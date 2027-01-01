@@ -17,19 +17,20 @@ type Run = { id: string; seq: number; state: string; reason?: string };
 
 async function source(peer: Peer, conversation: string, changed: boolean, revoked: boolean) {
   const project = await peer.rpc<Choice>("models.list");
-  expect(project).toMatchObject({ source: "project", model: changed ? a : b, effort: changed ? "low" : "high" });
+  expect(project).toMatchObject({ source: "project", model: "kimi-code/" + (changed ? a : b), effort: changed ? "low" : "high" });
   const selected = await peer.rpc<Choice>("models.list", { conversation });
-  expect(selected).toMatchObject({ source: "session", model: a, effort: "max" });
+  expect(selected).toMatchObject({ source: "session", model: "kimi-code/" + a, effort: "max" });
   for (const choice of [project, selected])
-    expect(choice.items.map(item => item.id).sort()).toEqual(revoked ? [a] : [a, b].sort());
+    expect(choice.items.map(item => item.id).sort()).toEqual((revoked ? [a] : [a, b]).map(id => "kimi-code/" + id).sort());
 }
 
 export async function queuedChoice(revoke: boolean) {
   const release = Promise.withResolvers<void>();
   const config = "workspace/.omp/config.yml";
+  const enabled = (models: string[]) => "enabledModels: " + JSON.stringify(models.map(id => "kimi-code/" + id)) + "\n";
   const role = (selector: string) => "modelRoles:\n  default: kimi-code/" + selector + "\n";
   await projectHost({
-    conversation: "", grant: { models: [a, b] }, files: { [config]: role(b + ":high") },
+    conversation: "", files: { [config]: role(b + ":high") + enabled([a, b]) },
     async answer(post, index) {
       if (index === 0) return heldReply("首段", "结束", () => release.promise);
       const reply = streamReply(index === 1 && !revoke ? "已按本轮选择回复" : "继续会话成功");
@@ -37,7 +38,7 @@ export async function queuedChoice(revoke: boolean) {
       return new Response((await reply.text()).replace('"model":"' + a + '"', '"model":"' + post.model + '"'),
         { headers: reply.headers });
     },
-  }, async ({ p, peer, grant, posts, paths, sources, restart }) => {
+  }, async ({ p, peer, posts, paths, sources, restart }) => {
     const file = (name: string) => join(p.root, name);
     const driver = windowCase<Result>("journey-project-queued-" + (revoke ? "revoke" : "allow"), p.root);
     const waitFor = (marker: string) => Promise.race([
@@ -62,8 +63,7 @@ export async function queuedChoice(revoke: boolean) {
         renameSync(file("replay.tmp"), file("queued-request"));
       } finally { db.close(); }
       await waitFor("replay-checked");
-      writeFileSync(file(config), role(a + ":low"));
-      if (revoke) grant({ models: [a] });
+      writeFileSync(file(config), role(a + ":low") + enabled(revoke ? [a] : [a, b]));
       await source(peer, conversation, true, revoke);
       expect((await peer.get(id)).state).toBe("queued");
       expect(posts).toHaveLength(1);

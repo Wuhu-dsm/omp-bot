@@ -24,9 +24,9 @@ enum PasteStyle: String {
 }
 
 enum ProtectedPaste {
-    case cancel, protect(String), original
+    case cancel, original
 
-    // Compiled once from the pinned public patterns. Only explicit protection may transfer a value to the local service.
+    // Compiled once from the pinned public patterns. The warning never includes the matched value.
     private static let credentials = try! NSRegularExpression(pattern: SDKEditor.credentials)
     private static let connections = try! NSRegularExpression(pattern: SDKEditor.connection)
     private static let conservative = try! NSRegularExpression(pattern: #"(?i)(?:\b(?:sk-|gh[pou]_|github_pat_|xox[baprs]-|AKIA|Bearer\s+)[a-z0-9_./+=-]{12,}|(?:api[_-]?key|password|secret|token|密钥|密码)\s*[:=]\s*\S{4,}|-----BEGIN [^\r\n]*PRIVATE KEY-----)"#)
@@ -45,23 +45,7 @@ enum ProtectedPaste {
 
     static func mask(_ text: String) -> String { "••••••••（共 \(text.count) 个字符）" }
 
-    static func safeName(_ value: String, for secret: String? = nil) -> Bool {
-        guard value.utf16.count <= 64, value.range(of: #"^[\p{L}\d_-]{1,48}$"#, options: .regularExpression) != nil,
-              !matches(value) else { return false }
-        guard let secret else { return true }
-        guard !secret.contains(value) else { return false }
-        // isUnsafeSecretName also rejects aliases that encode the detected value, in either direction.
-        func normalized(_ text: String) -> String {
-            text.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-        }
-        let name = normalized(value)
-        guard name.count >= 8 else { return true }
-        func reveals(_ text: String) -> Bool {
-            let folded = normalized(text)
-            return !folded.isEmpty && (folded.contains(name) || name.contains(folded))
-        }
-        return !reveals(secret) && !passwords(secret).contains { reveals((secret as NSString).substring(with: $0)) }
-    }
+
 }
 
 struct SelectedDocument: Sendable {
@@ -139,7 +123,7 @@ final class AttachmentShelf: ObservableObject {
             }
         }
     }
-    var project = false
+    var workspace: String?
     @Published var visionUnknown = false
     var blockReason: String { visionUnknown ? "模型未报告图片能力，请切换模型" : "请选择支持图片的模型" }
     @Published var vision = false { didSet { if oldValue != vision { changed?() } } }
@@ -150,7 +134,7 @@ final class AttachmentShelf: ObservableObject {
     var remove: ((DraftAttachment) -> Void)?
     private var next = 1
     var images: [SelectedImage] { items.orderedImages.compactMap(\.image) }
-    var blocked: Bool { !vision && items.contains { $0.image != nil || (project && $0.queuedImage != nil) } }
+    var blocked: Bool { !vision && items.contains { $0.image != nil || (workspace != nil && $0.queuedImage != nil) } }
     var failed: Bool { items.contains { $0.failure != nil } }
     var visibleItems: [DraftAttachment] { items.filter { $0.reference == nil && !$0.verbatim } }
     var height: CGFloat { visibleItems.isEmpty ? 0 : (failed || blocked ? 59 : 37) }
@@ -164,7 +148,7 @@ final class AttachmentShelf: ObservableObject {
         var item = DraftAttachment(id: next, name: name)
         guard let bytes else { item.failure = error ?? "读取失败"; return item }
         guard bytes.count <= Self.budget else { item.failure = "超过 20 MiB"; return item }
-        guard vision || project else { item.failure = "需要视觉模型"; return item }
+        guard vision || workspace != nil else { item.failure = "需要视觉模型"; return item }
         guard images.count < 16 && images.reduce(bytes.count, { $0 + $1.data.count }) <= Self.budget
         else { item.failure = "超出发送上限"; return item }
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
@@ -304,24 +288,10 @@ final class AttachmentShelf: ObservableObject {
 /// Titles belong to one local conversation entry, never to a digest shared by other conversations.
 @MainActor
 final class ImageTitles {
-    private static let key = "desktop.imageTitles"
-    private struct Record: Codable {
-        let conversation: String
-        let entry: String
-        let names: [String]
-    }
-    private var records = [Record]()
     private weak var defaults: DesktopDefaults?
 
     func restore(_ preferences: DesktopDefaults) {
         defaults = preferences
-        if let bytes = preferences.data(forKey: Self.key), let rows = try? JSONDecoder().decode([Record].self, from: bytes) {
-            records = rows
-        }
-    }
-
-    private func legacy(conversation: String, entry: String) -> [String] {
-        records.last { $0.conversation == conversation && $0.entry == entry }?.names ?? []
     }
 
     // The name never leaves this desktop. Each new upload gets a fresh key,
@@ -338,14 +308,9 @@ final class ImageTitles {
         }
     }
 
-    func names(conversation: String, entry: String, chips: [PromptChip]) -> [String] {
-        let tagged = chips.filter { $0.imageKey != nil }
-        if tagged.isEmpty {
-            let old = legacy(conversation: conversation, entry: entry)
-            return old.map { safe($0) ? $0 : "" }
-        }
+    func names(conversation: String, chips: [PromptChip]) -> [String] {
         var names = [String]()
-        for chip in tagged {
+        for chip in chips {
             guard let index = chip.imageIndex, (0..<16).contains(index), let imageKey = chip.imageKey,
                   let name = defaults?.string(forKey: label(conversation, imageKey)), safe(name) else { continue }
             while names.count <= index { names.append("") }

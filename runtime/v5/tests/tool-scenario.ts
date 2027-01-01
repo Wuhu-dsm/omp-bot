@@ -1,8 +1,8 @@
 import { expect } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { attach, instance, launch, stopPrivateService, withPrivateProfile } from "./host.ts";
+import { attach, fixtureSdkRoot, instance, launch, loopbackModelRole, seedLoopbackModels, stopPrivateService, withPrivateProfile, type FixtureOptions } from "./host.ts";
 import type { Options, Profile, Role } from "../profile.ts";
 import { childEnv } from "../profile.ts";
 import { Peer, until, type Cut } from "./fixture.ts";
@@ -101,7 +101,7 @@ export const authorized = ["desktop", "tools"];
 export const connected = (opts: Options, conversation = "a") => attach(opts, conversation, authorized);
 
 export async function startProject(opts: Options) {
-  const child = launch(opts, ["--loopback", "--project"]);
+  const child = launch(opts);
   if ((await child.exited) !== 0) throw Error(await new Response(child.stderr).text());
 }
 
@@ -111,10 +111,10 @@ export async function reopenProject(options: Options) {
   return connected(options);
 }
 
-export async function faultProject(options: Options, cut: Cut) {
+export async function faultProject(options: FixtureOptions, cut: Cut) {
   const child = Bun.spawn([process.execPath,
-    "--no-env-file", "--no-install", join(import.meta.dir, "fault.ts"), "--project", cut], {
-    cwd: options.p.workspace, env: childEnv(options), stdout: "ignore", stderr: "pipe",
+    "--no-env-file", "--no-install", join(import.meta.dir, "fault.ts"), cut], {
+    cwd: options.p.workspace, env: childEnv({ ...options, sdkRoot: fixtureSdkRoot(options) }), stdout: "ignore", stderr: "pipe",
   });
   try {
     await until(() => existsSync(options.p.api), 4000, "project server");
@@ -126,8 +126,24 @@ export async function faultProject(options: Options, cut: Cut) {
   }
 }
 
+// The TUI and desktop read this native SDK file using the same precedence.
+export function configureToolApproval(p: Profile, approval: Record<string, string>) {
+  const root = join(p.workspace, ".omp"), file = join(root, "config.yml");
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  type Config = { tools?: Record<string, unknown> };
+  const config = existsSync(file) ? Bun.YAML.parse(readFileSync(file, "utf8")) as Config : {};
+  writeFileSync(file, JSON.stringify({ ...config, tools: { ...config.tools, approval } }), { mode: 0o600 });
+}
+
+export function fixtureMcpServers(...names: ("alpha" | "beta")[]) {
+  return Object.fromEntries(names.map(name => [name, {
+    type: "stdio", command: process.execPath, timeout: 8000, envPolicy: "literal",
+    args: ["--no-env-file", "--no-install", join(import.meta.dir, "mcp-fixture.ts"), name],
+  }]));
+}
+
 type Scenario = {
-  options: Options;
+  options: FixtureOptions;
   p: Profile;
   peer: Peer;
   posts: WirePost[];
@@ -137,9 +153,7 @@ type Scenario = {
 type Script = (post: WirePost, index: number) => Reply;
 type Setup = {
   commands?: boolean;
-  mcp?: { servers: ("alpha" | "beta")[] };
-  tools?: string[];
-  policies?: Record<string, string>;
+  approval?: Record<string, string>;
   approvalMs?: number;
   prepare?: (p: Profile) => void;
   fault?: Cut;
@@ -161,10 +175,16 @@ export async function toolScenario(answer: Script, run: (scenario: Scenario) => 
   });
   try {
     await withPrivateProfile(async base => {
-      const options = { ...base, port: server.port!, project: true as const, approvalMs: setup.approvalMs ?? 10000, idleMs: 60000 };
+      const options = { ...base, port: server.port!, approvalMs: setup.approvalMs ?? 10000, idleMs: 60000 };
       const p = base.p;
-      writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools: setup.tools, policies: setup.policies, commands: setup.commands, mcp: setup.mcp }), { mode: 0o600 });
+      // These fixture journeys exercise approval routing using an explicit SDK policy.
+      const config = join(p.agent, "config.yml");
+      writeFileSync(config, "tools:\n  approvalMode: always-ask\n  commands: " + (setup.commands ?? false) + "\n", { mode: 0o600 });
+      if (setup.approval) configureToolApproval(p, setup.approval);
       setup.prepare?.(p);
+      const settings = readFileSync(config, "utf8");
+      if (!/^modelRoles:/m.test(settings)) writeFileSync(config, loopbackModelRole + settings);
+      seedLoopbackModels(p);
       let fault;
       if (setup.fault) fault = await faultProject(options, setup.fault);
       else await startProject(options);

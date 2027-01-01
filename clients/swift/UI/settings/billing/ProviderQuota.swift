@@ -17,9 +17,6 @@ extension BillingContent {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("quota-account-" + account.id)
             }
-        } else if report.details?.accountQuotas == nil, let quota = flow.quota {
-            quotaHeading(providerTitle(quota.provider, in: report), fetchedAt: quota.fetchedAt)
-            quotaReport(quota, width: width)
         } else {
             missingQuota(report.quotaStatus == "unsupported" ? "当前服务不提供账号额度。" : "供应商暂未返回额度。")
         }
@@ -64,8 +61,6 @@ extension BillingContent {
                 detail("可用重置次数", credits.expiresAt.map { timestamp($0) + " 到期" } ?? "到期时间未上报",
                        "\(credits.redeemableCount) 次可兑换 · 已存 \(credits.bankedCount) 次")
             }
-            Divider()
-            detail("手动重置", "查看和刷新报告不会兑换额度。", "未授权")
         }.background(DesktopSurface(palette: palette, role: .tile))
     }
 

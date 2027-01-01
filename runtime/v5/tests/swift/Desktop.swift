@@ -8,8 +8,6 @@ func attachmentPolicy(_ root: URL) -> [String: Any] {
         + [1000, 1001].map { String(repeating: "👩🏽‍💻", count: $0) }
     let note = DraftAttachment(id: 1, name: "私有 文件/样本 A.md", text: "甲\n乙\n")
     let local = DesktopDefaults(root: root), titles = ImageTitles()
-    local.set(Data(#"[{"conversation":"A","entry":"old","names":["旧图.png"]}]"#.utf8),
-              forKey: "desktop.imageTitles")
     titles.restore(local)
     func upload(_ i: Int) -> PromptChip {
         PromptChip(range: NSRange(location: 0, length: 0), label: "〔图片 #\(i + 1)〕", imageIndex: i, imageKey: UUID())
@@ -23,12 +21,11 @@ func attachmentPolicy(_ root: URL) -> [String: Any] {
     restored.restore(reopened)
     return ["styles": samples.map { PasteStyle.classify($0).rawValue },
             "caption": note.caption,
-            "a": restored.names(conversation: "A", entry: "first", chips: original),
-            "b": restored.names(conversation: "B", entry: "first", chips: original),
-            "repeat": restored.names(conversation: "A", entry: "later", chips: fresh),
-            "new": restored.names(conversation: "A", entry: "first", chips: [upload(0)]),
-            "legacy": restored.names(conversation: "A", entry: "old", chips: []),
-            "unknown": restored.names(conversation: "A", entry: "legacy", chips: [])]
+            "a": restored.names(conversation: "A", chips: original),
+            "b": restored.names(conversation: "B", chips: original),
+            "repeat": restored.names(conversation: "A", chips: fresh),
+            "new": restored.names(conversation: "A", chips: [upload(0)]),
+            "unknown": restored.names(conversation: "A", chips: [])]
 }
 
 @MainActor
@@ -482,8 +479,6 @@ struct Desktop {
                 try localPreferences(root, CommandLine.arguments[2])
             case "providers": try await providerChecks(root, CommandLine.arguments[3], count: Int(CommandLine.arguments[4])!)
             case "sign-in": try await signInChecks(root, CommandLine.arguments[3])
-            case "account-start", "account-override", "account-reopen", "account-signout":
-                try await accountJourney(root, CommandLine.arguments[2])
             case "shortcuts-scope": try await shortcutScope(root)
             case "shortcuts-wait": try await delayedShortcut(root)
             case "shortcuts-native", "shortcuts-reopen", "shortcuts-read":
@@ -516,18 +511,6 @@ struct Desktop {
                 text.addAttribute(NSAttributedString.Key("NSLink"), value: "https://example.org/secret",
                                   range: NSRange(location: 0, length: 4))
                 try emit(["visible": ReadingText.matches(text, query: "file"), "hidden": ReadingText.matches(text, query: "secret")])
-            case "named-secrets":
-                let client = try await Connection.open(root: root)
-                do {
-                    let list = try await client.namedSecrets("a")
-                    guard let item = list.items.first else { throw Failure.unexpected }
-                    let ticket = try await client.stageNamedSecret(item, conversation: "a", revision: list.revision, action: .delegate)
-                    let result = try await client.finishNamedSecret(ticket, confirm: true)
-                    guard let ref = result.reference else { throw Failure.unexpected }
-                    try emit(["title": ref.title, "grant": ref.grant])
-                } catch ClientError.incompatible { try emit(["unavailable": true]) }
-                catch ClientError.invalidFrame { try emit(["invalid": true]) }
-                catch ClientError.readOnly { try emit(["forbidden": true]) }
             case "preferences-language": try await settingLanguage(root)
             case "preferences-pages": try await settingsPages(root)
             case "preferences-batch", "preferences-apply", "preferences-undo":

@@ -204,6 +204,7 @@ function send(){
  entry.focus({preventScroll:true})
 }
 function replay(){
+ if(room.demo){conversationCommand('replay');return}
  if(room.job||room===blank||pending()||room.turns.at(-1)?.decision)return
  hidePop()
  const previous=room.turns.pop()

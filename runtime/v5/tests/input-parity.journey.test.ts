@@ -4,6 +4,8 @@ import { scenario, steeringLane } from "./input-tui.ts";
 import { pairAside } from "./input-aside-pair.ts";
 import { sideTools } from "./input-side.ts";
 import { comparePair } from "./paired.ts";
+import { twins } from "./project-pair.ts";
+import { nonce } from "./tool-scenario.ts";
 
 beforeAll(compileShell, 360000);
 
@@ -31,6 +33,38 @@ test("compare submission sources and protected atoms through live project prompt
   const result = await pairedInput("M3.0.4-02", inputScript("source"));
   expect(result.requests).toHaveLength(7);
   expect(result.requests[2]!.attachments).toHaveLength(1);
+}, 90000);
+
+test("compare native SDK credential redaction in model requests", async () => {
+  const { detectPastedSecrets } = await import(process.env.V5_SDK_ROOT + "/packages/coding-agent/src/secrets/detect.ts");
+  const credential = "npm_abcdef0123456789ABCDEF0123456789";
+  const before = "redaction-before", after = "redaction-after";
+  const prompt = before + " " + credential + " " + after;
+  expect(detectPastedSecrets(prompt).some((span: { value: string }) => span.value === credential)).toBe(true);
+
+  const [tui, desktop] = await twins({
+    config: "secrets:\n  enabled: on\n",
+    files: { "workspace/redaction-source.txt": "unchanged " + nonce() + "\n" },
+    steps: [{ prompt, reply: nonce() }],
+  });
+  const received = [tui, desktop].map(lane => {
+    expect(lane.requests).toHaveLength(1);
+    expect(lane.effects).toEqual([]);
+    const request = lane.requests[0]!.body;
+    const text = request.messages.filter(message => message.role === "user").map(({ content }) =>
+      Array.isArray(content) ? content.map(block => block.text ?? "").join("") : content).join("\n");
+    const first = text.indexOf(before);
+    const start = first + before.length;
+    const end = text.indexOf(after, start);
+    const value = end > start ? text.slice(start, end).trim() : "";
+    return { lane: lane.lane, surroundingText: first >= 0 && end > start, replaced: !!value && value !== credential,
+      containsCredential: JSON.stringify(request).includes(credential) };
+  });
+  expect(received).toEqual([
+    { lane: "tui", surroundingText: true, replaced: true, containsCredential: false },
+    { lane: "desktop", surroundingText: true, replaced: true, containsCredential: false },
+  ]);
+  expect(comparePair("M3.0.4-05", tui, desktop).requests).toHaveLength(1);
 }, 90000);
 
 test("compare mixed pure pasted queued and side image bytes with the interactive editor", async () => {

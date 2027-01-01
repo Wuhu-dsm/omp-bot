@@ -7,8 +7,14 @@ extension ChatWindow {
             guard let self, !body.backdrop.coveredByPanel else { return false }
             return present(route)
         }
-        body.editor.onPreset = { [weak body] in _ = body?.showSettings?(.presets) }
         body.sidebar.onAccount = { [weak body] in _ = body?.showSettings?(.accounts) }
+    }
+
+    private func refreshPermission(force: Bool = false) {
+        let editor = body.editor
+        editor.permissionReader.update(session, refresh: force) { [weak editor] permission in
+            editor?.permission = permission
+        }
     }
 
     func settingsAvailability() {
@@ -17,6 +23,7 @@ extension ChatWindow {
         body.sidebar.settingsAvailable = settings
         body.sidebar.accountsAvailable = accounts
         body.card.setupAvailable = SettingsRoute.setup.available(session)
+        refreshPermission()
     }
 
     @discardableResult
@@ -37,28 +44,13 @@ extension ChatWindow {
 
     func refreshSettings() {
         body.look.refreshPreferences()
+        refreshPermission(force: true)
         act { client in
             try await client.session.refreshService()
             client.body.completions.modelsMenu.sync(force: true)
         }
     }
 
-    func insertGrantedReference(_ entry: ProtectedEntry, owner: String) {
-        let field = body.editor
-        guard session.selection == owner, session.access == .edit, session.focused,
-              let link = session.connection, body.settingsPanel == nil else { return }
-        let location = field.pasteLocation()
-        act { client in
-            let token = try await link.referenceToken(entry)
-            guard client.session.connection === link, client.session.selection == owner,
-                  client.session.access == .edit, client.session.focused,
-                  client.body.settingsPanel == nil, field.window === client.window,
-                  client.window.firstResponder === field.input, field.input.isEditable,
-                  location == field.pasteLocation(), !field.input.hasMarkedText() else { return }
-            field.insertReference(token.value, kind: token.kind, title: token.title,
-                                  replacing: location.range, grant: entry.grant)
-        }
-    }
 }
 
 extension Workspace {

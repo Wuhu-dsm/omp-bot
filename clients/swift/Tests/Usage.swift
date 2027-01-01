@@ -62,11 +62,14 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     }
     var refreshes = 0
     meter.onRefresh = { refreshes += 1 }
-    let target = status.model.frame
-    try check(status.hitTest(NSPoint(x: target.midX, y: target.midY + status.frame.minY)) === status.usageButton,
-              "usage button covered by a label")
+    let more = body.strip.more
+    let point = more.convert(NSPoint(x: more.bounds.midX, y: more.bounds.midY), to: body.superview)
+    let hit = body.hitTest(point)
+    try check(status.isHidden && status.frame.height == 0 &&
+              (hit === more || hit?.isDescendant(of: more) == true),
+              "usage menu unreachable or diagnostics occupy the footer")
     let count = body.subviews.count
-    status.usageButton.performClick(nil)
+    try ShellChecks.performSidebarOption("查看用量", in: body)
     try check(body.subviews.count > count && body.subviews.last?.frame == body.bounds,
               "usage opened an anchored popover instead of shielding the workspace")
     try check(meter.isPresented && meter.section == .overview, "usage button did not open overview")
@@ -105,7 +108,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     guard let current = meter.report else { throw InspectionFailure("missing usage") }
     let map = ContextMap(current)
     let gauge = ContextGauge(report: current, palette: body.look.palette)
-    try check(gauge.fraction == 0.25 && !gauge.atLimit, "context gauge used the threshold as capacity")
+    try check(gauge.fraction == 0.25 && gauge.label == "25%" && !gauge.atLimit && !gauge.tight,
+              "context gauge used the threshold as capacity or raised a premature alert")
     try check(ContextMap.labels.count == 12 && map.amounts.count == 12,
               "context compressed ten SDK categories and room into a six-group list")
     try check(map.cells.first?.covered == [0, 5] && map.cells.first?.owner == 5, "small category unreachable")
@@ -127,13 +131,33 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     status.closeUsage()
     try checkPanelCoverage(body, [])
     try check(meter.dashboard == nil, "account data retained on close")
+    body.editor.replace("尚未发出的草稿")
+    let selectionRange = NSRange(location: 2, length: 3)
+    body.editor.input.setSelectedRange(selectionRange)
     meter.onContext?()
     try check(!meter.loading, "opening context read account quotas")
     previous.host.rootView.dismiss()
     guard let chart = status.overlay else { throw InspectionFailure("missing context overlay") }
     try checkPanelCoverage(body, [chart.surface])
-    try check(chart.surface.radius == 32 && chart.surface.layer?.cornerRadius == 32,
-              "context report lost the information card corners")
+    try check(chart.surface.radius == 25 && chart.surface.layer?.cornerRadius == 25,
+              "context did not use the tool popover corners")
+    let editor = body.editor.convert(body.editor.bounds, to: chart)
+    let pop = chart.surface.frame
+    try check(chart.anchored && pop.maxX == editor.maxX &&
+              (pop.maxY == editor.minY - 8 || pop.minY == editor.maxY + 8),
+              "context missed the right edge of the editor \(editor) \(pop)")
+    try check(chart.expanded == nil && pop.width == 384 && chart.host.rootView.showsDetails,
+              "context opened with a disclosure already expanded")
+    chart.host.rootView.toggle(.distribution)
+    chart.layoutSubtreeIfNeeded()
+    try check(chart.expanded == .distribution && chart.surface.frame.width == 466 &&
+              chart.host.rootView.expanded == .distribution, "context distribution did not widen")
+    chart.host.rootView.toggle(.accounting)
+    chart.layoutSubtreeIfNeeded()
+    try check(chart.expanded == .accounting && chart.surface.frame.width == 384 &&
+              chart.host.rootView.expanded == .accounting, "switching details left the matrix open")
+    try check(body.handle(key(53, "")) && status.overlay === chart && chart.expanded == nil &&
+              meter.isPresented && fetched == [false, true], "Esc closed the card or a disclosure read account data")
     try check(meter.isPresented && meter.section == .context && meter.report == report &&
               chart.host.rootView.title == "上下文" && chart.host.rootView.footer == "自动压缩阈值 75% · 缓存读取已计入输入",
               "old usage callback dismissed new context or threshold was omitted")
@@ -148,8 +172,8 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     let frame = chart.frame
     chart.setFrameSize(NSSize(width: 445, height: 365))
     chart.layoutSubtreeIfNeeded()
-    try check(chart.bounds.contains(chart.surface.frame) && !chart.anchored && chart.host.frame == chart.surface.bounds,
-              "narrow context was hidden below the toolbar")
+    try check(chart.bounds.contains(chart.surface.frame) && !chart.anchored && chart.host.frame == chart.surface.bounds &&
+              chart.surface.radius == 20, "narrow context was hidden below the toolbar")
     chart.frame = frame
     chart.layoutSubtreeIfNeeded()
     try check(chart.host.rootView.dark == body.look.isDark, "context theme mismatch")
@@ -160,7 +184,9 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     body.look.toggleTheme()
     body.window?.makeFirstResponder(nil)
     try check(body.handle(key(53, "")) && !meter.isPresented && status.overlay == nil &&
-              body.window?.firstResponder === body.editor.input, "Esc did not close and restore the editor")
+              body.window?.firstResponder === body.editor.input && body.editor.input.string == "尚未发出的草稿" &&
+              body.editor.input.selectedRange() == selectionRange, "Esc lost the draft, selection or editor focus")
+    body.editor.replace("")
     try checkPanelCoverage(body, [])
     body.look.setTheme(.light)
     status.showUsage()
@@ -177,12 +203,13 @@ func usageChecks(_ body: Workspace, _ action: String) async throws -> [Any] {
     meter.onContext?()
     guard let empty = status.overlay else { throw InspectionFailure("missing context empty state") }
     let unknown = ContextGauge(report: meter.report, palette: body.look.palette)
-    try check(unknown.fraction == nil && !unknown.atLimit, "empty context fabricated a usage segment")
+    try check(unknown.fraction == nil && unknown.label == "未知" && !unknown.atLimit &&
+              !empty.host.rootView.showsDetails, "empty context fabricated a usage segment")
     for width: CGFloat in [440, 920] {
         empty.setFrameSize(NSSize(width: width, height: 480))
         empty.layoutSubtreeIfNeeded()
         let host = empty.host
-        try check(empty.surface.frame.width == 392 && empty.surface.radius == 32 &&
+        try check(empty.surface.frame.width == 384 && empty.surface.radius == 20 &&
                   host.frame == empty.surface.bounds && empty.bounds.contains(empty.surface.frame),
                   "empty context must use the compact information card at \(width)")
         let content = host.bounds.insetBy(dx: 0, dy: 52)
@@ -260,7 +287,7 @@ private func contextReferenceChecks() throws {
     try check(map.share(126) == "<0.1%" && map.share(0) == "0%" && map.share(25000) == "9.2%" &&
               map.share(40800) == "15%" && map.share(206200) == "75.8%", "reference percent precision")
     try check([126, 5100, 25000, 272000, 206200, 1000000].map(ContextMap.short) ==
-              ["126", "5.1K", "25K", "272K", "206.2K", "1M"], "summary abbreviations")
+              ["126", "5.1k", "25k", "272k", "206.2k", "1M"], "summary abbreviations")
     try check(map.metrics.map { $0.1 } == ["$0.042", "22,500", "18,400", "4,100", "77.2%"],
               "session totals or cache accounting")
 }

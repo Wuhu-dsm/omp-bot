@@ -1,22 +1,18 @@
 import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attach, errorReply, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, errorReply, stopPrivateService, streamReply, withPrivateProfile, type FixtureOptions } from "./host.ts";
 import { seed, type Body, type Script } from "./project-pair.ts";
 import { nonce, startProject } from "./tool-scenario.ts";
 import type { Peer } from "./fixture.ts";
-import type { Options, Profile } from "../profile.ts";
-import type { Grant } from "../project.ts";
+import type { Profile } from "../profile.ts";
 
-type Project = Options & { project: true; port: number };
 type Fixture = {
-  options: Project; p: Profile; posts: Body[]; paths: string[]; sources: string[];
-  peer: Peer; restart(): Promise<Peer>; grant(value: Grant): void;
+  options: FixtureOptions; p: Profile; posts: Body[]; paths: string[]; sources: string[];
+  peer: Peer; restart(): Promise<Peer>;
 };
 type Scenario = Omit<Script, "steps" | "prepare"> & {
-  launch?: (options: Project) => Promise<void>;
-  authorize?: (req: Request) => Promise<Response>;
-  recall?: (req: Request, p: Profile) => Promise<Response>;
+  launch?: (options: FixtureOptions) => Promise<void>;
   prepare?: (p: Profile) => void | Promise<void>;
   answer?: (post: Body, index: number, p: Profile) => Response | Promise<Response>;
   conversation?: string;
@@ -26,10 +22,20 @@ export const capabilities = ["desktop", "models", "queue", "tools", "richReply",
 
 export const rateLimit = () => errorReply("rate_limit_error", nonce(), 429);
 
-export function allowRecovery(p: Profile) {
+export function rateLimitWithReset() {
+  const response = errorReply("rate_limit_error", "quota exceeded; retry after 2 seconds", 429);
+  response.headers.set("retry-after", "2");
+  return response;
+}
+
+export function allowRecovery(p: Profile, fallbackChains?: Record<string, string[]>) {
   const file = join(p.agent, "config.yml");
-  writeFileSync(file, readFileSync(file, "utf8").replace("retry:\n  enabled: false",
-    "retry:\n  enabled: true\n  baseDelayMs: 10\n  modelFallback: true"));
+  const retry = [
+    "retry:", "  enabled: true", "  baseDelayMs: 10", "  maxDelayMs: 1000", "  maxRetries: 1", "  modelFallback: true",
+    "  fallbackOn: usage-limit", "  rateLimitWalksChain: true",
+  ];
+  if (fallbackChains) retry.push("  fallbackChains: " + JSON.stringify(fallbackChains));
+  writeFileSync(file, readFileSync(file, "utf8").replace("retry:\n  enabled: false", retry.join("\n")));
 }
 
 export async function projectHost(scenario: Scenario, exercise: (fixture: Fixture) => Promise<void>) {
@@ -40,16 +46,6 @@ export async function projectHost(scenario: Scenario, exercise: (fixture: Fixtur
     const service = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 45, async fetch(req) {
       const source = req.headers.get("source") ?? "";
       const path = new URL(req.url).pathname;
-      if (scenario.authorize && path === "/login" && !source && req.method === "POST" &&
-          !req.headers.has("authorization") && !req.headers.has("x-api-key")) {
-        try { return await scenario.authorize(req); }
-        catch { invalid = true; return new Response(null, { status: 403 }); }
-      }
-      if (scenario.recall && path.startsWith("/v1/default/banks/") && !source &&
-          req.method === "POST" && !req.headers.has("authorization") && !req.headers.has("x-api-key")) {
-        try { return await scenario.recall(req, p); }
-        catch { invalid = true; return new Response(null, { status: 403 }); }
-      }
       if (req.method !== "POST" || posts.length >= 64 || req.headers.has("authorization") ||
           req.headers.has("x-api-key") || !["https://api.kimi.com/coding/v1/messages",
             "https://api.openai.com/v1/responses"].includes(source) || !source.endsWith(path)) {
@@ -62,7 +58,7 @@ export async function projectHost(scenario: Scenario, exercise: (fixture: Fixtur
       posts.push(post);
       return scenario.answer?.(post, posts.length - 1, p) ?? streamReply(nonce());
     } });
-    const options: Project = { ...base, port: service.port!, project: true, approvalMs: 15000, idleMs: scenario.idleMs ?? 90000 };
+    const options: FixtureOptions = { ...base, port: service.port!, approvalMs: 15000, idleMs: scenario.idleMs ?? 90000 };
     const connect = () => attach(options, scenario.conversation ?? "a", capabilities);
     const start = scenario.launch ?? startProject;
     let peer: Peer | undefined;
@@ -80,9 +76,8 @@ export async function projectHost(scenario: Scenario, exercise: (fixture: Fixtur
           await start(options);
           return peer = await connect();
         },
-        grant: value => writeFileSync(join(p.root, "project.json"), JSON.stringify(value), { mode: 0o600 }),
       });
-      expect(invalid, "credential-free project requests on the approved route").toBe(false);
+      expect(invalid, "credential-free requests to the configured fixture provider").toBe(false);
     } catch (error) {
       const log = join(p.bot, "runner.log");
       if (existsSync(log)) console.error(readFileSync(log, "utf8").slice(-800));

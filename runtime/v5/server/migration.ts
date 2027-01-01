@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdtempSync, openSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdtempSync, openSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const active = "('preparing','running','waiting','cancelling')";
@@ -13,37 +13,13 @@ const previousChoices = `model_choices (
 )`;
 
 const choicesTable = previousChoices.replace("PRIMARY KEY", "session TEXT, PRIMARY KEY");
-const usageTable = "allowance_usage (model TEXT PRIMARY KEY, spent INTEGER NOT NULL CHECK(spent>=0))";
-const billable = `kind!='local' AND state!='cancelled' AND coalesce(reason,'') NOT IN
-  ('quota_exceeded','not_configured','attachment_unavailable','cannot_open_session')
-  AND NOT (state='queued' AND coalesce(reason,'')='steer' AND worker IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM runs owner
-    WHERE owner.attempt=runs.worker AND owner.conversation=runs.conversation
-      AND (owner.receipt=runs.receipt OR
-        (owner.state='completed' AND runs.state='failed' AND runs.reason='input_unavailable')))`;
-
-// Delivered steers share a receipt. A confirmed preflight refusal has no
-// receipt, but finishDelivery still binds it to the completed parent attempt.
-// Independent failures and unknown deliveries keep their reservations.
-export function reserved(db: Database, model: string, before: number) {
-  return db.query<{ n: number }, [string, string, number]>(`
-    SELECT coalesce((SELECT spent FROM allowance_usage WHERE model=?),0)+count(*) AS n
-    FROM runs JOIN model_choices ON scope='run' AND subject=runs.id
-    WHERE model=? AND seq<? AND ${billable}`).get(model, model, before)!.n;
-}
-
 // Installed on the sole writer. All terminal paths, including manual
 // resolution, expiry and forgetting a failed input, release in this transaction.
 function admissionStorage(db: Database) {
   db.exec("CREATE TABLE IF NOT EXISTS " + choicesTable);
   if (!columns(db, "model_choices").includes("session")) db.exec("ALTER TABLE model_choices ADD COLUMN session TEXT");
-  db.exec("CREATE TABLE IF NOT EXISTS " + usageTable);
   db.exec(`CREATE TEMP TRIGGER release_target AFTER UPDATE OF input ON main.runs
     WHEN OLD.input IS NOT NULL AND NEW.input IS NULL BEGIN
-      INSERT INTO allowance_usage(model,spent)
-        SELECT model,1 FROM runs JOIN model_choices ON scope='run' AND subject=runs.id
-        WHERE runs.id=NEW.id AND ${billable}
-        ON CONFLICT(model) DO UPDATE SET spent=spent+1;
       DELETE FROM model_choices WHERE scope='run' AND subject=NEW.id;
       DELETE FROM model_choices WHERE scope='edit' AND subject=NEW.conversation
         AND NEW.kind='prompt' AND NEW.state='completed';
@@ -80,7 +56,6 @@ function schema(db: Database) {
   if (!current && (version !== 0 || owner !== 0)) throw Error("unsupported_schema");
   validateSupplement(db, "aside_topics", asideTable);
   validateSupplement(db, "model_choices", choicesTable, previousChoices);
-  validateSupplement(db, "allowance_usage", usageTable);
   const tables = db
     .query<{ name: string }, []>(
       "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
@@ -89,7 +64,7 @@ function schema(db: Database) {
   if (!current && !tables.length) return "empty";
 
   const known = ["controller", "runs", "conversations", "decisions", "resolutions", "display_offsets",
-    "aside_topics", "model_choices", "allowance_usage"];
+    "aside_topics", "model_choices"];
   const base = "seq,id,request,digest,input,conversation,state,worker,attempt,receipt,reason";
   const recoverable = base + ",kind,checkpoint,retryVersion";
   const decision = "call,run,attempt,decision,epoch,decided";
@@ -238,14 +213,6 @@ export function retainedInputs(db: Database) {
 }
 
 // A browse profile may contain settings and history metadata, but no admitted runs.
-export function mayUpgradeBrowseStore(file: string) {
-  if (!existsSync(file)) return true;
-  const db = new Database(file, { readonly: true, strict: true });
-  try {
-    return schema(db) === "empty" || !db.query("SELECT 1 FROM runs LIMIT 1").get();
-  } finally { db.close(); }
-}
-
 export function openStore(file: string) {
   const db = new Database(file, { create: true, strict: true });
   try {

@@ -31,59 +31,50 @@ struct BillingRow {
 @MainActor
 final class BillingFlow: ObservableObject {
     enum Tab: Int, CaseIterable {
-        case overview, details, limits
+        case overview, details
         var title: String {
             switch self {
             case .overview: "概览"
             case .details: "明细"
-            case .limits: "预算与限额"
             }
         }
     }
     let context: SettingsContext
     let meter = UsageState()
-    let project: Bool
     @Published var tab = Tab.overview
     @Published var filter = ""
     @Published var day: Int?
     private(set) var catalog: ModelCatalog?
-    private(set) var directory: ProviderDirectory?
     private let link: Connection?
     private let conversation: String?
 
     init(context: SettingsContext) {
         self.context = context
-        project = context.session.service?.project == true
         link = context.connection
         conversation = context.conversation
     }
 
     var report: UsageDashboard? { meter.dashboard }
-    var budgets: [UsageDashboard.Budget] { project ? report?.details?.budgets ?? [] : [] }
-    var currentBudget: UsageDashboard.Budget? { budgets.first { $0.model == catalog?.model } }
-    var accounts: [UsageDashboard.Account] { project ? report?.details?.policy?.accounts ?? [] : [] }
-    var confirmedAccount: UsageDashboard.Account? {
-        guard let usage = context.session.snapshot.usage, let alias = usage.account,
-              let owner = accounts.first(where: { $0.id == alias }),
-              report?.details?.attribution?.contains(where: {
-                  $0.provider == owner.provider && $0.account == owner.id && $0.model == usage.model
-              }) == true else { return nil }
-        return owner
+    var accounts: [UsageDashboard.AccountQuota] { report?.details?.accountQuotas ?? [] }
+    var confirmedAccount: UsageDashboard.AccountQuota? {
+        guard let usage = context.session.snapshot.usage, let account = usage.account else { return nil }
+        return accounts.first { owner in
+            owner.account == account && report?.details?.attribution?.contains {
+                $0.provider == owner.provider && $0.account == owner.account && $0.model == usage.model
+            } == true
+        }
     }
-    var quota: UsageDashboard.Quota? { report?.quotaStatus == "available" ? report?.details?.quota : nil }
-    var limits: [UsageDashboard.Limit] { quota?.limits ?? [] }
     var rows: [BillingRow] {
         guard let report else { return [] }
         if filter.isEmpty { return report.models.map { BillingRow($0, priced: report.hasPricing) } }
         guard let owner = accounts.first(where: { $0.id == filter }) else { return [] }
-        return (report.details?.attribution ?? []).filter { $0.account == owner.id && $0.provider == owner.provider }
+        return (report.details?.attribution ?? []).filter { $0.account == owner.account && $0.provider == owner.provider }
             .map(BillingRow.init)
     }
     var advisors: [BillingRow] {
         guard filter.isEmpty, let report else { return [] }
         return (report.details?.advisors ?? []).map { BillingRow($0, priced: report.hasPricing) }
     }
-    var currentModel: ModelOption? { catalog?.items.first { $0.id == catalog?.model } }
 
     func open() {
         guard !meter.isPresented else { return }
@@ -93,16 +84,11 @@ final class BillingFlow: ObservableObject {
             guard let self, let link = self.link, self.current else { throw ClientError.disconnected }
             let report = try await link.dashboard(refresh: refresh)
             guard self.current else { throw ClientError.staleSelection }
-            if self.project {
-                let catalog = link.supportsModels ? try? await link.models(self.conversation) : nil
-                let directory = link.supportsProviders ? try? await link.providers(self.conversation) : nil
-                guard self.current else { throw ClientError.staleSelection }
-                self.catalog = catalog
-                self.directory = directory
-                let prior = self.accounts.first { $0.id == self.filter }
-                if report.details?.policy?.accounts.contains(where: {
-                    $0.id == prior?.id && $0.provider == prior?.provider
-                }) != true { self.filter = "" }
+            let catalog = link.supportsModels ? try? await link.models(self.conversation) : nil
+            guard self.current else { throw ClientError.staleSelection }
+            self.catalog = catalog
+            if report.details?.accountQuotas?.contains(where: { $0.id == self.filter }) != true {
+                self.filter = ""
             }
             self.day = report.days.indices.last
             return report

@@ -61,11 +61,6 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var insertingCompletion = false
     var pendingRead: Task<Void, Never>?
     var readAnchor: FileAnchor?
-    var pendingAlias: Task<Void, Never>?
-    var resolveAlias: ((String) async throws -> MentionPage)?
-    var aliasError: ((String) -> Void)?
-    var secretAliases = Set<String>()
-    var secretNames: [String] { secretAliases.sorted() }
     private lazy var strip = NSHostingView(rootView: attachmentStrip())
 
     func attachmentsChanged() {
@@ -87,37 +82,32 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     var branch: ActionLabel { location.branch }
     private var model = "未配置模型"
     private var modelOverride: String?
+    var currentModelLabel: String { modelOverride ?? model }
     var completionChanged, onReplace, onSelection: (() -> Void)?
-    var onRevokeTools: ((Int) -> Void)?
-    private(set) var revokeGeneration = 0
-    var revokeOwner: String? {
-        didSet {
-            guard oldValue != revokeOwner else { return }
-            revokeGeneration &+= 1
-            bar.rootView = controls()
-        }
-    }
-    var onPreset: (() -> Void)?
+    var presentFiles: @MainActor (NSWindow, @escaping @MainActor ([URL]) -> Void) -> Void = Composer.openFiles
     var badge = ModelBadge() {
-        didSet { if oldValue != badge { bar.rootView = controls() } }
+        didSet { if oldValue != badge { refreshBar() } }
     }
-    var onModel: (() -> Void)? { didSet { bar.rootView = controls() } }
+    var onModel: (() -> Void)? { didSet { refreshBar() } }
     var submitCompletion: (() -> Bool)?
-    var protectPaste: ((Composer, String, String, PasteLocation) async -> Void)?
     var suggesting = false { didSet { prompt.isHidden = suggesting || !input.string.isEmpty } }
 
     func showModel(_ label: String?) {
         guard modelOverride != label else { return }
         modelOverride = label
-        bar.rootView = controls()
+        refreshBar()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        pendingAlias?.cancel()
         onSelection?()
     }
     private(set) lazy var bar = NSHostingView(rootView: controls())
-    let examples: AttachmentAction
+    static let starters: [(title: String, short: String, icon: NianGaoIcon)] = [
+        ("检查深色模式下的文字对比度", "检查对比度", .moon),
+        ("整理本周的项目更新", "整理周报", .prList),
+        ("给一张雨天的街巷照片取名", "照片取名", .compose)
+    ]
+    let addFile: AttachmentAction
     private let prompt = caption()
     private let scroll = NSScrollView()
     // One live backing from first display through recent-session restoration.
@@ -133,51 +123,61 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             guard modelReady != oldValue else { return }
             sent = false
             updateButton()
-            bar.rootView = controls()
+            refreshBar()
         }
     }
     private var ready = false
+    private var loadingSession = false
     private var editable = false
     var covered = false {
         didSet {
             guard covered != oldValue else { return }
             input.isEditable = editable && !covered
-            examples.isEnabled = editable && !covered
-            if covered { popover?.close(restore: false) }
-            refreshExpansion()
-            bar.rootView = controls()
+            addFile.isEnabled = editable && !covered
+            if covered {
+                popover?.close(restore: false)
+                toolFocus = nil
+            }
+            refreshBar()
             updateButton()
         }
     }
     private var stopping = false
     private(set) var interruptible = false
     private var welcome = true
-    nonisolated static let expandedHeight: CGFloat = 112
-    nonisolated static let welcomeHeight: CGFloat = expandedHeight + 36
     nonisolated static let compactHeight: CGFloat = 58
-    var welcomeInset: CGFloat { 36 }
-    private(set) var preferredHeight = Composer.compactHeight + 36
-    private(set) var expanded = false
-    private var editing = false
-    private var revealSelection = false
-    private var expansion: CGFloat = 0
-    private var activeWindow = true
-    weak var anchor: NSView? { didSet { refreshExpansion() } }
-    weak var popover: ComposerPopover?
-    var startDictation = SystemDictation.start
-
-    // The search field in a picker takes keyboard focus, but the tray
-    // underneath it must stay put until the picker gives focus back.
-    private func refreshExpansion() {
-        let header = welcome ? welcomeInset : 0
-        let fits = limit >= header + attachments.height + Self.expandedHeight
-        let open = !covered && activeWindow && fits && (editing || anchor != nil)
-        guard open != expanded else { return }
-        expanded = open
-        revealSelection = open
-        bar.rootView = controls()
-        needsLayout = true
+    nonisolated static let mainHeight: CGFloat = 112
+    nonisolated static func conversationHeight(_ viewport: CGFloat) -> CGFloat {
+        if viewport <= 699 { return 84 }
+        if viewport <= 768 { return 99 }
+        return mainHeight
     }
+    let mainDraft: Bool
+    private(set) var preferredHeight: CGFloat
+    private var revealSelection = false
+    var toolFocus: ComposerBar.Tool? { didSet { if oldValue != toolFocus { refreshBar() } } }
+    let permissionReader = ComposerPermissionReader()
+    var onPermissionChange: ((ComposerPermission) -> Void)?
+    var permission: ComposerPermission = .unknown {
+        didSet {
+            guard oldValue != permission else { return }
+            if popover?.kind == .permission { popover?.apply() }
+            refreshBar()
+            onPermissionChange?(permission)
+        }
+    }
+    var canInspect = true { didSet { if oldValue != canInspect { refreshBar() } } }
+    weak var anchor: NSView? { didSet { refreshBar() } }
+    weak var popover: ComposerPopover? { didSet { refreshBar() } }
+
+    override var acceptsFirstResponder: Bool { toolFocus != nil }
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { toolFocus = nil }
+        return ok
+    }
+
+    var startDictation = SystemDictation.start
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if window !== newWindow { popover?.close(restore: false) }
@@ -187,19 +187,16 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default
-        for name in [NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
-            center.removeObserver(self, name: name, object: nil)
-            if let window { center.addObserver(self, selector: #selector(activation(_:)), name: name, object: window) }
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(deactivate), name: NSWindow.didResignKeyNotification,
+                               object: window)
         }
-        activeWindow = true
-        editing = window?.firstResponder === input
-        refreshExpansion()
     }
 
-    @objc private func activation(_ event: Notification) {
-        activeWindow = event.name == NSWindow.didBecomeKeyNotification
-        if !activeWindow { popover?.close(restore: false) }
-        refreshExpansion()
+    @objc private func deactivate() {
+        popover?.close(restore: false)
+        toolFocus = nil
     }
 
     var limit: CGFloat = 220 { didSet { if oldValue != limit { needsLayout = true } } }
@@ -209,33 +206,23 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         didSet {
             if oldValue == automatic { return }
             input.toolTip = automatic ? "生成中回车侧问，连按两次回车或 ⌥ 回车插话。侧问抽屉可收起或返回。" : nil
-            bar.rootView = controls()
+            refreshBar()
         }
     }
-    var onFollowUp: (() -> Void)?
-    var onSteer: (() -> Void)? { didSet { bar.rootView = controls() } }
     var onEdit: ((String) -> Void)?
     var onHeight: (() -> Void)?
 
-    init(_ theme: DesktopAppearance, workspace path: URL, branch name: String) {
+    init(_ theme: DesktopAppearance, workspace path: URL, branch name: String, mainDraft: Bool = false) {
+        self.mainDraft = mainDraft
+        preferredHeight = mainDraft ? Self.mainHeight : Self.compactHeight
         self.theme = theme
         location = ComposerLocation(directory: path, branch: name, look: theme)
         send = SendAction(theme, "发送", style: .send)
-        examples = AttachmentAction(theme, "添加附件或插入示例提问", style: .plain)
-        examples.image = NianGaoIcon.plus.image(theme, size: 18)
-        surface = Panel(theme, .tray)
+        addFile = AttachmentAction(theme, "添加图片或文本文件…", style: .plain)
+        addFile.image = NianGaoIcon.plus.image(theme, size: 18)
+        surface = Panel(theme, mainDraft ? .tray : .editor)
         super.init(frame: .zero)
-        let menu = NSMenu()
-        for text in ["检查深色模式下的文字对比度", "整理本周的项目更新", "给一张雨天的街巷照片取名"] {
-            menu.addItem(withTitle: text, action: #selector(insertExample(_:)), keyEquivalent: "").target = self
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "添加图片或文本文件…", action: #selector(chooseAttachments), keyEquivalent: "").target = self
-        examples.menu = menu
-        examples.perform = { [weak self] in
-            guard let self, !input.hasMarkedText() else { return }
-            presentAdditions()
-        }
+        addFile.perform = { [weak self] in self?.chooseAttachments() }
         if #available(macOS 14, *) { clipsToBounds = false }
         input.focusRingType = .none
         scroll.focusRingType = .none
@@ -253,15 +240,17 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         input.autoresizingMask = [.width]
         input.textContainer?.widthTracksTextView = true
         input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        input.setAccessibilityLabel("输入消息")
+        input.setAccessibilityLabel("对话输入")
         input.delegate = self
         input.textStorage?.delegate = self
         input.onFocus = { [weak self] value in
-            if !value { self?.pendingAlias?.cancel() }
             self?.surface.focused = value
-            self?.editing = value
-            self?.refreshExpansion()
+            if value {
+                self?.revealSelection = true
+                self?.needsLayout = true
+            }
         }
+        if mainDraft { input.setAccessibilityHelp("按 Tab 浏览模型、权限和上下文，按 Esc 返回输入框") }
         input.onSubmit = { [weak self] in self?.submit() }
         send.perform = { [weak self] in
             guard let self, send.isEnabled else { return }
@@ -272,7 +261,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = input
-        install(surface, location, content)
+        install(surface, content)
         bar.matchContainer()
         strip.matchContainer()
         content.install(bar, prompt, scroll, strip)
@@ -282,26 +271,44 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func insertExample(_ item: NSMenuItem) {
-        guard examples.isEnabled, input.isEditable, !input.hasMarkedText() else { return }
-        window?.makeFirstResponder(input)
-        input.insertText(item.title, replacementRange: input.selectedRange())
+    var holdingSessionTools: Bool { bar.rootView.heldContext != nil }
+
+    // Keep the last row visible while the new session negotiates its own tools.
+    // Its labels are presentation only and cannot open the previous session.
+    func holdSessionTools() {
+        guard !holdingSessionTools else { return }
+        send.heldAvailability = send.isEnabled
+        addFile.heldAvailability = addFile.isEnabled
+        bar.rootView.heldContext = .init(report: usage.report)
+    }
+
+    func finishSessionTools() {
+        guard holdingSessionTools else { return }
+        send.heldAvailability = nil
+        addFile.heldAvailability = nil
+        bar.rootView = controls()
+    }
+
+    func refreshBar() {
+        guard !holdingSessionTools else { return }
+        bar.rootView = controls()
     }
 
     private func controls() -> ComposerBar {
-        let revoke: (() -> Void)? = revokeOwner == nil ? nil : { [weak self, revokeGeneration] in
-            self?.onRevokeTools?(revokeGeneration)
-        }
         let target = send.actionID
-        return ComposerBar(usage: usage.onContext == nil || !theme.options.controls.showContext ? nil : usage, examples: examples, send: send,
-                    model: modelOverride ?? model, project: attachments.project, choose: input.isEditable ? onModel : nil,
-                    canChoose: (modelReady || badge.selectable) && editable && !covered && !interruptible && ready, motion: theme.animatesControls,
-                    enqueue: { [weak self] in self?.onFollowUp?() }, steer: interruptible ? onSteer : nil,
-                    palette: theme.palette, dark: theme.isDark, revoke: revoke, automatic: automatic,
-                    badge: badge, look: theme, pickPreset: badge.preset == nil ? nil : onPreset,
-                    canPickPreset: editable && !covered && !interruptible && ready,
-                    expanded: expanded, sendVisible: sendVisible, canDictate: input.isEditable, progress: expansion,
-                    onPermissions: { [weak self] in self?.presentPermissions(target: target, revoke: revoke) },
+        let active: ComposerBar.Tool?
+        if anchor is QuickPicker { active = .model }
+        else if popover?.kind == .permission { active = .permission }
+        else if anchor is UsageOverlay { active = .context }
+        else { active = nil }
+        return ComposerBar(usage: usage.onContext == nil || !theme.options.controls.showContext ? nil : usage, addFile: addFile, send: send,
+                    model: currentModelLabel, choose: input.isEditable ? onModel : nil,
+                    canChoose: badge.selectable && editable && !covered && !interruptible && ready, motion: theme.animatesControls,
+                    palette: theme.palette, dark: theme.isDark,
+                    badge: badge, look: theme,
+                    mainDraft: mainDraft, focus: toolFocus, active: active, canInspect: canInspect && !covered,
+                    sendVisible: sendVisible, canDictate: input.isEditable, permission: permission,
+                    onPermissions: { [weak self] in self?.presentPermissions(target: target) },
                     onSpeak: { [weak self] in self?.dictate(target: target) })
     }
 
@@ -329,45 +336,49 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
         }
         input.font = font
-        examples.radius = DesktopMetrics.sendSize / 2
-        bar.rootView = controls()
+        addFile.radius = DesktopMetrics.sendSize / 2
+        refreshBar()
         input.textColor = p.ink
         input.insertionPointColor = p.ink
         input.animateCaret = theme.animatesControls
         input.selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(0.28)]
         location.apply(theme)
-        for button in [send, examples] { button.needsDisplay = true }
+        for button in [send, addFile] { button.needsDisplay = true }
         updateButton()
         needsLayout = true
     }
 
     func update(welcome: Bool, editable: Bool, ready: Bool, active: Bool, stopping: Bool,
-                model: String?, placeholder: String, target: String? = nil) {
+                model: String?, placeholder: String, target: String? = nil, loadingSession: Bool = false) {
         let caption = model ?? "未配置模型"
         let refresh = self.ready != ready || self.editable != editable || self.model != caption ||
             input.isEditable != (editable && !covered) || interruptible != active ||
-            send.actionID != target || bar.rootView.project != attachments.project
+            send.actionID != target
+        if send.actionID != target { popover?.close() }
         send.actionID = target
         self.welcome = welcome
         self.ready = ready
+        self.loadingSession = loadingSession
         self.stopping = stopping
         self.editable = editable
         self.model = caption
         interruptible = active
-        examples.isEnabled = editable && !covered
-        prompt.stringValue = placeholder
+        addFile.isEnabled = editable && !covered
+        if prompt.stringValue != placeholder {
+            prompt.stringValue = placeholder
+            if mainDraft { input.setAccessibilityLabel(placeholder) }
+        }
         if refresh {
             input.isEditable = editable && !covered
-            bar.rootView = controls()
+            refreshBar()
         }
         location.isHidden = !welcome
-        refreshExpansion()
         updateButton()
         needsLayout = true
     }
 
     func replace(_ text: String, sideCommand: Bool = false) {
-        pendingAlias?.cancel()
+        toolFocus = nil
         inputVersion &+= 1
         input.endComposition()
         showModel(nil)
@@ -405,6 +416,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
     }
 
     func textDidChange(_ notification: Notification) {
+        toolFocus = nil
         inputVersion &+= 1
         attachments.edited(input.string)
         recall.edited()
@@ -429,50 +441,39 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         let previous = sendVisible
         let valid = ready && modelReady && !attachments.blocked && input.isEditable && !input.hasMarkedText()
         send.isEnabled = !covered && !stopping && (interruptible || (valid && nonempty))
+        // Selection drops editing access until the new lease arrives. A real
+        // stop action can still appear immediately once the window owns it.
+        if loadingSession && !interruptible { return }
+        if interruptible && send.heldAvailability != nil { send.heldAvailability = nil }
         let face: SendPresentation
         if interruptible { face = .stop }
         else if surface.embedded { face = .save }
         else if !editable { face = .locked }
-        else { face = nonempty ? .send : .hidden }
+        else { face = mainDraft || nonempty ? .send : .hidden }
         send.present(face, stopping: stopping)
-        examples.hasContent = nonempty
-        if previous != sendVisible { bar.rootView = controls() }
+        if previous != sendVisible { refreshBar() }
     }
 
     override func layout() {
         super.layout()
-        let width = bounds.width
-        let header = welcome ? welcomeInset : 0
-        let shelf = attachments.height
-        refreshExpansion()
-        let target = expanded ? Self.expandedHeight : Self.compactHeight
-        let fixed = header + target - 32 + shelf
-        let h = max(0, bounds.height - header)
-        let delta = Self.expandedHeight - Self.compactHeight
-        let t = min(1, max(0, (h - shelf - Self.compactHeight) / delta))
-        surface.place(0, header, width, h)
-        location.position(in: width)
-        content.place(0, header, width, h)
+        let width = bounds.width, shelf = attachments.height
+        let viewport = window?.contentView?.bounds.height ?? .greatestFiniteMagnitude
+        let mainHeight = welcome ? Self.mainHeight : Self.conversationHeight(viewport)
+        let inset: CGFloat = mainDraft && mainHeight == 84 ? 9 : 13
+        let fixed = (mainDraft ? mainHeight : Self.compactHeight) - 32 + shelf
+        let cap = min(192, floor(viewport * (welcome && viewport <= 585 ? 0.15 : 0.24)))
+        surface.frame = bounds
+        content.frame = bounds
         strip.isHidden = shelf == 0
         strip.place(16, 9, width - 32, shelf)
-        if expansion != t {
-            expansion = t
-            bar.rootView.progress = t
-        }
-        bar.place(0, h - 45, width, 32)
-        let x = 53 - 34 * t
-        let trailing: CGFloat = sendVisible ? x : 19
-        let line = (input.defaultParagraphStyle?.minimumLineHeight ?? 24) + input.textContainerInset.height
-        let compact = !expanded && t == 0
-        // Tight windows can borrow up to 8 pt of the 18 pt gap over the tools
-        // as the draft approaches its height limit. Single lines keep 32 pt.
-        let cap = min(192, floor((window?.contentView?.bounds.height ?? .greatestFiniteMagnitude) * 0.24))
-        let extra = max(0, h - shelf - Self.expandedHeight)
-        let borrow = max(0, min(8, extra, bounds.height - limit + 8, cap - 32 - extra))
-        let textHeight = compact ? min(line, 32) : 32 + extra + borrow
-        if scroll.hasVerticalScroller == compact { scroll.hasVerticalScroller = !compact }
-        scroll.place(x, shelf + 13 + 4 * t, width - x - trailing, textHeight)
-        prompt.placeLine(x: x - 2, centerY: scroll.frame.minY + 16, width: scroll.bounds.width)
+        bar.place(0, bounds.height - 32 - inset, width, 32)
+        // Only the conversation composer owns a permanent tool row. A queued
+        // edit or side question keeps its existing compact line and actions.
+        let leading: CGFloat = mainDraft ? 21 : 53
+        let trailing: CGFloat = mainDraft ? 21 : (sendVisible ? 89 : 53)
+        let textHeight = max(32, min(cap, bounds.height - fixed))
+        scroll.place(leading, shelf + inset, width - leading - trailing, textHeight)
+        prompt.placeLine(x: leading, centerY: scroll.frame.minY + 16, width: scroll.bounds.width)
         input.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(32, input.frame.height)))
         if let layout = input.layoutManager, let container = input.textContainer {
             input.badges.update(in: input, ranges: input.chipRanges().sorted { $0.location < $1.location },
@@ -480,13 +481,13 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
             layout.ensureLayout(for: container)
             input.badges.position(in: input, layout: layout, container: container)
             let lines = ceil(max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY))
-            let height: CGFloat = expanded ? max(32, min(cap, lines + 8, limit - fixed)) : 32
+            let height = max(32, min(cap, lines + 8, limit - fixed))
             let total = fixed + height
             if preferredHeight != total {
                 preferredHeight = total
                 onHeight?()
             }
-            if compact && scroll.documentVisibleRect.minY != 0 {
+            if lines + 8 <= textHeight && scroll.documentVisibleRect.minY != 0 {
                 scroll.contentView.scroll(to: .zero)
             } else if revealSelection && abs(bounds.height - preferredHeight) < 1 {
                 revealSelection = false

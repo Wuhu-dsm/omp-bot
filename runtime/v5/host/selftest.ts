@@ -30,7 +30,7 @@ async function selfTest() {
   const { V5_ROOT, V5_WORKSPACE } = process.env;
   if (!/^\/private\/tmp\/omp-self-[a-zA-Z0-9]+$/.test(V5_ROOT ?? "") || !V5_WORKSPACE)
     throw Error("invalid_self_test");
-  const { p } = loadOptions(["--browse"]);
+  const { p } = loadOptions();
   if (p.root !== V5_ROOT || p.workspace !== V5_WORKSPACE) throw Error("invalid_self_test");
   const challenge = crypto.randomUUID();
   const model = "local-" + crypto.randomUUID();
@@ -51,7 +51,7 @@ async function selfTest() {
           request.headers.has("authorization") || request.headers.has("x-api-key")) return reject();
       const server = instance(p, "server");
       const runner = instance(p, "runner");
-      if (!server || !runner || server.port !== http.port || runner.port !== http.port) return reject();
+      if (!server || !runner) return reject();
       serverPids.push(server.pid);
       runnerPids.push(runner.pid);
       owned.add(server.supervisor).add(server.pid).add(runner.pid);
@@ -84,10 +84,11 @@ async function selfTest() {
     };
     const create = { flag: "wx", mode: 0o600 };
     writeFileSync(join(p.agent, "models.yml"), JSON.stringify({ providers: { validation } }), create);
+    writeFileSync(join(p.agent, "config.yml"), JSON.stringify({ tools: { approval: { read: "prompt" } } }), create);
     writeFileSync(marker, challenge, create);
     const before = lstatSync(marker, { bigint: true });
     try {
-      console.log(JSON.stringify({ port: http.port, file, workspace: p.workspace }));
+      console.log(JSON.stringify({ file, workspace: p.workspace }));
       for await (const _ of Bun.stdin.stream()) throw Error("invalid_control");
       const until = performance.now() + 7000;
       while ([...owned].some(alive) || instance(p, "server") || instance(p, "runner")) {

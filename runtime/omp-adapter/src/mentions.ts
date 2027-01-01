@@ -1,14 +1,11 @@
 import type { Model } from "./model.ts";
 import type { Domain, settingsView } from "./configuration.ts";
-import { projectToolOptions } from "./project-tools.ts";
 import { allowedFile, mentionAccess, workspaceAliases } from "./mention-paths.ts";
 
 type Fields = {
   token: string;
   scope?: string;
   query?: string;
-  aliases: string[];
-  protectAlias?: string;
   verify?: { kind: string; title: string; value: string; generation?: string }[];
   resources?: { generation: string; servers: { name: string; status: string; resources: string[] }[] };
 };
@@ -38,8 +35,6 @@ type Engine = {
 
 // Only the read-side surface used by the authorized, local subset of TUI sources.
 export type MentionSDK = {
-  normalizeSecretId(name: string): string | undefined;
-  generateEphemeralSecretId(existing?: ReadonlySet<string>): string;
   plainText(text: StyledText | undefined): string;
   sessionMentionHead(title: string): { label: string };
   SessionProtocolHandler: new () => { scheme: string };
@@ -67,9 +62,6 @@ export type MentionSDK = {
     registry: { getAll(): object[]; getAvailable(): object[]; getError(): undefined; retryUnavailableDiscovery(): undefined };
     scopedModels(): object[];
   }) => Source & { hasProviderPrefix(head: string): boolean };
-  SecretsMentionSource: new (host: {
-    isEnabled(): boolean; listPersisted(): Promise<{ id: string; createdAt: number; updatedAt: number }[]>;
-  }) => Source;
   mentionAtomRanges(text: string, host: { sessionTitle(): string }):
     { atom: { category: string; label: string; url: string } }[];
   FuzzyQuery: new (query: string) => { match(title: string): { matches: boolean; score: number } };
@@ -134,12 +126,8 @@ function localSources(api: MentionSDK, getBasePath: () => string, input: Mention
       }),
     }) }),
     new api.SshMentionSource({
-      getCwd: getBasePath, loadHosts: async () => !input.domain.project && lock ?
+      getCwd: getBasePath, loadHosts: async () => lock ?
         (await workspaceAliases(getBasePath())).map(name => ({ name, host: name })) : [],
-    }),
-    new api.SecretsMentionSource({
-      isEnabled: () => true,
-      listPersisted: async () => input.aliases.map(id => ({ id, createdAt: 0, updatedAt: 0 })),
     }),
   );
   // The engine's synchronous pass probes every registered source even for a lock.
@@ -155,7 +143,7 @@ function chipTitle(label: string) {
 function key(scope?: Scope) { return scope?.namespace ?? "file"; }
 
 async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
-  const scopes = api.MENTION_SCOPES;
+  const scopes = api.MENTION_SCOPES.filter(scope => scope.id !== "secrets");
   const selected = scopes.find(s => key(s) === input.scope);
   const empty = { scope: key(selected), items: [] };
   const initial = api.parseMentionQuery(input.token);
@@ -167,21 +155,14 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
   if (!query || query.prefix !== token) return empty;
   const lock = query.syntaxLock ?? selected?.category;
   const getBasePath = () => root;
-  const { domain, view } = input;
-  const canRead = !domain.project || (projectToolOptions(root, view, domain.grant?.tools).toolNames.includes("read")
-    && !(view.get("tools.approval") as Record<string, string> | undefined)?.read);
+  const { view } = input;
+  const canRead = view.readWithoutApproval;
   const access = canRead ? await mentionAccess(root, token, api) : { files: false, git: false };
-  if (domain.project && view.get("git.enabled") === false) access.git = false;
+  if (view.get("git.enabled") === false) access.git = false;
   const sources = localSources(api, getBasePath, input, access, lock);
   const engine = new api.UnifiedMentionEngine({ getBasePath, sources });
   const lookup = (category?: string) => engine.queryAsync([token], 0, token.length, undefined, undefined, category);
-  let result = await lookup(lock);
-  // Unscoped SDK search omits provider-only matches. Keep every normal hit and explicit scope.
-  if (!lock && result?.items.length === 0 && result.mention.typed) {
-    const { typed } = result.mention;
-    const models = sources.find(source => source instanceof api.ModelsMentionSource && source.hasProviderPrefix(typed));
-    if (models) result = await lookup(models.id);
-  }
+  const result = await lookup(lock);
   const scope = key(scopes.find(s => s.category === (result?.mention.lockedScope ?? lock)));
   if (!result) return { scope, items: [] };
   const items = await Promise.all(result.items.slice(0, 60).map(async item => {
@@ -191,7 +172,7 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
         item.pickerItem.label.length > 512 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(item.pickerItem.label) ||
         item.insertText.length > 512 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(item.insertText)) return;
     // Project mode grants connected resource identities, never eval preludes.
-    if (category.id === "integrations" && input.domain.project && !item.state) return;
+    if (category.id === "integrations" && !item.state) return;
     if (category.id === "files") {
       if (!item.description || !await allowedFile(root, item.description, !!item.isDirectory)) return;
       if (!item.isDirectory) {
@@ -228,8 +209,8 @@ async function mentions(api: MentionSDK, root: string, input: MentionQuery) {
 async function verifyMentions(api: MentionSDK, root: string, input: MentionQuery) {
   for (const { kind, value, title, generation } of input.verify ?? []) {
     const scope = api.MENTION_SCOPES.find(s => key(s) === kind);
-    if (!scope) return false;
-    if (scope.id === "integrations" && input.domain.project &&
+    if (!scope || scope.id === "secrets") return false;
+    if (scope.id === "integrations" &&
         (!generation || generation !== input.resources?.generation)) return false;
     if (scope.id === "chat") {
       const url = value.trimEnd();
@@ -258,8 +239,7 @@ async function verifyMentions(api: MentionSDK, root: string, input: MentionQuery
       query = title.replace(/…$/, "");
     }
     const token = api.mentionScopeToken(scope.id, query);
-    const aliases = scope.id === "secrets" ? [title] : [];
-    const page = await mentions(api, root, { ...input, token, aliases, scope: kind });
+    const page = await mentions(api, root, { ...input, token, scope: kind });
     if (!page.items.some(row => row.kind === kind && row.title === title && (row.value === value || row.replacement === value))) return false;
   }
   return true;
@@ -290,11 +270,6 @@ export function mentionProvider(api: MentionSDK, root: string, access: () => Pro
     }));
     const input = { ...request, sessions: bound, ...await access() };
     if (request.verify) return verifyMentions(api, root, input);
-    if (request.protectAlias === undefined) return mentions(api, root, input);
-    const name = request.protectAlias;
-    const id = name ? api.normalizeSecretId(name) : api.generateEphemeralSecretId(new Set(request.aliases));
-    if (!id || request.scope !== "s" || request.token !== "@") return { scope: "s", items: [] };
-    const page = await mentions(api, root, { ...input, aliases: [id] });
-    return { ...page, protection: { input: name, id } };
+    return mentions(api, root, input);
   };
 }

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { compileShell, windowCase } from "./shell.ts";
 import { seed } from "./archive.ts";
 import { alive, linkedRepository, run, until } from "./fixture.ts";
-import { attach, errorReply, instance, launch, redirectSdk, start, stopPrivateService, streamReply, withModel, withPrivateProfile } from "./host.ts";
+import { attach, errorReply, instance, launch, redirectSdk, seedCredentials, start, stopPrivateService, streamReply, withModel, withPrivateProfile } from "./host.ts";
 
 beforeAll(compileShell, 360000);
 
@@ -20,10 +20,12 @@ test("M5.2 select a private session effort from the native catalog without submi
       return streamReply(answer);
     } });
     try {
-      const sdkRoot = redirectSdk(opts, local.url, false);
-      writeFileSync(join(opts.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
+      const sdkRoot = redirectSdk(opts, local.url);
+      const options = { ...opts, sdkRoot };
+      await seedCredentials(options, [{ provider: "kimi-code", key: crypto.randomUUID() }]);
+      writeFileSync(join(opts.p.agent, "config.yml"), 'enabledModels: ["kimi-code/k3.1-pro"]\n');
       async function open() {
-        const child = launch({ ...opts, port: 0, sdkRoot }, ["--personal", "kimi-code/k3.1-pro"]);
+        const child = launch(options);
         expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       }
       await open();
@@ -31,14 +33,14 @@ test("M5.2 select a private session effort from the native catalog without submi
       let selection: string[];
       try {
         const status = await peer.rpc("service.info");
-        expect(status).toMatchObject({ model: "Kimi K3.1 Pro", project: true });
+        expect(status).toMatchObject({ model: "Kimi K3.1 Pro", workspace: opts.p.workspace });
         selection = await windowCase<string[]>("private-picker", opts.p.root);
-        expect(selection).toEqual([expect.any(String), "k3.1-pro", "low"]);
+        expect(selection).toEqual([expect.any(String), "kimi-code/k3.1-pro", "low"]);
         expect(posts).toHaveLength(1);
         expect(posts[0]).toMatchObject({ model: "k3.1-pro", output_config: { effort: "low" } });
         expect((await peer.page()).items.at(-1)?.text).toBe(answer);
         const saved = await peer.rpc("models.list", { conversation: "a" });
-        expect(saved).toMatchObject({ model: "k3.1-pro", effort: "low", source: "session" });
+        expect(saved).toMatchObject({ model: "kimi-code/k3.1-pro", effort: "low", source: "session" });
       } finally { peer.close(); }
       await stopPrivateService(opts);
       await open();
@@ -61,10 +63,12 @@ test("complete a local word and suggest once in the Kimi desktop editor", () =>
         return streamReply(body.includes("NO_PREDICTION") ? "继续查看细节" : "已完成");
       },
     });
-    const sdkRoot = redirectSdk(lab.options, local.url, false);
-    writeFileSync(join(lab.p.root, "kimi.key"), key, { mode: 0o600 });
+    const sdkRoot = redirectSdk(lab.options, local.url);
+    const options = { ...lab.options, sdkRoot };
+    await seedCredentials(options, [{ provider: "kimi-code", key }]);
+    writeFileSync(join(lab.p.agent, "config.yml"), 'enabledModels: ["kimi-code/k3.2-flash"]\n');
     try {
-      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--personal"]);
+      const child = launch(options);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const [id, draft] = await windowCase<[string, string]>("prediction", lab.p.root);
       expect(draft).toBe("继续查看细节");
@@ -187,7 +191,7 @@ test("respect a stop from another desktop process until manual reconnect", () =>
           const launch = join(lab.p.root, "manual-launch");
           await until(() => existsSync(launch), 10000, "window requested manual restart");
           expect(existsSync(lab.p.api)).toBe(false);
-          await start(lab.options, true);
+          await start(lab.options);
           unlinkSync(launch);
         })(),
       ]);
@@ -330,7 +334,7 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const binding = lab.sql<{ id: string; sdk: string; file: string }>("SELECT id,sdk,file FROM conversations")
       .find(row => row.id === source)!;
     const uri = "session://" + binding.sdk;
-    const expected = "V5_IMAGE @s:sample @s:db " + uri + " ";
+    const expected = "V5_IMAGE " + uri + " ";
     expect(text).toBe(expected);
     const turn = rawTurns(lab, conversation)[0]!;
     expect(turn.content[0]?.text).toBe(" " + expected);
@@ -339,8 +343,6 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     const wire = JSON.stringify(lab.model.posts[1]?.messages.at(-1));
     expect(wire).toContain(expected);
     for (const value of [source, binding.file, "合成标题", "V5_SOURCE", "@chat:", "〔引用"]) expect(wire).not.toContain(value);
-    const forbidden = ["sk-syntheticPrivateValue0123456789", "synthetic_private_value", "DummyExample123", "postgres://demo:"];
-    for (const value of forbidden) expect(wire.includes(value)).toBe(false);
     expect(wire.includes(raw.toString("base64"))).toBe(true);
     // Check both SDK workspace metadata and selected file identity.
     for (const word of [chosen, "private selection", "private sample.png", "〔图片", "ompBotPromptChips"]) {
@@ -360,15 +362,13 @@ test("send selected media once and recover bytes from cold SDK history", () =>
     expect(JSON.stringify(lab.model.posts).includes(imageKey!)).toBe(false);
     expect(user.chips).toEqual([
       { offset: 0, length: 0, label: "〔图片 #1〕", imageIndex: 0, imageKey },
-      { offset: 9, length: 9, label: "〔引用 #2〕", reference: { kind: "s", title: "sample" } },
-      { offset: 19, length: 5, label: "〔引用 #3〕", reference: { kind: "s", title: "db" } },
-      { offset: 25, length: uri.length + 1, label: "〔引用 #4〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
+      { offset: 9, length: uri.length + 1, label: "〔引用 #2〕", reference: { kind: "chat", title: "合成标题 V5_SOURCE" } },
     ]);
     const sessions = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(sessions.length).toBeGreaterThan(0);
     for (const path of [...sessions.map(name => join(lab.p.sessions, name)), join(lab.p.bot, "runner.log")]) {
       const stored = readFileSync(path, "utf8");
-      for (const value of forbidden) expect(stored.includes(value)).toBe(false);
+      expect(stored).not.toContain(file);
     }
     expect(user.parts?.filter(p => p.type === "attachment")).toHaveLength(1);
     const image = await readAll(cold, user, 0);
@@ -424,7 +424,7 @@ test("edit one same-title queued message through the window and dispatch its ima
       lab.model.release("V5_HOLDFOLLOW67");
     }
     await until(() => !existsSync(lab.p.api), 12000, "restart after queue delivery");
-    await start(lab.options, true);
+    await start(lab.options);
     const records = readdirSync(lab.p.sessions).filter(name => name.endsWith(".jsonl"));
     expect(records).toHaveLength(1);
     const file = join(lab.p.sessions, records[0]!);
@@ -513,7 +513,7 @@ test("restore side question notes without disclosing them to the model", () =>
       await peer.rpc("service.stop");
     } finally { peer.close(); }
     await until(() => !existsSync(lab.p.api), 12000, "restart to restore notes");
-    await start(lab.options, true);
+    await start(lab.options);
     expect(await windowCase("aside-branch", lab.p.root)).toEqual(result);
     expect(lab.model.posts).toHaveLength(3);
     expect(JSON.stringify(lab.model.posts)).not.toContain("便笺绝密");
@@ -538,7 +538,7 @@ test("deliver selected mentions as SDK references and reopen their inline labels
     const uri = "session://" + lab.sql<{ id: string; sdk: string }>("SELECT id,sdk FROM conversations")
       .find(row => row.id === source)!.sdk;
     const expected = '📎 Check @"中文 样例.md" ^validation/loopback ' + uri + ' git://branch/topic/new git://tag/topic/new ' +
-      'help://eval/browser ssh://demo-local/ @s:demo-key done git://branch/topic/new';
+      'help://eval/browser ssh://demo-local/ done git://branch/topic/new';
     expect(draft).toBe(expected);
     const users = rawTurns(lab, id);
     expect(users).toHaveLength(1);
@@ -569,7 +569,7 @@ test("deliver selected mentions as SDK references and reopen their inline labels
     expect(user.text).toBe(draft);
     expect(user.chips?.map(c => user.text.slice(c.offset, c.offset + c.length))).toEqual([
       '@"中文 样例.md"', "^validation/loopback", uri, "git://branch/topic/new", "git://tag/topic/new",
-      "help://eval/browser", "ssh://demo-local/", "@s:demo-key",
+      "help://eval/browser", "ssh://demo-local/",
     ].map(value => value + " "));
     expect((await cold.status()).runnerPid).toBeNull();
   }), 45000);

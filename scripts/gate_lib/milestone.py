@@ -115,7 +115,7 @@ def conversation(source: str, plan: dict) -> dict:
                 f'{key}: wrong native editor test')
     for key, binding in {
         'M62.1-08': 'transcript.journey.test.ts::aggregate bound activity across cold sessions without starting a turn',
-        'M62.1-09': 'host.journey.test.ts::fetch Kimi quota only for a negotiated dashboard and never redirect credentials',
+        'M62.1-09': 'host.journey.test.ts::read the SDK quota only after negotiating dashboard access',
         'M63.2-04': 'shell.journey.test.ts::complete a local word and suggest once in the Kimi desktop editor',
         'M64.1-08': 'shell.journey.test.ts::expand pasted and selected text exactly once through the real runner',
         'M64.1-10': 'shell.journey.test.ts::inspect raw agent messages for inline pictures and pasted content',

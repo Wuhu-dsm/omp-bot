@@ -143,7 +143,7 @@ export async function sideLane(lane: Sample["lane"], script: Script): Promise<Sa
   } });
   try {
     return await withPrivateProfile(async base => {
-      const options = { ...base, project: true as const, port: local.port!, idleMs: 60000 }, { p } = options;
+      const options = { ...base, port: local.port!, idleMs: 60000 }, { p } = options;
       const files = seed(options, { files: {
         "workspace/.omp/commands/remark.md": "---\nside: true\n---\nremark $1\n",
       }, steps: [], config: "images:\n  noAutoResize: true\n" });

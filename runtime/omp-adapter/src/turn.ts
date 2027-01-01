@@ -1,45 +1,33 @@
 import { ask, transfer, type History, type SideState } from "./aside.ts";
-import { dispatch, Steering, type DeliveryTask, type Chat } from "./delivery.ts";
+import { dispatch, Steering, type DeliveryTask } from "./delivery.ts";
 import { checkoutType, completeType, project, current, maintenanceType, sessionPath, type Binding, type ReceiptDetails } from "./history.ts";
 import { maintain, type MaintenanceAPI } from "./maintenance.ts";
-import type { bindPrediction } from "./model.ts";
 import type { LocalMcp } from "./project-mcp.ts";
-import { recallDuring } from "./project-memory.ts";
-import { classify, summaryPermit } from "./project-network.ts";
-import { bindProtected } from "./protected-input.ts";
 import { publicReplies, type ReplyDelta } from "./replies.ts";
-import { composeTurn, mainContext, type AsideView, type RichSDK as InputSDK } from "./rich-input.ts";
+import { composeTurn, type RichSDK as InputSDK } from "./rich-input.ts";
 import type { Agent, Store } from "./session-types.ts";
 import { InputRefused, type Scope } from "./submission.ts";
 import { toolEvents, type Progress } from "./tool-events.ts";
 import { measure, type ContextMeter } from "./usage.ts";
 
+type GrantChoice = { label: string; decision: string; alwaysLabel: string; alwaysDecision: string };
 type Approval = (description: string, toolCallId?: string, signal?: AbortSignal,
-  session?: boolean) => Promise<"once" | "deny" | "session">;
+  session?: boolean, grants?: GrantChoice[]) => Promise<string>;
 
 export type RichSDK = InputSDK & {
   BtwHistoryStore: { open: (artifacts: string, scope: string) => Promise<import("./aside.ts").History> };
 };
 export type Opened = SideState & {
   releaseModels(): void;
-  serving?(): string | undefined;
-  pendingTiers?: Agent["serviceTierByFamily"];
   controls?: ReturnType<typeof import("./selection.ts").modelControls>;
-  recall?: string;
   selected: string;
   revision?: string;
-  advisor?: (cancelled: () => boolean) => () => void;
-  classification?: Parameters<typeof classify>[0];
-  summary?: Parameters<typeof summaryPermit>[0];
   rich: RichSDK;
-  view: AsideView;
   meter: ContextMeter;
   session: Agent;
   steering?: Steering;
-  scope?: Scope;
-  chat?: Chat;
+  scope: Scope;
   suggestible?: string;
-  predict: ReturnType<typeof bindPrediction>;
   store: Store;
   binding: Binding;
   approve?: Approval;
@@ -62,8 +50,6 @@ export type TurnEvents = {
 // This scope owns the subscription and permits of just one accepted attempt.
 type Host = {
   sessions: string;
-  revision?: () => string;
-  protectedInput(): boolean;
   maintenance?: () => Promise<MaintenanceAPI>;
   parent(): Opened | undefined;
   history(artifacts: string): Promise<History>;
@@ -73,21 +59,12 @@ type Host = {
 
 export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEvents, host: Host) {
   const { store, session, binding } = item;
-  // Restored tiers may predate the operator grant. Only a model request may
-  // apply it: even a local command must keep its reviewed journal version.
-  function applyTiers() {
-    const tiers = item.pendingTiers;
-    if (!tiers) return;
-    for (const family of Object.keys({ ...session.serviceTierByFamily, ...tiers }))
-      session.setServiceTierFamily(family, tiers[family]);
-    item.pendingTiers = undefined;
-  }
-
   // A bare navigateTree changes memory only. Appending through the same SessionManager
   // persists the selected path and gives a restarted Server a verifiable receipt.
   async function record(answer: string, type: string,
     { before, reason }: ReceiptDetails = {}) {
     const tip = store.getLeafId();
+    const credentialId = store.getEntry(answer)?.message?.credentialId;
     const receipt = store.appendCustomEntry(type, {
       id: task.id,
       attempt: task.attempt,
@@ -96,7 +73,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
       ...(task.model && { admitted: { model: task.model, effort: task.effort } }),
       ...(task.edit && { edit: task.edit.model ?
         { model: task.edit.model, effort: task.edit.effort, account: task.edit.account, role: task.edit.role } : null }),
-      usage: measure(item.session, item.meter, !!item.scope && type === completeType, item.serving?.()),
+      usage: measure(item.session, item.meter, type === completeType, credentialId === undefined ? undefined : String(credentialId)),
       ...(reason && { reason }),
       ...(tip && tip !== answer && (type === completeType || task.checkout?.summarize) ? { tip } : {}),
       ...(task.action && { operation: task.action.operation, before }),
@@ -123,20 +100,25 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     return { state: "completed", receipt, ...(reason && { reason }) } as const;
   }
 
-  let stopAdvisor: (() => void) | undefined;
   item.suggestible = undefined;
   item.busy = true;
   item.issued = true;
-  item.approve = events.approve;
+  const denied = new Set<string>();
+  item.approve = async (...args) => {
+    const answer = await events.approve(...args);
+    if (answer === "deny" && args[1]) denied.add(args[1]);
+    return answer;
+  };
   let ended = false, overflow = false;
-  const protectedTurn = !!item.scope && !!task.chips?.some(chip => chip.reference?.kind === "s");
-  const progress = item.scope && events.progress ? toolEvents(events.progress, item.mcp?.has) : undefined;
-  const permit = summaryPermit(item.summary, !!task.checkout?.summarize, events.cancelled, session.sessionId);
+  const progress = item.scope && events.progress ? toolEvents(events.progress,
+    name => {
+      const tool = session.getToolForEvalBridge(name);
+      return tool !== undefined && session.getActiveToolNames().includes(tool.name) &&
+        (!item.mcp || !session.hasMCPManagerTool(tool.name) || item.mcp.has(tool.name));
+    },
+    id => denied.delete(id)) : undefined;
   const forward = publicReplies(events.delta);
-  item.transport?.begin();
   const remove = session.subscribe((event) => {
-    item.transport?.receive(event);
-    permit.receive(event);
     if (event.type === "auto_compaction_start" && event.reason === "overflow") overflow = true;
     progress?.(event);
     if (item.scope && ["agent_start", "agent_end", "agent_pause", "auto_retry_start", "auto_retry_end"].includes(event.type))
@@ -148,17 +130,10 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
   });
   try {
     if (current(sessionPath(host.sessions, binding)) !== item.version) throw Error("stale_session");
-    if (protectedTurn) {
-      const revision = task.grants?.revision;
-      task.secrets = await bindProtected(session, item.rich, task, () => !events.cancelled() &&
-        !!revision && host.revision?.() === revision && host.protectedInput());
-    }
     const target = task.checkout?.target ?? task.rewind;
     if (target) {
       const summarize = !!task.checkout?.summarize;
-      if (summarize && !item.summary) throw new InputRefused("local_command");
-      if (summarize) applyTiers();
-      const move = await permit.run(() => session.navigateTree(target, { summarize, requireIdle: true }));
+      const move = await session.navigateTree(target, { summarize, requireIdle: true });
       if (move.aborted && events.cancelled()) {
         await store.flush();
         item.version = current(sessionPath(host.sessions, binding));
@@ -170,16 +145,13 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     const before = store.getBranch().at(-1)?.id;
     if (task.action) {
       const action = task.action;
-      const summarize = ["compact", "handoff"].includes(action.operation);
-      if (!before || !item.scope || !host.maintenance || action.version !== item.version ||
-          (summarize && !item.summary))
+      if (!before || !host.maintenance || action.version !== item.version)
         throw new InputRefused("local_command");
       const api = await host.maintenance();
       if (events.cancelled()) return { state: "cancelled" } as const;
       let reason: string;
       try {
-        if (summarize) applyTiers();
-        reason = await permit.run(() => maintain(session, api, action));
+        reason = await maintain(session, api, action);
       } catch (error) {
         await store.flush();
         const after = current(sessionPath(host.sessions, binding));
@@ -192,8 +164,7 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
       if (!tip || session.isRunActive) throw Error("maintenance_incomplete");
       return { ...await record(tip, maintenanceType, { before }), reason };
     }
-    applyTiers();
-    if (task.aside && item.transport) {
+    if (task.aside) {
       const artifacts = store.getArtifactsDir();
       if (!artifacts) throw Error("missing_artifacts");
       const history = await host.history(artifacts);
@@ -206,17 +177,10 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
       }
       return await record(answer, completeType);
     }
-    if (task.aside) item.view.main = await mainContext(item.rich, host.sessions,
-      task.aside.binding, host.parent());
     await item.controls?.begin();
-    stopAdvisor = item.advisor?.(events.cancelled);
     const steering = item.steering = new Steering(session, composeTurn(item.rich, store, !!task.aside),
       item.rich, item.scope);
-    const send = () => recallDuring(item.recall,
-      () => !events.cancelled() && host.revision?.() === item.revision,
-      () => dispatch(task, session, item.chat, steering, events.cancelled));
-    const state = await permit.run(() => item.classification
-      ? classify({ ...item.classification, session: session.sessionId }, send) : send());
+    const state = await dispatch(task, steering, events.cancelled);
     if (state) return { state };
     await session.waitForRunEnd();
     await steering.close();
@@ -228,37 +192,29 @@ export async function runTurn(item: Opened, task: DeliveryTask, events: TurnEven
     const answer = branch
       .slice(from)
       .findLast((e) => e.type === "message" && e.message?.role === "assistant");
-    if (answer?.message?.stopReason === "aborted" && (events.cancelled() || !item.scope)) {
+    if (answer?.message?.stopReason === "aborted" && events.cancelled()) {
       item.version = current(sessionPath(host.sessions, binding));
       return { state: "cancelled" } as const;
     }
     if (!answer || answer.message?.stopReason !== "stop") throw Error("unknown_stop");
     const delivery = steering.confirmed(branch.slice(from));
-    const reason = item.transport?.switched ? "model_fallback" : overflow ? "context_recovered" : undefined;
+    const reason = overflow ? "context_recovered" : undefined;
     return { ...await record(answer.id, completeType, { reason }), ...delivery };
   } catch (error) {
     // An incomplete SDK turn may have appended a partial answer and changed
     // in-memory context. Retire its writer *before* offering a manual retry.
     item.invalid = true;
-    if (item.transport?.rejected && !events.cancelled()) return { state: "failed", reason: "provider_rejected" } as const;
     if (error instanceof InputRefused) {
       if (events.cancelled() && error.reason === "prompt_dropped") return { state: "cancelled" } as const;
       return { state: "failed", reason: error.reason } as const;
     }
     throw error;
   } finally {
-    stopAdvisor?.();
-    permit.close();
-    item.view.main = undefined;
     await item.steering?.close();
     item.steering = undefined;
     item.busy = false;
     item.approve = undefined;
-    try {
-      item.scope?.restoreFallbacks();
-    } finally {
-      remove();
-      if (item.invalid || protectedTurn || item.controls?.borrowed) await host.retire();
-    }
+    remove();
+    if (item.invalid || item.controls?.borrowed) await host.retire();
   }
 }

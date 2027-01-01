@@ -175,11 +175,23 @@ private final class HubWindow {
         try check(model.cursor == index, "could not select \(title)")
         try press(36)
     }
+
+    func stage(_ title: String, in model: ModelWorkspace) throws {
+        guard let task = model.assignment,
+              let target = task.levels.firstIndex(where: { ModelRoleName.effort($0) == title }),
+              let start = task.levels.firstIndex(of: task.effort) else {
+            throw InspectionFailure("missing assignment level \(title)")
+        }
+        for _ in 0..<abs(target - start) { try press(target > start ? 124 : 123) }
+        try check(model.assignment?.effort == task.levels[target], "wrong pending effort")
+        try press(36)
+        try check(model.assignment == nil && !model.saving, "confirmation skipped draft review")
+    }
 }
 
 @MainActor
 func inspectModelHub(_ action: String, root: URL, assets: URL) async throws -> Any {
-    let window = try await HubWindow(root: root, assets: assets, welcome: action.hasPrefix("model-hub-welcome"))
+    let window = try await HubWindow(root: root, assets: assets, welcome: action == "model-hub-welcome")
     defer { window.finish() }
     switch action {
     case "model-hub-catalog": return try await window.catalog()
@@ -197,8 +209,8 @@ func inspectModelHub(_ action: String, root: URL, assets: URL) async throws -> A
     case "model-hub-current": return try await window.deleteCurrent()
     case "model-hub-pending": return try await window.pending()
     case "model-hub-observer": return try await window.readOnly()
-    case "model-hub-revoke": return try await window.revoke()
-    case "model-hub-welcome", "model-hub-welcome-locked": return try await window.welcome(locked: action.hasSuffix("-locked"))
+    case "model-hub-stale-scope": return try await window.staleScope()
+    case "model-hub-welcome": return try await window.welcome()
     default: throw InspectionFailure("unknown model hub test")
     }
 }
@@ -206,13 +218,15 @@ func inspectModelHub(_ action: String, root: URL, assets: URL) async throws -> A
 private extension HubWindow {
     func catalog() async throws -> Any {
         let model = try await load()
-        try check(model.editable && model.page?.items.count == 5 && model.appliedModel == "k3.2-flash", "absent directory")
+        try check(model.editable && model.page?.items.count == 5 && model.appliedModel == "kimi-code/k3.2-flash", "absent directory")
         try check(model.modelSections.first?.id == "recent" && model.selectedItem?.speed == nil, "invented measurements")
         let ink = try await raster("catalog", regions: [12...178, 221...715, 821...1103])
+        try button("关闭")
+        try button("分配角色")
         try check(model.moreAvailable, "no additional detail affordance")
         try press(125)
         let moved = model.selected
-        try check(moved != "kimi-code/k3.2-flash" && model.appliedModel == "k3.2-flash", "focus changed model")
+        try check(moved != "kimi-code/k3.2-flash" && model.appliedModel == "kimi-code/k3.2-flash", "focus changed model")
         resize(604, 408)
         try await wait { model.narrow }
         try check(model.selected == moved, "resize reset the cursor")
@@ -234,7 +248,7 @@ private extension HubWindow {
         model.chooseScope(.all)
         model.ability = .text
         model.keepVisibleSelection()
-        try check(model.choices.map(\.id) == ["gpt-4"], "unknown vision was treated as text")
+        try check(model.choices.map(\.id) == ["openai/gpt-4"], "unknown vision was treated as text")
         model.ability = .all
         model.kind = "image"
         model.browse()
@@ -246,10 +260,19 @@ private extension HubWindow {
         try await Task.sleep(for: .milliseconds(190))
         model.search("k3.1-pro")
         try await wait { !model.filtering }
-        try check(model.choices.map(\.id) == ["k3.1-pro"], "late query replaced the new one")
+        try check(model.choices.map(\.id) == ["kimi-code/k3.1-pro"], "late query replaced the new one")
         try press(53)
         try press(15, "r", .option)
         try check(model.scope == .roles && model.row == .role("default"), "role shortcut failed")
+        try press(3, "f", .command)
+        model.search("k3.1-pro")
+        try check(model.rows.contains(.role("slow")) && !model.rows.contains(.role("default")),
+                  "role query did not match the assigned model")
+        model.search("no_such_role_in_this_directory")
+        try press(36)
+        try check(model.rows.isEmpty && model.target == nil && !model.draft.dirty, "empty search opened an editor")
+        try press(53)
+        try check(model.scope == .roles && model.query.isEmpty && closed == 0, "search escape closed the hub")
         try press(124, "", .option)
         try check(model.section == .chat && !model.rows.contains(.role("image")), "role filter")
         try press(124, "", .option)
@@ -263,28 +286,34 @@ private extension HubWindow {
 private extension HubWindow {
     func roles() async throws -> Any {
         let model = try await load()
-        try select("k3.1-pro", in: model)
+        try select("kimi-code/k3.1-pro", in: model)
         try press(36)
-        guard case .assign = model.strip else { throw InspectionFailure("no assignment strip") }
-        let labels = model.stripChoices.map(\.title)
+        guard let task = model.assignment else { throw InspectionFailure("no assignment pane") }
+        let labels = task.roles.map(\.title)
         try check(labels.contains("默认") && labels.contains("评判") && !labels.contains("图像生成"), "wrong role eligibility")
-        let assignment = model.stripChoices[model.cursor].hint
+        guard let held = task.roles.firstIndex(where: { $0.id == "slow" }),
+              let target = task.roles.firstIndex(where: { $0.id == "default" }) else {
+            throw InspectionFailure("lost configured roles")
+        }
+        for _ in 0..<held { try press(125) }
+        for _ in 0..<abs(target - held) { try press(target > held ? 125 : 126) }
         try press(124)
-        _ = try await raster("assign", regions: [22...764])
-        try checkFocus(model.stripChoices[model.cursor].hint, held: assignment, value: "已选用")
-        try pick("默认", in: model)
-        let level = model.stripChoices[model.cursor].hint
-        try press(124)
-        _ = try await raster("effort", regions: [22...764])
-        try checkFocus(model.stripChoices[model.cursor].hint, held: level, value: "已选用")
-        try pick("高", in: model)
+        _ = try await raster("assign", regions: [22...764, 820...1100])
+        try checkFocus(task.roles[target].title, held: task.roles[held].title, value: "已选用")
+        try button("确认分配")
+        try button("取消", activate: true)
+        try await wait { model.assignment == nil }
+        try check(!model.draft.dirty && model.selectedItem?.id == "kimi-code/k3.1-pro", "cancel staged an assignment")
+        try press(36)
+        for _ in 0..<target { try press(125) }
+        try stage("高", in: model)
         try check(model.draft.role("default")?.effort == "high", "effort not staged")
         try press(53)
         guard case .confirm(.discard) = model.strip else { throw InspectionFailure("no discard confirmation") }
         try press(36)
         try check(closed == 1 && refreshed == 0, "discard reached the server")
         let next = try await load(roles: true)
-        try check(next.appliedModel == "k3.2-flash" && next.draft.role("default")?.effort == "low",
+        try check(next.appliedModel == "kimi-code/k3.2-flash" && next.draft.role("default")?.effort == "low",
                   "discarded role persisted")
         try press(0, "n")
         try await enter("3bad", in: next)
@@ -297,9 +326,9 @@ private extension HubWindow {
         try press(36)
         try await wait { !next.filtering }
         try check(next.target == .assign("reviewer") && next.choices.count == 5, "custom role was not resolved")
-        try select("k3.1-pro", in: next)
+        try select("kimi-code/k3.1-pro", in: next)
         try press(36)
-        try pick("最高", in: next)
+        try stage("最高", in: next)
         try check(next.row == .role("reviewer") && next.draft.role("reviewer")?.effort == "max", "lost role after assignment")
         try press(0, "c")
         let joined = next.draft.rotation
@@ -312,6 +341,10 @@ private extension HubWindow {
         for _ in joined { try press(0, "[") }
         try check(next.draft.rotation.first == "reviewer", "rotation moved past first")
         try press(0, "t")
+        let level = next.stripChoices[next.cursor].hint
+        try press(124)
+        _ = try await raster("effort", regions: [22...764])
+        try checkFocus(next.stripChoices[next.cursor].hint, held: level, value: "已选用")
         try pick("继承", in: next)
         try check(next.draft.role("reviewer")?.effort == nil, "inherit stored a literal")
         try press(0, "t")
@@ -327,13 +360,15 @@ private extension HubWindow {
         let model = try await load(roles: true)
         try move(to: .role("advisor"), in: model)
         try await wait { model.advisor != nil }
-        try check(model.draft.role("advisor")?.selector == "kimi-code/k3.1-pro" &&
-            model.advisor?.configured == .flag(true) && model.advisor?.effective == nil &&
-            model.advisorDetail.contains("单独计量"), "missing policy or metering notice")
+        guard case let .flag(configured) = model.advisor?.configured,
+              model.draft.role("advisor")?.selector == "kimi-code/k3.1-pro" else {
+            throw InspectionFailure("missing SDK advisor setting or role")
+        }
+        try check(model.advisorDetail.contains("单独计量"), "missing advisor metering notice")
         _ = try await raster("advisor", regions: [215...720, 831...1096])
         try button("查看策略设置", activate: true)
         try await wait { self.destination == .settings }
-        return ["status": model.advisorStatus, "changes": refreshed] as [String: Any]
+        return ["configured": configured, "changes": refreshed] as [String: Any]
     }
 
     func pending() async throws -> Any {
@@ -342,9 +377,9 @@ private extension HubWindow {
         try await enter("reviewer", in: model)
         try press(36)
         try await wait { !model.filtering }
-        try select("k3.2-flash", in: model)
+        try select("kimi-code/k3.2-flash", in: model)
         try press(36)
-        try pick("低", in: model)
+        try stage("低", in: model)
         try press(0, "c")
         let order = model.draft.rotation
         try press(0, "p")
@@ -369,13 +404,13 @@ private extension HubWindow {
             try press(36)
             model.search("k3.2")
             try await wait { !model.filtering }
-            try check(model.choices.map(\.id) == ["k3.2-flash"], "early search dropped role eligibility")
+            try check(model.choices.map(\.id) == ["kimi-code/k3.2-flash"], "early search dropped role eligibility")
             model.search("")
             try await wait { !model.filtering }
             try check(model.choices.count == 5, "clear did not restore the role catalog")
-            try select("k3.2-flash", in: model)
+            try select("kimi-code/k3.2-flash", in: model)
             try press(36)
-            try pick("低", in: model)
+            try stage("低", in: model)
             try press(0, "c")
             try press(0, "f")
             try await wait { !model.filtering }
@@ -402,14 +437,15 @@ private extension HubWindow {
     func chains() async throws -> Any {
         let role = ModelCenter.Owner(.role, "default")
         let model = try await load(roles: true)
-        try check(model.draft.policy == true, "operator fallback grant missing")
+        try check(model.draft.policy == true, "SDK fallback setting missing")
         try press(0, "f")
-        try check(model.target == .backup(role, nil) && model.choices.map(\.id) == ["k3.1-pro"],
-                  "F did not filter to the permitted edge")
+        try check(model.target == .backup(role, nil), "F did not open the role chain editor")
+        try select("kimi-code/k3.1-pro", in: model)
         try press(36)
-        try check(model.row == .backup(role, 0) && model.draft.targets(role) == [.init("k3.1-pro")],
+        try check(model.row == .backup(role, 0) && model.draft.targets(role) == [.init("kimi-code/k3.1-pro")],
                   "unset effort was not inherited")
         try press(0, "f")
+        try select("kimi-code/k3.1-pro", in: model)
         try press(36)
         try check(model.stripChoices.first?.title == "继承" && model.stripChoices.first?.disabled == true &&
                   !model.stripChoices.contains { $0.title == "自动" }, "duplicate or auto backup accepted")
@@ -421,26 +457,25 @@ private extension HubWindow {
         try check(model.row == .backup(role, 0) && model.draft.targets(role).map(\.effort) == ["low", nil],
                   "wrong chain order or moved past start")
         try press(0, "x")
-        try check(model.draft.targets(role) == [.init("k3.1-pro")], "removed more than one backup")
+        try check(model.draft.targets(role) == [.init("kimi-code/k3.1-pro")], "removed more than one backup")
         try press(0, "t")
         try pick("高", in: model)
-        let origin = ModelCenter.Owner(.model, "gpt-5.4-mini")
+        let origin = ModelCenter.Owner(.model, "openai/gpt-5.4-mini")
         try move(to: .newChain, in: model)
         try press(36)
         try check(model.target == .protect, "new chain skipped source selection")
         try select(origin.id, in: model)
         try press(36)
         try pick("为 openai/gpt-5.4-mini 设置备用", in: model)
-        try check(Set(model.choices.map(\.id)) == ["gpt-4", "gpt-4.1-nano"], "crossed provider")
-        try select("gpt-4", in: model)
+        try select("openai/gpt-4", in: model)
         try press(36)
         try press(0, "f")
-        try select("gpt-4", in: model)
+        try select("openai/gpt-4", in: model)
         try press(36)
-        try check(model.message != nil && model.draft.targets(origin) == [.init("gpt-4")],
+        try check(model.message != nil && model.draft.targets(origin) == [.init("openai/gpt-4")],
                   "duplicate backup changed the chain")
-        try select("gpt-4.1-nano", in: model)
-        try check(model.message == nil && model.draft.targets(origin) == [.init("gpt-4")],
+        try select("openai/gpt-4.1-nano", in: model)
+        try check(model.message == nil && model.draft.targets(origin) == [.init("openai/gpt-4")],
                   "a valid backup still shows the previous candidate's error")
         try press(36)
         try press(0, "[")
@@ -448,7 +483,7 @@ private extension HubWindow {
         try press(0, "x")
         guard case .confirm(.removeChain) = model.strip else { throw InspectionFailure("missing whole-chain confirmation") }
         try press(53)
-        try check(model.draft.targets(origin).map(\.model) == ["gpt-4.1-nano", "gpt-4"], "cancel deleted a chain")
+        try check(model.draft.targets(origin).map(\.model) == ["openai/gpt-4.1-nano", "openai/gpt-4"], "cancel deleted a chain")
         model.setPolicy(false)
         _ = try await raster("chain", regions: [208...721, 823...1102])
         try await apply(model)
@@ -457,7 +492,7 @@ private extension HubWindow {
 
     func restore() async throws -> Any {
         let model = try await load(roles: true)
-        let origin = ModelCenter.Owner(.model, "gpt-5.4-mini"), wildcard = ModelCenter.Owner(.provider, "openai")
+        let origin = ModelCenter.Owner(.model, "openai/gpt-5.4-mini"), wildcard = ModelCenter.Owner(.provider, "openai")
         try check(model.draft.policy == false && model.canAdd(origin), "disabled fallback locked out re-enabling")
         model.setPolicy(true)
         try move(to: .newChain, in: model)
@@ -465,12 +500,12 @@ private extension HubWindow {
         try select(origin.id, in: model)
         try press(36)
         try pick("为 openai/* 设置备用", in: model)
-        try select("gpt-4", in: model)
+        try select("openai/gpt-4", in: model)
         try press(36)
         try move(to: .chain(origin), in: model)
         try press(0, "x")
         try press(36)
-        try check(model.draft.targets(origin).isEmpty && model.draft.targets(wildcard) == [.init("gpt-4")],
+        try check(model.draft.targets(origin).isEmpty && model.draft.targets(wildcard) == [.init("openai/gpt-4")],
                   "whole-chain deletion leaked into the wildcard")
         try await apply(model)
         return model.draft.targets(wildcard).map(\.model)
@@ -580,7 +615,7 @@ private extension HubWindow {
         let model = try await load(roles: true)
         let personal = model.draft.names
         let name = "Personal"
-        try check(model.draft.group == name && model.appliedModel == "k3.1-pro" &&
+        try check(model.draft.group == name && model.appliedModel == "kimi-code/k3.1-pro" &&
             model.draft.role("default")?.effort == "high", "wrong starting preset")
         model.removePreset(name)
         try await wait { !model.previewBusy }
@@ -591,7 +626,7 @@ private extension HubWindow {
         try press(36)
         try check(model.draft.group == nil && model.draft.role("default")?.selector == "kimi-code/k3.2-flash" &&
             model.draft.role("default")?.effort == "low", "deleted preset survived in role preview")
-        try check(model.appliedModel == "k3.1-pro" && model.draft.dirty && refreshed == 0, "premature switch")
+        try check(model.appliedModel == "kimi-code/k3.1-pro" && model.draft.dirty && refreshed == 0, "premature switch")
         try await apply(model)
         return personal
     }
@@ -624,26 +659,20 @@ private extension HubWindow {
 }
 
 private extension HubWindow {
-    func welcome(locked: Bool) async throws -> Any {
+    func welcome() async throws -> Any {
         let center = try await load(roles: true)
-        try check(session.selection == nil && claims == 0 && center.page?.writable == !locked, "incorrect welcome grant")
-        try check(center.editable == !locked, "project read-only was bypassed without a conversation")
+        try check(session.selection == nil && claims == 0 && center.editable, "welcome browsing claimed a conversation")
         try press(0, "n")
-        try check((center.strip == nil) == locked && !center.draft.dirty && claims == 0, "welcome editor bypassed grant")
-        if !locked { try press(53) }
+        try check(center.strip != nil && !center.draft.dirty && claims == 0, "welcome editor claimed a conversation")
+        try press(53)
         try press(53)
         try check(closed == 1 && claims == 0 && session.selection == nil, "browsing claimed a conversation")
         let menu = try await load(action: "switch", name: "Team")
         try await wait { !menu.previewBusy }
-        try check(menu.editable == !locked && menu.previewed?.id == "Team" && claims == 0, "welcome preset permission")
+        try check(menu.editable && menu.previewed?.id == "Team" && claims == 0, "welcome preset preview claimed a conversation")
         try press(36)
-        if locked {
-            try check(!menu.saving && !menu.draft.dirty && claims == 0 && session.selection == nil && refreshed == 0,
-                      "read-only preset requested a lease")
-        } else {
-            try await wait { self.closed == 2 || menu.stale }
-            try check(!menu.stale && claims == 1 && refreshed == 1 && session.selection == "hub", "welcome apply failed")
-        }
+        try await wait { self.closed == 2 || menu.stale }
+        try check(!menu.stale && claims == 1 && refreshed == 1 && session.selection == "hub", "welcome apply failed")
         return ["claims": claims, "changed": refreshed == 1] as [String: Any]
     }
 
@@ -664,23 +693,21 @@ private extension HubWindow {
         return presets.draft.names
     }
 
-    func revoke() async throws -> Any {
+    func staleScope() async throws -> Any {
         let model = try await load(roles: true)
         try press(0, "f")
+        try select("kimi-code/k3.1-pro", in: model)
         try press(36)
         try check(model.draft.dirty && model.draft.policy == true, "no pending edit")
-        try Data().write(to: root.appendingPathComponent("model-grant-request"))
-        try await wait { FileManager.default.fileExists(atPath: self.root.appendingPathComponent("model-grant-revoked").path) }
+        try Data().write(to: root.appendingPathComponent("model-scope-request"))
+        try await wait { FileManager.default.fileExists(atPath: self.root.appendingPathComponent("model-scope-changed").path) }
         try press(36, "\r", .command)
         try await wait { model.stale || self.closed > 0 }
-        try check(model.stale && refreshed == 0 && closed == 0, "revoked change accepted")
+        try check(model.stale && refreshed == 0 && closed == 0, "stale change accepted")
         model.reload()
         try await wait { !model.loading }
-        try check(!model.stale && !model.draft.dirty && model.draft.policy == nil &&
-                  model.page?.items.map(\.id) == ["k3.2-flash"], "stale items survived reload")
-        model.setPolicy(true)
-        try press(0, "f")
-        try check(!model.draft.dirty && model.target == nil, "re-enabled unauthorized fallback")
+        try check(!model.stale && !model.draft.dirty && model.draft.policy == true &&
+                  model.page?.items.map(\.id) == ["kimi-code/k3.2-flash"], "stale items survived reload")
         try press(15, "r", .option)
         model.search("k3.2")
         try await Task.sleep(for: .milliseconds(185))

@@ -7,7 +7,6 @@ public struct SettingsListing: Sendable {
     public let writable: Bool
     public let tabs: [String]
     public let items: [SettingRow]
-    public let restrictions: [ToolRestriction]
 
     public func visible(tab: String? = nil) -> [SettingRow] {
         items.filter { $0.visible && (tab == nil || $0.tab == tab) }
@@ -52,7 +51,7 @@ public final class SettingsBrowser {
             if page.next == nil {
                 guard rows.count == page.total else { throw ClientError.invalidFrame }
                 return SettingsListing(revision: page.revision, writable: page.writable, tabs: page.tabs,
-                                       items: rows, restrictions: page.restrictions)
+                                       items: rows)
             }
             cursor = page
         } while true
@@ -94,7 +93,7 @@ public final class SettingsBrowser {
         let found = try await read(active, revision: listing.revision, ticket: pending, query: query, request: request)
         let visible = listing.visible()
         let rows = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
-        guard found.tabs == listing.tabs, found.restrictions == listing.restrictions,
+        guard found.tabs == listing.tabs,
               found.writable == listing.writable, found.items.allSatisfy({ rows[$0.id] == $0 }) else {
             throw ClientError.invalidFrame
         }
@@ -116,15 +115,9 @@ public final class SettingsBrowser {
             guard candidate.tabs == current.tabs, candidate.items.map(\.id) == current.items.map(\.id)
             else { throw ClientError.invalidFrame }
             for change in changes {
-                if let tool = change.tool {
-                    guard let rule = candidate.restrictions.first(where: { $0.tool == tool }),
-                          rule.restriction.map({ PreferenceValue.option($0.rawValue) }) == change.value
-                    else { throw ClientError.invalidFrame }
-                } else {
-                    guard let row = candidate.items.first(where: { $0.id == change.key }),
-                          row.access == .setting, row.stored == (change.reset != true),
-                          row.visible || change.reset == true else { throw ClientError.invalidFrame }
-                }
+                guard let row = candidate.items.first(where: { $0.id == change.key }),
+                      row.access == .setting, row.stored == (change.reset != true),
+                      row.visible || change.reset == true else { throw ClientError.invalidFrame }
             }
             preview = candidate
             pending = ticket

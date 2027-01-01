@@ -2,13 +2,12 @@ import AppKit
 
 @MainActor
 extension Workspace {
-    typealias ChooseProject = (NSWindow, URL, @escaping (URL?) -> Void) -> Void
+    typealias ChooseWorkspace = (NSWindow, URL, @escaping (URL?) -> Void) -> Void
 
     private static func openFolder(in window: NSWindow, root: URL, completion: @escaping (URL?) -> Void) {
         let panel = NSOpenPanel()
-        panel.title = "打开本地回环项目"
-        panel.message = "仅限已授权的本地项目目录。将在新窗口打开，写入前需要确认。"
-        panel.prompt = "打开项目"
+        panel.title = "打开工作区"
+        panel.prompt = "打开"
         panel.directoryURL = root
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -18,27 +17,26 @@ extension Workspace {
         panel.beginSheetModal(for: window) { response in completion(response == .OK ? panel.url : nil) }
     }
 
-    func bindProjectPicker(_ grant: ServiceLaunch, choose: ChooseProject? = nil,
-                           open: @escaping (ServiceLaunch) -> Void) {
-        guard grant.projectPort != nil else { return }
+    func bindWorkspacePicker(_ launch: ServiceLaunch, choose: ChooseWorkspace? = nil,
+                             open: @escaping (ServiceLaunch) -> Void) {
         let action: () -> Void = { [weak self] in
             guard let self, let window, window.attachedSheet == nil, !editor.input.hasMarkedText(),
                   state.approval == nil, state.review == nil else { return }
             completions.dismiss()
-            (choose ?? Self.openFolder)(window, grant.workspace) { [weak self, weak window] url in
+            (choose ?? Self.openFolder)(window, launch.workspace) { [weak self, weak window] url in
                 guard let self, let window, self.window === window else { return }
                 guard let url else {
                     if editor.input.isEditable { window.makeFirstResponder(editor.input) }
                     return
                 }
-                do { open(try grant.selectingProject(url)) }
-                catch { self.error.present("请选择已授权目录内的真实项目文件夹，不能使用替身或符号链接。") }
+                do { open(try launch.selectingWorkspace(url)) }
+                catch { self.error.present("请选择可访问的工作区文件夹。") }
             }
         }
-        sidebar.onProject = action
+        sidebar.onWorkspace = action
         let label = editor.workspace
-        let button = Action(look, "打开本地回环项目…")
-        button.toolTip = (label.toolTip ?? label.value) + "\n在新窗口打开本地回环项目…"
+        let button = Action(look, "打开工作区…")
+        button.toolTip = (label.toolTip ?? label.value) + "\n在新窗口打开工作区…"
         button.perform = action
         button.frame = label.bounds
         button.autoresizingMask = [.width, .height]

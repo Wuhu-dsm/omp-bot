@@ -38,7 +38,7 @@ test("distinguish automatic asides explicit steering and main drafts on return",
 });
 
 test("protect a synthetic paste only after explicit consent at the same selection", async () => {
-  expect(await windowCase("inspect-input-protected")).toEqual(["迟到", "", "数据源"]);
+  expect(await windowCase("inspect-input-protected")).toEqual([true, true, true]);
 });
 
 test("discard predictions on edits selection changes and focus loss", async () => {
@@ -46,7 +46,7 @@ test("discard predictions on edits selection changes and focus loss", async () =
 });
 
 test("cycle reference tabs in both directions without stale or disabled inserts", async () => {
-  const keys = ["file", "m", "chat", "git", "int", "ssh", "s"];
+  const keys = ["file", "m", "chat", "git", "int", "ssh"];
   expect(await windowCase("inspect-input-references")).toEqual([keys, [...keys.slice(1).reverse(), "file"]]);
 });
 

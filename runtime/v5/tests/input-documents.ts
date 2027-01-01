@@ -44,7 +44,7 @@ export async function desktopDocuments() {
     expect(journal.filter(row => row.message?.role === "user")).toHaveLength(1);
     expect(journal.filter(row => row.message?.toolCallId === call.id)).toHaveLength(1);
     count = sent.length;
-  }, { tools: ["read"], prepare(p) {
+  }, { prepare(p) {
     const folder = join(p.root, directory);
     mkdirSync(folder);
     writeFileSync(join(folder, name), local);

@@ -13,7 +13,7 @@
 | 客户端请求 | 结果要点 | 写入与重试规则 |
 | --- | --- | --- |
 | `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
-| `commands.list` | `commands` 仅含规范名、别名、参数能力、SDK 预设子命令及其参数标记、来源类别和禁用原因，不含参数、原文或路径 | 需 `desktop` 和 `models`，从设置只读快照发现，不打开运行会话。日常个人会话与项目会话按 SDK 目录返回可选项，既有本地动作由桌面保留。 |
+| `commands.list` | `commands` 仅含规范名、别名、参数能力、SDK 预设子命令及其参数标记、来源类别和禁用原因，不含参数、原文或路径 | 需 `desktop` 和 `models`，从设置只读快照发现，不打开运行会话。会话按 SDK 目录返回可选项，既有本地动作由桌面保留。 |
 | `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。最新待发项在派发前撤回时，可带 `summaryState` 供侧栏显示该会话此前最近一项未撤回任务的状态。 |
 | `sessions.edit` | `conversation` 及 `access` 为 `edit`、`observe` 或 `locked` | 桌面端选中会话。每个连接只持有一项编辑权。传空释放，传 `takeover: true` 显式接管。锁定时不能接管。 |
 | `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列。任务状态和侧栏状态可更新。新增提交刷新后可见。 |
@@ -27,7 +27,7 @@
 | `settings.view` | 可选 `tab`、`query`，续页带回 `revision` 和 `offset`。预览另带当前连接的 `preview` 确认号和原 `revision`，各页回显该号。返回当前结果总数 `total`、十个页签、各行所属页与组、条件、来源、可公开的标量、实际消费者、重载时机与写入范围。内部项单列 `internal` | 需 `desktop`、`preferences`。区分声明初值、配置层与实际生效值。不得返回密钥、私有路径、任意字符串或 SDK 对象。 |
 | `settings.shortcuts` | 六项原生动作的录制按键，可只传改动。返回 SDK 规范化的键号、原生事件字段、各项默认按键、只读快选和反向轮换按键，不接收任意动作或路径 | 需 `desktop`、`preferences`。只读，不改 SDK 终端快捷键。录制、冲突、恢复和持久化限本机偏好。 |
 | `settings.stage` | 发回 `revision` 和一至 64 条 `edits`。每条指定 `key` 及标量 `value` 或 `reset: true`。收紧工具权限另带 `tool`。同一目标不得重复。原序返回整批变更、一次性确认号和到期时刻 | 同上。写入只能针对候选中可编辑的可见项。重置只能移除原先已存且可见的覆盖。新批次替换旧预览。策略、专用、文件和只读项禁用通用改写。工具只可限制已授权范围。 |
-| `settings.finish` | `token`、`confirm`。返回是否应用和当前版本。取消无写入 | 同上。核对原连接、编辑权、配置域、授权和版本。整批确认后才原子发布单个 SDK 偏好文件。账号、命名密钥和原生偏好独立确认。过期、重启或重放不沿用旧许可。 |
+| `settings.finish` | `token`、`confirm`。返回是否应用和当前版本。取消无写入 | 同上。核对原连接、编辑权、配置域、授权和版本。整批确认后才原子发布单个 SDK 偏好文件。账号与原生偏好独立确认。过期、重启或重放不沿用旧许可。 |
 | `providers.list` | 可选 `conversation` | 协商 `desktop` 和 `providers` 后返回获准供应商、HTTPS 源、认证方式、账号别名、有效期、可用状态和会话选择。`unavailable` 表示已授权身份仍有效，但无法满足当前 SDK 账号策略。不返回内部凭据编号、密钥、电子邮件、路径和令牌。 |
 | `providers.custom` | 空参数。返回 SDK 协议候选、私有配置版本、编辑权、供应商地址、模型及密钥保存状态 | 需 `desktop` 与 `providers`，使用普通个人入口。只读取本域 SDK 配置。 |
 | `providers.configureCustom` | `conversation`、`revision` 和新增、编辑或删除操作。新增或编辑填写供应商参数和模型。密钥可省略以保留，填值以替换，或用 `null` 关闭密钥认证 | 当前编辑窗口提交，服务校验版本后发布 SDK 配置。返回刷新目录，密钥值只用于写入和获准模型请求。 |
@@ -38,9 +38,6 @@
 | `providers.logout` | 同登录，另需 `scope`。仅本地移除使用 `local`，另请求远端撤销使用 `remote` | 核对原账号、供应商和版本。本地退出返回 `signedOut` 与 `remote: notRequested`。当前无远端授权，`remote` 被拒，不能替换为本地退出。 |
 | `providers.cancel` | `conversation` 和 `account`。个人 OAuth 验收域可附本次 `attempt`。返回 `cancelled` | 只取消当前连接匹配的登录。断线、切换编辑或授权变化都不能激活未完成的身份。 |
 | `providers.choose` | `conversation`、`provider`、可选 `account` 与 `model` | 另需会话编辑权。固定同供应商获准身份，省略账号回到 SDK 自动分配。失权后禁止以其他账号代发。单独改模型须协商 `models`。 |
-| `secrets.list` | 仅限隔离项目显式协商 `desktop`、`namedSecrets` 的当前编辑会话，传 `conversation`。返回操作员允许的别名和可用操作、版本 | 与供应商凭据及保护粘贴授权分离。仅读取已批准的合成来源，不返回任何密钥或私有路径。 |
-| `secrets.stage` | `conversation`、`revision`、`title`、`action`。操作限 `add`、`remove` 和 `delegate`。返回原意图、一次性确认号和到期时刻 | 同上。管理许可不得代替委托许可。委托另需 `editor` 与本域的保护输入授权。 |
-| `secrets.finish` | `token`、`confirm`。返回是否应用和版本。确认委托后另给当前会话的保护句柄 | 原连接、编辑权、作用域、凭据版本和原许可均需有效。取消和重放无写入，不在普通请求中传原值。 |
 | `models.browse` | 可选 `conversation`、`provider`、`role`、`kind`、`query`、`preset` 和 `selector` | 另协商 `models` 和 `modelCenter`。只读查询 SDK 角色、模型目录、筛选、速度和价格图表。欢迎页 `writable` 需通过对应数据域的写入策略，允许起草但不获得会话租约。提交前再次检查目标会话写权、策略与修订。`selector` 将选模命令的参数交由 SDK 解析，`match` 仅返回获准候选的标识与可用档位，丢弃诊断原文。传预设名时可取该预设的角色、档位和是否可用。当前预设与尚未保存的编辑分别标为 `active` 和 `modified`。图像生成类型与图片输入能力分开，没有数据的数值省略。档位沿用 SDK 的思考条，跨模型预览只返回需调整的 `clamped` 映射，值限于当前行支持的档位。 |
 | `models.configure` | `conversation`、`revision`、`change`、`confirm`，可选 `scope` | 需模型中心、编辑权与可写的项目偏好。确认前复核会话与配置版本。角色分配和预设启用或退出默认作用于会话。显式 `desktop` 才修改桌面默认项。轮换表、备用策略、有序备用链和保存或删除预设只接收桌面域，同名覆盖还要求 `overwrite=true` 且为桌面自建。未交付的会话编辑随首个成功投递清理，在当前 SDK 分支恢复。 |
 | `models.cycle` | `conversation`、`direction` | 需模型中心与编辑权。SDK 按获准角色前后轮换，返回新的会话选择。活动角色变更保留原预设与其他角色分配。无可选项时不改原值。 |
@@ -49,8 +46,8 @@
 | `models.reset` | `conversation` | 权限同上。清除会话覆盖，重新取项目或隔离配置的有效选择。 |
 | `asides.routing` | `automatic` 与允许的侧问文件命令名 `files` | 仅桌面连接。读取路由不创建侧问，不调用模型。 |
 | `attachments.read` | 记录内指定附件的字节块、媒体类型与摘要 | 只读。按同一记录和偏移续取，拒绝任意文件路径。 |
-| `sessions.checkout` | 任务摘要与 `duplicate` | 调度写操作。要求目标和版本，丢失应答原样重发。显式摘要 `summarize: true` 要求项目会话和 `sessionActions`。 |
-| `sessions.manage` | 任务摘要与 `duplicate` | 要求 `desktop`、`sessionActions`、项目会话编辑权、`version` 和 `request`。`operation` 取 `fresh`、`clear`、`reload`、`shake`、`compact`、`handoff` 或 `extended-context`，`argument` 为操作参数。按会话串行执行，失联后先查任务。 |
+| `sessions.checkout` | 任务摘要与 `duplicate` | 调度写操作。要求目标和版本，丢失应答原样重发。显式摘要 `summarize: true` 要求编辑权和 `sessionActions`。 |
+| `sessions.manage` | 任务摘要与 `duplicate` | 要求 `desktop`、`sessionActions`、会话编辑权、`version` 和 `request`。`operation` 取 `fresh`、`clear`、`reload`、`shake`、`compact`、`handoff` 或 `extended-context`，`argument` 为操作参数。按会话串行执行，失联后先查任务。 |
 | `runs.submit` | 任务摘要与 `duplicate` | 持久受理。同意图重发使用原 `request`。需 `modelCenter` 的可选 `taskModel` 限项目授权目录，随主轮或后续排队轮锁定，拒绝插话改写。只给 SDK 运行时任务覆盖，不写入配置、不授予委派。一次性 `model` 和 `effort` 经授权目录验证后随受理结果固化，排队后再验实际目标和图像能力。未授权目标返回 `not_configured`，不得切换凭据域。忙态单问号侧问可附 `working: true`，须有未提升的话题绑定。 |
 | `queue.list` | `items` 与可选的当前执行摘要 `active` | 需 `desktop`、`queue` 和会话编辑权。待发项包括 `id`、`text`、`images` 数量和 `mode`。 |
 | `queue.add` | 最新待发清单 | 与 `runs.submit` 同一请求和图片规则，另需 `mode` 为 `steer` 或 `followUp`。断线先以原 `request` 调用 `runs.lookup`。 |
@@ -67,22 +64,20 @@
 | `mcp.prompt` | `conversation`、`server`、`generation`、`prompt`、`tokens` | 同上，限空闲且代次匹配的受权服务。仅返回文本预览。不写历史，采用另走 `runs.submit`。 |
 | `mcp.reconnect` | `conversation`、`server`、`generation` | 需同一编辑权与空闲授权会话。重启指定服务并同步资源、提示、指令和工具，返回新代次目录。旧代次不得继续操作。 |
 | `tools.list` | `conversation` | 需 `desktop` 与 `tools`。只读本会话当前任务的工具快照，无任务时返回空 `items`，不启动 Runner。 |
-| `tools.revoke` | `conversation` | 需项目模式、`desktop`、`tools` 和编辑权。撤回当前会话许可及等待中的请求。处于准备阶段时，撤权同时约束已认领的任务和执行代次，其他会话与后续新尝试不继承。确认处置后返回 `revoked: true`。没有回执时不得推断成功。 |
+| `tools.revoke` | `conversation` | 需 `desktop`、`tools` 和编辑权。退役当前会话的受控 MCP、保护引用及等待中的应答。处于准备阶段时，撤权同时约束已认领的任务和执行代次，其他会话与后续新尝试不继承。确认处置后返回 `revoked: true`。没有回执时不得推断成功。 |
 | `approvals.focus` | 当前连接可应答的会话或 `null` | 只改连接路由。切走使旧应答权失效。 |
 | `runs.review` | 核对证据、近期审批、重试资格和短时票据 | 不改任务。重新核对使该连接上一次的票据失效。 |
 | `runs.resolve` | 任务号、决定号、动作和 `duplicate` | 决定与状态迁移同一事务。丢失应答只重发原决定。 |
 | `service.stop` | `stopping` 与在途的 `active` | 停止新受理，保留排队和在途任务。仅桌面连接。 |
 | `asides.list` | 可选游标 `before` | 桌面端按最新话题分页，返回绑定的主会话、标题、便笺、分支状态与隔离配置的 `steeringTarget` 是否为 aside。 |
 | `asides.save` | `id`、`conversation`、`title`、`note`、`branch` | 限主会话编辑方，已绑定的话题不能改归属。分支沿用独立 SDK 会话。便笺仅留在产品库，确认转交走以侧问回复任务 ID 去重的 `runs.submit`。 |
-| `editor.protect` | `conversation`、`title`、`value` | 仅隔离项目且操作方显式允许 `protectedInput`，仅限当前桌面编辑方。只在本机受限连接处理，返回显示名 `title` 和随机句柄 `grant`。空名为临时引用。命名后同值可再用，同名异值拒绝。未获授权不得降级粘贴原文。 |
-| `editor.protected` | 可选 `conversation` | 无会话只检查是否允许保护，返回 `enabled` 与空列表。指定会话时限当前编辑方，`items` 只列当前授权代次具名引用的 `title`、`grant`。 |
 | `editor.complete` | `scope` 为 file、git 或 chat，`query` | 文件返回工作区相对名字，Git 返回 SDK 本地引用 URI，拒绝路径越界和隐藏文件，不读正文。chat 按选中产品会话 ID 查该域现有绑定，仅返回 `session://<sdk id>` 或空数组，不读会话正文、不启动 Runner。 |
-| `editor.mentions` | `token` 为光标前的 @ 片段，`scope` 为可选分类锁，`conversation` 可选且仅编辑方在已协商工具时读取在用集成的目录代次，`sessions` 仅含可见会话 ID 和安全标题，`aliases` 仅为别名，`protectAlias` 传安全名称或为空以申请匿名别名 | 返回 SDK 当前分类、非空查询词 `typed` 和至多 60 项的类型、标题、说明、可用的 SDK 模型指标、原文、补全结果和目录标记。保护提交另返回请求名称及 SDK 规范 ID，原文不进入补全接口。服务端核对会话绑定，执行前复核所选目标。只读、无模型调用。 |
+| `editor.mentions` | `token` 为光标前的 @ 片段，`scope` 为可选分类锁，`conversation` 可选且仅编辑方在已协商工具时读取在用集成的目录代次，`sessions` 仅含可见会话 ID 和安全标题 | 返回 SDK 当前分类、非空查询词 `typed` 和至多 60 项的类型、标题、说明、可用的 SDK 模型指标、原文、补全结果和目录标记。服务端核对会话绑定，执行前复核所选目标。只读、无模型调用。 |
 | `editor.predict` | `before`、`prefix` | 本地原生词预测。无匹配返回空对象。 |
 | `editor.sentence` | `conversation`、`turn` 和 `allowCharge: true` | 仅在用户显式启用后对最新已完成轮次请求一次 OMP 临时预测。要求编辑权与驻留会话，不写主历史。当前仅支持隔离回环，Kimi 的凭据域禁用模型侧流。 |
 | `editor.feedback` | `ticket`、`accepted` | 只承认本连接最近一个预测的票据一次。切换会话、编辑授权或失去焦点即失效，迟到的预测不顶替新票。本机词预测反馈持久化，整句只确认本次采纳或拒绝。 |
 | `usage.dashboard` | `refresh` 布尔值，桌面协商 `usageDashboard` 后仅显式打开或刷新。另协商 `usageDetails` 才可传 `details: true` | 按绑定日志读 53 周活动，缺报记 `partial`。仅获准的供应商只读端点可查询。普通打开最久缓存 60 秒，跨配额周期、凭据变化或刷新时重读。无能力为 `unsupported`，失权或失败为 `unavailable`。明细见[用量与账号](#用量与账号)。 顾问请求按实收模型进入总量，`details.advisors` 单列子集，不能二次合计。 |
-| `service.info` | 配置、模型名、可选 `vision: true` 和 `project: true`、工作区、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。日常个人启动与项目启动都公开 SDK 会话能力，工具调用需确认。有获准候选时可以改选。默认角色不可用则省略模型名，在用户明确选择前禁止发送。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
+| `service.info` | 配置、模型名、可选 `vision`、工作区、执行进程驻留、停止状态与在途数量 | 仅桌面连接。无模型时可浏览。会话审批按 SDK 生效设置判定。有获准候选时可以改选。默认角色不可用则省略模型名，在用户明确选择前禁止发送。配置就绪只反映本地文件属性，远程可用性须以真实答复核对。 |
 | `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
 | `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
@@ -102,7 +97,7 @@
 
 Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。普通客户端没有诊断或执行进程控制权限。
 
-本地 MCP 授权由项目外私有 `project.json` 的 `mcp.servers` 决定。服务仅限固定的 `alpha` 和 `beta`。项目的工具允许列表和拒绝策略进一步收窄可见范围。`mcp.catalog` 的 `state` 为 `inactive`、`disabled`、`loading`、`ready` 或 `revoked`。`servers` 逐项返回 `name`、`status`、`tools`、`resources`、`prompts` 及可用的 `instructions`。仅有授权管理器时附 `generation`。服务处于发现中时只公布已注册的条目。`tools.revoke` 同时取消待审批调用、断开服务并废止目录代次。目录和预览均不授予模型调用许可。模型实际调用工具和读取资源须另行逐次审批。
+MCP 由锁定 SDK 读取配置、发现来源并注册工具。桌面只展示当前 SDK 会话的服务目录和连接状态。重连及提示预览按当前会话编辑权和目录代次校验。
 
 项目工具按 `tools` 能力协商。`tool.changed` 的 `id`、`conversation`、`toolCallId`、`tool`、`seq`、`state`、`summary` 分别标识任务、会话、原 SDK 调用、公开类型、递增序号、状态和短摘要。状态为 `arguments`、`running`、`progress`、`completed`、`failed` 或 `blocked`。进度中不传参数正文、原始输出、路径、私密思考或授权令牌。工具结束不代表任务结束。重连先取 `tools.list`，按任务和调用号合并，较新的序号优先。`items` 保留最多 64 个调用各自的最后状态。可选的 `paused`、`pauses`、`retrying` 表示暂歇、累计暂歇次数和重试状态。可选的 `inventory` 分列 `registered`、`enabled`、`active`、`mounted`，不能把注册数当作模型实际可用性。已结束任务改读正式历史和附件。若 SDK 返回诊断服务不可用，历史的 `tool.unavailable: true` 单独标示，保留原结果的错误位。
 
@@ -112,7 +107,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 `details.timeZone` 是热力图的本地时区。个人授权域的 `quota` 只含供应商、查询时刻、SDK 原单位和已报告的数值、周期、重置时刻及可选重置权益。时间戳和时长以毫秒计。缺报省略该值，未知单位保留 `unknown`。打开与刷新都不兑换权益。当前无重置端点授权。
 
-项目域的 `policy` 只展示操作员配置对有效合成账号的 SDK 匹配结果，不上传私有选择器。保留授权顺序，优先级不代表本轮实际选择。`attribution` 仅统计完成证据可核对且仍获准的账号和模型，按最终助手消息计数。未归属的请求仍保留在总体热力图，不能把会话累计计数再加一遍。`budgets` 按模型显示主轮限额与账本剩余额度，单位为 `turns`。剩余为零时 `paused` 为真。服务商限流与项目限额分别检查。跨域读取、未协商明细和请求夹带兑换动作均不得触发额度查询。
+详情中的 `attribution` 按 SDK 完成证据和当前注册账号聚合。其他活动继续反映在总量与日维度统计中。额度窗口由 SDK 返回，实测零值和缺报分别展示。
 
 ### 失败时的客户端动作
 
@@ -125,7 +120,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 | `history_unavailable`、`attachment_unavailable`、`not_found` | 区分原文件不可用、资源不可用与未找到目标。不能静默创建空会话。 |
 | `invalid_branch`、`bad_offset`、`invalid_query` | 重新选择可见路径或修正参数。无效请求不自动重发。 |
 | `runner_unavailable` | 执行组件缺失或连续启动失败。缺少启动配置时拒绝新受理。已排队但未派发的任务保留原文，人工重试不能覆写旧的不确定结果。 |
-| `unsupported_effort`、`quota_exceeded` | 不支持该档位或额度已用尽。保留草稿，按当前目录重新选择，不自动重发。 |
+| `unsupported_effort` | SDK 不支持该档位。保留草稿，按当前目录重新选择，不自动重发。 |
 | `read_only` | 编辑权变更或外部写锁。保留草稿，不自动提交或接管。 |
 | `stopping`、`not_configured` | 服务停止中或没有配置模型。保留草稿，禁止自动提交。 |
 | `capability_required`、`forbidden` | 未协商或无权限，禁止自动回退重试。 |
@@ -160,10 +155,10 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 ### 审批只限原调用
 
-1. 每个连接通过 `approvals.focus` 声明当前会话。没有可应答窗口时传 `conversation: null`。桌面连接仅在持有编辑权且声明焦点时接收审批。旧回环连接仅在没有桌面编辑者时参与分配。项目审批只投递给协商工具能力的连接。正式客户端应在握手后立即同步焦点，先核对会话归属才展示。单纯读取快照不会改变焦点或审批。
+1. 每个连接通过 `approvals.focus` 声明当前会话。没有可应答窗口时传 `conversation: null`。桌面连接仅在持有编辑权且声明焦点时接收审批。工具审批只投递给协商对应能力的连接。正式客户端应在握手后立即同步焦点，先核对会话归属才展示。单纯读取快照不会改变焦点或审批。
 2. `approval.request` 的 RPC `id` 是该次应答令牌，`params.id` 才是任务号。另有 `conversation`、`description` 和毫秒时间戳 `expires`。项目工具另含 `toolCallId`。同一任务的多个请求保留各自的回调与调用号，队首单独计时。优先分配给焦点匹配的发起者。切走、断线或原执行实例消失时丢弃旧令牌，不能跨连接回答。
-3. 以原 RPC `id` 回复 `result.decision` 为 `once` 或 `deny`。仅当请求提供 `session: true` 时可额外选择 `session`，限当前 SDK 会话中的受限命令。收到 `approval.closed` 关闭对应请求。收到 `approval.rejected` 不得自动补答。过期默认拒绝，已提交的同意只可重新投递给原进程中仍存在的同一尝试、同一回调。
-4. Server 从每次重新分配起对两种批准均保护 500 ms，拒绝可立即生效。真窗仍须从实际可见时起另行保证 500 ms，切回重计。当前断言证明服务端的时钟与旧令牌失效，未测绘制完成时刻。
+3. 以原 RPC `id` 回复 `result.decision` 为 `once` 或 `deny`。仅当请求提供 `session: true` 时可额外选择 `session`。SDK 还可提供 `params.grants`，每项携带原 `label` 与 `alwaysLabel` 及对应的不透明 `decision` 与 `alwaysDecision`。按所选标签原样提交该项应答号，Server 和 Runner 都只接收本次原调用提供的值。会话及跨会话记忆由 SDK 执行。收到 `approval.closed` 关闭对应请求。收到 `approval.rejected` 不得自动补答。过期默认拒绝，已提交的同意只可重新投递给原进程中仍存在的同一尝试、同一回调。
+4. Server 从每次重新分配起保护每种批准 500 ms，拒绝可立即生效。真窗仍须从实际可见时起另行保证 500 ms，切回重计。当前断言证明服务端的时钟与旧令牌失效，未测绘制完成时刻。
 
 对应 [IPC 实现](../../../runtime/v5/channel.ts)、[路由与审批](../../../runtime/v5/server/main.ts)、[任务接管](../../../runtime/v5/server/coordinator.ts)和[故障验证](../../../runtime/v5/tests/service.journey.test.ts)。
 
@@ -171,14 +166,11 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 
 窗口选中会话后，先用 `sessions.edit` 确认编辑权，成为编辑者且在前台时才发送审批焦点。切窗、断线和接管清掉旧授权。送出、切分支、取消、清除失败输入和人工核对也要在服务端校验持有者。会话文件有外部写锁时返回 `locked`，允许只读浏览。Server 只探测占用，Runner 执行前另取非阻塞排他锁，任务结束后释放。这里保护配合文件锁的写入者，未遵守锁约定的外部改写仍须按版本核对。
 
-旧隔离回环仅开放需要逐次批准的读取和受控 `bash`。受限 SDK 会话显式注册写入工具，只接受在当前工作区向 `approval-sentinel.txt` 追加一行 `OMP_APPROVED`。适配器校验原始参数，以追加和禁止跟随符号链接模式取得普通文件描述符，拒绝多硬链接。系统 Bash 仅执行固定输出，模型文本不进入解释器。拒绝、失效和交接都不自动重试。通用终端能力留给后续工具阶段。
-
-日常个人启动与 `--loopback --project` 都把工具注册交给锁定 SDK 默认集合。审批、目录和执行代次仍由宿主核对。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
+锁定 SDK 按有效设置注册工具并决定审批。宿主验证会话目录、应答归属和执行代次。工具详情与[完整的独立反例](../../manual-acceptance/m75.md)分层验证。
 
 ## 历史、搜索和附件
 
 - 项目引用按用户确认的原文和范围传递。模型引用以 `^` 加 SDK 的 `selector`，Git 引用为候选返回的 `git://` 串。集成引用仅选当前会话 `mcp.catalog` 已连接资源，使用 `mcp://` 加资源 URI 和 `reference.generation` 绑定原连接。发送前再核对范围、来源、授权与连接代次，不以选择代替读取审批，代次不进入 SDK 消息与模型请求。
-- 项目受保护粘贴只在明确选择后传给本机服务。引用使用 `reference.kind = s` 与显示名、当前编辑期的随机 `grant`。服务只在内存保存原值，待发仅保存引用。授权代次、会话、话题父链、编辑连接与句柄须全部匹配。执行前再次校验，授权成功才在本机 Runner 的本轮 SDK 会话中显式登记临时原子。此轮不对工具开放原值，只能独立发问或轮后发送。取消或失败后失效，成功后可在同一编辑期复用。撤销、改权、断开、重启或更新授权文件时不得按同名重新绑定。模型只看到 SDK 占位符，历史只显示别名，不提供原值回读。
 
 连接完成 `hello` 后使用逐行 JSON-RPC。单帧最多 512 KiB。通用响应按请求 ID 对应，每个调用有独立参数和结果。桌面用独立随机 ID 标识提交意图和人工决定，断线后重用原 ID，不能以提示正文代替。下列接口均不写产品库、不改 SDK 文件、不建立执行租约、不创建 Runner。查询有并发上限，调用端遇到 `read_busy` 时应退让，取消已不需要的连续翻页。
 
@@ -203,7 +195,7 @@ Server 推送 `tool.changed`、`sessions.access`、`run.changed`、`message.delt
 - OMP 自有 FTS 按词前缀查询物理记录，只覆盖用户与助手的部分文本，缺少活动分支与结果的精确条目标识。验收分别对照同语义子集和公开历史。产品检索以选定的父链和 SDK 原文为准，避免依赖异步索引的新鲜度。暂不向产品库加入全文索引。
 - `runs.submit`、`queue.add` 和 `queue.edit` 的 `chips` 使用原正文的 UTF-16 范围，须有序、不重叠、不得切开代理对。图片零宽，必须绑定唯一的零起始图片索引，折叠粘贴必须包含原文。仅有确实保留或上传的图片时可传空正文。未标注的旧图保留原顺序。每个新提交的图片块可携带独立的随机 UUIDv4 `imageKey`，同次提交不可重复，保留的队列图片沿用原键。Swift 只在本机按会话和键记录文件名，在 SDK 已确定的块索引上回显。键仅入本机队列与 SDK 展示标注，传给供应商前随整组标注移除。旧版无键记录按已有条目名称回显，不按正文、路径或文件摘要推断。
 - 非折叠粘贴中的控制前缀允许带一个不可见来源标记，用同一粘贴范围格式并设置 `verbatim: true`。前缀可编辑，删除后不再保留。排队与编辑沿用原范围，送交 SDK 时以不包裹的粘贴原子保存原文。该标记没有执行或读取权限，不是用户可见的折叠胶囊，不进入模型参数。
-- 选中引用才产生 `〔引用 #n〕` 标注。`reference` 仅含 `kind`（file、m、chat、git、int、ssh、s）和安全短标题 `title`（1–64 个 UTF-16 单元）。必须指向同类非空替换值（chat 为绑定的 SDK 会话 URI，其余为 @ 候选值），不得带图片索引。会话引用通过 SDK mention 转换，标题留在本地记录，模型仅收到 URI。模型请求去除整组 chips。保护粘贴仅递交字面 `@s:别名`，预览不解析其他会话、路径或密钥。
+- 选中引用才产生 `〔引用 #n〕` 标注。`reference` 仅含 `kind`（file、m、chat、git、int、ssh）和安全短标题 `title`（1–64 个 UTF-16 单元）。必须指向同类非空替换值（chat 为绑定的 SDK 会话 URI，其余为 @ 候选值），不得带图片索引。会话引用通过 SDK mention 转换，标题留在本地记录，模型仅收到 URI。模型请求去除整组 chips。预览不解析其他会话或路径。
 - 编辑和冷读显示桌面原文。适配层按图文位置绑定 SDK 引用，图片与折叠粘贴各追加一个 TUI 分隔空格，原有空白不删。纯图不补提问。文档保留正文。SDK 将 richText 投影到模型，侧问另用 SDK 包装。显示标签、文件名、来源路径、工作区提醒均不随请求发送。
 - 图片和音频支持 SDK 内联 base64 与 `blob:sha256:` 外置资源。SDK 记录中仅有预览的视频只提供预览，明确标记原片未保存在记录内。文件提及只用已记录的文件名、正文和媒体。即使存在来源路径，也不重新打开用户的文件。命令记录是历史数据，读取不会执行命令。
 - 当前支持锁定版本的 v3 JSONL，单文件最多 64 MiB，单行最多 8 MiB，外置资源最多 32 MiB。SDK 已经丢弃、裁剪或未记录的内容无法从产品库恢复。SDK 保留的远端加密压缩载荷、归档 gzip、第三方自定义格式、长路径下的 Windows 资源重定位仍需单独适配验证。

@@ -89,10 +89,43 @@ struct HubToken: View {
     }
 }
 
+struct HubCheck: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+
+    var body: some View {
+        let p = desk.look.palette
+        NianGaoSymbol(.tick, desk.look, size: 13)
+            .foregroundStyle(Color(nsColor: p.dark ? p.dialog : p.primaryForeground))
+            .frame(width: 17, height: 17)
+            .background(Color(nsColor: p.accent), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+struct HubTag: View {
+    @EnvironmentObject private var desk: ModelWorkspace
+    let title: String
+    var marked = false
+
+    var body: some View {
+        let p = desk.look.palette
+        HStack(spacing: 5) {
+            if marked {
+                Circle().fill(Color(nsColor: p.alternate)).frame(width: 5, height: 5)
+            }
+            Text(title).font(.desktop(.micro)).lineLimit(1)
+        }
+        .foregroundStyle(Color(nsColor: p.muted))
+        .padding(.horizontal, 8).frame(height: 19)
+        .background(Color(nsColor: p.hover), in: Capsule())
+    }
+}
+
 struct HubInput: View {
     @EnvironmentObject private var desk: ModelWorkspace
     let field: HubField
     let title: String
+    var inline = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -100,11 +133,29 @@ struct HubInput: View {
         let p = look.palette
         let binding = field == .search ? Binding(get: { desk.query }, set: { desk.search($0) }) :
             Binding(get: { desk.name }, set: { desk.name = String($0.prefix(65)); desk.message = nil })
-        HStack(spacing: 8) {
-            if field == .search { NianGaoSymbol(.fieldSearch, look, size: 16).foregroundStyle(Color(nsColor: p.secondary)) }
+        HStack(spacing: inline ? 11 : 8) {
+            if inline && desk.scope != .roles {
+                Menu {
+                    Picker("能力", selection: Binding(get: { desk.ability }, set: {
+                        desk.ability = $0
+                        desk.keepVisibleSelection()
+                    })) {
+                        ForEach(HubAbility.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        NianGaoSymbol(.fieldSearch, look, size: 19).foregroundStyle(Color(nsColor: p.muted))
+                        if desk.ability != .all { HubToken(title: desk.ability.rawValue) }
+                    }
+                }
+                .menuStyle(.borderlessButton).buttonPointer().menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("按模型能力筛选").help("按模型能力筛选")
+            } else if field == .search {
+                NianGaoSymbol(.fieldSearch, look, size: inline ? 19 : 16).foregroundStyle(Color(nsColor: p.muted))
+            }
             TextField(title, text: binding)
                 .textFieldStyle(.plain)
-                .font(.desktop(.body))
+                .font(.desktop(inline ? .input : .body))
                 .focused($focused)
                 .accessibilityLabel(title)
                 .onAppear { focused = desk.field == field }
@@ -120,11 +171,14 @@ struct HubInput: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, inline ? 0 : 12)
         .frame(height: 34)
-        .background(DesktopSurface(palette: p, role: .tile, radius: 17))
-        .overlay(Capsule()
-            .strokeBorder(Color(nsColor: p.focus).opacity(focused ? 1 : 0), lineWidth: DesktopStroke.focus))
+        .background { if !inline { DesktopSurface(palette: p, role: .tile, radius: 17) } }
+        .overlay {
+            if focused && (!inline || p.highContrast) {
+                Capsule().strokeBorder(Color(nsColor: p.focus), lineWidth: DesktopStroke.focus)
+            }
+        }
     }
 }
 

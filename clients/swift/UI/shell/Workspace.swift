@@ -30,7 +30,9 @@ final class Workspace: Plane {
     let cat: CatboyView
     let portraitActivity = PortraitActivity()
     let nameplate: PortraitName
+    let portraitShadow = PortraitShadow()
     let greeting = caption("今天想做点什么？")
+    lazy var starters = WelcomeStarters(editor: editor)
     var changingSpace = false { didSet { needsLayout = true } }
     var fullScreen = false
     var titleTravel: CGFloat = 0 { didSet { needsLayout = true } }
@@ -38,6 +40,7 @@ final class Workspace: Plane {
     let backdrop = WorkspaceChrome()
     let veil = NSButton()
     let profileVeil = NSButton()
+    let previewFocus = PreviewFocus()
     let strip: ConversationHeading
     let inspector: Inspector
     private(set) var state = WorkspaceState()
@@ -49,13 +52,20 @@ final class Workspace: Plane {
     private var pendingArrival = false
     var narrow: Bool { DesktopMetrics.narrow(bounds.width) }
     var titleHeight: CGFloat { DesktopMetrics.titleHeight(bounds.height) }
-    var showSidebar: Bool { narrow ? overlay : wantsSidebar }
-    private(set) var showInspector = false
+    var showSidebar: Bool {
+        if content?.presented == true && content?.expanded == true { return false }
+        return narrow ? overlay : wantsSidebar
+    }
+    var showInspector = false
+    var inspectorFloats = false
+    var profileIsFloating: Bool { inspectorFloats && (showInspector || drawer > 0) }
+    private var progressTools = [ToolProgress]()
+    private var progressHasReply = false
     var wasNarrow: Bool?
     var coverLeft: Bool { narrow && (overlay || side > 0) }
-    var coverRight: Bool { bounds.width < 1140 && (showInspector || drawer > 0) }
-    var profileInset: CGFloat { bounds.width >= 1140 ? (360 * drawer).rounded() : 0 }
-    var shielded: Bool { coverLeft || coverRight }
+    var coverRight: Bool { !inspectorFloats && bounds.width < 1140 && (showInspector || drawer > 0) }
+    var profileInset: CGFloat { !inspectorFloats && bounds.width >= 1140 ? (360 * drawer).rounded() : 0 }
+    var shielded: Bool { coverLeft || coverRight || profileIsFloating }
     // A docked drawer keeps its full width while its reserved inset slides.
     // Even an inline drawer overlaps the card until the two edges settle.
     var coveringContent: Bool {
@@ -89,25 +99,33 @@ final class Workspace: Plane {
         self.look = look
         rail = NavigationRail(look)
         nameplate = PortraitName(look)
-        sidebar = Sidebar(look, workspace: path.lastPathComponent)
+        sidebar = Sidebar(look)
         transcript = TranscriptView(look)
-        editor = Composer(look, workspace: path, branch: branch)
+        editor = Composer(look, workspace: path, branch: branch, mainDraft: true)
         aside = AsidePanel(look, path: path)
         inspector = Inspector(look, path: path, branch: branch)
         card = DecisionCard(look)
         error = Banner(look)
         status = StatusBar(look, usage: editor.usage)
         cat = CatboyView(look)
-        strip = ConversationHeading(look, workspace: path.lastPathComponent)
+        strip = ConversationHeading(look, location: editor.location)
         super.init(frame: .zero)
         wantsLayer = true
         backdrop.wantsLayer = true
         backdrop.passesClicks = true
         addSubview(backdrop)
+        status.isHidden = true
         status.contextAnchor = editor
+        transcript.onOpenToolResult = { [weak self] result in self?.openToolResult(result) }
         editor.input.allowsFocus = { [weak self] in self?.settingsPanel == nil }
-        backdrop.install(transcript, connectionLine, strip, nameplate, cat, greeting, editor, outbox,
-                         card, error, completions, status, veil, sidebar, rail, divider, rail.hint, profileVeil, inspector)
+        backdrop.install(transcript, connectionLine, strip, greeting, starters, editor, outbox, card, error,
+                         completions, status, veil, sidebar, rail, divider, rail.hint, profileVeil, inspector,
+                         nameplate, portraitShadow, cat, inspector.profileEdit)
+        cat.onDisplayFrame = { [weak self] now in
+            guard let self, !nameplate.isHidden else { return }
+            nameplate.broadcast.tick(at: now)
+        }
+        editor.onPermissionChange = { [weak self] value in self?.inspector.permission(value) }
         for pane in [aside as ContentDrawer, reading.drawer] {
             backdrop.addSubview(pane, positioned: .below, relativeTo: veil)
             pane.onPresent = { [weak self, weak pane] in
@@ -115,8 +133,7 @@ final class Workspace: Plane {
                 if pane === aside { reading.close(focus: false) } else { aside.close() }
                 divider.cancelDrag()
                 if narrow { overlay = false; previewSidebar(0) }
-                showInspector = false
-                animate(0, (\.drawer, 0))
+                closeInspector(duration: 0)
                 syncNavigation()
                 completions.dismiss()
             }
@@ -129,8 +146,7 @@ final class Workspace: Plane {
         editor.onHeight = { [weak self] in
             guard let self else { return }
             let height = editor.preferredHeight
-            let resizing = abs(height - draftHeight) >= Composer.expandedHeight - Composer.compactHeight
-            animate(resizing ? DesktopMotion.focusDuration : DesktopMotion.inputDuration, (\.draftHeight, height))
+            animate(DesktopMotion.inputDuration, (\.draftHeight, height))
         }
         error.onLayout = { [weak self] in self?.needsLayout = true }
         card.onLayout = { [weak self] in self?.needsLayout = true }
@@ -147,9 +163,11 @@ final class Workspace: Plane {
             guard let self, !backdrop.coveredByPanel, showSettings?(.settings) != true else { return }
             toggleInspector(appearance: true)
         }
-        inspector.onClose = { [weak self] in
+        inspector.onClose = { [weak self] in self?.closeInspector() }
+        inspector.onReveal = { [weak self] id in
             guard let self else { return }
-            toggleInspector(appearance: inspector.showingAppearance)
+            if profileIsFloating || coverRight { closeInspector() }
+            transcript.reveal(id)
         }
         inspector.onStop = { [weak self] in self?.onStop?() }
         inspector.onRetry = { [weak self] in self?.onRetry?() }
@@ -167,7 +185,7 @@ final class Workspace: Plane {
         apply()
     }
 
-    private func animate(_ duration: TimeInterval, _ targets: (WorkspaceMotion.Axis, CGFloat)...) {
+    func animate(_ duration: TimeInterval, _ targets: (WorkspaceMotion.Axis, CGFloat)...) {
         motion.move(self, seconds: animating ? duration : 0, to: targets)
     }
 
@@ -213,6 +231,9 @@ final class Workspace: Plane {
         // Closing a reader returns focus immediately, but its fading frame
         // must be gone before a newly arrived approval starts counting.
         card.covered = covered || coveringContent || backdrop.coveredByPanel
+        if covered || (backdrop.coveredByPanel && editor.anchor == nil) {
+            editor.toolFocus = nil
+        }
         guard covered != editor.covered else { return }
         let input = editor.input
         if covered && window?.firstResponder === input {
@@ -241,9 +262,14 @@ final class Workspace: Plane {
         strip.apply()
         cat.appearanceChanged()
         updatePortrait()
+        nameplate.broadcast.apply()
+        refreshBroadcast()
         nameplate.needsDisplay = true
+        nameplate.needsLayout = true
+        portraitShadow.apply(look.palette)
         greeting.alignment = .center
         greeting.textColor = p.ink
+        starters.refresh()
         sidebar.apply()
         transcript.apply()
         editor.apply()
@@ -273,6 +299,10 @@ final class Workspace: Plane {
         let finished = !switched && value.active?.state == .completed && state.active?.state.inFlight == true &&
             state.active?.id == value.active?.id
         dismissInvalidPanels(for: value, switched: switched, lostFocus: lostFocus)
+        if switched || lostFocus || stageChanged {
+            editor.location.dismiss()
+            editor.toolFocus = nil
+        }
         if switched {
             resumeInput = nil
             returnToFilter = false
@@ -280,7 +310,16 @@ final class Workspace: Plane {
             if !pendingArrival { animate(0, (\.arrival, 1)) }
             card.update(nil)
         }
+        if switched || value.active?.id != state.active?.id {
+            progressTools.removeAll(keepingCapacity: true)
+            progressHasReply = false
+        }
         state = value
+        if switched {
+            closeInspectorIfFloating()
+            inspector.updateActivity(lines: [], usage: nil, provider: nil)
+        }
+        if value.approval != nil || value.review != nil { closeInspectorIfFloating() }
         sidebar.setFocused(value.focused)
         aside.update(value)
         transcript.isHidden = value.welcome
@@ -299,22 +338,45 @@ final class Workspace: Plane {
             }
         }
         card.update(request, canApprove: value.canApprove)
-        editor.attachments.project = value.service?.project == true
+        editor.canInspect = value.approval == nil && value.review == nil
+        editor.attachments.workspace = value.service?.workspace
         editor.update(welcome: value.welcome, editable: value.editable,
                       ready: value.canSend && !value.waitingForReceipt && value.approval == nil && value.review == nil,
                       active: value.interruptible,
                       stopping: value.active?.state == .cancelling,
                       model: value.connected ? value.service?.model : "未连接",
                       placeholder: value.placeholder,
-                      target: value.interruptible ? value.active?.id : value.selected)
+                      target: value.interruptible ? value.active?.id : value.selected,
+                      loadingSession: value.selected != nil && value.loading)
         if finished, let turn = value.active?.id, value.focused && value.connected { completions.finished(turn) }
         syncNavigation()
         updatePortrait(finished: finished)
         outbox.update(value)
         inspector.update(value)
+        refreshBroadcast()
         status.update(value.service, connected: value.connected)
         completions.modelsMenu.sync()
         needsLayout = true
+    }
+
+    func updateActivity(active: Run?, tools: [ToolProgress], bytes: Int, sequence: Int) {
+        progressTools = active?.id == state.active?.id ? tools : []
+        progressHasReply = active?.id == state.active?.id && bytes > 0 && sequence > 0
+        refreshBroadcast()
+    }
+
+    func refreshInspectorActivity() {
+        guard showInspector, !state.loading else { return }
+        inspector.updateActivity(lines: transcript.lines, usage: editor.usage.report,
+                                 provider: editor.badge.provider, model: editor.currentModelLabel)
+    }
+
+    private func refreshBroadcast() {
+        let previousWidth = nameplate.nameWidth
+        let showedStage = nameplate.hasStage
+        let stage = PortraitStage.current(state, run: state.active, tools: progressTools, hasReply: progressHasReply)
+        nameplate.update(stage, motion: animating)
+        if nameplate.nameWidth != previousWidth || nameplate.hasStage != showedStage { needsLayout = true }
     }
 
     func list(_ runs: [Run], titles: [String: String]) {
@@ -338,10 +400,11 @@ final class Workspace: Plane {
         motion.move(self, seconds: 0, to: [(\.titleTravel, 0)])
     }
 
-    private func revealPanels() {
+    func revealPanels() {
         syncNavigation()
         protectControls()
-        animate(DesktopMotion.panelDuration, (\.side, showSidebar ? 1 : 0), (\.drawer, showInspector ? 1 : 0))
+        animate(DesktopMotion.panelDuration, (\.side, showSidebar ? 1 : 0))
+        animate(0.46, (\.drawer, showInspector ? 1 : 0))
     }
 
     func previewSidebar(_ amount: CGFloat) {
@@ -365,24 +428,13 @@ final class Workspace: Plane {
             content = pane
         }
         if !pane.presented && (!animating || exposure == 0) { pane.isHidden = true }
+        if !pane.presented || pane.expanded { closeInspectorIfFloating() }
         animate(DesktopMotion.panelDuration, (\.exposure, pane.presented ? 1 : 0),
-                (\.enlargement, pane.presented ? (pane.expanded ? 1 : 0) : enlargement))
+                (\.enlargement, pane.presented ? (pane.expanded ? 1 : 0) : enlargement),
+                (\.side, showSidebar ? 1 : 0))
         syncNavigation()
         protectControls()
         needsLayout = true
-    }
-
-    func toggleInspector(appearance: Bool = false) {
-        guard !backdrop.coveredByPanel else { return }
-        divider.cancelDrag()
-        aside.close()
-        reading.close()
-        animate(0, (\.exposure, 0))
-        let switching = inspector.showingAppearance != appearance
-        showInspector = !showInspector || switching
-        if showInspector { inspector.page = appearance ? .appearance : .activity }
-        if narrow { overlay = false; previewSidebar(0) }
-        revealPanels()
     }
 
     func focusSelectedEditor() {
@@ -397,8 +449,9 @@ final class Workspace: Plane {
     }
 
     @objc func dismissOverlay() {
-        if coverRight && showInspector {
-            showInspector = false
+        if profileIsFloating || coverRight && showInspector {
+            closeInspector()
+            return
         } else if overlay {
             overlay = false
         } else { return }
@@ -413,11 +466,11 @@ final class Workspace: Plane {
             if overlay {
                 aside.close()
                 reading.close()
-                showInspector = false
-                animate(0, (\.drawer, 0), (\.exposure, 0))
+                closeInspector(duration: 0)
+                animate(0, (\.exposure, 0))
             }
         } else {
-            if coverRight { showInspector = false }
+            if coverRight || profileIsFloating { closeInspector() }
             wantsSidebar.toggle()
         }
         revealPanels()

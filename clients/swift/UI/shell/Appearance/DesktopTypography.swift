@@ -19,7 +19,8 @@ enum DesktopTextRole: CaseIterable {
         case .readingMetric: 27
         case .readingCompactMetric: 23
         case .emphasis: 20
-        case .readingBody, .readingStrong, .readingTitle6: 16
+        case .readingBody, .readingStrong: 15.5
+        case .readingTitle6: 16
         case .readingTitle1: 28
         case .readingTitle2: 24
         case .readingTitle3: 21
@@ -40,7 +41,8 @@ enum DesktopTextRole: CaseIterable {
 
     var lineHeight: CGFloat {
         switch self {
-        case .readingBody, .readingStrong, .readingTitle6: 22
+        case .readingBody, .readingStrong: 23.5
+        case .readingTitle6: 22
         case .readingTitle1: 34
         case .readingTitle2: 30
         case .readingTitle3: 27

@@ -14,8 +14,9 @@ export async function writePasteRules(root: string | undefined, output: string) 
   if (manifest.name !== "@oh-my-pi/pi-coding-agent" || manifest.version !== "19.8.14") throw Error("wrong SDK");
   const rules: Rules = await import(pathToFileURL(join(pkg, "src/secrets/patterns.ts")).href);
   const { MENTION_SCOPES } = await import(pathToFileURL(join(pkg, "src/autocomplete/mentions/scopes.ts")).href);
-  const keys = MENTION_SCOPES.map((s: { namespace?: string }) => s.namespace ?? "file");
-  if (keys.length !== 7 || new Set(keys).size !== keys.length) throw Error("review localized reference tabs");
+  const keys = (MENTION_SCOPES as { id: string; namespace?: string }[])
+    .filter(scope => scope.id !== "secrets").map(scope => scope.namespace ?? "file");
+  if (keys.length !== 6 || new Set(keys).size !== keys.length) throw Error("review localized reference tabs");
   const password = rules.CONNECTION_URL_PASSWORD_RE;
   const patterns = rules.CREDENTIAL_PATTERNS.map(({ source, flags }) => {
     if (flags && flags !== "i") throw Error("unsupported credential pattern flags");

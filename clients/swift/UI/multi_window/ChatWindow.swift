@@ -7,7 +7,7 @@ extension DesktopDefaults: AppearancePreferences {}
 final class ChatWindow: NSObject, NSWindowDelegate {
     private let root: URL
     private let workspace: URL
-    private let expectedProject: Bool?
+    private let requiresWorkspace: Bool
     let defaults: DesktopDefaults
     private let prepare: () async throws -> Void
     let window: NSWindow
@@ -34,14 +34,15 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     var onClose, onStop: (() -> Void)?
 
     init(look: DesktopAppearance, root: URL, defaults: DesktopDefaults, workspace: URL,
-         branch: String, project: Bool? = nil, prepare: @escaping () async throws -> Void) {
+         branch: String, requiresWorkspace: Bool = false, prepare: @escaping () async throws -> Void) {
         self.root = root
         self.workspace = workspace
-        expectedProject = project
+        self.requiresWorkspace = requiresWorkspace
         self.defaults = defaults
         self.prepare = prepare
         body = Workspace(look, workspace: workspace, branch: branch)
         window = AppWindow(launching: look)
+        window.acceptsMouseMovedEvents = true
         super.init()
         window.delegate = self
         window.center()
@@ -52,9 +53,7 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         queueBridge = QueueBridge(session, body.outbox)
         body.completions.bind(session)
         body.completions.handleWorkflow = { [weak self] in self?.workflow($0, argument: $1) ?? false }
-        bindProtection()
         bindSettings()
-        body.editor.bindAliases(session) { [weak body] in body?.error.present($0) }
         transcript.restoreTitles(defaults)
         body.outbox.imageTitles = transcript.titles
         session.onChange = { [weak self] in self?.render() }
@@ -75,15 +74,6 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             self?.act { window in
                 guard window.session.selection == selection else { return }
                 try await window.decide(choice)
-            }
-        }
-        body.editor.onRevokeTools = { [weak self] generation in
-            self?.act { window in
-                guard window.body.editor.revokeGeneration == generation else { return }
-                do { try await window.session.revokeToolGrants() }
-                catch where window.body.editor.revokeGeneration != generation { return }
-                guard window.body.editor.revokeGeneration == generation else { return }
-                window.body.error.present("已撤销本会话的命令许可与保护引用。")
             }
         }
         body.card.visible = { [weak session] token in session?.approvalVisible(token) }
@@ -167,10 +157,10 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         body.error.present(nil)
         body.shortcutsDefault = nil
         try await session.connect(root: root)
-        let project = session.service?.project == true
-        guard expectedProject != true || project,
-              !project || session.connection?.supportsModels == true,
-              session.service?.workspace == nil || session.service?.workspace == workspace.path else {
+        let reportedWorkspace = session.service?.workspace
+        guard !requiresWorkspace || reportedWorkspace != nil,
+              reportedWorkspace == nil ||
+                (reportedWorkspace == workspace.path && session.connection?.supportsModels == true) else {
             session.disconnect()
             throw ClientError.unsafeProfile
         }
@@ -241,8 +231,6 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         case ClientError.service("history_unavailable"), ClientError.service("stale_version"):
             body.error.present("记录不可用或已变化，请重新打开会话。")
         case ClientError.busy: body.error.present("当前任务还在处理，请稍后再试。")
-        case ClientError.service("quota_exceeded"):
-            body.error.present("当前模型额度已用完。请检查额度或手动选择其他模型。", forModel: true)
         case ClientError.service("not_configured"):
             body.error.present("所选模型当前不可用，请重新选择。", forModel: true)
         case ClientError.service("unsupported_effort"):
@@ -367,12 +355,15 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     private func render(sending intent: Drafts.Pending? = nil) {
-        settingsAvailability()
         guard !closed else { return }
         let name = session.selection ?? intent?.conversation
+        if name != displayed, displayed != nil, session.selection != nil, session.connected {
+            body.editor.holdSessionTools()
+        }
+        settingsAvailability()
         let shelf = body.editor.attachments
         let vision = session.service?.vision == true
-        if session.service?.project != true && shelf.vision != vision { shelf.vision = vision }
+        if session.service?.workspace == nil && shelf.vision != vision { shelf.vision = vision }
         if name != displayed {
             if body.editor.recall.hasSideTag(body.editor.input) { sideDrafts.insert(displayed) }
             let saved = body.editor.recall.draftItems
@@ -382,8 +373,6 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             displayed = name
             body.error.present(nil)
         }
-        body.editor.revokeOwner = session.service?.project == true && session.connection?.supportsTools == true &&
-            session.access == .edit ? session.selection : nil
         let request = session.approval.map { Card.approve(token: $0.token, description: $0.description, session: $0.session) }
         let review = session.review.map { ticket in
             let prompt = ticket.input ?? ticket.target ?? "原请求已清理"
@@ -420,12 +409,14 @@ final class ChatWindow: NSObject, NSWindowDelegate {
             }
         } else { body.editor.recall.older = nil }
         let loading = opening || session.loading || name != session.selection
+        let previousUsage = body.editor.usage.report
+        body.status.setUsage(session.snapshot.usage, for: name)
         body.update(WorkspaceState(selected: name, connected: session.connected, loading: loading,
                                    service: session.service, active: session.active, rights: session.access,
                                    canSend: session.canSend && !opening, approval: request, review: review,
                                    focused: session.focused, canApprove: session.canApprove,
                                    waitingForReceipt: pending != nil, unsent: draftOwner != nil && pending == nil))
-        body.status.setUsage(session.snapshot.usage, for: name)
+        if previousUsage != body.editor.usage.report { body.refreshInspectorActivity() }
         updateProgress()
         if session.connected { sideQuestions.sync() } else { sideQuestions.disconnect() }
         listMain()
@@ -433,9 +424,11 @@ final class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     private func updateProgress() {
-        let active = session.connected && session.approval == nil && session.active?.conversation == displayed
-            ? session.active : nil
-        body.connectionLine.update(active, bytes: session.streaming.utf8.count, sequence: session.streamingPosition)
+        let active = session.connected && session.active?.conversation == displayed ? session.active : nil
+        let bytes = session.streaming.utf8.count
+        let sequence = session.streamingPosition
+        body.connectionLine.update(session.approval == nil ? active : nil, bytes: bytes, sequence: sequence)
+        body.updateActivity(active: active, tools: session.tools, bytes: bytes, sequence: sequence)
     }
 
     func listMain() { body.list(sideQuestions.visible(session.displayedRuns), titles: titles) }

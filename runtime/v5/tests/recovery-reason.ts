@@ -1,21 +1,22 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Grant } from "../project.ts";
 import { alive, until } from "./fixture.ts";
 import { attach, instance, streamReply } from "./host.ts";
 import { withoutRunner } from "./parity.ts";
-import { allowRecovery, capabilities, projectHost, rateLimit } from "./project-host.ts";
+import { capabilities, projectHost, rateLimit } from "./project-host.ts";
 import { windowCase } from "./shell.ts";
 import { thresholdConfig } from "./session-pair.ts";
 import { callTools, command, faultProject, nonce, rows, startProject } from "./tool-scenario.ts";
 
 const primary = "k3.2-flash", spare = "k3.1-pro";
-const selection = { model: primary, effort: "high" };
+const selection = { model: "kimi-code/" + primary, effort: "high" };
 
-export function recoverFallback(grant: Grant) {
+export function recoverFallback() {
   return recover("model_fallback", {
-    grant, prepare: allowRecovery, answer: (_, n) => n === 0 ? rateLimit() : streamReply(nonce()),
+    files: { "workspace/.omp/config.yml": "retry:\n  enabled: true\n  baseDelayMs: 10\n  modelFallback: true\n" +
+      "  fallbackChains:\n    kimi-code/k3.2-flash: [kimi-code/k3.1-pro]\n" },
+    answer: (_, n) => n === 0 ? rateLimit() : streamReply(nonce()),
   });
 }
 

@@ -98,6 +98,54 @@ func inspectSelectedFiles(_ view: Workspace, root: URL) async throws -> [String]
     try check(sample.x < 0.25 && sample.y > 0.4 && sample.z < 0.3, "wrong selected CSS \(sample)")
     try check(drawer.tabs.numberOfItems == tabs && drawer.tabs.itemTitles.allSatisfy { $0.hasPrefix("本地文档") },
               "duplicated a tab or exposed a filename")
+    let output = (1...160).map { "FRONT_LEG \($0) = " + String(repeating: "座标 282.0 386.2 ", count: 12) }
+        .joined(separator: "\n")
+    let marker = (output as NSString).range(of: "FRONT_LEG 120")
+    let result = ToolReadingResult(entry: "eval-output", title: "代码执行", output: output,
+                                   category: .shellExec, selection: marker)
+    let viewport = web.frame
+    view.openToolResult(result)
+    view.layoutSubtreeIfNeeded()
+    let paper = drawer.resultPaper
+    try check(drawer.browser === web && web.isHiddenOrHasHiddenAncestor &&
+              paper.frame.minX == 24 && paper.frame.minY == 60 && paper.text.string == output &&
+              paper.text.selectedRange() == marker && view.window?.firstResponder === paper.text,
+              "result hid the command, lost its selection, or recreated the held preview")
+    drawer.zoom.performClick(nil)
+    try await ShellChecks.frame(view, "reading pane did not expand") { view.enlargement == 1 }
+    try check(view.handle(key(53, "")), "full width result ignored Escape")
+    try await ShellChecks.frame(view, "Escape did not restore the split") { view.enlargement == 0 }
+    try check(drawer.presented && paper.result?.entry == result.entry && paper.text.selectedRange() == marker,
+              "restoring the split dismissed or changed the result")
+    view.toggleInspector()
+    try await ShellChecks.frame(view, "profile did not open beside tool output") { view.drawer == 1 }
+    try check(view.profileIsFloating && !paper.isHiddenOrHasHiddenAncestor &&
+              paper.result?.entry == result.entry && paper.text.selectedRange() == marker,
+              "profile covered or reset the tool output")
+    try check(view.handle(key(53, "")), "profile ignored Escape")
+    try await ShellChecks.frame(view, "profile remained open") { view.drawer == 0 }
+    try check(view.handle(key(53, "")), "tool detail did not return to the preview")
+    view.layoutSubtreeIfNeeded()
+    try check(drawer.browser === web && !web.isHiddenOrHasHiddenAncestor && web.frame == viewport &&
+              web.title == title && drawer.tabs.numberOfItems == tabs && !view.inspector.showingAppearance,
+              "back created another preview or displaced the original")
+
+    let done = try JSONDecoder().decode(ToolProgress.self, from: Data(
+        #"{"id":"run","conversation":"files","toolCallId":"patch","tool":"edit","summary":"编辑 · 完成","seq":1,"state":"completed"}"#.utf8))
+    let failed = try JSONDecoder().decode(ToolProgress.self, from: Data(
+        #"{"id":"run","conversation":"files","toolCallId":"failed","tool":"edit","summary":"编辑 · 失败","seq":2,"state":"failed"}"#.utf8))
+    let edits = InspectorFeed([
+        TranscriptLine(id: "patch", role: "toolResult", text: "修改完成", thinking: nil,
+                       operation: ToolRow(done), category: .fileEdit),
+        TranscriptLine(id: "failed", role: "toolResult", text: "未写入", thinking: nil,
+                       operation: ToolRow(failed), category: .fileEdit)
+    ])
+    try check(edits.changes.map(\.id) == ["patch"] && edits.results["failed"]?.output == "未写入",
+              "failed write reported as a change or lost its result")
+    let sources = InspectorFeed(["one", "two"].map {
+        TranscriptLine(id: $0, role: "user", text: "", thinking: nil, imageNames: ["同名.png"])
+    })
+    try check(sources.sources.map(\.entry) == ["one", "two"], "same-name uploads shared a destination")
     try check(!editor.input.string.contains("local://") && !editor.input.string.contains("私有"),
               "leaked file metadata into input")
     let composed = shelf.composed(editor.input.string)

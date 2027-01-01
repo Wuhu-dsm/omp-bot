@@ -7,8 +7,8 @@ struct QuickEntry: Identifiable {
     var option: ModelOption?
     var info: ModelCenter.Item?
     var role: ModelCenter.Role?
-    var tags = [String]()
     var recent = false
+    var overCapacity = false
     var id: String { role.map { "@" + $0.id } ?? model }
     var selector: String { info?.selector ?? option?.selector ?? model }
     var reset: Bool { model.isEmpty }
@@ -26,141 +26,16 @@ extension ModelOption {
     }
 }
 
-struct ProviderRail: View {
-    let look: DesktopAppearance
-    let providers: [String]
-    let selected: String?
-    let task, allowsTasks: Bool
-    let toggleTask, cycleEffort: () -> Void
-    let pick: (String?) -> Void
-
-    var body: some View {
-        let p = look.palette
-        VStack(spacing: 2) {
-            Button(action: toggleTask) {
-                Image(systemName: "person.2").settingsSymbol().frame(width: 34, height: 31)
-                    .background { if task { DesktopSurface(palette: p, role: .badge) } }
-            }
-            .disabled(!allowsTasks).accessibilityLabel(task ? "回到主会话" : "切换任务模型")
-            .help(task ? "回到主会话" : "切换任务模型")
-            .accessibilityValue(task ? "已选" : "未选")
-            Rectangle().fill(Color(nsColor: p.line)).frame(height: DesktopStroke.separator)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 3) {
-                    ForEach(providers, id: \.self) { id in
-                        Button { pick(id == selected ? nil : id) } label: {
-                            ProviderMark(id: id, size: 18, look: look).frame(width: 34, height: 33)
-                                .background { if id == selected { DesktopSurface(palette: p, role: .badge) } }
-                        }.accessibilityLabel(ModelRoleName.provider(id))
-                            .help(ModelRoleName.provider(id))
-                            .accessibilityValue(id == selected ? "已选" : "未选")
-                    }
-                }.padding(.top, 3)
-            }
-            if !task {
-                Button(action: cycleEffort) {
-                    Image(systemName: "brain").settingsSymbol().frame(width: 34, height: 39)
-                }.accessibilityLabel("轮换思考档位").help("轮换思考档位")
-            }
-        }
-        .padding(.vertical, 4)
-        .foregroundStyle(Color(nsColor: p.secondary))
-        .buttonStyle(DesktopPress(motion: look.animatesControls, palette: p))
-        .overlay(alignment: .trailing) { Color(nsColor: p.line).frame(width: DesktopStroke.separator) }
-    }
-}
-
-struct QuickMetrics: View {
-    let item: ModelCenter.Item?
-    let headings: Bool
-    let narrow: Bool
-    let roles: Bool
-    let palette: Palette
-
-    private func number(_ value: Double?) -> String {
-        value?.formatted(.number.precision(.fractionLength(0...3))) ?? "—"
-    }
-
-    private var price: String {
-        if let label = item?.priceLabel { return label }
-        guard let cost = item?.cost else { return "—" }
-        return "$\(number(cost.input)) · \(number(cost.output))"
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if roles && !narrow {
-                Text(headings ? "上下文" : item?.context.formatted(.number.notation(.compactName)) ?? "—")
-                    .frame(width: 84, alignment: .trailing)
-            } else if !narrow {
-                Text(headings ? "智能" : number(item?.intelligence)).frame(width: 35, alignment: .trailing)
-                Text(headings ? "t/s" : item?.speed.map { "~" + number($0) } ?? "—")
-                    .frame(width: 45, alignment: .trailing)
-            }
-            Text(headings ? "$/百万" : price).frame(width: 85, alignment: .trailing)
-        }
-        .font(.desktop(headings ? .captionStrong : .caption))
-        .foregroundStyle(Color(nsColor: palette.secondary))
-        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.83)
-    }
-}
-
-struct QuickResult: View {
-    let entry: QuickEntry
-    let focused, current, narrow: Bool
-    let look: DesktopAppearance
-    let source: String
-
-    var body: some View {
-        let p = look.palette
-        HStack(spacing: 7) {
-            if entry.reset {
-                NianGaoSymbol(.replay, look, size: 17)
-            } else if let provider = entry.option?.provider {
-                ProviderMark(id: provider, size: 17, look: look)
-            } else {
-                NianGaoSymbol(.chip, look, size: 17)
-            }
-            if let role = entry.role {
-                Text("@" + role.id).font(.desktop(.labelStrong)).foregroundStyle(Color(nsColor: p.ink)).layoutPriority(1)
-            }
-            Text(entry.title).font(.desktop(focused ? .bodyStrong : .body))
-                .foregroundStyle(Color(nsColor: p.ink)).truncationMode(.middle).help(entry.title)
-            if !narrow, entry.role == nil {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 3) {
-                        ForEach(entry.tags.prefix(2), id: \.self) { label in
-                            Text(label).font(.desktop(.caption)).padding(.horizontal, 5).frame(height: 19)
-                                .background(Color(nsColor: p.control), in: Capsule())
-                        }
-                    }.fixedSize()
-                    Color.clear.frame(width: 0, height: 0)
-                }.layoutPriority(-1)
-            }
-            Spacer(minLength: 0)
-            if !entry.reset && entry.option != nil {
-                QuickMetrics(item: entry.info, headings: false, narrow: narrow,
-                             roles: entry.role != nil, palette: p)
-            }
-            NianGaoSymbol(.tick, look, size: 14)
-                .foregroundStyle(Color(nsColor: p.accent)).opacity(current ? 1 : 0)
-        }
-        .font(.desktop(.label)).lineLimit(1)
-        .foregroundStyle(Color(nsColor: p.secondary))
-        .padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if focused { DesktopSurface(palette: p, role: .badge) } }
-        .contentShape(Rectangle())
-        .modifier(DesktopFeedback(motion: look.animatesControls, radius: DesktopMetrics.controlRadius, palette: p))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(focused ? .isSelected : [])
-        .accessibilityValue(current ? "当前模型，" + source : (focused ? "候选" : ""))
-    }
-}
-
 /// A row owns one mouse down / up pair. Layout and focus changes do not
 /// replace the view currently tracking the pointer.
 final class CandidateRow: NSHostingView<QuickResult> {
-    var choose: (() -> Void)?
+    var choose: (() -> Void)? {
+        didSet { if (choose == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) } }
+    }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if choose != nil { addCursorRect(visibleRect, cursor: .pointingHand) }
+    }
     private var pressed = false
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -187,12 +62,118 @@ final class CandidateRow: NSHostingView<QuickResult> {
     }
 }
 
+private struct QuickMetrics: View {
+    let item: ModelCenter.Item?
+    let width: CGFloat
+    let headings: Bool
+    let palette: Palette
+
+    var body: some View {
+        if width >= 230 {
+            HStack(spacing: width < 300 ? 4 : 8) {
+                Text(headings ? "智能" : item?.intelligence?.formatted() ?? "")
+                    .frame(width: width < 300 ? 28 : 34, alignment: .trailing)
+                Text(headings ? "t/s" : item?.speed.map { "~" + $0.rounded().formatted() } ?? "")
+                    .frame(width: width < 300 ? 30 : 37, alignment: .trailing)
+            }
+            .font(.desktop(.caption))
+            .foregroundStyle(Color(nsColor: palette.secondary))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        }
+    }
+}
+
+private struct QuickHeading: View {
+    let title: String
+    let count: Int
+    let metrics: Bool
+    let palette: Palette
+
+    var body: some View {
+        GeometryReader { box in
+            HStack(spacing: 8) {
+                Text(title).font(.desktop(.captionStrong)).foregroundStyle(Color(nsColor: palette.secondary))
+                Text(count.formatted()).font(.desktop(.micro)).foregroundStyle(Color(nsColor: palette.muted))
+                Spacer(minLength: 0)
+                if metrics {
+                    QuickMetrics(item: nil, width: box.size.width, headings: true, palette: palette)
+                    Color.clear.frame(width: 18, height: 1)
+                }
+            }
+            .padding(.horizontal, box.size.width < 300 ? 7 : 10)
+            .lineLimit(1)
+            .frame(height: box.size.height)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct QuickResult: View {
+    let entry: QuickEntry
+    let focused, current: Bool
+    let look: DesktopAppearance
+    let source: String
+
+    var body: some View {
+        let p = look.palette
+        GeometryReader { box in
+            HStack(spacing: 8) {
+                if entry.reset {
+                    NianGaoSymbol(.replay, look, size: 17)
+                } else if let provider = entry.option?.provider {
+                    ProviderMark(id: provider, size: 17, look: look)
+                }
+                if let role = entry.role {
+                    let title = ModelRoleName.label(role.id)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.id + (title == role.id ? "" : "　" + title))
+                            .font(.desktop(focused ? .bodyStrong : .body, size: 13.5))
+                        Text(entry.option?.title ?? entry.title).font(.desktop(.caption))
+                            .foregroundStyle(Color(nsColor: p.secondary))
+                    }
+                } else {
+                    Text(entry.title)
+                        .font(.desktop(focused ? .bodyStrong : .body, size: 13.5))
+                        .truncationMode(.middle)
+                    if entry.overCapacity {
+                        Circle().fill(Color(nsColor: p.warning)).frame(width: 5, height: 5)
+                    }
+                }
+                Spacer(minLength: 0)
+                if !entry.reset && entry.role == nil {
+                    QuickMetrics(item: entry.info, width: box.size.width, headings: false, palette: p)
+                }
+                ZStack {
+                    if current {
+                        Circle().fill(Color(nsColor: p.highContrast ? p.ink : p.accent)).frame(width: 17, height: 17)
+                        NianGaoSymbol(.tick, look, size: 13).foregroundStyle(Color(nsColor: p.stock))
+                    } else if focused && entry.role == nil {
+                        Image(systemName: "return").font(.desktop(.label))
+                            .foregroundStyle(Color(nsColor: p.secondary))
+                    }
+                }.frame(width: 18)
+            }
+            .lineLimit(1)
+            .foregroundStyle(Color(nsColor: p.ink))
+            .padding(.horizontal, box.size.width < 300 ? 7 : 10)
+            .frame(height: box.size.height)
+            .contentShape(Rectangle())
+            .modifier(DesktopFeedback(motion: look.animatesControls, radius: DesktopMetrics.controlRadius, palette: p))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityValue(current ? "当前模型，" + source : (focused ? "候选" : ""))
+    }
+}
+
 final class QuickResults: NSScrollView {
     private let content = Plane()
+    private let marker = Plane()
     private let emptyLabel = caption()
-    private var headers = [(Int, NSTextField)]()
+    private var headers = [Int: NSHostingView<QuickHeading>]()
     private(set) var cells = [CandidateRow]()
     private var focus: String?
+    private var short = false
 
     init() {
         super.init(frame: .zero)
@@ -201,30 +182,38 @@ final class QuickResults: NSScrollView {
         autohidesScrollers = true
         scrollerStyle = .overlay
         documentView = content
-        content.install(emptyLabel)
+        marker.wantsLayer = true
+        marker.layer?.cornerRadius = DesktopMetrics.controlRadius
+        marker.layer?.cornerCurve = .continuous
+        marker.passesClicks = true
+        marker.setAccessibilityElement(false)
+        content.install(marker, emptyLabel)
     }
     required init?(coder: NSCoder) { nil }
 
-    func show(_ rows: [QuickResult], placeholder: String, groups: Bool,
+    func show(_ rows: [QuickResult], placeholder: String, group: String,
               look: DesktopAppearance, choose: @escaping (String) -> Void) {
         cells.forEach { $0.removeFromSuperview() }
-        headers.forEach { $0.1.removeFromSuperview() }
+        headers.values.forEach { $0.removeFromSuperview() }
         headers.removeAll()
+        marker.layer?.removeAllAnimations()
+        let p = look.palette
+        marker.layer?.backgroundColor = p.tile.cgColor
+        marker.layer?.borderColor = p.ink.cgColor
+        marker.layer?.borderWidth = p.highContrast ? DesktopStroke.contrast : 0
         emptyLabel.stringValue = placeholder
         emptyLabel.alignment = .center
-        emptyLabel.textColor = look.palette.secondary
+        emptyLabel.textColor = p.secondary
         emptyLabel.font = look.font(.label)
         emptyLabel.isHidden = !rows.isEmpty
         let recent = rows.prefix { $0.entry.recent }.count
         let all = rows.filter { !$0.entry.reset }.count - recent
-        if groups {
-            for (offset, title, count) in [(0, "最近使用", recent), (recent, "全部模型", all)] where count > 0 {
-                let label = caption("\(title)  \(count)")
-                label.font = look.font(.captionStrong)
-                label.textColor = look.palette.secondary
-                content.install(label)
-                headers.append((offset, label))
-            }
+        for (offset, title, count) in [(0, "最近使用", recent), (recent, group, all)] where count > 0 {
+            let label = NSHostingView(rootView: QuickHeading(title: title, count: count,
+                metrics: offset == 0 && rows.first?.entry.role == nil, palette: p))
+            label.matchContainer()
+            content.install(label)
+            headers[offset] = label
         }
         cells = rows.map { row in
             let cell = CandidateRow(rootView: row)
@@ -234,7 +223,9 @@ final class QuickResults: NSScrollView {
             cell.setAccessibilityElement(true)
             cell.setAccessibilityRole(.button)
             let name = row.entry.role == nil ? row.entry.title : id
-            cell.setAccessibilityLabel(row.entry.reset ? name : name + "，" + row.entry.selector)
+            let title = row.entry.reset ? name : name + "，" + row.entry.selector
+            cell.toolTip = row.entry.overCapacity ? title + "，下次请求前将压缩上下文" : title
+            cell.setAccessibilityLabel(cell.toolTip)
             cell.setAccessibilitySelected(row.current)
             content.install(cell)
             return cell
@@ -250,23 +241,51 @@ final class QuickResults: NSScrollView {
         for cell in cells {
             let entry = cell.rootView.entry
             if entry.id == previous || entry.id == value { cell.rootView = make(entry) }
-            if entry.id == value { cell.scrollToVisible(cell.bounds) }
+            if entry.id == value {
+                cell.scrollToVisible(cell.bounds)
+                moveMarker(to: cell.frame, animate: cell.rootView.look.animatesControls)
+            }
         }
+    }
+
+    private func moveMarker(to frame: NSRect, animate: Bool) {
+        let from = marker.layer?.presentation()?.frame.minY ?? marker.frame.minY
+        marker.frame = frame
+        marker.layer?.removeAnimation(forKey: "selection")
+        guard animate, window?.isVisible == true, abs(from - frame.minY) < contentSize.height else { return }
+        let move = CABasicAnimation(keyPath: "transform.translation.y")
+        move.fromValue = from - frame.minY
+        move.toValue = 0
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.79, 0.22, 1)
+        move.duration = DesktopMotion.selectionDuration
+        marker.layer?.add(move, forKey: "selection")
+    }
+
+    var pageSize: Int { max(1, Int(contentSize.height / (short ? 35 : 39))) }
+
+    func sizeRows(short: Bool) {
+        guard self.short != short else { return }
+        self.short = short
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let width = contentSize.width
-        var y: CGFloat = 6
+        var y: CGFloat = 0
+        marker.isHidden = focus == nil
         for (i, cell) in cells.enumerated() {
-            if let heading = headers.first(where: { $0.0 == i })?.1 {
-                heading.place(18, y + 5, width - 27, 18)
-                y += 27
+            if let heading = headers[i] {
+                let height: CGFloat = short ? 23 : i == 0 ? 28 : 33
+                heading.place(0, y, width, height)
+                y += height
             }
-            cell.place(8, y, width - 16, DesktopMetrics.rowHeight)
-            y += DesktopMetrics.rowHeight + 1
+            let height: CGFloat = cell.rootView.entry.role != nil ? 51 : short ? 34 : 38
+            cell.place(0, y, width, height)
+            if cell.rootView.focused { marker.frame = cell.frame }
+            y += height + 1
         }
-        content.place(0, 0, width, max(contentSize.height, y + 5))
+        content.place(0, 0, width, max(contentSize.height, y))
         emptyLabel.place(8, max(0, contentSize.height / 2 - 11), width - 16, 22)
     }
 }

@@ -138,7 +138,6 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     if action == "baseline-browse" || action == "baseline-chat" {
         return try await baseline(first, root: root, browse: action == "baseline-browse")
     }
-    if action.hasPrefix("input-revoke-") { return try await capabilityRevocation(first, current: action == "input-revoke-current") }
     if action == "input-capabilities" { return try await capabilityJourney(first, root: root) }
     if action.hasPrefix("input-") { return try await inputJourney(first, action: action, root: root) }
     if action == "queue-window" { return try await queueJourney(first, root: root) }
@@ -264,31 +263,13 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     }
     if action == "mentions" {
         let editor = first.body.editor, panel = first.body.completions, input = editor.input
-        func aliasTitles() async throws -> [String] {
-            guard let page = try await panel.resolve?("@s:demo", "s") else {
-                throw InspectionFailure("missing secret completion source")
-            }
-            return page.items.map(\.title)
-        }
-        func rememberAlias() async throws {
-            first.window.makeFirstResponder(input)
-            editor.pasteText("sk-syntheticPrivateValue0123456789", protection: .protect("DEMO-Key"))
-            await editor.pendingAlias?.value
-            try check(input.string == "@s:demo-key" && editor.secretNames == ["demo-key"], "SDK did not canonicalize the alias")
-            input.deleteBackward(nil)
-            let titles = try await aliasTitles()
-            try check(input.string.isEmpty && titles == ["demo-key"], "deleted chip lost the local alias")
-        }
         try await first.session.focus(true)
         try enter(first, "合成标题 V5_SOURCE")
         try await wait { first.session.active?.state == .completed }
         guard let source = first.session.selection else { throw InspectionFailure("missing source session") }
-        try await rememberAlias()
         first.window.setContentSize(NSSize(width: 640, height: 480))
         try await first.session.select(nil)
         try await wait { first.session.canSend && first.body.sidebar.host.rootView.names[source] != nil }
-        let adjacent = try await aliasTitles()
-        try check(adjacent.isEmpty, "alias crossed into another editable draft")
         first.body.layoutSubtreeIfNeeded()
         first.window.makeFirstResponder(input)
         first.body.toggleSidebar()
@@ -313,7 +294,6 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             try await wait { panel.isHidden }
             try check(input.chipRanges().count == index && first.session.active == nil, "failed to insert \(token) exactly once")
         }
-        try await rememberAlias()
         type("📎 Check ")
         try await select("@中文", "@\"中文 样例.md\"", 1)
         try await select("@m:loop", "^validation/loopback", 2)
@@ -322,11 +302,10 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         try await select("@git:tag:topic/new", "git://tag/topic/new", 5)
         try await select("@int:browser", "help://eval/browser", 6)
         try await select("@ssh:demo", "ssh://demo-local/", 7)
-        try await select("@s:demo", "@s:demo-key", 8)
         type("done git://branch/topic/new")
         let draft = input.string, chips = editor.attachments.composition(draft).chips
         let labels = chips.compactMap(\.reference).map(\.title)
-        try check(labels == ["中文 样例.md", "Local validation", "合成标题 V5_SOURCE", "topic/new", "topic/new", "Browser use", "demo-local", "demo-key"],
+        try check(labels == ["中文 样例.md", "Local validation", "合成标题 V5_SOURCE", "topic/new", "topic/new", "Browser use", "demo-local"],
                   "lost human-readable names \(labels)")
         let caption = "📎 Check " + labels.joined(separator: " ") + " done git://branch/topic/new"
         input.keyDown(with: key(36, "\r"))
@@ -353,15 +332,12 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
                       "reference metadata lost in history")
         }
         try await inspect(first)
-        try await rememberAlias()
         let other = try await window()
         defer { other.window.close() }
         try await inspect(other)
         try check(other.session.access == .observe, "unrequested edit ownership")
         try await other.session.takeover()
         try await wait { first.session.access == .observe && other.session.access == .edit }
-        let revoked = try await aliasTitles()
-        try check(revoked.isEmpty, "read-only window retained alias candidates")
         guard let name = first.session.selection else { throw InspectionFailure("no mention conversation") }
         return [name, draft, source]
     }
@@ -382,16 +358,10 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
         let secret = "sk-syntheticPrivateValue0123456789"
         let before = editor.input.string
         first.window.makeFirstResponder(editor.input)
-        editor.pasteText(secret, protection: .protect("synthetic_private_value"))
-        try check(editor.input.string == before && editor.secretNames.isEmpty, "accepted disguised sensitive alias")
-        editor.pasteText(secret, protection: .protect("sample"))
-        await editor.pendingAlias?.value
-        editor.input.insertText(" ", replacementRange: editor.input.selectedRange())
-        editor.pasteText("postgres://demo:DummyExample123@localhost/test", protection: .protect("db"))
-        await editor.pendingAlias?.value
-        try check(editor.input.string == before + "@s:sample @s:db", "unsafe text in protected draft")
+        editor.pasteText(secret, protection: .cancel)
+        try check(editor.input.string == before, "cancelled paste changed draft")
         let panel = first.body.completions
-        editor.input.insertText(" @chat:合成标题", replacementRange: editor.input.selectedRange())
+        editor.input.insertText("@chat:合成标题", replacementRange: editor.input.selectedRange())
         try await wait { panel.rows.count == 1 }
         panel.select(0, execute: true)
         try await wait { panel.isHidden }
@@ -413,13 +383,13 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             guard let id = client.session.selection, let title = body.sidebar.host.rootView.names[id] else {
                 throw InspectionFailure("missing history title")
             }
-            try check(title.contains("合成标题") && !title.contains("session://") && !title.contains("@s:"),
+            try check(title.contains("合成标题") && !title.contains("session://"),
                       "reference URI in title: \(title)")
             client.window.makeFirstResponder(input)
             try check(body.handle(key(126, "")), "history key unavailable")
             try await wait { input.string.contains("session://") }
-            try check(input.chipRanges().count == 3 && body.editor.attachments.images.isEmpty,
-                      "history did not restore three references or re-uploaded a picture")
+            try check(input.chipRanges().count == 1 && body.editor.attachments.images.isEmpty,
+                      "history did not restore the reference or re-uploaded a picture")
             try check(body.handle(key(125, "")) && input.string.isEmpty, "history did not restore empty draft")
             body.openShortcuts(.history)
             guard let field = body.shortcuts?.search.currentEditor() as? NSTextView else {
@@ -427,11 +397,11 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
             }
             try await wait { body.shortcuts?.hasLoadedHistory == true }
             field.insertText("合成标题", replacementRange: field.selectedRange())
-            try check(body.handle(key(36, "")) && input.chipRanges().count == 3 &&
+            try check(body.handle(key(36, "")) && input.chipRanges().count == 1 &&
                       input.string.contains("session://") && body.editor.attachments.images.isEmpty,
                       "history did not search by title or preserve the resendable reference")
             input.deleteBackward(nil)
-            try check(!input.string.contains("session://") && input.chipRanges().count == 2, "recalled tag split")
+            try check(!input.string.contains("session://") && input.chipRanges().isEmpty, "recalled tag split")
             body.editor.attachments.items = []
             body.editor.replace("")
         }
@@ -445,7 +415,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
                   reopened.transcript.lines.first?.chips.last == reference, "session chip did not survive reopen")
         let history = try await reopened.session.previousQuestions()
         try check(history.first?.visibleTitle.contains("合成标题") == true &&
-                  history.first?.draft().items.compactMap(\.reference).count == 3, "cold input lost reference metadata")
+                  history.first?.draft().items.compactMap(\.reference).count == 1, "cold input lost reference metadata")
         return [name, first.transcript.lines.first?.text ?? "", source]
     }
     if action == "archive" || action == "archive-append" {
@@ -550,7 +520,7 @@ func journey(_ action: String, root: URL, assets: URL) async throws -> Any {
     defer { second.window.close() }
     try check(second.session.selection == a && second.session.access == .observe &&
               !second.body.editor.input.isEditable, "second window acquired first window's lease")
-    second.body.sidebar.host.rootView.create()
+    try ShellChecks.performSidebarOption("新建会话", in: second.body)
     try await wait { second.session.selection == nil && second.session.canSend }
     for client in [first, second] {
         try check(client.window.makeFirstResponder(client.body.editor.input), "cannot focus composer controls")
@@ -728,7 +698,7 @@ private func baseline(_ client: ChatWindow, root: URL, browse: Bool) async throw
                   "browse submitted or lost draft")
         return labels
     }
-    try check(session.service?.project == true && session.service?.model == "Kimi K3.2 Flash", "wrong chat domain")
+    try check(session.service?.workspace != nil && session.service?.model == "Kimi K3.2 Flash", "wrong chat domain")
     try check(editor.modelReady && client.body.completions.modelsMenu.sessionModel == "k3.2-flash",
               "open completed before restoring the private model")
     var runs: [String] = []

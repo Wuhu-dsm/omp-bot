@@ -203,19 +203,17 @@ extension Desktop {
         let target = "providers.autoThinkingMaxEffort"
         let changes = [SettingEdit(target, value: .option("max")),
                        SettingEdit("defaultThinkingLevel", value: .option("auto")),
-                       SettingEdit("temperature", value: .number(0.7)),
-                       SettingEdit("tools.approval", value: .option("deny"), tool: "read")]
+                       SettingEdit("temperature", value: .number(0.7))]
         try await browser.open()
         guard let saved = browser.current, saved.writable, saved.tabs.count == 10 else { throw Failure.unexpected }
         let undo = action == "preferences-undo"
-        let batch = undo ? changes.map { SettingEdit($0.key, value: nil, tool: $0.tool) } : changes
+        let batch = undo ? changes.map { SettingEdit($0.key, value: nil) } : changes
         try await browser.search("自动思考上限")
         let prior = browser.matches?.contains(where: { $0.id == target }) ?? false
         try await browser.review(batch)
         guard let draft = browser.preview, browser.canApply,
               draft.visible(tab: "model").contains(where: { $0.id == target }) == !undo,
-              draft.items.first(where: { $0.id == "temperature" })?.effective == .number(undo ? 0.2 : 0.7),
-              draft.restrictions.first(where: { $0.tool == "grep" })?.effective == (undo ? .inherit : .deny),
+              draft.items.first(where: { $0.id == "temperature" })?.effective == .number(undo ? -1 : 0.7),
               browser.current?.items == saved.items, browser.matches == nil else { throw Failure.unexpected }
         try await browser.search(target)
         let visible = browser.matches?.contains(where: { $0.id == target }) ?? false
@@ -244,7 +242,7 @@ extension Desktop {
             try await browser.apply()
             guard let fresh = browser.current else { throw Failure.unexpected }
             try emit(["prior": prior, "visible": visible, "changed": fresh.revision != saved.revision,
-                      "actual": fresh.items == draft.items && fresh.restrictions == draft.restrictions,
+                      "actual": fresh.items == draft.items,
                       "clean": !browser.canApply && browser.preview == nil && browser.matches == nil])
         }
     }

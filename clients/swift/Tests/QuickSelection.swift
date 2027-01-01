@@ -41,15 +41,19 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     }
 
     let first = try popup()
-    for panel in [first.card, first.detail] {
+    try check(first.subviews.compactMap { $0 as? Panel } == [first.card] &&
+              first.detail.superview === first.card, "quick picker split into separate floating panels")
+    do {
+        let panel = first.card
         let outer = panel.ambient, inner = panel.contact
         guard let surface = panel.subviews.first as? DesktopHost, outer.superlayer === panel.layer,
               inner.superlayer === panel.layer else { throw InspectionFailure("missing model card surface") }
-        try check(panel.radius == 20 && surface.radius == panel.radius && surface.role == .menu,
+        try check(panel.radius == (first.bounds.height <= 500 ? 20 : 25) && surface.radius == panel.radius && surface.role == .menu,
                   "picker and its details have different contours")
         if !body.look.palette.highContrast {
+            let pair = DesktopShadow.command(modal: false, dark: body.look.palette.dark)
             try check(outer.shadowOpacity > 0 && inner.shadowOpacity > 0 &&
-                      outer.shadowRadius == 16 && inner.shadowRadius == 8,
+                      outer.shadowRadius == pair.ambient.radius && inner.shadowRadius == pair.contact.radius,
                       "picker is missing its layered elevation")
         }
     }
@@ -67,6 +71,25 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     } && namesakes.map { $0.isAccessibilitySelected() } == [true, false],
               "same model names have no accessible provider identity")
     let current = first.focus!
+    try tap(48)
+    guard let owner = first.rail.rootView.selected else { throw InspectionFailure("Tab ignored providers") }
+    try check(!first.results.cells.isEmpty && first.results.cells.allSatisfy {
+        $0.rootView.entry.option?.provider == owner
+    }, "Tab did not filter the quick picker")
+    try tap(48, .shift)
+    try check(first.rail.rootView.selected == nil && first.focus == current, "Shift-Tab lost all providers")
+    try tap(119)
+    try check(first.focus == "opaque" && menu.sessionModel == current, "End committed or missed the last model")
+    try tap(115)
+    try check(first.focus == current && first.detail.rootView.entry?.id == current,
+              "Home lost the first model preview")
+    guard let point = first.page?.points.first, let route = point.routes.first else {
+        throw InspectionFailure("missing chart route")
+    }
+    try tap(125)
+    first.detail.rootView.select(route)
+    try check(first.highlighted?.selector == route && body.quickPicker === first && menu.sessionModel == current,
+              "chart point failed to focus a visible route or committed it")
     let replaced = first.results.cells[0]
     first.apply()
     try check(!replaced.accessibilityPerformPress() && body.quickPicker === first && first.focus == current,
@@ -109,7 +132,7 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     let roles = try popup()
     try await wait { roles.page?.roles.count == 4 }
     let active = roles.ribbon.value
-    roles.rail.rootView.cycleEffort()
+    roles.ribbon.cycle.performClick(nil)
     try check(roles.ribbon.value != active, "thinking button did not wrap")
     roles.search.stringValue = "@"
     roles.controlTextDidChange(Notification(name: .init("changed")))
@@ -121,8 +144,10 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
         let label = $0.accessibilityLabel() ?? ""
         return label.contains($0.rootView.entry.id) && label.contains($0.rootView.entry.selector)
     }, "roles targeting the same model cannot be distinguished")
-    try tap(53)
-    try check(roles.search.stringValue == "" && body.quickPicker === roles, "escape skipped search clearing")
+    roles.layoutSubtreeIfNeeded()
+    try check(roles.detail.isHidden && roles.card.frame.width <= 420, "roles retained the chart or provider space")
+    roles.dismiss.performClick(nil)
+    try check(roles.search.stringValue == "" && body.quickPicker === roles, "clear closed the role search")
     try tap(125)
     try tap(125)
     try check(roles.highlighted?.model == "opaque" && roles.ribbon.value == nil
@@ -175,7 +200,8 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     picker.layoutSubtreeIfNeeded()
     let cells = picker.results.cells
     try click(cells[1])
-    try check(picker.focus == "second" && picker.ribbon.value == "high" && menu.sessionModel == current
+    try check(picker.focus == "second" && picker.detail.rootView.entry?.model == "second" &&
+              picker.ribbon.value == "high" && menu.sessionModel == current
               && cells[0].rootView.current && !cells[1].rootView.current
               && cells[0].isAccessibilitySelected() && !cells[1].isAccessibilitySelected(),
               "first click committed, or missed SDK clamp")
@@ -201,11 +227,10 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     ShellChecks.resize(body, 720, 480)
     body.editor.bar.rootView.choose?()
     let narrow = try popup()
-    let upperEdge = body.convert(NSPoint(x: 0, y: body.titleHeight), to: narrow).y
     let editor = body.editor.convert(body.editor.bounds, to: narrow)
-    try check(narrow.card.frame.minY >= upperEdge && narrow.card.frame.maxY <= editor.minY - 8 &&
-              narrow.detail.isHidden,
-              "narrow follow-up \(narrow.card.frame) overlaps title \(upperEdge) or editor \(editor)")
+    try check(narrow.card.frame.minY >= 16 && narrow.card.frame.maxY == editor.minY - 8 &&
+              narrow.card.radius == 20,
+              "narrow follow-up \(narrow.card.frame) lost screen inset or overlaps editor \(editor)")
     try checkPanelCoverage(body, [narrow.card])
     try checkPickerInk(narrow)
     body.look.setTheme(.light)
@@ -218,20 +243,25 @@ func inspectQuickPicker(_ client: ChatWindow) async throws -> [String] {
     try checkPickerInk(narrow)
     try await wait { narrow.page?.points.isEmpty == false }
     narrow.layoutSubtreeIfNeeded()
-    try check(!narrow.detail.isHidden, "missing wide frontier")
-    try checkPanelCoverage(body, [narrow.card, narrow.detail])
+    let wideEditor = body.editor.convert(body.editor.bounds, to: narrow)
+    try check(!narrow.detail.isHidden && narrow.card.bounds.contains(narrow.detail.frame) &&
+              narrow.card.frame.width == 610 && narrow.card.frame.height == 425 &&
+              narrow.card.frame.minX == wideEditor.minX && narrow.card.frame.maxY == wideEditor.minY - 8,
+              "missing wide frontier or misplaced picker \(narrow.card.frame) beside \(wideEditor)")
+    try checkPanelCoverage(body, [narrow.card])
     body.status.usageButton.performClick(nil)
     try check(body.status.overlay == nil && body.quickPicker === narrow,
               "covered status opened a second overlay above the model picker")
-    body.editor.bar.rootView.pickPreset?()
+    _ = body.showSettings?(.presets)
     body.editor.bar.rootView.choose?()
     try check(body.settingsPanel == nil && body.quickPicker === narrow, "covered composer replaced the picker")
     ShellChecks.resize(body, 720, 480)
-    try check(narrow.detail.isHidden, "narrow picker retained the chart")
+    try check(narrow.card.radius == 20 && narrow.card.bounds.contains(narrow.results.frame),
+              "short picker clipped its result list")
     try checkPanelCoverage(body, [narrow.card])
     ShellChecks.resize(body, 1160, 760)
     try check(!narrow.detail.isHidden, "reopening wide picker lost the chart")
-    try checkPanelCoverage(body, [narrow.card, narrow.detail])
+    try checkPanelCoverage(body, [narrow.card])
     try tap(53)
     try checkPanelCoverage(body, [])
     try check(input.string == saved[2] && input.selectedRange() == cursor && window.firstResponder === input,
@@ -303,13 +333,24 @@ func inspectPrivatePicker(_ client: ChatWindow, reopen: Bool) async throws -> [S
     try await session.focus(true)
     try await session.select("a")
     try await wait { session.canSend && editor.modelReady && editor.input.isEditable }
-    try check(session.service?.project == true && !client.window.isVisible, "wrong private scope")
+    try check(session.service?.workspace != nil && !client.window.isVisible, "wrong private scope")
+    guard let connection = session.connection else { throw InspectionFailure("connection disappeared") }
+    let page = try await connection.settings(query: "tools.approvalMode")
+    guard case .option("yolo") = page.items.first(where: { $0.id == "tools.approvalMode" })?.effective else {
+        throw InspectionFailure("loopback default did not report the SDK's automatic approval mode")
+    }
+    try await wait { editor.permission.title == "免确认" }
+    try check(editor.bar.rootView.permission.title == "免确认" && editor.input.accessibilityLabel() == "想让年糕做点什么？",
+              "composer did not render the effective SDK permissions")
     editor.bar.rootView.choose?()
     guard let panel = body.quickPicker, let option = panel.highlighted?.option else {
         throw InspectionFailure("quick picker only received a display name")
     }
     try check(option.id != session.service?.model && option.title == session.service?.model &&
               menu.options == [option] && panel.focus == option.id, "offered an ungranted model or display alias")
+    try check(editor.bar.rootView.badge.provider == option.provider &&
+              ProviderMark(id: option.provider, size: 18, look: body.look).image?.isValid == true,
+              "composer provider mark is not the actual SDK-selected asset")
     try await wait { panel.page != nil || !menu.loadingDirectory }
     try check(panel.page?.items.map(\.id) == [option.id] && panel.page?.items.first?.selector == option.selector &&
               option.selector != nil, "missing private browser")

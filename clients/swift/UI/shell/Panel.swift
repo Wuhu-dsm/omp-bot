@@ -14,17 +14,20 @@ class DesktopOverlay: Plane {
 
 final class Panel: Plane {
     enum Kind {
-        case right, tray, editor, approval, notice, menu, suggestions, info, finder, dialog, settings, card
+        case right, profile, tray, editor, approval, notice, menu, suggestions, info, finder, dialog, settings, card
+        case tool, compactTool, command
 
         var isEditor: Bool { self == .tray || self == .editor }
+        var isTool: Bool { self == .tool || self == .compactTool }
         var role: DesktopSurfaceRole {
             switch self {
             case .right, .finder: .canvas
+            case .profile: .composer
             case .tray, .editor, .approval: .composer
             case .notice: .popup
-            case .menu: .menu
+            case .menu, .tool, .compactTool: .menu
             case .suggestions: .suggestions
-            case .dialog, .info: .dialog
+            case .dialog, .info, .command: .dialog
             case .settings: .settings
             case .card: .tile
             }
@@ -33,7 +36,10 @@ final class Panel: Plane {
             switch self {
             case .notice, .approval, .finder: DesktopMetrics.dialogRadius
             case .tray: DesktopMetrics.trayRadius
-            case .info: 32
+            case .profile: 17
+            case .info, .command: 32
+            case .tool: 25
+            case .compactTool: 20
             default: role.radius
             }
         }
@@ -84,23 +90,30 @@ final class Panel: Plane {
     }
 
     /// Animate the presentation only. The anchors, focus and hit regions stay put.
-    func reveal(fromBelow: Bool) {
+    func reveal(fromBelow: Bool, origin: CGFloat = 0.16) {
         guard let layer, theme.animatesControls, !bounds.isEmpty, !isHidden else { return }
+        let tool = kind.isTool
+        let modal = kind == .command
+        let scale: CGFloat = tool ? 0.975 : modal ? 0.98 : 0.95
+        let duration = tool ? 0.265 : modal ? 0.25 : DesktopMotion.popoverDuration
+        let edge: CGFloat = fromBelow ? 1 : 0
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
         let pop = CABasicAnimation(keyPath: "transform")
-        var start = CATransform3DMakeScale(0.95, 0.95, 1)
-        start.m41 = (0.5 - layer.anchorPoint.x) * bounds.width * 0.05
-        start.m42 = (0.5 - layer.anchorPoint.y) * bounds.height * 0.05 + (fromBelow ? 8 : -8)
+        var start = CATransform3DMakeScale(scale, scale, 1)
+        start.m41 = ((tool ? origin : 0.5) - layer.anchorPoint.x) * bounds.width * (1 - scale)
+        start.m42 = ((tool ? edge : 0.5) - layer.anchorPoint.y) * bounds.height * (1 - scale)
+        start.m42 += (fromBelow ? 1 : -1) * (tool || modal ? 7 : 8)
         pop.fromValue = NSValue(caTransform3D: start)
         pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         let group = CAAnimationGroup()
-        fade.duration = DesktopMotion.popoverDuration
-        pop.duration = DesktopMotion.popoverDuration
+        fade.duration = duration
+        pop.duration = duration
         group.animations = [fade, pop]
-        group.duration = DesktopMotion.popoverDuration
-        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 1, 0.4, 1)
+        group.duration = duration
+        group.timingFunction = tool || modal ? CAMediaTimingFunction(controlPoints: 0.2, 0.79, 0.22, 1)
+            : CAMediaTimingFunction(controlPoints: 0.15, 1, 0.4, 1)
         layer.add(group, forKey: "popover")
     }
 
@@ -126,13 +139,26 @@ final class Panel: Plane {
             return
         }
 
-        backing.apply(theme, outlines: false, role: kind.role, radius: radius)
+        backing.apply(theme, outlines: false, role: kind.role, radius: radius, tool: kind.isTool)
+        if kind == .profile {
+            backing.layer?.backgroundColor = (palette.dark ? palette.panel : palette.profile).cgColor
+        }
         layer.borderColor = palette.ink.cgColor
         layer.borderWidth = palette.highContrast ? (showFocus ? 3 : DesktopStroke.contrast) : DesktopStroke.none
         separator?.backgroundColor = palette.line.cgColor
+        separator?.isHidden = kind != .right
         ambient.shadowColor = palette.shadow.cgColor
         if palette.highContrast || kind == .card || kind == .right {
             ambient.shadowOpacity = 0
+        } else if kind == .profile {
+            DesktopShadow(radius: 18, offset: 4, opacity: palette.dark ? 0.27 : 0.08)
+                .apply(to: ambient, palette: palette)
+            DesktopShadow(radius: 11, offset: 8, opacity: palette.dark ? 0.18 : 0.14)
+                .apply(to: contact, palette: palette)
+        } else if kind.isTool || kind == .command {
+            let pair = DesktopShadow.command(modal: kind == .command, dark: palette.dark)
+            pair.ambient.apply(to: ambient, palette: palette)
+            pair.contact.apply(to: contact, palette: palette)
         } else if kind.isEditor || kind == .suggestions || kind == .info || kind == .menu || kind == .approval {
             let outer = kind == .menu ? DesktopShadow.menuSoft : .soft
             let inner = kind == .menu ? DesktopShadow.menuContact : .contact

@@ -132,10 +132,16 @@ public struct Entry: Decodable, Sendable {
     public let chips: [PromptChip]?
 
     public let tool: Tool?
+    public let execution: Execution?
     public struct Tool: Decodable, Sendable {
         public let name, call: String?
         public let isError: Bool
         public let unavailable: Bool?
+    }
+
+    public struct Execution: Decodable, Sendable {
+        public let exitCode: Int?
+        public let cancelled: Bool?
     }
 
     public struct Part: Decodable, Sendable {

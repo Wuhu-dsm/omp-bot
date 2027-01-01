@@ -163,7 +163,7 @@ private func checkCommands(_ body: Workspace) async throws -> Any {
     let input = body.editor.input, panel = body.completions
     var state = try ShellChecks.state()
     state.service = try JSONDecoder().decode(ServiceInfo.self, from: Data(
-        #"{"configured":true,"running":false,"active":0,"stopping":false,"model":"test","project":true}"#.utf8))
+        #"{"configured":true,"running":false,"active":0,"stopping":false,"model":"test","workspace":"/workspace"}"#.utf8))
     let examples = (0..<13).map { #"{"name":"task\#($0)","aliases":[],"kind":"template","arguments":true}"# }
     let extra = [
         #"{"name":"reload","aliases":["refresh"],"kind":"builtin","arguments":true}"#,

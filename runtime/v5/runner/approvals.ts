@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Pending } from "../execution.ts";
-import type { Decision } from "../protocol.ts";
+import { offeredDecision, type Pending } from "../execution.ts";
+import type { ApprovalGrant, Decision } from "../protocol.ts";
 
 type Waiting = {
   prompt: Pending;
@@ -16,12 +16,14 @@ export class ApprovalQueue {
 
   get pending() { return this.requests[0]?.prompt; }
 
-  ask(description: string, toolCallId?: string, signal?: AbortSignal, session?: boolean): Promise<Decision> {
+  ask(description: string, toolCallId?: string, signal?: AbortSignal, session?: boolean,
+    grants?: ApprovalGrant[]): Promise<Decision> {
     if (this.closed || signal?.aborted || this.requests.length >= 64 || Buffer.byteLength(description) > 8192 ||
         toolCallId && this.requests.some(r => r.prompt.toolCallId === toolCallId))
       return Promise.resolve("deny");
     const prompt: Pending = {
       call: randomUUID(), description, expires: 0, ...(toolCallId && { toolCallId }), ...(session && { session: true }),
+      ...(grants?.length && { grants }),
     };
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +58,7 @@ export class ApprovalQueue {
 
   decide(call: string, decision: Decision) {
     const request = this.requests[0];
-    if (!request || request.prompt.call !== call || (decision === "session" && !request.prompt.session)) return false;
+    if (!request || request.prompt.call !== call || !offeredDecision(request.prompt, decision)) return false;
     const current = Date.now() < request.prompt.expires;
     request.settle(current ? decision : "deny");
     return current;

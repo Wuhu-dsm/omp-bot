@@ -17,7 +17,7 @@ class MotionButton: NSButton {
         super.init(frame: .zero)
         isBordered = false
         focusRingType = .exterior
-        addTrackingArea(.init(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        addTrackingArea(.init(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect],
                               owner: self))
     }
 
@@ -54,7 +54,16 @@ class MotionButton: NSButton {
         refreshHover(animated: false)
     }
 
-    override func resetCursorRects() { addCursorRect(visibleRect, cursor: pointer) }
+    override func resetCursorRects() {
+        if isEnabled { addCursorRect(visibleRect, cursor: pointer) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard let window, window.attachedSheet == nil,
+              let hit = window.contentView?.hitTest(event.locationInWindow), hit === self || hit.isDescendant(of: self)
+        else { return }
+        pointer.set()
+    }
 
     override func mouseEntered(with event: NSEvent) {
         inside = true

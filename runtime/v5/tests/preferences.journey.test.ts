@@ -1,26 +1,22 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, linkSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { all, change, finish, page, stage, writer } from "./preference-scenario.ts";
-import { childEnv, personalKeyPath } from "../profile.ts";
-import authorization from "../authorizations.json";
-import { configurationKey, isolatedCommand } from "../project.ts";
-import { projected } from "../server/models.ts";
-import { settingsProjection, shortcutMap } from "../preference-values.ts";
+import { shortcutMap } from "../preference-values.ts";
 import { compileDesktop, desktop } from "./desktop.ts";
-import { attach, instance, launch, start, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, instance, start, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
 import { withoutRunner } from "./parity.ts";
 import { projectHost } from "./project-host.ts";
-import { settingSource } from "./setting-source.ts";
-import { callTools, command, lastResults, nonce, serviceChild, startProject, text } from "./tool-scenario.ts";
-import { alive, until, type Peer } from "./fixture.ts";
+import { settingControls, settingSource } from "./setting-source.ts";
+import { callTools, command, lastResults, nonce, rows, serviceChild, text } from "./tool-scenario.ts";
+import { alive, until } from "./fixture.ts";
 import { photo, upload } from "./photo.ts";
 import { responseText } from "./project-reply.ts";
 import type { Catalog } from "../protocol.ts";
 
 test("M5.3 compare all ten SDK tabs conditions options and ranked search", async () => {
-  const files = { "workspace/.omp/config.yml": "defaultThinkingLevel: high\ntier:\n  openai: flex\n" };
-  await projectHost({ conversation: "", files, config: "tier:\n  openai: priority\n  anthropic: priority\n" },
+  const files = { "workspace/.omp/config.yml": "tier:\n  openai: flex\n" };
+  await projectHost({ conversation: "", files, config: "defaultThinkingLevel: high\ntier:\n  openai: priority\n  anthropic: priority\n" },
     async ({ options, p, posts }) => {
       const client = await writer(options);
       const hidden = "providers.autoThinkingMaxEffort";
@@ -29,15 +25,20 @@ test("M5.3 compare all ten SDK tabs conditions options and ranked search", async
           for (const automatic of [false, true]) {
             if (automatic) await change(client, { key: "defaultThinkingLevel", value: "auto" });
             const actual = await all(client), reference = await settingSource(options);
-            expect(reference.tiers).toContainEqual(["tier.anthropic", "priority"]);
+            expect(reference.tiers).toContainEqual(["tier.anthropic", "priority", "global"]);
+            expect(reference.tiers).toContainEqual(["tier.openai", "flex", "project"]);
             expect(reference.sampling.length).toBeGreaterThan(1);
-            for (const [id, effective] of reference.tiers)
-              expect(actual.items.find(row => row.id === id)).toMatchObject({ effective, access: "policy" });
+            for (const [id, effective, source] of reference.tiers) {
+              const item = actual.items.find(row => row.id === id);
+              expect(item).toMatchObject({
+                configured: effective, effective, source, consumer: "session", access: "readonly", reload: "next",
+              });
+              expect(item).not.toHaveProperty("reason");
+            }
             for (const [id, effective] of reference.sampling)
               expect(actual.items.find(row => row.id === id)).toMatchObject({ effective, access: "setting" });
-            expect(actual.items.find(row => row.id === "tier.openai")).toMatchObject({
-              configured: "flex", effective: "priority", source: "project",
-            });
+            await expect(stage(client, actual.revision, { key: "tier.openai", value: "priority" }))
+              .rejects.toThrow("read_only");
             expect(reference.tabs).toHaveLength(10);
             expect(reference.panel).toHaveLength(510);
             expect(actual.tabs).toEqual(reference.tabs);
@@ -72,8 +73,7 @@ test("M5.3 apply cancel reset and reopen settings against their real consumers",
   const filename = nonce() + ".txt";
   await projectHost({ conversation: "", config, idleMs: 1000, files: { [path]: local, ["workspace/" + filename]: nonce() } },
     async ({ options, p, posts, restart, sources }) => {
-      const disk = join(p.agent, "desktop/config.yml");
-      const system = join(p.agent, "config.yml"), original = readFileSync(system);
+      const disk = join(p.agent, "config.yml"), original = readFileSync(disk);
       let client = await writer(options);
       const observe = async (automatic: boolean, effort: string, source: string) => {
         const { items } = await all(client);
@@ -90,15 +90,14 @@ test("M5.3 apply cancel reset and reopen settings against their real consumers",
         expect(sdk.selected?.fallback).toBe(effort);
         expect(sdk.selected?.own).toBeDefined();
         expect(choice.effort).toBe(sdk.selected!.resolved);
-        expect(items.find(row => row.id === "includeWorkspaceTree")?.effective).toBe(automatic);
+        const tree = items.find(row => row.id === "includeWorkspaceTree")?.effective;
         const prompt = nonce(), index = posts.length;
         await client.wait((await client.submit(prompt)).id);
         expect(posts).toHaveLength(index + 1);
         expect(posts[index]?.output_config?.effort).toBe(sdk.selected!.resolved);
-        expect(JSON.stringify(posts[index]!.system).includes(filename)).toBe(automatic);
+        expect(JSON.stringify(posts[index]!.system).includes(filename)).toBe(tree === true);
         expect(JSON.stringify(posts[index]?.messages.at(-1))).toContain(prompt);
         expect(sources[index]).toBe("https://api.kimi.com/coding/v1/messages");
-        expect(readFileSync(system)).toEqual(original);
         expect(readFileSync(join(p.root, path), "utf8")).toBe(local);
       };
       try {
@@ -124,22 +123,24 @@ test("M5.3 apply cancel reset and reopen settings against their real consumers",
           expect(posts).toHaveLength(0);
           await change(client, { key: "defaultThinkingLevel", value: "low" }, false);
           await change(client, { key: "steeringTarget", value: "aside" }, false);
-          expect(existsSync(disk)).toBe(false);
+          expect(readFileSync(disk)).toEqual(original);
         });
         await observe(false, "high", "project");
-        await change(client, { key: "steeringTarget", value: "aside" });
+        const originalRevision = (await page(client)).revision;
+        const unchanged = await change(client, { key: "steeringTarget", value: "aside" });
+        expect(unchanged.revision).toBe(originalRevision);
+        expect(readFileSync(disk)).toEqual(original);
         await change(client, { key: "includeWorkspaceTree", value: true });
         await change(client, { key: "defaultThinkingLevel", value: "low" });
         expect(statSync(disk).mode & 0o777).toBe(0o600);
-        expect(statSync(join(p.agent, "desktop")).mode & 0o777).toBe(0o700);
         const saved = readFileSync(disk);
-        await observe(true, "low", "runtime");
+        await observe(false, "high", "project");
         client.close();
         await restart();
         client = await writer(options);
         await change(client, { key: "defaultThinkingLevel", reset: true }, false);
         expect(readFileSync(disk)).toEqual(saved);
-        await observe(true, "low", "runtime");
+        await observe(false, "high", "project");
         await change(client, { key: "defaultThinkingLevel", reset: true });
         await change(client, { key: "steeringTarget", reset: true });
         await change(client, { key: "includeWorkspaceTree", reset: true });
@@ -173,11 +174,11 @@ test("M5.4 partition internal paths and reject untrusted values without disclosu
         expect(row("tui.titlePrefix")?.access).toBe("readonly");
         expect(row("contextFiles.extra")).toMatchObject({ access: "file", source: "project", visible: false });
         expect(row("tools.approvalMode")).toMatchObject({
-          access: "policy", configured: "yolo", effective: "always-ask", reason: "host-limit",
+          access: "setting", consumer: "session", source: "project", configured: "yolo", effective: "yolo",
         });
         const dispatcher = async (key: string) => stage(client, result.revision, { key, value: "aside" });
         for (const key of ["missingKey", "live.apiKey", "tui.titlePrefix", "contextFiles.extra",
-          "tools.approvalMode", "tools.approval", "modelRoles", "cycleOrder", "setupVersion", "workspace.additionalDirectories"]) {
+          "tools.approval", "modelRoles", "cycleOrder", "setupVersion", "workspace.additionalDirectories"]) {
           await expect(dispatcher(key)).rejects.toThrow("read_only");
         }
         for (const value of [0.37, "0.7", true]) await expect(stage(client, result.revision,
@@ -191,7 +192,7 @@ test("M5.4 partition internal paths and reject untrusted values without disclosu
         await expect(stage(observer, result.revision, { key: "steeringTarget", value: "aside" }))
           .rejects.toThrow("read_only");
         writeFileSync(join(p.workspace, ".omp/config.yml"), "contextFiles:\n  extra: [" + path + "]\n");
-        await expect(page(client)).rejects.toThrow("unavailable");
+        expect(JSON.stringify(await all(client))).not.toContain(path);
         expect(existsSync(join(p.agent, "desktop"))).toBe(false);
         expect(posts).toHaveLength(0);
         for (const log of ["server.log", "runner.log"]) if (existsSync(join(p.bot, log))) {
@@ -206,12 +207,13 @@ test("M5.4 partition internal paths and reject untrusted values without disclosu
 
 test("M5.4 fence confirmations by client revision authorization and private root", async () => {
   await projectHost({ conversation: "", files: { "workspace/.omp/config.yml": "steeringTarget: steer\n" } },
-    async ({ p, options, posts, restart, grant }) => {
+    async ({ p, options, posts, restart }) => {
       let client = await writer(options);
       const second = await attach(options, "b", ["desktop", "preferences"]);
       const edit = { key: "steeringTarget", value: "aside" };
       const pending = async () => stage(client, (await page(client)).revision, edit);
-      const root = join(p.agent, "desktop"), target = join(root, "config.yml");
+      const root = p.agent, target = join(root, "config.yml");
+      const baseline = readFileSync(target);
       const project = join(p.workspace, ".omp/config.yml");
       const original = readFileSync(project);
       try {
@@ -220,12 +222,10 @@ test("M5.4 fence confirmations by client revision authorization and private root
         expect(await finish(client, first.token, false)).toMatchObject({ applied: false });
         await expect(finish(client, first.token, true)).rejects.toThrow("stale_version");
         const old = await pending();
-        grant({ preferences: { readOnly: true } });
-        expect((await page(client)).writable).toBe(false);
+        writeFileSync(project, "steeringTarget: aside\n");
         await expect(finish(client, old.token, true)).rejects.toThrow("stale_version");
-        await expect(pending()).rejects.toThrow("read_only");
         await expect(page(client, { offset: 64, revision: old.revision })).rejects.toThrow("stale_version");
-        grant({});
+        writeFileSync(project, original);
         const switched = await pending();
         await client.rpc("sessions.edit", { conversation: "c" });
         await client.rpc("sessions.edit", { conversation: "a" });
@@ -236,7 +236,7 @@ test("M5.4 fence confirmations by client revision authorization and private root
         await restart();
         client = await writer(options);
         await expect(finish(client, abandoned.token, true)).rejects.toThrow("stale_version");
-        expect(existsSync(root)).toBe(false);
+        expect(readFileSync(target)).toEqual(baseline);
         const rival = await attach(options, "b", ["desktop", "preferences"]);
         try {
           const one = await pending();
@@ -245,8 +245,8 @@ test("M5.4 fence confirmations by client revision authorization and private root
           expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
           expect(results.filter(result => result.status === "rejected").map(result => result.reason.message))
             .toEqual(["stale_version"]);
-          const stored = (await all(client)).items.filter(row => row.stored);
-          expect(stored.map(row => row.id)).toEqual([results[0]!.status === "fulfilled" ? edit.key : "temperature"]);
+          const key = results[0]!.status === "fulfilled" ? edit.key : "temperature";
+          expect((await all(client)).items.find(row => row.id === key)?.stored).toBe(true);
         } finally { rival.close(); }
         const bytes = readFileSync(target);
         await withPrivateProfile(async other => {
@@ -274,162 +274,145 @@ test("M5.4 fence confirmations by client revision authorization and private root
     });
 }, 50000);
 
-test("M5.4 enforce confirmed trust restrictions on the actual SDK tool", async () => {
-  const calls = Array.from({ length: 5 }, () => command("read", { path: "seed.txt" }));
-  const edit = { key: "tools.approval", tool: "read" };
-  const local = "tools:\n  approval:\n    read: allow\n";
-  const access = { tools: ["read", "bash"] };
-  await projectHost({ conversation: "", grant: access, files: { "workspace/.omp/config.yml": local },
-    answer: (_, index) => index % 2 ? streamReply(nonce()) : callTools(calls[index / 2]!) },
-    async ({ p, options, grant, restart, posts }) => {
-      let client = await writer(options);
-      const execute = async (index: number, allowed: boolean) => {
-        const contents = nonce();
-        writeFileSync(join(p.workspace, "seed.txt"), contents);
-        const run = await client.submit(nonce());
-        await client.wait(run.id);
-        expect(posts).toHaveLength((index + 1) * 2);
-        const declaration = posts[index * 2]!.tools.map(item => item.name);
-        expect(declaration.includes("read")).toBe(allowed);
-        const result = lastResults(posts[index * 2 + 1]!)!;
-        expect(result).toHaveLength(1);
-        expect(result[0]?.tool_use_id).toBe(calls[index]!.id);
-        expect(!!result[0]?.is_error).toBe(!allowed);
-        expect(text(result[0]!).includes(contents)).toBe(allowed);
-        if (!allowed) expect(JSON.stringify(posts)).not.toContain(contents);
-      };
-      try {
-        const { revision } = await page(client);
-        await expect(stage(client, revision, { ...edit, value: "allow" })).rejects.toThrow("read_only");
-        await expect(stage(client, revision, { ...edit, tool: "write", value: "deny" })).rejects.toThrow("read_only");
-        await change(client, { ...edit, value: "deny" }, false);
-        await execute(0, true);
-        await change(client, { ...edit, value: "deny" });
-        expect((await page(client)).restrictions.find(r => r.tool === "read")).toMatchObject({
-          restriction: "deny", effective: "deny",
-        });
-        await execute(1, false);
-        client.close();
-        await restart();
-        client = await writer(options);
-        await execute(2, false);
-        await change(client, { ...edit, reset: true });
-        await execute(3, true);
-        grant({ ...access, policies: { read: "deny" } });
-        await change(client, { ...edit, value: "prompt" });
-        expect((await page(client)).restrictions.find(r => r.tool === "read")).toMatchObject({
-          restriction: "prompt", effective: "deny",
-        });
-        await execute(4, false);
-        expect(readFileSync(join(p.workspace, ".omp/config.yml"), "utf8")).toBe(local);
-      } finally { client.close(); }
-    });
-}, 70000);
-
-test("M5.4 keep personal settings and project trust isolated on the same profile", async () => {
-  const project = "steeringTarget: steer\n";
-  await projectHost({ config: project, files: { "workspace/.omp/config.yml": project },
-    conversation: "", grant: { tools: ["read"], protectedInput: true } },
-    async ({ options, p, posts, peer }) => {
-      const inspect = (client: Peer) => all(client, { tab: "interaction" });
-      const key = "steeringTarget";
-      let client = await writer(options);
-      try {
-        await change(client, { key, value: "aside" });
-        await change(client, { key: "tools.approval", tool: "read", value: "deny" });
-        const projectFile = join(p.agent, "desktop/config.yml"), saved = readFileSync(projectFile);
-        const policy = readFileSync(join(p.root, "project.json"));
-        client.close();
-        peer.close();
-        await stopPrivateService(options);
-        await expect(start(options)).rejects.toThrow("service_start_failed");
-        expect(readFileSync(join(p.bot, "domain"), "utf8")).toBe("project");
-        await withPrivateProfile(async personalRoot => {
-          const other = personalRoot.p;
-          writeFileSync(join(other.agent, "config.yml"), project, { mode: 0o600 });
-          writeFileSync(join(other.root, "project.json"), policy, { mode: 0o600 });
-          await start(personalRoot);
-          client = await writer(personalRoot);
-          try {
-            await withoutRunner(other, async () => {
-              const personal = await inspect(client);
-              expect(personal.items.find(row => row.id === key)).toMatchObject({
-                source: "global", effective: "steer", stored: false,
-              });
-              expect(personal.restrictions).toEqual([]);
-              await expect(stage(client, personal.revision, { key: "tools.approval", tool: "read", value: "prompt" }))
-                .rejects.toThrow("read_only");
-              await change(client, { key, value: "aside" });
-              await change(client, { key, reset: true });
-              expect((await inspect(client)).items.find(row => row.id === key)?.effective).toBe("steer");
-              expect(readFileSync(projectFile)).toEqual(saved);
-              expect(readFileSync(join(p.root, "project.json"))).toEqual(policy);
-              expect(readFileSync(join(other.bot, "domain"), "utf8")).toBe("local");
-            });
-          } finally { client.close(); }
-        });
-        await startProject(options);
-        client = await writer(options);
-        const back = await inspect(client);
-        expect(back.items.find(row => row.id === key)).toMatchObject({ effective: "aside", stored: true });
-        expect(back.restrictions).toEqual([{ tool: "read", restriction: "deny", effective: "deny" }]);
-        expect(posts).toHaveLength(0);
-      } finally { client.close(); }
-    });
-}, 50000);
-
-test("M5.4 exclude project grants and ambient files from personal preferences", async () => {
-  await withPrivateProfile(async ({ p, approvalMs, sdkRoot, idleMs }) => {
-    const options = { p, approvalMs, sdkRoot, idleMs, personal: authorization.personal.targets[0]! };
-    const policy = join(p.root, "project.json"), privateFile = join(p.bot, "unrelated");
-    const marker = crypto.randomUUID();
-    writeFileSync(privateFile, marker, { mode: 0o600 });
-    symlinkSync(privateFile, policy);
-    expect(existsSync(personalKeyPath(p))).toBe(false);
-    const process = launch(options, ["--personal"]);
-    expect(await process.exited).toBe(0);
-    const client = await attach(options, "a", ["desktop", "preferences", "editor", "namedSecrets", "models"]);
+test("M5.4 use SDK approval configuration on the actual tools", async () => {
+  const calls = Array.from({ length: 2 }, () => [
+    command("read", { path: "seed.txt" }),
+    command("grep", { path: "search.txt", pattern: "probe" }),
+  ] as const);
+  await projectHost({ conversation: "", config: "tools:\n  approvalMode: yolo\n",
+    answer: (_, index) => index % 2 ? streamReply(nonce()) : callTools(...calls[index / 2]!),
+  }, async ({ p, options, posts, restart }) => {
+    const local = join(p.workspace, ".omp", "config.yml");
+    const contents = nonce(), searchable = nonce();
+    writeFileSync(join(p.workspace, "seed.txt"), contents);
+    writeFileSync(join(p.workspace, "search.txt"), "probe " + searchable);
+    let client = await writer(options);
     try {
-      await withoutRunner(p, async () => {
-        // The personal host fixture already runs under a network sandbox.
-        // Darwin prohibits nesting another sandbox. Exercise the production
-        // settings subprocess directly and keep authorization on real IPC.
-        const view = settingsProjection.parse(await projected(options, {}));
-        expect(view.tabs).toHaveLength(10);
-        expect(view.items.find(row => row.id === "tools.approval")?.access).toBe("policy");
-        expect(view.items.find(row => row.id === "images.noAutoResize")).toMatchObject({
-          access: "policy", initial: false, configured: false, effective: true,
-        });
-        expect(view.items.find(row => row.id === "retry.enabled")).toMatchObject({ access: "policy", effective: false });
-        expect(view.restrictions).toEqual([]);
-        expect(JSON.stringify(view)).not.toContain(marker);
-        const list = await client.rpc<{ settings: { id: string }[] }>("settings.list");
-        expect(list.settings.map(row => row.id).sort()).toEqual(view.items.map(row => row.id).sort());
-        expect(JSON.stringify(list)).not.toContain(marker);
-        expect(await client.rpc("models.list")).toEqual({ items: [], model: "" });
-        await expect(client.rpc("secrets.list", { conversation: "a" })).rejects.toThrow("not_configured");
-        await expect(client.rpc("secrets.stage", {
-          conversation: "a", title: "demo", action: "add", revision: configurationKey(p),
-        })).rejects.toThrow("not_configured");
-        expect(existsSync(join(p.agent, "desktop"))).toBe(false);
-        expect(existsSync(personalKeyPath(p))).toBe(false);
-        unlinkSync(policy);
-        writeFileSync(policy, "{}", { mode: 0o600 });
-        const probe = Bun.spawn([
-          ...isolatedCommand(options, "preferences"), "--no-env-file", "--no-install", "--eval",
-          `const {readFileSync} = await import("node:fs");
-           for (const file of JSON.parse(await Bun.stdin.text())) {
-             try { readFileSync(file); process.exit(1) }
-             catch (e) { if (e.code !== "EPERM" && e.code !== "EACCES") process.exit(2) }
-           }`,
-        ], { cwd: p.home, env: childEnv(options), stdin: Buffer.from(JSON.stringify([policy, privateFile])),
-          stderr: "inherit", stdout: "ignore" });
-        expect(await probe.exited).toBe(0);
-        expect(readFileSync(privateFile, "utf8")).toBe(marker);
-      });
+      for (const denied of [false, true]) {
+        mkdirSync(join(p.workspace, ".omp"), { recursive: true, mode: 0o700 });
+        writeFileSync(local, "tools:\n  approval:\n    read: " + (denied ? "deny" : "allow") + "\n");
+        const index = posts.length;
+        await client.wait((await client.submit(nonce())).id);
+        const request = posts[index]!, results = lastResults(posts[index + 1]!);
+        expect(request.tools.map(item => item.name)).toEqual(expect.arrayContaining(["read", "grep"]));
+        expect(results).toHaveLength(2);
+        const [read, grep] = calls[index / 2]!;
+        for (const [call, marker] of [[read, contents], [grep, searchable]] as const) {
+          const result = results.find(row => row.tool_use_id === call.id);
+          expect(result, "SDK results include the submitted call ID " + call.id).toBeDefined();
+          const blocked = denied && call === read;
+          expect(!!result!.is_error).toBe(blocked);
+          expect(text(result!).includes(marker)).toBe(!blocked);
+          const saved = rows(p).filter(row => row.message?.role === "toolResult" && row.message.toolCallId === call.id);
+          expect(saved.at(-1)?.message).toMatchObject({ toolName: call.name, isError: blocked });
+          expect(saved.at(-1)?.message?.content[0]?.text).toBe(text(result!));
+        }
+        expect(client.frames.some(frame => frame.method === "approval.request")).toBe(false);
+        if (!denied) {
+          client.close();
+          await restart();
+          client = await writer(options);
+        }
+      }
     } finally { client.close(); }
   });
-}, 30000);
+}, 50000);
+
+test("M5.4 use the same SDK settings entry point for both workspaces", async () => {
+  await withPrivateProfile(async options => {
+    const { p } = options;
+    const workingCopy = join(p.workspace, ".omp", "config.yml");
+    mkdirSync(join(p.workspace, ".omp"), { recursive: true, mode: 0o700 });
+    writeFileSync(workingCopy, "steeringTarget: steer\n", { mode: 0o600 });
+    const nativeFile = join(p.agent, "config.yaml"), defaultName = join(p.agent, "config.yml");
+    writeFileSync(nativeFile, "steeringTarget: steer\nincludeWorkspaceTree: true\n", { mode: 0o600 });
+    const contents = readFileSync(nativeFile);
+    await start(options);
+    const first = await writer(options);
+    try {
+      await withoutRunner(p, async () => {
+        const { revision } = await page(first);
+        const edit = { key: "steeringTarget", value: "aside" };
+        const cancelled = await stage(first, revision, edit);
+        const preview = await all(first, { revision, preview: cancelled.token });
+        expect(preview.items.find(item => item.id === edit.key)).toMatchObject({
+          configured: "steer", effective: "steer", source: "project", stored: true,
+        });
+        await finish(first, cancelled.token, false);
+        expect(readFileSync(nativeFile)).toEqual(contents);
+        await change(first, edit);
+        expect((await settingSource(options)).steering).toBe("steer");
+        expect(readFileSync(nativeFile, "utf8")).toContain("steeringTarget: aside");
+        expect(readFileSync(nativeFile, "utf8")).toContain("includeWorkspaceTree: true");
+        expect(existsSync(defaultName)).toBe(false);
+        expect(readFileSync(workingCopy, "utf8")).toBe("steeringTarget: steer\n");
+      });
+    } finally { first.close(); }
+    await stopPrivateService(options);
+    await withPrivateProfile(async second => {
+      writeFileSync(join(second.p.agent, "config.yaml"), readFileSync(nativeFile), { mode: 0o600 });
+      await start(second);
+      const client = await writer(second);
+      try {
+        await withoutRunner(second.p, async () => {
+          expect((await all(client)).items.find(row => row.id === "steeringTarget")).toMatchObject({
+            configured: "aside", effective: "aside", source: "global", stored: true,
+          });
+          expect((await settingSource(second)).steering).toBe("aside");
+        });
+      } finally { client.close(); }
+    });
+  });
+}, 45000);
+
+test("M5.4 read native workspace settings through the standard entry point", async () => {
+  await withPrivateProfile(async options => {
+    const { p } = options;
+    const privateFile = join(p.bot, "unrelated"), marker = nonce();
+    const config = join(p.agent, "config.yml"), dot = join(p.workspace, ".omp"), workspace = join(dot, "config.yml");
+    writeFileSync(privateFile, marker, { mode: 0o600 });
+    await start(options);
+    const reader = await writer(options);
+    try {
+      await withoutRunner(p, async () => {
+        const check = async (source: string) => {
+          const current = await all(reader), { switches, tiers } = await settingControls(options);
+          for (const entry of switches) {
+            expect(entry.source).toBe(source);
+            expect(current.items.find(row => row.id === entry.id)).toMatchObject({
+              ...entry, effective: entry.configured, consumer: "session", reload: "next",
+            });
+          }
+          for (const [id, effective, source] of tiers) expect(current.items.find(row => row.id === id))
+            .toMatchObject({ source, configured: effective, effective, access: "readonly" });
+          expect(JSON.stringify(current)).not.toContain(marker);
+          expect(await reader.rpc("models.list")).toMatchObject({ items: [], model: "" });
+          return current.revision;
+        };
+        const baseline = await check("default");
+        writeFileSync(config, "images:\n  noAutoResize: true\nretry:\n  enabled: false\ntier:\n  openai: flex\n", { mode: 0o600 });
+        const configured = await check("global");
+        expect(configured).not.toBe(baseline);
+        mkdirSync(dot, { recursive: true, mode: 0o700 });
+        const override = JSON.stringify({ images: { noAutoResize: false }, retry: { enabled: true }, tier: { openai: "priority" } });
+        for (const file of [workspace, join(dot, "settings.json")]) {
+          writeFileSync(file, override, { mode: 0o600 });
+          expect(await check("project")).not.toBe(configured);
+          unlinkSync(file);
+          expect(await check("global")).toBe(configured);
+        }
+        const alternate = join(dot, "config.yaml");
+        writeFileSync(alternate, override, { mode: 0o600 });
+        await check("global");
+        unlinkSync(alternate);
+        symlinkSync(privateFile, workspace);
+        try { await expect(page(reader)).rejects.toThrow(); }
+        finally { unlinkSync(workspace); }
+        expect(readFileSync(privateFile, "utf8")).toBe(marker);
+      });
+    } finally { reader.close(); }
+  });
+}, 45000);
 
 test("M5.3 record and resolve native shortcuts through the SDK and Swift", async () => {
   await compileDesktop();
@@ -473,44 +456,28 @@ test("M5.3 record and resolve native shortcuts through the SDK and Swift", async
     });
 }, 90000);
 
-test("M5.4 limit tool restrictions to authorized builtins", async () => {
-  const unknown = ["not-available", "unregistered", "mcp__alpha_untrusted"];
-  await projectHost({ conversation: "", grant: { tools: ["read", "read", "grep", ...unknown] } },
-    async ({ options, p, grant, posts }) => {
-      const client = await writer(options);
-      try {
-        await withoutRunner(p, async () => {
-          const first = await page(client);
-          expect(first.restrictions).toEqual([{ tool: "read", effective: "inherit" },
-            { tool: "grep", effective: "inherit" }]);
-          // A hyphen belongs to the operator manifest syntax, not the IPC
-          // tool identifier grammar. The channel closes on malformed input.
-          const malformed = await attach(options, "b", ["desktop", "preferences"]);
+test("M5.4 reject old per-tool restriction actions", async () => {
+  const toolSettings = "  approval:\n    read: deny\n";
+  await projectHost({ conversation: "", toolSettings }, async ({ options, p, posts }) => {
+    const client = await writer(options);
+    try {
+      await withoutRunner(p, async () => {
+        const file = join(p.agent, "config.yml"), original = readFileSync(file);
+        const data = await all(client);
+        expect(data.items.find(row => row.id === "tools.approval")?.access).toBe("file");
+        for (const tool of ["read", "grep", "unregistered", "mcp__alpha_untrusted"]) {
+          const old = await attach(options, undefined, ["desktop", "preferences"]);
           try {
-            await expect(stage(malformed, first.revision, {
-              key: "tools.approval", tool: "not-available", value: "deny",
+            await expect(old.rpc("settings.stage", {
+              revision: data.revision, edits: [{ key: "tools.approval", tool, value: "deny" }],
             })).rejects.toThrow("disconnected");
-          } finally { malformed.close(); }
-          expect((await page(client)).revision).toBe(first.revision);
-          for (const tool of ["unregistered", "mcp__alpha_untrusted", "bash"]) {
-            await expect(stage(client, first.revision,
-              { key: "tools.approval", tool, value: "deny" })).rejects.toThrow("read_only");
-          }
-          await change(client, { key: "tools.approval", tool: "read", value: "deny" });
-          const denied = await page(client);
-          expect(denied.restrictions).toEqual([{ tool: "read", effective: "deny", restriction: "deny" },
-            { tool: "grep", effective: "deny" }]);
-          await change(client, { key: "tools.approval", tool: "read", reset: true });
-          const reset = await page(client);
-          expect(reset.restrictions).toEqual(first.restrictions);
-          const ticket = await stage(client, reset.revision, { key: "tools.approval", tool: "grep", value: "prompt" });
-          grant({ tools: ["read"] });
-          await expect(finish(client, ticket.token, true)).rejects.toThrow("stale_version");
-          expect((await page(client)).restrictions).toEqual([{ tool: "read", effective: "inherit" }]);
-          expect(posts).toHaveLength(0);
-        });
-      } finally { client.close(); }
-    });
+          } finally { old.close(); }
+        }
+        expect(readFileSync(file)).toEqual(original);
+        expect(posts).toHaveLength(0);
+      });
+    } finally { client.close(); }
+  });
 }, 30000);
 
 test("M5.3 keep the SDK role cycle and the settings layer consistent", async () => {
@@ -524,7 +491,7 @@ test("M5.3 keep the SDK role cycle and the settings layer consistent", async () 
         client.rpc<{ applied: boolean; revision: string }>("models.configure",
           { conversation: "a", revision, confirm, change: { action: "order", roles } });
       const order = ["default", "slow"], setting = { key: "steeringTarget", value: "aside" };
-      const file = join(p.agent, "desktop/config.yml"), original = readFileSync(join(p.agent, "config.yml"));
+      const file = join(p.agent, "config.yml");
       const active = async (expected: boolean) => {
         const center = await browse();
         expect(center.roles.filter(row => row.cycle).sort((a, b) => a.cycle! - b.cycle!).map(row => row.id))
@@ -532,7 +499,7 @@ test("M5.3 keep the SDK role cycle and the settings layer consistent", async () 
         const state = await all(client);
         expect(state.revision).toBe(center.revision);
         expect(state.items.find(item => item.id === "cycleOrder")).toMatchObject({
-          access: "dedicated", stored: true, source: "runtime", consumer: "session",
+          access: "dedicated", stored: true, source: "global", consumer: "session",
         });
         expect(state.items.find(item => item.id === setting.key)?.effective).toBe(expected ? "aside" : "steer");
         expect(await client.rpc("asides.list")).toMatchObject({ automatic: expected });
@@ -566,7 +533,7 @@ test("M5.3 keep the SDK role cycle and the settings layer consistent", async () 
         await active(true);
         await change(client, { key: setting.key, reset: true });
         await active(false);
-        expect(readFileSync(join(p.agent, "config.yml"))).toEqual(original);
+        expect(readFileSync(file, "utf8")).toContain("cycleOrder:");
         expect(posts).toHaveLength(0);
       });
     } finally { client.close(); }
@@ -577,16 +544,15 @@ test("M5.3 enforce sampling and image preferences on new and historical inputs",
   const config = "images:\n  noAutoResize: true\n  blockImages: false\ntemperature: 0.2\n";
   await projectHost({ conversation: "", config, answer: () => responseText(nonce()) },
     async ({ options, p, posts, sources, restart }) => {
-      const original = readFileSync(join(p.agent, "config.yml"));
       let client = await writer(options, "queue");
       try {
         const conversation = "a";
         const list = () => client.rpc<Catalog>("models.list", { conversation });
-        const provider = authorization.providers.find(item => item.endpoint.endsWith("/v1/responses"))!;
-        const target = (await list()).items.find(row => row.provider === provider.id &&
+        const target = (await list()).items.find(row => row.provider === "openai" &&
           row.vision && !row.levels.length)!;
         expect(target).toBeDefined();
-        const model = target.id;
+        const model = target.id, sdkModel = (await settingSource(options, target)).selected;
+        expect(sdkModel).toBeDefined();
         await client.rpc("models.choose", { model, conversation });
         const picture = async () => {
           const part = upload(photo(24), conversation, nonce());
@@ -603,15 +569,15 @@ test("M5.3 enforce sampling and image preferences on new and historical inputs",
           expect(current.model).toBe(model);
           expect(current.items.find(item => item.id === model)?.vision).toBe(!blocked);
         };
-        const send = async (blocked: boolean, temperature: number, attachment?: typeof previous) => {
+        const send = async (blocked: boolean, temperature: number | undefined, attachment?: typeof previous) => {
           const index = posts.length;
           const intent = attachment?.intent ?? { conversation, request: nonce(), text: nonce() };
           const run = await client.rpc<{ id: string }>("runs.submit", intent);
           await client.wait(run.id);
           expect(posts).toHaveLength(index + 1);
-          expect(sources[index]).toBe(provider.endpoint);
+          expect(sources[index]).toBe("https://api.openai.com/v1/responses");
           const body = posts[index]!, content = JSON.stringify(body.input);
-          expect(body.model).toBe(model);
+          expect(body.model).toBe(sdkModel!.id);
           expect(body.temperature).toBe(temperature);
           expect(content).toContain(intent.text);
           expect(content.includes(previous.data)).toBe(!blocked);
@@ -628,7 +594,7 @@ test("M5.3 enforce sampling and image preferences on new and historical inputs",
         await inspect(false, 0.2, "global");
         await send(false, 0.2);
         for (const edit of edits) await change(client, edit);
-        await inspect(true, 0.7, "runtime");
+        await inspect(true, 0.7, "global");
         const refused = await picture(), index = posts.length;
         await expect(client.rpc("runs.submit", refused.intent)).rejects.toThrow("attachment_unavailable");
         const queued = await picture();
@@ -638,14 +604,15 @@ test("M5.3 enforce sampling and image preferences on new and historical inputs",
         client.close();
         await restart();
         client = await writer(options, "queue");
-        await inspect(true, 0.7, "runtime");
+        await inspect(true, 0.7, "global");
         await send(true, 0.7);
         for (const { key } of edits) await change(client, { key, reset: true });
-        await inspect(false, 0.2, "global");
-        await send(false, 0.2, await picture());
+        const reference = await settingSource(options);
+        const temperature = reference.sampling.find(([id]) => id === "temperature")?.[1];
+        await send(false, typeof temperature === "number" && temperature >= 0 ? temperature : undefined, await picture());
         expect(JSON.stringify(posts)).not.toContain(refused.data);
         expect(JSON.stringify(posts)).not.toContain(queued.data);
-        expect(readFileSync(join(p.agent, "config.yml"))).toEqual(original);
+        expect(readFileSync(join(p.agent, "config.yml"), "utf8")).toContain("noAutoResize: true");
       } finally { client.close(); }
     });
 }, 70000);

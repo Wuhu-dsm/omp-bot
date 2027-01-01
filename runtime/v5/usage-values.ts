@@ -17,7 +17,6 @@ const quotaLimit = z.strictObject({
   usedFraction: z.number().optional(), remainingFraction: z.number().optional(),
   durationMs: positive.optional(), resetAt: positive.optional(),
 });
-const percent = z.number().min(0).max(100);
 const modelTotals = z.array(z.strictObject({
     provider: z.string().max(96), model: z.string().max(128), requests: count, input: count, output: count,
     cacheRead: count, cacheWrite: count, total: count, cost, missing: count,
@@ -32,23 +31,12 @@ const accountQuota = z.strictObject({
 const usageDetails = z.strictObject({
   advisors: modelTotals.optional(),
   timeZone: z.string().regex(/^[A-Za-z0-9_+./-]{1,96}$/),
-  quota: quota.optional(),
   accountQuotas: z.array(accountQuota).refine(rows =>
     new Set(rows.map(row => row.provider + ":" + row.account)).size === rows.length).optional(),
-  policy: z.strictObject({
-    defaultReservePct: percent,
-    accounts: z.array(z.strictObject({
-      provider: name, id: providerHandle, expiresAt: positive.optional(), priority: z.number().optional(),
-      reservePct: percent.optional(), reclaimAbovePct: percent.optional(),
-    })).max(32),
-  }).optional(),
   attribution: z.array(z.strictObject({
     provider: name, account: providerHandle, model, requests: positive, tokens: count.optional(), cost: cost.optional(),
     input: count.optional(), output: count.optional(), cacheRead: count.optional(), cacheWrite: count.optional(),
   })).max(512).optional(),
-  budgets: z.array(z.strictObject({
-    model, limit: count, remaining: count, unit: z.literal("turns"), paused: z.boolean(),
-  }).refine(row => row.remaining <= row.limit && row.paused === (row.remaining === 0))).max(64).optional(),
 });
 export const dashboard = z.strictObject({
   details: usageDetails.optional(),

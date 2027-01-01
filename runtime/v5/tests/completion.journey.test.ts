@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, linkSync, mkdirSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, linkedRepository, run, until, type Peer } from "./fixture.ts";
-import { attach, launch, redirectSdk, streamReply, start, withModel } from "./host.ts";
+import { attach, launch, redirectSdk, seedCredentials, streamReply, start, withModel } from "./host.ts";
 
 type MentionPage = {
   scope: string;
@@ -11,7 +11,7 @@ type MentionPage = {
 };
 
 function mentions(peer: Peer, token: string, scope?: string) {
-  return peer.rpc<MentionPage>("editor.mentions", { scope, token, aliases: [], sessions: [] });
+  return peer.rpc<MentionPage>("editor.mentions", { scope, token, sessions: [] });
 }
 
 function submitMention(peer: Peer, kind: string, text: string, title: string) {
@@ -183,8 +183,11 @@ test("scope SSH aliases and reject mismatched mention targets before admission",
       expect(await list()).toEqual(empty);
       for (const [kind, text] of [
         ["ssh", "ssh://demo-local/"], ["git", "@git:heads/main"], ["m", "^validation/other"],
-        ["file", "@/tmp/a"], ["file", '@"../a"'], ["int", "ssh://demo-local/"], ["s", "@s:other-name"],
+        ["file", "@/tmp/a"], ["file", '@"../a"'], ["int", "ssh://demo-local/"],
       ] as const) await expect(submitMention(peer, kind, text, "demo-local")).rejects.toThrow("attachment_unavailable");
+      expect((await mentions(peer, "@note.txt")).items).toEqual([]);
+      const settings = join(lab.p.agent, "config.yml");
+      writeFileSync(settings, readFileSync(settings, "utf8").replace("    read: prompt", "    read: allow"));
       expect((await mentions(peer, "@note.txt")).items[0]?.title).toBe("note.txt");
       await expect(submitMention(peer, "file", "@note.txt", "wrong-file.txt")).rejects.toThrow("attachment_unavailable");
       await expect(submitMention(peer, "m", "^validation/loopback", "wrong-model")).rejects.toThrow("attachment_unavailable");
@@ -221,10 +224,12 @@ test("preserve the exact model selector with SDK effort on a Kimi turn", () =>
       posts.push(await request.text());
       return streamReply("已完成");
     } });
-    const sdkRoot = redirectSdk(lab.options, local.url, false);
-    writeFileSync(join(lab.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
+    const sdkRoot = redirectSdk(lab.options, local.url);
+    const options = { ...lab.options, sdkRoot };
+    await seedCredentials(options, [{ provider: "kimi-code", key: crypto.randomUUID() }]);
+    writeFileSync(join(lab.p.agent, "config.yml"), 'enabledModels: ["kimi-code/k3.2-flash"]\n');
     try {
-      const child = launch({ ...lab.options, port: 0, sdkRoot }, ["--personal", "kimi-code/k3.2-flash"]);
+      const child = launch(options);
       expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
       const peer = await attach(lab.options, "a");
       try {
@@ -271,7 +276,7 @@ test("keep a bound session label intact across a UTF-16 emoji boundary", () =>
       const sdk = lab.sql<{ sdk: string }>("SELECT sdk FROM conversations WHERE id='a'")[0]!.sdk;
       const title = "甲".repeat(30) + "😀继续";
       const page = await peer.rpc<MentionPage>("editor.mentions", {
-        token: "@chat:", aliases: [], sessions: [{ conversation: "a", title }, { conversation: "unbound", title }],
+        token: "@chat:", sessions: [{ conversation: "a", title }, { conversation: "unbound", title }],
       });
       expect(page.items.map(row => row.title)).toEqual([title]);
       expect(page.items[0]?.value).toBe("session://" + sdk);

@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor @objc protocol WindowMenuTarget: AnyObject {
     func another()
-    func openProject()
+    func openWorkspace()
     func stop()
     func show()
     func service()
@@ -17,7 +17,7 @@ struct WindowMenus {
     let window = NSMenu(title: "窗口")
     let tray = NSMenu()
 
-    init(_ target: WindowMenuTarget, projects: Bool) {
+    init(_ target: WindowMenuTarget) {
         func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "") {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = target
         }
@@ -27,7 +27,7 @@ struct WindowMenus {
             bar.addItem(item)
         }
         add(main, "新建窗口", #selector(WindowMenuTarget.another), "n")
-        if projects { add(main, "打开本地回环项目…", #selector(WindowMenuTarget.openProject), "o") }
+        add(main, "打开工作区…", #selector(WindowMenuTarget.openWorkspace), "o")
         add(main, "停止后台服务…", #selector(WindowMenuTarget.stop))
         main.addItem(.separator())
         main.addItem(withTitle: "隐藏 catboy", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

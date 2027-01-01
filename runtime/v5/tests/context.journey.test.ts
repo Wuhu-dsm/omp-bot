@@ -3,8 +3,7 @@ import { readdirSync, renameSync, unlinkSync, utimesSync, writeFileSync } from "
 import { join } from "node:path";
 import { compileShell } from "./shell.ts";
 import { command, lastResults, nonce, text, type ToolCall } from "./tool-scenario.ts";
-import { compareRuns, mountedComparison, twins, type Live, type Step } from "./project-pair.ts";
-import { projectHost } from "./project-host.ts";
+import { bashComparison, compareRuns, twins, type Live, type Step } from "./project-pair.ts";
 import { sessionPair } from "./session-pair.ts";
 import type { Profile } from "../profile.ts";
 
@@ -31,15 +30,14 @@ function frozenTree(p: Profile) {
   visit(p.workspace);
 }
 
-test("compare discovered explicit and appended system prompt blocks", async () => {
-  const project = nonce(), user = nonce(), template = nonce(), append = nonce(), hidden = nonce(), literal = nonce();
+test("compare discovered system templates and appended prompt blocks", async () => {
+  const project = nonce(), user = nonce(), template = nonce(), append = nonce(), hidden = nonce();
   const files = { "agent/SYSTEM.md": user, "agent/APPEND_SYSTEM.md": hidden,
     "workspace/.omp/SYSTEM_TEMPLATE.md": template + " {{model}}", "workspace/.omp/APPEND_SYSTEM.md": append };
   const all = { ...files, "workspace/.omp/SYSTEM.md": project + " {{model}}" };
   const normal = await twins({ steps: [turn()] });
   const projectText = await twins({ files: all, steps: [turn()] });
   const templated = await twins({ files, steps: [turn()] });
-  const explicit = await twins({ files: all, grant: { system: literal }, steps: [turn()] });
   const appended = await twins({ files: { "agent/APPEND_SYSTEM.md": hidden }, steps: [turn()] });
   for (const run of normal) {
     const [base, context] = system(run);
@@ -47,15 +45,15 @@ test("compare discovered explicit and appended system prompt blocks", async () =
     expect(context).toContain("<project-context>");
     expect(context).toContain("kimi-code/k3.2-flash");
   }
-  for (const [pair, prompt] of [[projectText, project + " {{model}}"], [templated, template + " kimi-code/k3.2-flash"],
-    [explicit, literal]] as const) {
+  for (const [pair, prompt] of [[projectText, project + " {{model}}"],
+    [templated, template + " kimi-code/k3.2-flash"]] as const) {
     for (const run of pair) {
       const blocks = system(run);
       expect(blocks).toHaveLength(2);
       expect(blocks[0]!.startsWith(prompt)).toBe(true);
       expect(blocks[1]!.trimEnd().endsWith(append)).toBe(true);
       expect(contains(blocks, append)).toBe(1);
-      for (const name of [project, user, template, hidden, literal]) {
+      for (const name of [project, user, template, hidden]) {
         expect(contains(blocks, name)).toBe(prompt.startsWith(name) ? 1 : 0);
       }
     }
@@ -64,7 +62,7 @@ test("compare discovered explicit and appended system prompt blocks", async () =
     expect(system(run)[0]).toBe(system(normal[0])[0]);
     expect(system(run)[1]!.trimEnd().endsWith(hidden)).toBe(true);
   }
-  expect(compareRuns("M3.0.3-01", [normal, projectText, templated, explicit, appended]).requests).toHaveLength(5);
+  expect(compareRuns("M3.0.3-01", [normal, projectText, templated, appended]).requests).toHaveLength(4);
 }, 120000);
 
 test("load only applicable root and descendant instructions when reading a file", async () => {
@@ -129,13 +127,6 @@ test("distinguish neighboring worktrees git state and the optional tree", async 
       expect(head).not.toContain("first.txt");
     }
   }
-  // A project cannot add an ancestor, even if it contains readable instructions.
-  await projectHost({ files: { "workspace/.omp/config.yml": "workspace:\n  additionalDirectories: [..]\n",
-    "AGENTS.md": never } }, async ({ peer, posts }) => {
-    await peer.wait((await peer.submit(nonce())).id);
-    expect(contains(posts, never)).toBe(0);
-    expect(contains(posts, "<workspace-roots>")).toBe(0);
-  });
   expect(compareRuns("M3.0.3-03", [current, nested]).requests).toHaveLength(3);
 }, 90000);
 
@@ -163,8 +154,8 @@ test("activate trusted conditional rules only once at the matching scope", async
 }, 60000);
 
 test("match transcript format guidance to actual rendering support", async () => {
-  const enabled = await twins({ steps: [turn()], grant: { render: true } });
-  const disabled = await twins({ steps: [turn()], grant: { render: false } });
+  const enabled = await twins({ steps: [turn()], config: "tui:\n  renderMermaid: true\n  renderSvg: true\n" });
+  const disabled = await twins({ steps: [turn()] });
   for (const run of enabled) {
     const text = system(run)[0]!;
     expect(text).toContain("```mermaid");
@@ -180,13 +171,14 @@ test("refresh effective tools skills and mounted commands on the next turn", asy
   const file = "workspace/.omp/skills/pin/SKILL.md";
   const skill = (description: string) => "---\nname: pin\ndescription: " + description + "\n---\n" + secret;
   const files = { [file]: skill(initial), ["workspace/" + filename]: "const marker = 7;\n" };
-  const base = { tools: ["read"] }, minimal = { tools: ["glob"] };
   const steps = [turn([read("skill://pin")]), turn(), turn([read("skill://pin")])];
-  const changed = await sessionPair({ steps, grant: base, files }, async run => {
-    const ask = async (index: number, grant: typeof base, tag?: string) => {
+  const changed = await sessionPair({ steps, files }, async run => {
+    const ask = async (index: number, tag?: string) => {
       const posts = await run.ask(index);
       for (const { body } of posts) {
-        expect(body.tools.map(tool => tool.name)).toEqual(grant.tools);
+        const names = body.tools.map(tool => tool.name);
+        expect(names).toEqual(expect.arrayContaining(["read", "glob"]));
+        expect(names).toEqual(run.requests[0]!.body.tools.map(tool => tool.name));
         for (const tool of body.tools) {
           expect(tool.description.length).toBeGreaterThan(0);
           expect(tool.input_schema).toHaveProperty("properties");
@@ -203,60 +195,61 @@ test("refresh effective tools skills and mounted commands on the next turn", asy
         expect(text(result)).toContain(secret);
       }
     };
-    await ask(0, base, initial);
+    await ask(0, initial);
     await run.release();
-    writeFileSync(join(run.p.root, "project.json"), JSON.stringify(minimal));
     unlinkSync(join(run.p.root, file));
-    await run.open({ name: "a", reply: steps[0]!.reply }, false, minimal);
-    await ask(1, minimal);
+    await run.open({ name: "a", reply: steps[0]!.reply });
+    await ask(1);
     await run.release();
-    writeFileSync(join(run.p.root, "project.json"), JSON.stringify(base));
     writeFileSync(join(run.p.root, file), skill(added));
-    await run.open({ name: "a", reply: steps[1]!.reply }, false, base);
-    await ask(2, base, added);
+    await run.open({ name: "a", reply: steps[1]!.reply });
+    await ask(2, added);
   });
   const reason = "discard_" + nonce(), next = "next" + nonce();
-  const preview = command("ast_edit", { paths: [filename], ops: [{ pat: "marker", out: next }] });
+  const ast = { paths: [filename], ops: [{ pat: "marker", out: next }] };
+  const preview = command("bash", { command: "ast_edit -j '" + JSON.stringify(ast) + "'" });
   const discard = command("bash", { command: "reject " + reason });
-  const mounted = await twins({ files, inspectTools: true, grant: { tools: ["read", "bash", "ast_edit", "resolve", "reject"], commands: true },
-    steps: [{ ...turn([[preview], [discard]]), approvals: [true] }, turn()] });
-  const active = ["read", "bash", "ast_edit"];
-  expect(mounted[0].directory).toEqual(active);
-  expect(mounted[1].inventory!.active).toEqual(active);
-  expect(mounted[1].inventory!.registered).toContain("reject");
+  const mounted = await twins({
+    files, inspectTools: true, commands: true, toolSettings: "  approvalMode: always-ask\n",
+    config: "dev:\n  autoqa: false\nastEdit:\n  enabled: true\n",
+    steps: [{ ...turn([[preview], [], [discard]]), approvals: [true], waitingForJob: nonce() }, turn()],
+  });
+  const { active, enabled, registered, mounted: commands } = mounted[1].inventory!;
+  expect(mounted[0].directory).toEqual([...active, ...commands]);
+  expect(enabled).toEqual(expect.arrayContaining(["read", "bash", "ast_edit"]));
+  expect(registered).toContain("reject");
+  expect(commands).toContain("ast_edit");
+  expect(active).not.toContain("reject");
   for (const run of mounted) {
     expect(run.effects).toEqual([]);
     const posts = run.requests.map(r => r.body);
     for (const body of posts) expect(body.tools.map(t => t.name)).toEqual(active);
-    for (const [index, call, token] of [[1, preview, next], [2, discard, reason]] as const) {
-      const matching = posts[index]!.messages.flatMap(m => m.content)
-        .filter(b => b.type === "tool_result" && b.tool_use_id === call.id);
-      expect(matching).toHaveLength(1);
-      expect(text(matching[0]!)).toContain(token);
-      expect(matching[0]!.is_error).toBe(false);
-    }
+    const previewResult = lastResults(posts[1]!)[0]!;
+    expect(previewResult).toMatchObject({ tool_use_id: preview.id, is_error: false });
+    expect(text(previewResult)).toContain("(awaiting approval)");
+    expect(JSON.stringify(posts[2]!.messages)).toContain(next);
+    const discardResult = lastResults(posts[3]!)[0]!;
+    expect(discardResult).toMatchObject({ tool_use_id: discard.id, is_error: false });
+    expect(text(discardResult)).toContain(reason);
     expect(contains(posts.at(-1)!.system, initial)).toBe(1);
   }
-  expect(compareRuns("M3.0.3-04", [changed, await mountedComparison(mounted, discard.id)]).requests).toHaveLength(9);
+  expect(compareRuns("M3.0.3-04", [changed, await bashComparison(await bashComparison(mounted, preview.id), discard.id)]).requests).toHaveLength(10);
 }, 120000);
 
 test("recover prompt files without retaining superseded branch instructions", async () => {
-  const file = "instructions.md", addition = "closing.md";
+  const file = ".omp/SYSTEM.md", addition = ".omp/APPEND_SYSTEM.md";
   const first = nonce(), second = nonce(), last = nonce(), original = nonce(), restored = nonce();
   const steps = [turn(), turn(), turn(), turn()];
-  const pair = await sessionPair({ steps, flags: ["--system-prompt", file, "--append-system-prompt", addition],
+  const pair = await sessionPair({ steps,
     files: { ["workspace/" + file]: first, ["workspace/" + addition]: original },
-    prepare(p) {
-      const promptFiles = { systemPromptFile: join(p.workspace, file), appendSystemPromptFile: join(p.workspace, addition) };
-      writeFileSync(join(p.root, "project.json"), JSON.stringify({ promptFiles }), { mode: 0o600 });
-    } }, async run => {
+  }, async run => {
     const reload = () => run.manage("/reload", "Applied the held context changes", ["context_reloaded", "context_checked"]);
-    const send = async (index: number, before: string, append: string) => {
+    const send = async (index: number, before: string, append?: string) => {
       const posts = await run.ask(index);
       expect(posts).toHaveLength(1);
       const { body } = posts[0]!;
       expect(body.system![0]!.text.startsWith(before)).toBe(true);
-      expect(body.system!.at(-1)!.text.trimEnd().endsWith(append)).toBe(true);
+      if (append) expect(body.system!.at(-1)!.text.trimEnd().endsWith(append)).toBe(true);
       for (const tag of [first, second, last, original, restored])
         expect(contains(body.system, tag)).toBe([before, append].includes(tag) ? 1 : 0);
       return body;
@@ -266,7 +259,7 @@ test("recover prompt files without retaining superseded branch instructions", as
     writeFileSync(path, second);
     unlinkSync(supplement);
     await reload();
-    await send(1, second, original);
+    await send(1, second);
     writeFileSync(supplement, restored);
     writeFileSync(path, last);
     await reload();

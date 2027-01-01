@@ -3,7 +3,7 @@ import { measure, type Usage } from "../../omp-adapter/src/usage.ts";
 import { beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attach, heldReply, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, heldReply, loopbackModelRole, seedLoopbackModels, stopPrivateService, streamReply, withPrivateProfile, type FixtureOptions } from "./host.ts";
 import { until } from "./fixture.ts";
 import { queuedChoice } from "./queued-choice.ts";
 import { compileShell, windowCase } from "./shell.ts";
@@ -16,8 +16,7 @@ beforeAll(compileShell, 360000);
 type RequestBody = WirePost & {
   thinking?: unknown; output_config?: { effort: string }; reasoning?: { effort: string }; system?: unknown;
 };
-type Project = Options & { project: true; port: number };
-type Fixture = { options: Project; p: Profile; posts: RequestBody[]; paths: string[] };
+type Fixture = { options: FixtureOptions; p: Profile; posts: RequestBody[]; paths: string[] };
 type Provider = (post: RequestBody, index: number, p: Profile) => Response | Promise<Response>;
 
 async function projectWindow(answer: Provider, exercise: (fixture: Fixture) => Promise<void>,
@@ -26,6 +25,10 @@ async function projectWindow(answer: Provider, exercise: (fixture: Fixture) => P
     const posts: RequestBody[] = [], paths: string[] = [];
     const p = base.p;
     prepare?.(p);
+    seedLoopbackModels(p);
+    const configFile = join(p.agent, "config.yml");
+    const config = existsSync(configFile) ? readFileSync(configFile, "utf8") : "";
+    if (!/^modelRoles:/m.test(config)) writeFileSync(configFile, loopbackModelRole + config, { mode: 0o600 });
     const service = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 45, async fetch(req) {
       if (req.method !== "POST" || posts.length >= 16) return new Response("", { status: 403 });
       const body = await req.json() as RequestBody;
@@ -33,7 +36,7 @@ async function projectWindow(answer: Provider, exercise: (fixture: Fixture) => P
       paths.push(new URL(req.url).pathname);
       return answer(body, posts.length - 1, p);
     } });
-    const options: Project = { ...base, port: service.port!, project: true, approvalMs: 15000, idleMs: 60000 };
+    const options: FixtureOptions = { ...base, port: service.port!, approvalMs: 15000, idleMs: 60000 };
     try {
       await startProject(options);
       await exercise({ options, p, posts, paths });
@@ -49,7 +52,7 @@ async function projectWindow(answer: Provider, exercise: (fixture: Fixture) => P
   });
 }
 
-async function restart(options: Project) {
+async function restart(options: Options) {
   await stopPrivateService(options);
   await startProject(options);
 }
@@ -138,12 +141,10 @@ function contextProjection(usage: Usage, detail: NonNullable<Usage["context"]>) 
 test("match native context categories to project requests and cold SDK usage", async () => {
   const instructions = nonce(), purpose = nonce(), secret = nonce();
   const stages = ["blank", "tools", "policy", "skills", "missing"];
-  const grant = (p: Profile, tools: string[]) =>
-    writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools }), { mode: 0o600 });
   await projectWindow((_, index) => contextReply(stages[index]!), async ({ p, posts, options }) => {
     const visible: NativeContext[] = [];
     for (const [index, stage] of stages.entries()) {
-      if (index === 1) grant(p, ["read", "write"]);
+      if (index === 1) writeFileSync(join(p.agent, "config.yml"), loopbackModelRole + "tools:\n  commands: false\n");
       if (index === 2) writeFileSync(join(p.workspace, "AGENTS.md"), ("项目约定 " + instructions + "\n").repeat(15));
       if (index === 3) installSkill(p, "核对合成项目 " + purpose, "未调用时不读取 " + secret);
       if (index > 0) await restart(options);
@@ -157,7 +158,7 @@ test("match native context categories to project requests and cold SDK usage", a
       expect(posts).toHaveLength(index + 1);
       const post = posts[index]!;
       expect(post.model).toBe(current.model);
-      expect(post.tools.map(t => t.name)).toEqual(index === 0 ? [] : ["read", "write"]);
+      expect(post.tools.map(t => t.name)).toContain("read");
       expect(JSON.stringify(post).includes(instructions)).toBe(index >= 2);
       expect(JSON.stringify(post).includes(purpose)).toBe(index >= 3);
       expect(JSON.stringify(post)).not.toContain(secret);
@@ -165,7 +166,7 @@ test("match native context categories to project requests and cold SDK usage", a
       const marker = rows(p, current.conversation).filter(r => r.customType === completeType).at(-1);
       const usage = (marker?.data as { usage?: Usage } | undefined)?.usage;
       if (!usage?.context || usage.threshold === undefined) throw Error("missing SDK receipt or threshold");
-      expect(usage.categories[1]! > 0).toBe(index > 0);
+      expect(usage.categories[1]).toBeGreaterThan(0);
       expect(usage.categories[3]! > 0).toBe(index >= 2);
       expect(usage.categories[4]! > 0).toBe(index >= 3);
       if (stage === "skills") contextProjection(usage, usage.context);
@@ -174,7 +175,7 @@ test("match native context categories to project requests and cold SDK usage", a
         .toEqual([usage.context.free, usage.context.reserve, usage.capacity, usage.threshold, usage.used, usage.total]);
       expect(current.model).toBe(usage.model);
       expect(current.tokens[0]).toBeGreaterThan(0);
-      expect(current.tokens[3]! > 0).toBe(index > 0);
+      expect(current.tokens[3]).toBeGreaterThan(0);
       expect(current.tokens[1]! > 0).toBe(index >= 2);
       expect(current.tokens[2]! > 0).toBe(index >= 3);
       expect(current.tokens[5]).toBeGreaterThan(0);
@@ -192,7 +193,7 @@ test("match native context categories to project requests and cold SDK usage", a
         expect(current.total).toBe(32778 * (index + 1));
       }
     }
-  }, p => grant(p, []));
+  });
 }, 120000);
 
 async function mixedReply() {
@@ -296,18 +297,20 @@ test("follow a project skill approval refusal and continuation from the ordinary
   }, async ({ p, options, posts, paths }) => {
     const workspace = join(p.workspace, repository);
     mkdirSync(workspace);
-    const selection = JSON.stringify({ workspace: new URL("file://" + workspace).href, port: options.port, file: path });
+    const selection = JSON.stringify({ workspace: new URL("file://" + workspace).href, file: path });
     writeFileSync(join(p.root, "selection.json"), selection);
     const [root, chosen] = await windowCase<[string, string]>("journey-project-task-picker", p.root);
     expect(posts).toHaveLength(0);
     expect(chosen).toBe(workspace);
-    expect(root.startsWith(p.root + "/p-")).toBeTrue();
+    expect(root.startsWith(p.root + "/")).toBeTrue();
     active = profile(root, chosen);
-    const target: Project = { ...options, p: active };
+    const target = { ...options, p: active };
     const destination = join(chosen, path);
     installSkill(active, "按要求更新说明 " + description, "按用户提供的文件名执行写入，等待审批。" + body);
     writeFileSync(join(root, "selection.json"), selection);
-    writeFileSync(join(root, "project.json"), JSON.stringify({ tools: ["read", "write"] }), { mode: 0o600 });
+    seedLoopbackModels(active);
+    writeFileSync(join(active.agent, "config.yml"), loopbackModelRole + "tools:\n  approval:\n    write: prompt\n",
+      { mode: 0o600 });
     await startProject(target);
     try {
       const task = await windowCase<TaskReport>("journey-project-task-first", root);

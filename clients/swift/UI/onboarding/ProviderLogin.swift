@@ -5,122 +5,342 @@ extension LoginDirectory.Method {
     var kindTitle: String {
         switch kind {
         case .apiKey: "API 密钥"
-        case .deviceCode: "设备码"
-        case .oauthCode: "浏览器登录"
+        case .deviceCode: "设备码授权"
+        case .oauthCode: "浏览器授权"
         case .custom: "专用授权"
         }
     }
+
+    var connected: Bool { accounts.contains { $0.state == .signedIn } }
 
     func matches(_ text: String) -> Bool {
         !text.isEmpty && [name, id, provider, kindTitle].contains { $0.localizedCaseInsensitiveContains(text) }
     }
 }
 
-extension ProviderContent {
-    @ViewBuilder var loginList: some View {
-        if flow.page == .directory {
-            ForEach(flow.groups) { group in
-                loginChoice(group.id, title: group.label, methods: group.methods)
-                    .id(group.id)
-            }
-            if flow.groups.isEmpty {
-                ProviderNotice(title: "没有匹配的供应商", detail: "检查名称，或试试搜索“设备码”。",
-                                             symbol: "magnifyingglass", secondary: secondary)
-            }
-        } else if let group = flow.group {
-            ForEach(group.methods) { method in
-                loginChoice(method.id, title: method.name, methods: [method]).id(method.id)
-            }
+extension ProviderFlow {
+    var browsingLogin: Bool { page == .directory || page == .methods }
+
+    var visibleGroup: LoginDirectory.Group? {
+        page == .directory ? groups.first { $0.id == focus } : group
+    }
+
+    // Preview the same choice that the existing directory step will select.
+    func preferredMethod(in group: LoginDirectory.Group) -> LoginDirectory.Method? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = group.methods.filter { $0.matches(term) }
+        let initial = matches.isEmpty ? group.methods : matches
+        return initial.first { $0.loginRestriction == nil } ?? initial.first
+    }
+
+    var visibleMethod: LoginDirectory.Method? {
+        guard let group = visibleGroup else { return nil }
+        if page == .directory { return preferredMethod(in: group) }
+        if page == .methods { return group.methods.first { $0.id == focus } }
+        return method
+    }
+
+    func filterLogin(_ text: String) {
+        guard browsingLogin, loaded, !busy else { return }
+        if page == .methods { back() }
+        query = text
+    }
+
+    func selectGroup(_ id: String) {
+        guard browsingLogin, current, !busy else { return }
+        if page == .methods { back() }
+        if focus == id && route != .login { proceed() }
+        else { focus = id }
+    }
+
+    func selectMethod(_ id: String) {
+        guard browsingLogin, current, !busy, visibleGroup?.methods.contains(where: { $0.id == id }) == true else { return }
+        if page == .methods && focus == id && route != .login {
+            proceed()
+        } else {
+            if page == .directory { proceed() }
+            if page == .methods { focus = id }
         }
     }
 
-    private func loginChoice(_ id: String, title: String, methods: [LoginDirectory.Method]) -> some View {
-        let page = flow.page
-        let aliases = methods.flatMap(\.accounts)
-        let signed = aliases.filter { $0.state == .signedIn }
-        let local = methods.contains { $0.usesSDKLogin && $0.accounts.contains { $0.state == .signedIn } }
-        let linked = signed.count > 1 ? "已登录 · \(signed.count) 个账号" : "已登录 · " + (local ? "本机账号" : signed.first?.id ?? "")
-        let preset = flow.accounts.contains { row in row.login == nil && methods.contains { $0.provider == row.owner.id } }
-        let state = !signed.isEmpty ? linked : aliases.contains { $0.state == .expired }
-            ? "授权已过期" : preset && page == .directory ? "已预置 · 未登录订阅" : "未配置"
-        return choice(title, state, owner: methods.first?.provider ?? id, mark: methods.first?.mark,
-                      selected: flow.focus == id, connected: !signed.isEmpty,
-                      choose: { flow.pickLoginRow(id, on: page) }) {
-            HStack(spacing: 9) {
-                if flow.editable && methods.contains(where: { $0.loginRestriction == nil }) {
-                    Text("可添加").foregroundStyle(Color(nsColor: palette.success))
+    func confirmLogin() {
+        if page == .directory { proceed() }
+        if page == .methods { proceed() }
+    }
+}
+
+struct ProviderLogin: View {
+    @ObservedObject var flow: ProviderFlow
+    @FocusState private var searching: Bool
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var look: DesktopAppearance { flow.context.look }
+    var palette: Palette { look.palette }
+    var secondary: Color { Color(nsColor: palette.muted) }
+    private var motion: Bool { look.animatesControls && !reduced }
+    private var selection: Animation? { motion ? DesktopMotion.selection : nil }
+    private var canGoBack: Bool {
+        !flow.busy && (flow.page == .authorize || (flow.browsingLogin && flow.route != .login))
+    }
+
+    var body: some View {
+        GeometryReader { box in
+            let width = box.size.width
+            let compact = width < 590
+            let navWidth: CGFloat = width < 676 ? 160 : width < 750 ? 180 : 222
+            let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                navigation(compact: compact, narrow: navWidth < 200)
+                    .frame(width: compact ? nil : navWidth - 1, height: compact ? 110 : nil)
+                Color(nsColor: palette.line).frame(width: compact ? nil : 1, height: compact ? 1 : nil)
+                loginPage(compact: compact)
+                    .overlay(alignment: .topLeading) {
+                        if !compact && canGoBack { backButton.padding(.top, 14).padding(.leading, 15) }
+                    }
+            }
+            .overlay(alignment: .topTrailing) {
+                Button(action: flow.close) {
+                    NianGaoSymbol(.close, look, size: 17).foregroundStyle(secondary)
                 }
-                if page == .methods { Text(methods.first?.kindTitle ?? "").foregroundStyle(secondary) }
-            }.font(.desktop(.caption))
+                .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .close))
+                .accessibilityLabel("关闭").help("关闭")
+                .padding(.top, compact ? 16 : 14).padding(.trailing, 16)
+            }
+        }
+        .task(id: flow.loaded && flow.page == .directory) {
+            searching = flow.loaded && flow.page == .directory
         }
     }
 
-    @ViewBuilder var authorization: some View {
-        if flow.page == .connected {
-            let real = flow.method?.usesSDKLogin == true
-            ProviderNotice(title: real ? "已连接账号" : "已连接示例账号",
-                           detail: real ? flow.method?.name ?? "" : flow.alias + " · " + (flow.method?.provider ?? ""),
-                           symbol: "checkmark.circle", secondary: secondary)
-        } else if let method = flow.method {
-            if let reason = flow.restriction {
-                HStack(alignment: .top, spacing: 11) {
-                    Image(systemName: "lock").font(.system(size: 17)).foregroundStyle(secondary)
-                    providerCopy("暂时无法登录", reason)
+    private var backButton: some View {
+        Button(action: flow.back) {
+            NianGaoSymbol(.right, look, size: 18).rotationEffect(.degrees(180))
+                .frame(width: 28, height: 28)
+        }.buttonStyle(DesktopPress(motion: motion, radius: 14, palette: palette))
+            .accessibilityLabel("返回").help("返回")
+    }
+
+    private var search: some View {
+        HStack(spacing: 7) {
+            NianGaoSymbol(.fieldSearch, look, size: 16).foregroundStyle(secondary)
+            TextField("搜索供应商", text: Binding(get: { flow.query }, set: flow.filterLogin))
+                .textFieldStyle(.plain).font(.desktop(.label)).focused($searching)
+                .accessibilityLabel("搜索供应商或登录方式")
+            if !flow.query.isEmpty {
+                Button {
+                    flow.filterLogin("")
+                    searching = true
+                } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(secondary) }
+                    .buttonStyle(.plain).buttonPointer().accessibilityLabel("清空搜索").help("清空搜索")
+            }
+        }
+        .padding(.horizontal, 12).frame(height: 34)
+        .background(DesktopSurface(palette: palette, role: .row, radius: 17))
+        .overlay {
+            if searching && palette.highContrast {
+                Capsule().strokeBorder(Color(nsColor: palette.focus), lineWidth: DesktopStroke.focus)
+            }
+        }
+        .disabled(!flow.loaded || !flow.browsingLogin)
+    }
+
+    private func navigation(compact: Bool, narrow: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !compact {
+                Text("供应商登录").font(.desktop(.title, size: narrow ? 16 : 17))
+                    .frame(height: 24).padding(.horizontal, 9).padding(.bottom, 17)
+            }
+            HStack(spacing: 5) {
+                if compact && canGoBack { backButton }
+                search
+            }
+            .padding(.leading, 3).padding(.trailing, compact ? 39 : 3).padding(.bottom, compact ? 10 : 13)
+            if flow.loaded {
+                ScrollViewReader { proxy in
+                    let layout = compact ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 3))
+                    let selected = flow.visibleGroup?.id
+                    ScrollView(compact ? .horizontal : .vertical, showsIndicators: false) {
+                        layout {
+                            ForEach(flow.groups) { group in
+                                providerRow(group, selected: group.id == selected, compact: compact, narrow: narrow)
+                                    .id(group.id)
+                            }
+                        }.animation(selection, value: selected)
+                    }
+                    .disabled(!flow.browsingLogin)
+                    .id(compact)
+                    .task(id: selected) {
+                        if let selected { withAnimation(selection) { proxy.scrollTo(selected) } }
+                    }
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        providerCopy("登录方式", method.kindTitle)
-                        providerCopy("凭据归属", method.provider)
+            } else { Spacer() }
+        }
+        .padding(.top, compact ? 13 : 20).padding(.bottom, 13)
+        .padding(.leading, compact ? 12 : narrow ? 10 : 14)
+        .padding(.trailing, compact ? 12 : narrow ? 10 : 12)
+    }
+
+    private var online: some View {
+        Circle().fill(Color(nsColor: palette.success)).frame(width: 7, height: 7)
+    }
+
+    private func providerRow(_ group: LoginDirectory.Group, selected: Bool, compact: Bool, narrow: Bool) -> some View {
+        let signedIn = group.methods.contains(where: \.connected)
+        return Button { flow.selectGroup(group.id) } label: {
+            HStack(spacing: compact ? 5 : narrow ? 8 : 11) {
+                if let method = group.methods.first {
+                    ProviderMark(id: method.provider, size: 18, look: look, mark: method.mark)
+                        .accessibilityHidden(true)
+                }
+                Text(group.title).lineLimit(1).truncationMode(.tail).font(.desktop(.label, size: narrow ? 13 : 13.5))
+                if !compact { Spacer(minLength: 0) }
+                if signedIn { online }
+            }
+            .padding(.horizontal, narrow ? 9 : 11)
+            .frame(maxWidth: compact ? nil : .infinity, alignment: .leading).frame(height: 40)
+            .background {
+                if selected {
+                    DesktopSurface(palette: palette, role: .tile, radius: 12)
+                        .matchedGeometryEffect(id: "provider", in: highlight)
+                }
+            }
+        }
+        .buttonStyle(DesktopPress(motion: motion, palette: palette))
+        .accessibilityLabel(group.label)
+        .accessibilityValue(signedIn ? "已有连接" : "")
+        .accessibilityAddTraits(selected ? .isSelected : []).help(group.label)
+    }
+
+    private func loginPage(compact: Bool) -> some View {
+        GeometryReader { box in
+            let short = box.size.height < 485
+            ScrollViewReader { proxy in
+                ScrollView {
+                    loginContent(short: short)
+                        .frame(maxWidth: 365)
+                        .padding(.horizontal, compact ? 20 : 24)
+                        .padding(.vertical, compact ? 19 : 30)
+                        .frame(maxWidth: .infinity, minHeight: box.size.height)
+                }
+                .id(flow.browsingLogin)
+                .task(id: flow.visibleMethod?.id) {
+                    if flow.browsingLogin, let id = flow.visibleMethod?.id {
+                        withAnimation(selection) { proxy.scrollTo(id) }
                     }
-                    ForEach(method.accounts) { account in
-                        Divider()
-                        HStack {
-                            Text(account.id)
-                            Spacer()
-                            Text(account.state == .expired ? "已过期" : account.state == .signedIn ? "已登录" : "未登录")
-                                .foregroundStyle(secondary)
-                        }
-                    }
-                }.padding(14).background(DesktopSurface(palette: palette, role: .tile))
-                note("没有打开网页、读取本机凭据或发起授权。")
-            } else if method.usesSDKLogin {
-                if let input = flow.providerInput {
-                    ProviderReply(input: input, palette: palette, motion: look.animatesControls) { flow.answer(input, value: $0) }
-                        .id(input.id).padding(12).background(DesktopSurface(palette: palette, role: .tile))
-                    if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
-                } else if let authorization = flow.deviceAuthorization {
-                    providerCopy("等待浏览器授权", "在供应商页面完成授权后，返回此窗口。", role: .title)
-                    if let instructions = authorization.instructions {
-                        Text(instructions).font(.desktop(.code)).textSelection(.enabled)
-                            .padding(12).background(DesktopSurface(palette: palette, role: .tile))
-                    }
-                    if let error = flow.error { note(error, symbol: "exclamationmark.triangle") }
+                }
+            }
+            .id(flow.visibleGroup?.id)
+            .transition(.opacity)
+            .animation(motion ? .easeOut(duration: 0.22) : nil, value: flow.visibleGroup?.id)
+        }
+    }
+
+    private func loginContent(short: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !flow.loaded {
+                if let error = flow.error {
+                    Label(error, systemImage: "exclamationmark.triangle").padding(.bottom, 20)
+                    loginButton("重新读取") { Task { await flow.open() } }
+                } else { ProgressView("正在读取供应商…").controlSize(.small) }
+            } else if let group = flow.visibleGroup, let method = flow.visibleMethod {
+                identity(group, method: method, short: short)
+                if flow.browsingLogin {
+                    methods(group, selected: method, short: short)
                 } else {
-                    ProviderNotice(title: flow.busy ? "正在请求授权" : "通过浏览器登录", detail: method.name,
-                                   symbol: "arrow.up.forward.app", secondary: secondary)
+                    authorization(method)
                 }
             } else {
-                Text("选择获准账号").font(.desktop(.title))
-                Picker("选择获准账号", selection: $flow.alias) {
-                    ForEach(flow.allowed) { account in Text(account.id).tag(account.id) }
-                }.labelsHidden().accessibilityLabel("选择获准账号").disabled(flow.busy)
-                let models = (flow.catalog?.items ?? []).filter { $0.provider == method.provider }
-                if !models.isEmpty {
-                    Text("可使用的模型").font(.desktop(.title))
-                    VStack(spacing: 0) {
-                        ForEach(models) { model in
-                            HStack {
-                                Text(model.title)
-                                Spacer()
-                                Text(model.selector ?? model.id).font(.desktop(.code))
-                                    .foregroundStyle(secondary)
-                            }.padding(12)
-                        }
-                    }.background(DesktopSurface(palette: palette, role: .tile))
-                }
-                note("仅连接已获准的示例账号。不会打开网页、显示验证码或读取真实凭据。")
+                ProviderNotice(title: "没有找到供应商", detail: "试试其他名称", symbol: "magnifyingglass", secondary: secondary)
             }
         }
+    }
+
+    private func identity(_ group: LoginDirectory.Group, method: LoginDirectory.Method, short: Bool) -> some View {
+        VStack(spacing: 11) {
+            ProviderMark(id: method.provider, size: short ? 39 : 48, look: look, mark: method.mark)
+                .accessibilityHidden(true)
+            Text(group.title).font(.desktop(.panelTitle, size: 21)).tracking(-0.4)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }.padding(.vertical, 8)
+    }
+
+    private func methods(_ group: LoginDirectory.Group, selected: LoginDirectory.Method, short: Bool) -> some View {
+        VStack(spacing: 0) {
+            if selected.connected {
+                HStack(spacing: 6) { online; Text("已有连接") }
+                    .font(.desktop(.caption)).foregroundStyle(secondary)
+            } else if selected.accounts.contains(where: { $0.state == .expired }) {
+                Text("授权已过期").font(.desktop(.caption)).foregroundStyle(Color(nsColor: palette.warning))
+            } else if flow.accounts.contains(where: { $0.login == nil && $0.owner.id == selected.provider }) {
+                Text("已预置 · 未登录订阅").font(.desktop(.caption)).foregroundStyle(secondary)
+            }
+            VStack(spacing: 5) {
+                ForEach(group.methods) { method in
+                    methodRow(method, selected: selected.id == method.id, short: short).id(method.id)
+                }
+            }
+            .padding(.top, short ? 14 : 25).padding(.bottom, short ? 14 : 20)
+            .animation(selection, value: selected.id)
+            loginButton(actionTitle(selected), action: flow.confirmLogin).disabled(!flow.canContinue)
+            if selected.browser && selected.loginRestriction == nil && flow.editable {
+                Text("将在默认浏览器中打开授权页").font(.desktop(.micro, size: 11.5))
+                    .foregroundStyle(secondary).padding(.top, 12)
+            }
+        }
+    }
+
+    private func actionTitle(_ method: LoginDirectory.Method) -> String {
+        guard flow.editable, method.loginRestriction == nil else { return "查看详情" }
+        guard method.usesSDKLogin else { return "选择获准账号" }
+        switch method.kind {
+        case .apiKey: return "输入 API 密钥"
+        case .deviceCode: return "获取设备码"
+        case .oauthCode: return method.connected ? "在浏览器中重新登录" : "在浏览器中登录"
+        case .custom: return "继续登录"
+        }
+    }
+
+    private func methodRow(_ method: LoginDirectory.Method, selected: Bool, short: Bool) -> some View {
+        Button { flow.selectMethod(method.id) } label: {
+            HStack(spacing: 13) {
+                Group {
+                    switch method.kind {
+                    case .deviceCode: NianGaoSymbol(.desktop, look, size: 19)
+                    case .oauthCode: Image(systemName: "globe")
+                    case .apiKey: Image(systemName: "key")
+                    case .custom: NianGaoSymbol(.shield, look, size: 19)
+                    }
+                }
+                .frame(width: 19, height: 19).foregroundStyle(secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(method.kindTitle).font(.desktop(.bodyStrong)).frame(minHeight: 20)
+                    Text(method.name).font(.desktop(.caption)).foregroundStyle(secondary)
+                        .fixedSize(horizontal: false, vertical: true).frame(minHeight: 17)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                NianGaoSymbol(.tick, look, size: 12)
+                    .foregroundStyle(Color(nsColor: palette.primaryForeground))
+                    .frame(width: 17, height: 17).background(accent, in: Circle()).opacity(selected ? 1 : 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, short ? 9 : 11)
+            .background {
+                if selected {
+                    DesktopSurface(palette: palette, role: .row, radius: 17)
+                        .matchedGeometryEffect(id: "method", in: highlight)
+                }
+            }
+        }
+        .buttonStyle(DesktopPress(motion: motion, radius: 17, palette: palette))
+        .accessibilityLabel(method.name + " · " + method.kindTitle)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var accent: Color { Color(nsColor: palette.accent) }
+
+    func loginButton(_ title: String, kind: DesktopButtonStyle.Kind = .primary,
+                     action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: kind, fullWidth: true, height: 41))
     }
 }
 
@@ -134,47 +354,5 @@ struct ProviderNotice: View {
             Text(detail).font(.desktop(.caption)).foregroundStyle(secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 40)
-    }
-}
-
-private struct ProviderReply: View {
-    let input: ProviderInput
-    let palette: Palette
-    let motion: Bool
-    let answer: (String) -> Void
-    private final class Draft: ObservableObject {
-        @Published var value = ""
-    }
-    @StateObject private var draft = Draft()
-    @FocusState private var focused: Bool
-
-    private var permitted: Bool { input.allowEmpty || !draft.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(input.message).fixedSize(horizontal: false, vertical: true)
-            Group {
-                if input.secret { SecureField(input.placeholder ?? "授权输入", text: $draft.value) }
-                else { TextField(input.placeholder ?? "授权输入", text: $draft.value) }
-            }
-            .textFieldStyle(.plain)
-            .focused($focused).accessibilityLabel("授权输入")
-            .padding(.horizontal, 12).frame(height: 36)
-            .background(DesktopInset(palette: palette))
-            .overlay(RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: palette.focus).opacity(focused ? 1 : 0), lineWidth: DesktopStroke.focus))
-            .onSubmit(submit)
-            Button("继续", action: submit)
-                .buttonStyle(DesktopButtonStyle(palette: palette, motion: motion, kind: .primary))
-                .disabled(!permitted)
-        }
-        .task { focused = true }
-    }
-
-    private func submit() {
-        guard permitted else { return }
-        let response = draft.value
-        draft.value.removeAll()
-        answer(response)
     }
 }

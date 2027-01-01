@@ -1,4 +1,3 @@
-import { diagnosticUnavailable } from "./tool-events.ts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, readdir } from "node:fs/promises";
@@ -200,7 +199,6 @@ export function display(row: Row) {
             name: msg!.toolName,
             call: msg!.toolCallId,
             isError: msg!.isError === true,
-            ...(diagnosticUnavailable(msg!.toolName, msg!.details) && { unavailable: true }),
           },
         }
       : {}),

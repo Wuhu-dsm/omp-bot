@@ -21,6 +21,7 @@ final class SendAction: Action {
     private(set) var presentation = SendPresentation.hidden
     private var generation: UInt64 = 0
     private var held: UInt64?
+    var heldAvailability: Bool? { didSet { needsDisplay = true } }
 
     // The icon can stay unchanged when a queued run starts or sessions switch.
     var actionID: String? {
@@ -115,9 +116,15 @@ final class SendAction: Action {
         let p = theme.palette
         let scale = 0.6 + 0.4 * amount
         let side = DesktopMetrics.sendSize * scale
-        let opacity = amount * (isEnabled || p.highContrast || face != presentation ? 1 : 0.4)
-        let fill = face == .locked ? p.action : face == .save ? p.primary : p.send
-        let ink = face == .save ? p.primaryForeground : p.sendForeground
+        let enabledAppearance = heldAvailability ?? isEnabled
+        let opacity = amount * (enabledAppearance || p.highContrast || face != presentation ? 1 : 0.4)
+        let fill, ink: NSColor
+        switch face {
+        case .locked: (fill, ink) = (p.action, p.sendForeground)
+        case .save: (fill, ink) = (p.primary, p.primaryForeground)
+        case .stop: (fill, ink) = (p.ink, p.stock)
+        default: (fill, ink) = (p.send, p.sendForeground)
+        }
         let shape = NSBezierPath(ovalIn: bounds.insetBy(dx: (bounds.width - side) / 2, dy: (bounds.height - side) / 2))
         let hot = isEnabled ? rollover : 0
         let light = 1 + hot * (p.dark ? 0.30 : -0.15)
@@ -141,49 +148,18 @@ final class SendAction: Action {
 }
 
 final class AttachmentAction: Action {
-    private let frames = WindowFrameClock()
-    private var angle: CGFloat = 0
-    private var opened = false
-    var hasContent = false { didSet { if oldValue != hasContent { needsDisplay = true } } }
-
-    func presentMenu() {
-        rotate(open: true)
-        defer { rotate(open: false) }
-        menu?.popUp(positioning: nil, at: .init(x: 0, y: bounds.height + 6), in: self)
-    }
-
-    func rotate(open: Bool) {
-        frames.stop()
-        opened = open
-        setAccessibilityExpanded(open)
-        let start = CACurrentMediaTime()
-        let from = angle
-        let to: CGFloat = open ? -.pi / 4 : 0
-        guard theme.animatesControls else { angle = to; needsDisplay = true; return }
-        frames.start(in: window) { [weak self] now, _ in
-            guard let self else { return }
-            let t = theme.animatesControls ? min(1, max(0, (now - start) / 0.21)) : 1
-            angle = to + (from - to) * CGFloat(pow(1 - t, 3))
-            needsDisplay = true
-            if t >= 1 { frames.stop() }
-        }
-    }
+    var heldAvailability: Bool? { didSet { needsDisplay = true } }
 
     override func drawFace(_ dirtyRect: NSRect) {
         let p = theme.palette
-        let active = isEnabled && (opened || isHighlighted)
+        let active = isEnabled && isHighlighted
         let amount = active ? 1 : rollover
         if amount > 0 {
             p.action.withAlphaComponent(p.action.alphaComponent * amount).setFill()
             NSBezierPath(ovalIn: bounds).fill()
         }
-        let tint = isEnabled ? (hasContent || active || rollover > 0.4 ? p.ink : p.secondary) : p.faint
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        let context = NSGraphicsContext.current?.cgContext
-        context?.translateBy(x: bounds.midX, y: bounds.midY)
-        context?.rotate(by: angle)
-        image?.tinted(tint).draw(in: NSRect(x: -9, y: -9, width: 18, height: 18), from: .zero,
+        let tint = (heldAvailability ?? isEnabled) ? p.ink : p.faint
+        image?.tinted(tint).draw(in: NSRect(x: bounds.midX - 9, y: bounds.midY - 9, width: 18, height: 18), from: .zero,
                                  operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }

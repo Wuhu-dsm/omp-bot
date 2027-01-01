@@ -20,7 +20,7 @@ test("M5.3 negotiate sanitized settings across Swift and TypeScript", async () =
     { ...row, id: "defaultThinkingLevel", kind: "enum", effective: "high", choices: ["low", "high"] },
     { ...row, id: "other", kind: "string", access: "readonly", consumer: "disabled", reload: "none" },
   ];
-  const page = { revision, tabs: ["model"], writable: true, total: items.length, items, restrictions: [{ tool: "read", effective: "deny" }] };
+  const page = { revision, tabs: ["model"], writable: true, total: items.length, items };
   const replies = [
     page, { token, revision, edits: [{ key: "defaultThinkingLevel", value: "low" }], expires },
     { applied: false, revision }, { token: resetToken, revision, edits: [{ key: "temperature", reset: true }], expires },
@@ -53,43 +53,10 @@ test("M5.3 negotiate sanitized settings across Swift and TypeScript", async () =
       .toEqual({ invalid: true });
   }
   for (const invalid of [{ key: "../global", value: true }, { key: "live.apiKey", secret: "not public" },
-    { key: "temperature", value: { arbitrary: true } }]) {
+    { key: "temperature", value: { arbitrary: true } }, { key: "tools.approval", tool: "read", value: "deny" }]) {
     const params = { revision, edits: [invalid] };
     expect(api.safeParse({ jsonrpc: "2.0", id: 1, method: "settings.stage", params }).success).toBeFalse();
   }
-}, 30000);
-
-test("M5.4 negotiate only alias metadata and opaque grants with Swift", async () => {
-  const revision = "3".repeat(64), token = crypto.randomUUID(), grant = crypto.randomUUID(), title = "sample";
-  const item = { title, stored: true, available: true, manage: false, delegate: true };
-  const ticket = { token, revision, conversation: "a", title, action: "delegate", expires: Date.now() + 30000 };
-  const frame = (id: number, result: object) => ({ jsonrpc: "2.0", id, result });
-  const calls: Query[] = [];
-  const exercise = (mode: string, extra = ["namedSecrets", "editor"]) =>
-    peer("named-secrets", (q, send) => {
-      const value = mode === "leak" ? { ...item, credential: "unused" } : item;
-      const reply = q.method === "secrets.list" ? { revision, items: [value] } :
-        q.method === "secrets.stage" ? ticket :
-          { revision, applied: true, reference: { title: mode === "other" ? "other" : title, grant } };
-      if (!api.safeParse(q).success) throw Error("malformed request");
-      calls.push(q);
-      const response = frame(q.id, reply);
-      send(mode === "leak" ? response : success(q.method as "secrets.list" | "secrets.stage" | "secrets.finish", response));
-    }, undefined, extra);
-  expect(await exercise("plain", [])).toEqual({ unavailable: true });
-  expect(calls).toHaveLength(0);
-  expect(await exercise("plain", ["namedSecrets"])).toEqual({ forbidden: true });
-  expect(calls.map(c => c.method)).toEqual(["secrets.list"]);
-  calls.length = 0;
-  expect(await exercise("plain")).toEqual({ title, grant });
-  expect(calls.map(c => c.method)).toEqual(["secrets.list", "secrets.stage", "secrets.finish"]);
-  expect(calls[1]?.params).toEqual({ title, conversation: "a", action: "delegate", revision });
-  expect(calls[2]?.params).toMatchObject({ token });
-  expect(await exercise("other")).toEqual({ invalid: true });
-  expect(await exercise("leak")).toEqual({ invalid: true });
-  expect(() => success("secrets.list", frame(1, { revision, items: [{ ...item, value: "unused" }] }))).toThrow();
-  expect(api.safeParse({ jsonrpc: "2.0", id: 1, method: "secrets.stage",
-    params: { title, conversation: "a", revision, action: "add", value: "unused" } }).success).toBeFalse();
 }, 30000);
 
 test("M5.3 preserve native previews cancellation and input routing across restarts", async () => {

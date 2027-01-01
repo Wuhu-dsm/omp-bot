@@ -1,5 +1,5 @@
 import type { Binding } from "@omp-bot/omp-adapter/history";
-import type { LocalCatalog, SessionAction, Decision, End, PredictionUsage, PromptChip, ToolProgress, ToolSnapshot } from "./protocol.ts";
+import type { ApprovalGrant, LocalCatalog, SessionAction, Decision, End, PredictionUsage, PromptChip, ToolProgress, ToolSnapshot } from "./protocol.ts";
 
 export const parallelism = 4;
 export type Key = { id: string; attempt: string };
@@ -27,7 +27,14 @@ export type Prepare = Key & {
   rewind?: string;
   retryVersion?: string;
 };
-export type Pending = { call: string; description: string; expires: number; toolCallId?: string; session?: true };
+export type Pending = { call: string; description: string; expires: number; toolCallId?: string; session?: true;
+  grants?: ApprovalGrant[];
+};
+export function offeredDecision(prompt: Pending, decision: Decision) {
+  if (decision === "once" || decision === "deny") return true;
+  if (decision === "session") return prompt.session === true;
+  return prompt.grants?.some(row => row.decision === decision || row.alwaysDecision === decision) ?? false;
+}
 export type Snapshot = Key & {
   phase: "preparing" | "ready" | "executing" | "ended";
   binding?: Binding;
@@ -39,10 +46,9 @@ export type Snapshot = Key & {
 };
 export type McpRequest =
   | { action: "catalog" }
-  | { action: "reconnect"; generation: string; server: "alpha" | "beta" }
-  | { action: "prompt"; generation: string; server: "alpha" | "beta"; prompt: string; tokens: string[] };
+  | { action: "reconnect"; generation: string; server: string }
+  | { action: "prompt"; generation: string; server: string; prompt: string; tokens: string[] };
 export type McpReply = { op: "mcp"; id: string; result?: LocalCatalog | { text: string }; error?: "busy" | "forbidden" };
-export type Grants = { revision: string; entries: ({ grant: string; value: string } | { grant: string; managed: string })[] };
 export type Command =
   | { op: "mcp"; conversation: string; id: string; request: McpRequest }
   | { op: "revoke"; conversation: string; id: string; preparing?: Key }
@@ -50,7 +56,7 @@ export type Command =
   | { op: "attach"; version: 1; token: string; epoch: number }
   | ({ op: "images"; data: string; offset: number } & Key)
   | { op: "prepare"; job: Prepare; mediaBytes?: number }
-  | ({ op: "execute"; grants?: Grants } & Key)
+  | ({ op: "execute" } & Key)
   | ({ op: "abort" | "ack" } & Key)
   | ({ op: "decision"; call: string; decision: Decision } & Key)
   | { op: "release" };

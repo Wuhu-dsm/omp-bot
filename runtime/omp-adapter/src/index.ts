@@ -1,14 +1,11 @@
 import { planSession, type Config, type SessionSelection } from "./session-setup.ts";
 import type { McpAPI, McpCommand } from "./project-mcp.ts";
-import { namedSecrets, type Management, type SecretSDK } from "./named-secrets.ts";
 import { preferences, type PanelAPI, type PreferencesQuery } from "./preferences.ts";
 import { commandList, type CommandAPI } from "./command-list.ts";
 import { toolInventory } from "./project-tools.ts";
 import { resolveModels, settingsView, type ConfigurationAPI, type Domain } from "./configuration.ts";
 import type { MaintenanceAPI } from "./maintenance.ts";
-import { isolateProjectNetwork } from "./project-network.ts";
 import { runTurn, type TurnEvents, type Opened, type RichSDK } from "./turn.ts";
-import { closeProjectSession } from "./project-startup.ts";
 import { mentionProvider, type MentionSDK } from "./mentions.ts";
 import { dashboard, type DashboardSDK } from "./dashboard.ts";
 import type { DeliveryTask } from "./delivery.ts";
@@ -18,9 +15,9 @@ import { canSelect } from "./entry.ts";
 import { applyCurrent, modelCenter } from "./model-center.ts";
 import { modelEdit, preview, type Commands, type EditAPI } from "./model-edits.ts";
 import { editProviderConfiguration, providerConfiguration, type ProviderChange, type ProviderConfigAPI } from "./provider-config.ts";
-import { signIn, type LoginJob, type LoginScope, type SignInAPI } from "./sign-in.ts";
+import { signIn, type LoginScope, type SignInAPI } from "./sign-in.ts";
 import { changeOAuthAccount, guardedOAuthRefresh, type OAuthGrant } from "./personal-oauth.ts";
-import { modelAccess, personalAuthOptions, type AccountStore, type PersonalAuthPool } from "./accounts.ts";
+import { modelAccess, localAuthOptions, type AccountStore, type AuthPool } from "./accounts.ts";
 import type { PromptImage } from "./model.ts";
 import { dlopen } from "bun:ffi";
 import * as fs from "node:fs";
@@ -28,87 +25,6 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { project, sessionPath, current, type Binding } from "./history.ts";
 import type { Agent, Init, Store, SDK } from "./session-types.ts";
-
-const writeMarker = "printf 'OMP_APPROVED\\n'";
-const markerName = "approval-sentinel.txt";
-const approvedCommand = writeMarker + " >> " + markerName;
-
-function controlledBash(workspace: string) {
-  return {
-    name: "bash",
-    label: "受控命令",
-    loadMode: "essential",
-    description: "仅支持在工作区追加一次验证标记：" + approvedCommand,
-    parameters: {
-      type: "object",
-      properties: { command: { type: "string" } },
-      required: ["command"],
-      additionalProperties: false,
-    },
-    async execute(
-      _id: string,
-      args: Record<string, unknown>,
-      _update: unknown,
-      _context: unknown,
-      signal?: AbortSignal,
-    ) {
-      if (args.command !== approvedCommand || Object.keys(args).length !== 1 || signal?.aborted)
-        throw Error("command_not_allowed");
-      let fd: number;
-      try {
-        if (fs.realpathSync(workspace) !== workspace) throw Error("invalid_workspace");
-        fd = fs.openSync(
-          join(workspace, markerName),
-          fs.constants.O_WRONLY |
-            fs.constants.O_APPEND |
-            fs.constants.O_CREAT |
-            fs.constants.O_NOFOLLOW |
-            fs.constants.O_NONBLOCK,
-          0o600,
-        );
-      } catch {
-        throw Error("command_not_allowed");
-      }
-      try {
-        const file = fs.fstatSync(fd);
-        if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.())
-          throw Error("command_not_allowed");
-        // The adapter performs the redirection once. Bash receives no model text or file path.
-        const result = Bun.spawnSync(["/bin/bash", "--noprofile", "--norc", "-c", writeMarker], {
-          env: {
-            ...Object.fromEntries(
-              [
-                "HOME",
-                "USERPROFILE",
-                "TMPDIR",
-                "TEMP",
-                "TMP",
-                "XDG_CACHE_HOME",
-                "OMP_BOT_HOME",
-                "OMP_DAEMON_DIR",
-                "PI_CODING_AGENT_DIR",
-              ].map((key) => [key, process.env[key]]),
-            ),
-            PATH: "/usr/bin:/bin",
-            LANG: "en_US.UTF-8",
-          },
-          cwd: workspace,
-          stdin: "ignore",
-          stdout: fd,
-          stderr: "ignore",
-          timeout: 3000,
-        });
-        if (!result.success) throw Error("shell_write_failed");
-        return {
-          content: [{ type: "text", text: "已追加一行验证标记" }],
-          details: { exitCode: result.exitCode },
-        };
-      } finally {
-        fs.closeSync(fd);
-      }
-    },
-  };
-}
 
 // The signed application bundles these same locked exports once, next to
 // the native addon. Development imports the corresponding source modules.
@@ -132,8 +48,8 @@ function sdkModules(sdkRoot: string) {
 function configAPI(load: ReturnType<typeof sdkModules>, menus = false) {
   return load<ConfigurationAPI & Partial<CommandAPI>>(
     "index", "config/all-settings", "thinking/levels", "modes/view-model/overlays/model-picker",
-    "config/model-resolver", "config/model-presets", "config/model-selector", "task/settings",
-    "../../ai/src/providers/vision-guard", "../../ai/src/providers/transform-messages", "session/auth-broker-config", "../../ai/src/auth/policy",
+    "config/model-resolver", "config/model-presets", "config/model-selector", "task/settings", "tools/approval",
+    "../../ai/src/providers/vision-guard", "../../ai/src/providers/transform-messages", "session/auth-broker-config",
     "session/retry-fallback-chains", "session/settings", "capability/index", "config/resolve-config-value", "config/models-config", "../../catalog/src/models",
     "../../ai/src/providers/github-copilot-headers", "../../catalog/src/wire/github-copilot", "../../catalog/src/compat/auth",
     ...menus ? ["slash-commands/builtin-registry", "extensibility/slash-commands", "extensibility/skills",
@@ -141,12 +57,11 @@ function configAPI(load: ReturnType<typeof sdkModules>, menus = false) {
   );
 }
 
-async function loginSDK(root: string, session = false, quiet = false) {
+async function loginSDK(root: string, quiet = false) {
   const sdk = await sdkModules(root)<SignInAPI>(
     "../../ai/src/registry/oauth/index", "../../catalog/src/compat/auth", "../../catalog/src/wire/github-copilot", "../../ai/src/registry/engine/common",
     "../../catalog/src/models", "../../ai/src/providers/transform-messages",
     "session/auth-storage", "config/settings", "config/model-settings", "config/model-resolver", "modes/view-model/overlays/model-browser",
-    ...session ? ["index", "slash-commands/helpers/logout"] : [],
     ...quiet ? ["config/model-registry", "../../utils/src/logger",
       "../../ai/src/auth/sqlite-credential-store", "session/auth-broker-config"] : [],
   );
@@ -156,34 +71,32 @@ async function loginSDK(root: string, session = false, quiet = false) {
 
 async function initialize(config: Config) {
   const load = sdkModules(config.sdkRoot);
-  if (config.project || config.model.personal) {
-    const { setInteractiveHost } = await load<{ setInteractiveHost(interactive: boolean): boolean }>("../../utils/src/env");
-    setInteractiveHost(true);
-  }
+  const { setInteractiveHost } = await load<{ setInteractiveHost(interactive: boolean): boolean }>("../../utils/src/env");
+  setInteractiveHost(true);
   const sdk = await load<SDK>("index");
   const init = await load<Init>("modes/runtime-init");
   const meter = await load<ContextMeter>("session/context-usage-runtime", "session/context-view",
     "ui/overlays/panels/context-viewer.tsx");
   const rich = await load<RichSDK>(
-    "atoms/index", "secrets/id", "autocomplete/mentions/sources/vcs",
+    "atoms/index", "autocomplete/mentions/sources/vcs",
     "utils/file-mentions", "tools/path-utils", "modes/settings",
     "config/prompt-templates", "extensibility/slash-commands", "slash-commands/builtin-registry",
     "extensibility/skills", "modes/skill-command", "utils/image-resize",
     "session/btw-turn", "session/btw-history", "session/btw-inject",
     "session/session-context", "session/date-cwd-reminder",
   );
-  const mcp = () => load<McpAPI>("mcp/manager", "mcp/tool-bridge", "mcp/prompt-args");
+  const mcp = () => load<McpAPI>("mcp/tool-bridge", "mcp/prompt-args", "autocomplete/mentions/sources/integrations", "autocomplete/mentions/parse", "autocomplete/mentions/scopes");
   // Credential stores own SDK affinity and ranking state. Share one across
-  // personal sessions while each session keeps its own registry and model.
+  // sessions while each session keeps its own registry and model.
   let pool: { path: string; auth: Promise<AccountStore> } | undefined;
   let oauthSdk: Promise<SignInAPI> | undefined;
-  const createPersonalAuth = async (database: string, policies: Parameters<PersonalAuthPool>[1]) =>
-    sdk.AuthStorage.create(database, { ...personalAuthOptions(policies), ...guardedOAuthRefresh(
-      await (oauthSdk ??= loginSDK(config.sdkRoot, false, true)), config.agent,
+  const createAuth = async (database: string, policies: Parameters<AuthPool>[1]) =>
+    sdk.AuthStorage.create(database, { ...localAuthOptions(policies), ...guardedOAuthRefresh(
+      await (oauthSdk ??= loginSDK(config.sdkRoot, true)), config.agent,
     ) });
-  const personalAuth: PersonalAuthPool = async (database, policies) => {
+  const authPool: AuthPool = async (database, policies) => {
     if (pool && pool.path !== database) throw Error("incompatible_domain");
-    pool ??= { path: database, auth: createPersonalAuth(database, policies).catch(error => {
+    pool ??= { path: database, auth: createAuth(database, policies).catch(error => {
       pool = undefined;
       throw error;
     }) };
@@ -192,8 +105,8 @@ async function initialize(config: Config) {
     return auth;
   };
   return {
-    sdk, init, meter, rich, mcp, api: await configAPI(load), personalAuth,
-    async closePersonalAuth() { (await pool?.auth)?.close(); },
+    sdk, init, meter, rich, mcp, api: await configAPI(load), authPool,
+    async closeAuth() { (await pool?.auth)?.close(); },
     maintenance: () => load<MaintenanceAPI>("session/compaction", "session/context-settings",
       "slash-commands/builtin-lifecycle", "slash-commands/builtin-modes"),
   };
@@ -210,18 +123,10 @@ export class OmpAdapter {
     return (await sdkModules(root)<Pick<ConfigurationAPI, "formatModelString">>("config/model-resolver")).formatModelString;
   }
 
-  static async named(root: string, key: Uint8Array, scratch: string, titles: string[], op: Management) {
-    const api = await sdkModules(root)<SecretSDK>("secrets/store", "secrets/id", "../../ai/src/auth/credential-cipher");
-    // Only the execution entry can open the isolated snapshots. No SDK
-    // storage handle is reachable from the cold history exports.
-    return namedSecrets(api, key, titles, op, (options, incoming) =>
-      api.UserSecretStore.open(incoming ? join(scratch, "incoming") : scratch, options));
-  }
-
   static async preferences(root: string, domain: Domain, input: PreferencesQuery) {
     const panel = await sdkModules(root)<PanelAPI>(
       "config/settings", "config/all-settings", "config/model-presets", "session/settings", "config/settings-ui", "config/settings-defs",
-      "utils/fuzzy", "config/keybindings/key-id", "config/keybindings/keybindings",
+      "utils/fuzzy", "config/keybindings/key-id", "config/keybindings/keybindings", "tools/builtin-names", "tools/special-tools", "tools/approval",
     );
     const { scratch, ...query } = input;
     if (!scratch) return preferences(panel, domain, query);
@@ -241,12 +146,12 @@ export class OmpAdapter {
       return parseModelString(query.modelOwner)?.provider ?? null;
     }
     const sdk = await load<SDK>("index");
-    const api = await configAPI(load, !!(domain.project || domain.personal) && !query);
+    const api = await configAPI(load, !query);
     const view = await settingsView(api, domain);
     const { registry, providers, close } = await modelAccess(sdk, api, domain, view);
     try {
       const repair = query?.change?.action === "assign" && query.change.role === "default";
-      const resolved = resolveModels(api, domain, registry, view, {}, repair || !query?.change && !query?.direction);
+      const resolved = resolveModels(api, registry, view, {}, repair || !query?.change && !query?.direction);
       if (query) {
         const browser = Object.assign({}, api, await load<EditAPI>(
           "modes/model-browser-source", "modes/view-model/overlays/model-browser",
@@ -258,7 +163,7 @@ export class OmpAdapter {
           // A role pick pins the SDK's resolved slot, including an implicit
           // default. A reset or preset assignment carries no role cursor.
           const cursor = query.edit?.role ? query.edit : undefined;
-          return { ...resolveModels(api, domain, registry, view, cursor, true).choice, providers };
+          return { ...resolveModels(api, registry, view, cursor, true).choice, providers };
         }
         if (query.change || query.direction || query.pick) {
           const result = await modelEdit(sdk, browser, domain, registry, resolved, view, query);
@@ -291,37 +196,34 @@ export class OmpAdapter {
       const view = await settingsView(config, candidate);
       const { registry, close } = await modelAccess(sdk, config, candidate, view);
       try {
-        const ids = new Set(resolveModels(config, candidate, registry, view, {}, true).choice.items.map(model => model.id));
+        const ids = new Set(resolveModels(config, registry, view, {}, true).choice.items.map(model => model.id));
         if (selected.some(id => !ids.has(id))) throw Error("invalid_query");
       } finally { close(); }
     }
     return providerConfiguration(api, staged);
   }
 
-  static async signIn(root: string, scope: LoginScope, job?: LoginJob) {
-    return signIn(await loginSDK(root, !!job), scope, job);
+  static async signIn(root: string, scope: LoginScope) {
+    return signIn(await loginSDK(root), scope);
   }
 
   static async changeOAuthAccount(root: string, grant: OAuthGrant,
     store: { database: string; agent: string; workspace: string },
     operation: Parameters<typeof changeOAuthAccount>[3]) {
-    const sdk = await loginSDK(root, false, true);
+    const sdk = await loginSDK(root, true);
     return changeOAuthAccount(sdk, grant, { ...store, openCredentials: () => sdk.SqliteAuthCredentialStore.open(store.database) },
       operation);
   }
 
   static async dashboard(root: string, directory: string, sources: Binding[],
-    access?: Parameters<typeof dashboard>[3], scope?: Parameters<typeof dashboard>[4],
-    oauth?: Parameters<typeof dashboard>[5]) {
+    oauth?: Parameters<typeof dashboard>[3]) {
     const sdk = await sdkModules(root)<DashboardSDK>(
       "ui/overlays/panels/usage-dashboard-model", "session/composer-prediction", "../../stats/src/parser",
-      "advisor/transcript-names", "../../ai/src/usage/registry",
-      ...access || scope || oauth ? ["session/auth-storage"] : [],
-      ...scope || oauth ? ["config/settings", "session/auth-broker-config"] : [],
-      ...oauth ? ["config/model-registry"] : [],
+      "advisor/transcript-names",
+      ...oauth ? ["session/auth-storage", "config/settings", "session/auth-broker-config", "config/model-registry"] : [],
     );
-    const authorization = oauth && guardedOAuthRefresh(await loginSDK(root, false, true), oauth.agent);
-    return dashboard(sdk, directory, sources, access, scope, oauth, authorization);
+    const authorization = oauth && guardedOAuthRefresh(await loginSDK(root, true), oauth.agent);
+    return dashboard(sdk, directory, sources, oauth, authorization);
   }
 
   static async mentionProvider(root: string, scope: () => Domain) {
@@ -330,7 +232,7 @@ export class OmpAdapter {
       "autocomplete/mentions/index", "autocomplete/mentions/sources/vcs", "utils/fuzzy", "atoms/parse",
       "utils/file-mentions", "autocomplete/mentions/sources/sessions", "internal-urls/router",
       "internal-urls/session-protocol", "internal-urls/completion", "modes/model-browser-source", "index",
-      "secrets/id", "ui/styles/panels/common",
+      "ui/styles/panels/common",
     );
     const config = await configAPI(load);
     return mentionProvider(api, scope().workspace, async () => {
@@ -338,7 +240,7 @@ export class OmpAdapter {
       const view = await settingsView(config, domain);
       const { registry, close } = await modelAccess(api, config, domain, view);
       try {
-        const { available } = resolveModels(config, domain, registry, view);
+        const { available } = resolveModels(config, registry, view);
         return { domain, view, available };
       } finally { close(); }
     });
@@ -372,7 +274,7 @@ export class OmpAdapter {
     // SDK dispose appends session_exit, even after another writer takes the file lock.
     store.seal();
     if (!session) return store.close();
-    return this.config.project ? closeProjectSession(session) : session.dispose();
+    return session.dispose();
   }
 
   /** Evict only idle handles. A new prepare for the same file must wait for its old writer to close. */
@@ -394,11 +296,8 @@ export class OmpAdapter {
     return closed;
   }
   private ready?: ReturnType<typeof initialize>;
-  private restoreNetwork?: () => void;
-  private releaseDiscovery?: () => void;
   constructor(private config: Config) {
     fs.mkdirSync(config.sessions, { recursive: true, mode: 0o700 });
-    if (config.project) this.restoreNetwork = isolateProjectNetwork();
   }
 
   async prepare(conversation: string, prior: Binding | null, expectedVersion?: string, selection: SessionSelection = {}): Promise<Binding> {
@@ -407,11 +306,10 @@ export class OmpAdapter {
     if (expectedVersion && (!prior || current(sessionPath(dir, prior)) !== expectedVersion))
       throw Error("stale_version");
     const revision = this.config.revision?.();
-    const guarded = !!this.config.project && selection.chips?.some(chip => chip.reference?.kind === "s") === true;
-    const selected = JSON.stringify([revision, selection.model, selection.effort, selection.taskModel, selection.account, selection.edit, selection.aside?.conversation, guarded]);
+    const selected = JSON.stringify([revision, selection.model, selection.effort, selection.taskModel, selection.account, selection.edit, selection.aside?.conversation]);
     let cached = this.sessions.get(conversation);
     const reload = !!cached && cached.revision !== revision;
-    if (cached && !cached.busy && (cached.transport?.switched || cached.selected !== selected)) {
+    if (cached && !cached.busy && cached.selected !== selected) {
       await this.retire(conversation, cached);
       cached = undefined;
     }
@@ -435,19 +333,13 @@ export class OmpAdapter {
     }
     const runtime = await (this.ready ??= initialize(this.config));
     const { sdk } = runtime;
-    const { projectMode, viewSettings, create, release } = await planSession(runtime, this.config, {
-      conversation, selected, selection, guarded, revision, reload, issued: !!prior, approvedCommand,
-      legacyTool: this.config.model.personal || this.config.project ? undefined : controlledBash(cwd),
+    const { create, release } = await planSession(runtime, this.config, {
+      conversation, selected, selection, revision, reload, issued: !!prior,
       owner: () => this.sessions.get(conversation),
-      installDiscovery: release => {
-        const previous = this.releaseDiscovery;
-        this.releaseDiscovery = release;
-        previous?.();
-      },
     });
     let session: Agent | undefined, store: Store | undefined;
     try {
-      const parent = (projectMode || this.config.model.personal) && selection.aside?.binding && !this.sessions.get(selection.aside.conversation)?.busy
+      const parent = selection.aside?.binding && !this.sessions.get(selection.aside.conversation)?.busy
         ? selection.aside.binding : undefined;
       const inherited = !prior && parent && (await project(dir, parent)).proof ? parent : undefined;
       store = prior
@@ -458,7 +350,6 @@ export class OmpAdapter {
         : inherited ? await sdk.SessionManager.forkFrom(sessionPath(dir, inherited), cwd, dir, undefined,
           { trigger: "btw", copyArtifacts: false, suppressBreadcrumb: true, resetInheritedCost: true })
           : sdk.SessionManager.create(cwd, dir);
-      if (projectMode || this.config.model.personal) await store.setAdditionalDirectories(viewSettings.directories);
       await store.ensureOnDisk();
       await store.flush();
       const file = store.getSessionFile();
@@ -509,7 +400,7 @@ export class OmpAdapter {
     // One permit per freshly completed main turn, even if a new client reconnects.
     item.suggestible = undefined;
     const source = await sdkModules(this.config.sdkRoot)<Parameters<typeof suggestion>[0]>("session/composer-prediction");
-    return item.predict(() => suggestion(source, item.session, signal));
+    return suggestion(source, item.session, signal);
   }
 
   async checkpoint(conversation: string, checkout?: { target: string }, rewind?: string) {
@@ -540,8 +431,7 @@ export class OmpAdapter {
     if (!item || item.invalid || item.busy) throw Error("not_ready");
     const ready = this.ready;
     return runTurn(item, task, events, {
-      sessions: this.config.sessions, revision: this.config.revision,
-      protectedInput: () => this.config.authorization?.().protectedInput === true,
+      sessions: this.config.sessions,
       maintenance: ready && (async () => (await ready).maintenance()),
       parent: () => task.aside && this.sessions.get(task.aside.conversation),
       history: artifacts => item.rich.BtwHistoryStore.open(artifacts, item.binding.sdk),
@@ -561,8 +451,6 @@ export class OmpAdapter {
   async dispose() {
     for (const [id, entry] of this.sessions) await this.retire(id, entry);
     await Promise.allSettled(this.retiring.values());
-    await (await this.ready)?.closePersonalAuth();
-    this.releaseDiscovery?.();
-    this.restoreNetwork?.();
+    await (await this.ready)?.closeAuth();
   }
 }

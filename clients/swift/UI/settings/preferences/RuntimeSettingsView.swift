@@ -66,7 +66,7 @@ struct RuntimeSettingsView: View {
                 .foregroundStyle(Color(nsColor: p.ink))
             if !form.query.isEmpty {
                 Button { form.query = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("清除搜索").help("清除搜索")
+                    .buttonStyle(.plain).buttonPointer().accessibilityLabel("清除搜索").help("清除搜索")
             } else { Text("⌘F").font(.desktop(.caption)) }
         }
         .accessibilityElement(children: .contain)
@@ -160,7 +160,7 @@ struct RuntimeSettingsView: View {
         } label: {
             Label("设置分类", systemImage: "sidebar.left")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.borderlessButton).buttonPointer()
         .frame(width: 103)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(showingResults ? "搜索结果" : "当前分类，" + form.section.heading.title)
@@ -251,7 +251,7 @@ struct RuntimeSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("settings.status")
                 if form.needsReload {
-                    Button("重新读取") { form.reload() }.disabled(form.busy)
+                    Button("重新读取") { form.reload() }.buttonPointer().disabled(form.busy)
                 }
                 if form.dirty {
                     Button("取消") { form.leave() }
@@ -283,14 +283,6 @@ private struct PreferenceDialog: View {
             ("放弃未应用的更改？", "外观会恢复到已保存的状态，未确认的设置不会写入。", "放弃更改")
         case .domains:
             ("分别应用两组更改", "本机偏好和运行设置分开保存。先确认其中一组，另一组会保留在当前窗口。", "保存本机偏好")
-        case .policy:
-            ("确认应用权限更改？", "会按当前授权重新核对工具限制。移除本层限制后，仍会遵循上层策略。", "确认应用")
-        case .secret(.delegate):
-            ("为当前会话创建保护引用？", "仅授予当前会话，插入和发送前仍需分别确认。", "创建引用")
-        case .secret(.remove):
-            ("移除命名密钥？", "将移除当前授权下保存的值。旧引用不能继续使用。", "确认移除")
-        case .secret(.add):
-            ("添加命名密钥？", "将已授权的值保存到当前密钥库。设置窗口不会读取或显示它。", "确认添加")
         }
     }
 
@@ -301,14 +293,6 @@ private struct PreferenceDialog: View {
             VStack(alignment: .leading, spacing: 15) {
                 Text(message.0).font(.desktop(.panelTitle))
                 Text(message.1).font(.desktop(.body)).foregroundStyle(Color(nsColor: p.secondary)).fixedSize(horizontal: false, vertical: true)
-                if case .secret = decision, let title = form.secretTicket?.title {
-                    Text(title).font(.desktop(.code)).lineLimit(2)
-                }
-                if decision == .policy {
-                    ScrollView {
-                        Text(form.policySummary).frame(maxWidth: .infinity, alignment: .leading)
-                    }.frame(maxHeight: 102)
-                }
                 HStack(spacing: 12) {
                     Button(decision == .discard(nil) ? "继续编辑" : "取消") { form.dismissDecision() }
                     Spacer(minLength: 0)
@@ -319,8 +303,6 @@ private struct PreferenceDialog: View {
                         switch decision {
                         case .discard(let route): form.exit(route)
                         case .domains: form.applyDevice()
-                        case .policy: form.applyRuntime(confirmed: true)
-                        case .secret: form.confirmSecret()
                         }
                     }
                     .buttonStyle(DesktopButtonStyle(palette: p, motion: form.look.animatesControls, kind: .primary))

@@ -3,7 +3,7 @@ import OmpClient
 
 final class TranscriptDocument: NSTextView {
     struct Block {
-        enum Kind { case body, media, summary, disclosure, earlier, tool }
+        enum Kind { case body, media, summary, disclosure, earlier, tool, toolGroup }
         let id: String
         let kind: Kind
         let range: NSRange
@@ -16,6 +16,8 @@ final class TranscriptDocument: NSTextView {
         var source: String?
         var chips: [NSRange] = []
         var prompt: TranscriptLine?
+        var toolGroup: (group: ToolGroup, expanded: Bool)?
+        var nestedTool = false
         var isText: Bool { kind == .body || kind == .summary }
     }
 
@@ -71,6 +73,14 @@ final class TranscriptDocument: NSTextView {
     }
 
     var onToggle: ((String) -> Void)?
+    var onToggleToolGroup: ((ToolGroup, Bool) -> Void)?
+    var onOpenToolResult: ((ToolReadingResult) -> Void)?
+    var submittedID: String?
+    var submittedTop: CGFloat {
+        guard let submittedID else { return 0 }
+        let first = blocks.first { $0.id == submittedID && ($0.bubbleWidth > 0 || $0.kind == .media) }
+        return max(0, (first?.frame.minY ?? 0) - 14)
+    }
     var onEarlier: (() -> Void)?
 
     init(_ theme: DesktopAppearance, pasteboard: NSPasteboard) {
@@ -98,6 +108,17 @@ final class TranscriptDocument: NSTextView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func accessibilityChildren() -> [Any]? {
+        let native = super.accessibilityChildren() ?? []
+        let controls = blocks.compactMap { row -> NSView? in
+            guard row.kind == .tool || row.kind == .toolGroup, row.frame.intersects(visibleRect) else { return nil }
+            return row.control
+        }.filter { control in
+            !native.contains { ($0 as? NSView) === control }
+        }
+        return native + controls
+    }
+
     var columnWidth: CGFloat { textContainer?.containerSize.width ?? 0 }
 
     static func columnWidth(in area: CGFloat) -> CGFloat {
@@ -113,14 +134,14 @@ final class TranscriptDocument: NSTextView {
     }
 
     func load(_ lines: [TranscriptLine], open: Set<String>, earlier: Bool, size: NSSize,
-              keeping prefix: Int, streamingID: String?, awaiting: Bool) {
+              keeping prefix: Int, streamingID: String?, awaiting: Bool,
+              groups: [Int: ToolGroup] = [:], groupChoices: [String: Bool] = [:], sameConversation: Bool = true) {
         guard let container = textContainer, let layout = layoutManager, let storage = textStorage else { return }
         let animate = theme.animatesControls
         let width = Self.columnWidth(in: size.width)
         let pad = DesktopMetrics.bubblePaddingX
         let vertical = DesktopMetrics.bubblePaddingY
-        let top = prefix > 0 ? textContainerInset.height :
-            min(96, max(18, floor(size.height / 2) - 191)) + (earlier ? 0 : vertical)
+        let top = prefix > 0 ? textContainerInset.height : earlier ? 0 : vertical
         let p = theme.palette
         linkTextAttributes = [.foregroundColor: p.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                               .cursor: NSCursor.pointingHand]
@@ -135,6 +156,10 @@ final class TranscriptDocument: NSTextView {
         let selection = selectedRange()
         let selected = selection.length > 0 ? (string as NSString).substring(with: selection) : nil
         let previous = blocks.last
+        let focusedRow = blocks[kept...].first { row in
+            guard let control = row.control else { return false }
+            return control === window?.firstResponder && (row.kind == .tool || row.kind == .toolGroup)
+        }?.id
         let wasOpen = Set(blocks[kept...].compactMap { $0.kind == .summary ? $0.id : nil })
         var previousVisible = ""
         if let previous, previous.kind == .body {
@@ -142,6 +167,14 @@ final class TranscriptDocument: NSTextView {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: previous.range)
             }
             if previous.id == streamingID { previousVisible = (string as NSString).substring(with: previous.range) }
+        }
+        var previousSteps: [String: ToolRow] = [:]
+        var previousGroups: [String: Bool] = [:]
+        if animate, sameConversation {
+            for row in blocks[kept...] {
+                if let operation = row.prompt?.operation { previousSteps[row.id] = operation }
+                if let group = row.toolGroup { previousGroups[row.id] = group.expanded }
+            }
         }
         var richBlocks: [Int: ReadingMarkup] = [:]
         var replies: [Int: [NSRange]] = [:]
@@ -155,15 +188,16 @@ final class TranscriptDocument: NSTextView {
 
         func append(_ item: String, _ id: String, _ kind: Block.Kind, user: Bool = false, chips: [PromptChip] = []) {
             let style = NSMutableParagraphStyle()
-            let control = kind == .disclosure || kind == .earlier || kind == .tool
-            let lineHeight: CGFloat = control ? 34 : max(DesktopTextRole.readingBody.lineHeight, font.pointSize + 6)
+            let control = kind == .disclosure || kind == .earlier || kind == .tool || kind == .toolGroup
+            let tool = kind == .tool || kind == .toolGroup
+            let lineHeight: CGFloat = tool ? 32 : control ? 34 : max(DesktopTextRole.readingBody.lineHeight, font.pointSize + 6)
             style.minimumLineHeight = lineHeight
             style.maximumLineHeight = lineHeight
             var bubble: CGFloat = 0
             let body = control ? "\u{200b}" : item
             let span = PromptChips.presentation(PromptComposition(text: body, chips: chips))
             if user {
-                let limit = min(DesktopMetrics.bubbleMaxWidth, floor(width * 0.88))
+                let limit = ReplyBubbles.maximumWidth(in: width, user: true)
                 let measured = (span.string as NSString).boundingRect(
                     with: NSSize(width: max(1, limit - pad * 2), height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
@@ -195,7 +229,7 @@ final class TranscriptDocument: NSTextView {
                 span.addAttribute(.paragraphStyle, value: edge.copy(), range: first)
                 edge.paragraphSpacingBefore = 0
             }
-            edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : kind == .tool ? 0 : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
+            edge.paragraphSpacing = user ? vertical + BubbleActions.clearance : (kind == .tool || kind == .toolGroup) ? 0 : kind == .disclosure ? 4 : kind == .summary ? 8 : 14
             span.addAttribute(.paragraphStyle, value: edge, range: last)
             doc.append(span)
             var row = Block(id: id, kind: kind, range: NSRange(location: start, length: span.length - 1), bubbleWidth: bubble)
@@ -207,11 +241,28 @@ final class TranscriptDocument: NSTextView {
         }
 
         if earlier && prefix == 0 { append("", "", .earlier) }
-        for line in lines.dropFirst(prefix) {
+        var groupEnd = 0
+        var groupOpen = true
+        for index in prefix..<lines.count {
+            let line = lines[index]
+            if let group = groups[index] {
+                let expanded = groupChoices[group.key] ?? group.active
+                append("", group.key, .toolGroup)
+                blocks[blocks.count - 1].toolGroup = (group, expanded)
+                groupEnd = group.span.upperBound
+                groupOpen = expanded
+            }
+            let nested = index < groupEnd
+            if nested && !groupOpen {
+                lineEnds.append(blocks.count)
+                continue
+            }
             if line.operation != nil {
                 append("", line.id, .tool)
                 blocks[blocks.count - 1].prompt = line
-                if !open.contains(line.id) { lineEnds.append(blocks.count); continue }
+                blocks[blocks.count - 1].nestedTool = nested
+                lineEnds.append(blocks.count)
+                continue
             }
             if let thinking = line.thinking, !thinking.isEmpty {
                 append("", line.id, .disclosure)
@@ -267,11 +318,24 @@ final class TranscriptDocument: NSTextView {
                 blocks[i].control = actions
                 addSubview(actions)
             } else if row.kind == .tool, let operation = row.prompt?.operation {
-                let button = operation.disclosure(theme, expanded: open.contains(row.id), frame: frame) {
-                    [weak self, id = row.id] in self?.onToggle?(id)
+                let show: (() -> Void)? = row.prompt?.toolResult.map { result in
+                    { [weak self] in self?.openToolResult(result) }
+                }
+                let button = operation.control(theme, frame: frame, nested: row.nestedTool, action: show)
+                blocks[i].control = button
+                addSubview(button)
+                let previous = previousSteps[row.id]
+                if animate, sameConversation, previous == nil || previous?.state != operation.state,
+                   frame.intersects(visibleRect) { animateToolStep(button) }
+                frame = button.frame
+            } else if let disclosure = row.toolGroup {
+                let button = disclosure.group.disclosure(theme, expanded: disclosure.expanded, frame: frame) {
+                    [weak self] in self?.onToggleToolGroup?(disclosure.group, disclosure.expanded)
                 }
                 blocks[i].control = button
                 addSubview(button)
+                if animate, sameConversation, previousGroups[row.id] != disclosure.expanded,
+                   frame.intersects(visibleRect) { animateToolStep(button, distance: 2) }
                 frame = button.frame
             } else if row.kind == .body {
                 blocks[i].inlineCode = InlineCode.frames(in: self, range: row.range)
@@ -329,6 +393,9 @@ final class TranscriptDocument: NSTextView {
                 addSubview(actions)
             }
         }
+        if let focusedRow, let button = blocks.first(where: { $0.id == focusedRow })?.control {
+            window?.makeFirstResponder(button)
+        }
         if !animate || moving == nil { entrance = nil }
         progress.show(awaiting, theme: theme)
         fit(size)
@@ -350,6 +417,12 @@ final class TranscriptDocument: NSTextView {
         }
     }
 
+    private func openToolResult(_ result: ToolReadingResult) {
+        if let onOpenToolResult { onOpenToolResult(result); return }
+        guard let window else { return }
+        ToolResultSheet.show(result, in: window, theme: theme)
+    }
+
     func fit(_ size: NSSize) {
         let last = blocks.last
         var bottom = last?.frame.maxY ?? 0
@@ -360,7 +433,7 @@ final class TranscriptDocument: NSTextView {
             progress.place(textContainerInset.width, top, progress.frame.width, progress.frame.height)
             bottom = progress.frame.maxY
         }
-        let height = max(size.height, ceil(bottom + 25))
+        let height = max(size.height + submittedTop, ceil(bottom + 25))
         setFrameSize(NSSize(width: size.width, height: height))
     }
 

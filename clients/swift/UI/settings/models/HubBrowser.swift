@@ -9,9 +9,10 @@ struct HubSection<Element>: Identifiable {
 
 extension ModelWorkspace {
     var scopeList: [HubScope] {
-        var ids = providers.map(\.id)
-        for item in page?.items ?? [] where !ids.contains(item.provider) { ids.append(item.provider) }
-        return [.roles, .all] + ids.map(HubScope.provider)
+        let ids = Set(providers.map(\.id) + (page?.items.map(\.provider) ?? []))
+        return [.roles, .all] + ids.map(HubScope.provider).sorted {
+            scopeTitle($0).localizedStandardCompare(scopeTitle($1)) == .orderedAscending
+        }
     }
 
     func scopeTitle(_ value: HubScope) -> String {
@@ -36,21 +37,19 @@ extension ModelWorkspace {
     }
 
     func chooseScope(_ next: HubScope, rail: Bool = false) {
-        if next == .roles {
-            if target != nil { finishPicking() }
-            query = ""
-            kind = nil
-            ability = .all
-        }
+        if next == .roles && target != nil { finishPicking() }
+        query = ""
+        kind = nil
+        ability = .all
+        section = nil
         scope = next
-        field = nil
+        field = rail || (next == .roles && managesRoles) ? nil : .search
         info = false
         self.rail = rail
         browse()
     }
 
     func focusSearch() {
-        if scope == .roles { chooseScope(.all) }
         info = false
         rail = false
         field = .search
@@ -108,12 +107,16 @@ extension ModelWorkspace {
     }
 
     func sources(_ owner: ModelCenter.Owner) -> Set<String> {
-        guard draft.policy != nil else { return [] }
-        if owner.type == .provider {
-            return Set(page?.items.filter { $0.provider == owner.id }.flatMap { $0.allowedFallbacks ?? [] } ?? [])
+        let items = page?.items ?? []
+        switch owner.type {
+        case .provider:
+            guard items.contains(where: { $0.provider == owner.id && $0.kind == "chat" }) else { return [] }
+        case .model:
+            guard primary(owner)?.kind == "chat" else { return [] }
+        case .role:
+            guard draft.role(owner.id)?.section == .chat else { return [] }
         }
-        if owner.type == .role && draft.role(owner.id)?.section != .chat { return [] }
-        return Set(primary(owner)?.allowedFallbacks ?? [])
+        return Set(items.filter { $0.kind == "chat" && (owner.type != .role || allowed($0, role: owner.id)) }.map(\.id))
     }
 
     func allowed(_ model: ModelCenter.Item, role: String) -> Bool {
@@ -127,11 +130,9 @@ extension ModelWorkspace {
         switch target {
         case nil: true
         case let .assign(role): allowed(model, role: role)
-        case .protect: model.kind == "chat" && (model.allowedFallbacks?.isEmpty == false ||
-                !sources(.init(.provider, model.provider)).isEmpty)
+        case .protect: model.kind == "chat"
         case let .backup(owner, _):
-            model.kind == "chat" && sources(owner).contains(model.id) &&
-                (owner.type != .role || allowed(model, role: owner.id))
+            sources(owner).contains(model.id)
         }
     }
 
@@ -153,15 +154,24 @@ extension ModelWorkspace {
 
     var roleSections: [HubSection<HubRow>] {
         var sections: [HubSection<HubRow>] = []
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expandedRoles = managesRoles && term.isEmpty
         func expanded(_ owner: ModelCenter.Owner) -> [HubRow] {
             let main: HubRow = owner.type == .role ? .role(owner.id) : .chain(owner)
             return [main] + draft.targets(owner).indices.map { .backup(owner, $0) }
         }
         for type in [ModelCenter.Role.Section.chat, .kind] where section == nil || type == section {
-            var rows = draft.roles.filter { $0.section == type }.flatMap { expanded(.init(.role, $0.id)) }
-            if type == .kind || section == .chat { rows.append(.newRole) }
-            if !rows.isEmpty { sections.append(.init(id: type.rawValue, title: type == .chat ? "对话角色" : "类型角色", items: rows)) }
+            let roles = draft.roles.filter { role in
+                guard role.section == type else { return false }
+                if term.isEmpty { return true }
+                let values = [role.id, role.title, role.selector, item(role.selector)?.title]
+                return values.contains { $0?.localizedCaseInsensitiveContains(term) == true }
+            }
+            var rows = expandedRoles ? roles.flatMap { expanded(.init(.role, $0.id)) } : roles.map { HubRow.role($0.id) }
+            if expandedRoles && (type == .kind || section == .chat) { rows.append(.newRole) }
+            if !rows.isEmpty { sections.append(.init(id: type.rawValue, title: type == .chat ? "对话" : "专项", items: rows)) }
         }
+        guard expandedRoles else { return sections }
         let chains = draft.chains.filter { $0.owner.type != .role }
         let modelRows = chains.flatMap { expanded($0.owner) } + [.newChain]
         sections.append(.init(id: "chains", title: "模型备用链", items: modelRows))
@@ -176,7 +186,7 @@ extension ModelWorkspace {
         if scope == .roles {
             if !rows.contains(row) { row = rows.first ?? .newRole }
         } else if !filtering, !choices.contains(where: { $0.selector == selected }) {
-            selected = choices.first?.selector ?? ""
+            selected = choices.first { $0.id == currentModel }?.selector ?? choices.first?.selector ?? ""
         }
     }
 
@@ -199,6 +209,9 @@ extension ModelWorkspace {
         info = false
         if let newRow {
             section = nil
+            kind = nil
+            query = ""
+            ability = .all
             row = newRow
             scope = .roles
         } else if let returning {
@@ -208,14 +221,17 @@ extension ModelWorkspace {
         browse()
     }
 
-    func moveCursor(_ delta: Int, edge: Bool = false) {
+    func moveCursor(_ delta: Int, edge: Bool = false, paging: Bool = false) {
         func next<T: Equatable>(_ values: [T], _ current: T) -> T? {
             guard !values.isEmpty else { return nil }
             if edge { return delta < 0 ? values.first : values.last }
             let old = values.firstIndex(of: current) ?? 0
+            if paging { return values[min(values.count - 1, max(0, old + delta))] }
             return values[(old + delta + values.count) % values.count]
         }
-        if rail, let value = next(scopeList, scope) { chooseScope(value, rail: true) }
+        if rail, let value = next(scopeList.filter { $0.provider.map(scopeAuthorized) != false }, scope) {
+            chooseScope(value, rail: true)
+        }
         else if scope == .roles { row = next(rows, row) ?? row }
         else if !filtering { selected = next(choices.map(\.selector), selected) ?? "" }
     }

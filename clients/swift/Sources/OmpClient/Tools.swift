@@ -54,13 +54,3 @@ extension Connection {
         return try await call("tools.list", ["conversation": conversation])
     }
 }
-
-extension DesktopSession {
-    public func revokeToolGrants() async throws {
-        guard let selection, let connection, access == .edit, connection.supportsTools
-        else { throw ClientError.readOnly }
-        struct Receipt: Decodable { let revoked: Bool }
-        let receipt: Receipt = try await connection.call("tools.revoke", ["conversation": selection])
-        guard receipt.revoked else { throw ClientError.invalidFrame }
-    }
-}

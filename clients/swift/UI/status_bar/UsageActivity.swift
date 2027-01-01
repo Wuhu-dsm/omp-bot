@@ -86,6 +86,7 @@ struct UsageActivity: View {
         }
         .frame(height: 19 + 7 * pitch)
         .contentShape(Rectangle())
+        .buttonPointer(selectDay != nil)
         .onTapGesture { point in if let i = index(at: point) { selectDay?(i) } }
         .onContinuousHover { phase in
             if case .active(let point) = phase { selection.wrappedValue = index(at: point) } else { selection.wrappedValue = nil }

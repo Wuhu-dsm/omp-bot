@@ -166,7 +166,7 @@ extension SettingText {
         "paste.largeMenuThreshold": .init("长文本粘贴菜单", "达到指定行数时提供粘贴方式选择。"),
         "paste.autoFileThreshold": .init("超长粘贴自动转文件", "超过此行数直接转为文件，不显示菜单。"),
         "tools.approval": .init("分工具审批策略", "仅能对已授权工具增加询问或拒绝限制，不能扩大原有权限。"),
-        "tools.approvalMode": .init("工具审批模式", "调用工具时适用的项目授权与审批策略。"),
+        "tools.approvalMode": .init("工具审批模式", "由 OMP SDK 配置决定工具调用何时需要确认。"),
         "tools.approvalKeys": .init("审批按键", "终端可响应审批的按键。严格模式忽略回车。"),
         "tools.restrictedFolders": .init("受限文件夹", "工具访问时需要额外审批的目录范围。"),
         "toolInterceptor.enabled": .init("工具拦截器", "在请求审批前拦截命中模式或判定条件的调用。"),

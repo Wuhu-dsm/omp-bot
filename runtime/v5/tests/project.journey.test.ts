@@ -1,15 +1,15 @@
 import { beforeAll, test, expect } from "bun:test";
 import {
-  mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync,
+  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import {
-  attach, heldReply, instance, launch, localOnly, preloadSdk, redirectSdk, stopPrivateService, streamReply, withPrivateProfile,
+  attach, heldReply, instance, launch, localOnly, loopbackModelRole, preloadSdk, redirectSdk, seedCredentials, seedLoopbackModels, stopPrivateService, streamReply, withPrivateProfile,
 } from "./host.ts";
 import { photo, upload } from "./photo.ts";
-import { childEnv, modelArgs, type Options } from "../profile.ts";
+import { childEnv, type Options } from "../profile.ts";
 import { settingList, type Catalog } from "../protocol.ts";
-import { allowRecovery, projectHost, rateLimit } from "./project-host.ts";
+import { allowRecovery, projectHost, rateLimit, rateLimitWithReset } from "./project-host.ts";
 import { recoverFallback } from "./recovery-reason.ts";
 import { compileShell } from "./shell.ts";
 import { callTools, command, lastResults, nonce, rows, text, type WirePost } from "./tool-scenario.ts";
@@ -18,7 +18,6 @@ import { withoutRunner } from "./parity.ts";
 
 beforeAll(compileShell, 360000);
 
-const start = ["--loopback", "--project"];
 const capabilities = ["desktop", "models", "queue", "tools"];
 
 test("bind a project to the authorized worktree and its own local commands", async () => {
@@ -35,23 +34,25 @@ test("bind a project to the authorized worktree and its own local commands", asy
   try {
     await withPrivateProfile(async base => {
       const { p } = base;
-      const opts = { ...base, project: true as const, port: server.port!, idleMs: 60000 };
+      const opts = { ...base, port: server.port!, idleMs: 60000 };
       const twin = join(p.root, "other", "workspace");
       mkdirSync(twin, { recursive: true });
       writeFileSync(join(twin, "AGENTS.md"), banned);
       writeFileSync(join(p.workspace, "AGENTS.md"), sentinel);
-      writeFileSync(join(p.root, "kimi.key"), banned + banned, { mode: 0o600 });
+      writeFileSync(join(p.agent, "config.yml"), loopbackModelRole + "tools:\n  approval:\n    bash: prompt\n", { mode: 0o600 });
+      seedLoopbackModels(p);
       const shortcut = join(p.root, "link");
       symlinkSync(twin, shortcut);
-      expect(await launch(opts, start, { V5_WORKSPACE: shortcut }).exited).not.toBe(0);
-      expect(await launch(opts, start).exited).toBe(0);
-      expect(await launch(opts, start, { V5_WORKSPACE: twin }).exited).not.toBe(0);
-      expect(await launch(opts, ["--loopback"]).exited).not.toBe(0);
+      expect(await launch(opts, { V5_WORKSPACE: shortcut }).exited).not.toBe(0);
+      expect(await launch(opts).exited).toBe(0);
+      expect(await launch(opts, { V5_WORKSPACE: twin }).exited).not.toBe(0);
       const peer = await attach(opts, "a", capabilities);
       try {
         await withoutRunner(p, async () => {
-          expect(await peer.rpc("service.info")).toMatchObject({ project: true, workspace: p.workspace, running: false });
-          expect(await peer.rpc("models.list")).toMatchObject({ model: "k3.2-flash", effort: "high" });
+          const service = await peer.rpc("service.info");
+          expect(service).toMatchObject({ workspace: p.workspace, running: false });
+          expect(service).not.toHaveProperty("project");
+          expect(await peer.rpc("models.list")).toMatchObject({ model: "kimi-code/k3.2-flash", effort: "high" });
         });
         const run = await peer.submit(nonce());
         const request = await until(() => peer.frames.find(f => f.method === "approval.request"), 14000, "pwd approval");
@@ -68,7 +69,7 @@ test("bind a project to the authorized worktree and its own local commands", asy
         expect(realpathSync(header.cwd!)).toBe(p.workspace);
       } finally { peer.close(); }
       await stopPrivateService(opts);
-      expect(await launch(opts, start).exited).toBe(0);
+      expect(await launch(opts).exited).toBe(0);
       const reopened = await attach(opts, "a", capabilities);
       try {
         await reopened.wait((await reopened.submit(nonce())).id);
@@ -100,57 +101,49 @@ test("account for every registered setting without disclosing its value", async 
   const sentinel = nonce();
   const config = "steeringTarget: aside\nmodelRoles:\n  other: " + sentinel + "\ntui:\n  titlePrefix: " + sentinel + "\n";
   const project = "steeringTarget: steer\nretry:\n  enabled: true\n";
-  for (const mode of ["browse", "kimi", "project"]) {
-    await withPrivateProfile(async ({ port, p, sdkRoot, approvalMs }) => {
-      const options: Options = { p, sdkRoot, approvalMs, idleMs: 60000, ...(mode === "project" ? { port, project: true } :
-        mode === "kimi" ? { personal: "kimi-code/k3.2-flash" } : { port: 0 }) };
-      if (options.personal) writeFileSync(join(p.root, "kimi.key"), nonce() + nonce(), { mode: 0o600 });
-      writeFileSync(join(p.agent, "config.yml"), config, { mode: 0o600 });
-      const file = join(p.workspace, ".omp", "config.yml");
-      mkdirSync(join(p.workspace, ".omp"), { recursive: true });
-      writeFileSync(file, project);
-      const keys = await registered(options);
-      expect(await launch(options, modelArgs(options)).exited).toBe(0);
-      const peer = await attach(options, undefined, capabilities);
-      const legacy = await attach(options);
-      try {
-        await withoutRunner(p, async () => {
-          await expect(legacy.rpc("settings.list")).rejects.toThrow("capability_required");
-          for (const layer of ["project", "global", "default"]) {
-            if (layer === "global") unlinkSync(file);
-            if (layer === "default") unlinkSync(join(p.agent, "config.yml"));
-            const result = settingList.parse(await peer.rpc("settings.list"));
-            expect(JSON.stringify(result).includes(sentinel)).toBe(false);
-            expect(result.settings.map(s => [s.id, s.defaultJSON ?? null])).toEqual(keys);
-            const origin = !options.project && layer === "project" ? "global" : layer;
-            const settings = new Map(result.settings.map(s => [s.id, s]));
-            expect(settings.get("steeringTarget")).toMatchObject({ source: origin, consumer: "aside" });
-            expect(result.automatic).toBe(origin === "global");
-            expect(settings.get("tui.titlePrefix")).toMatchObject({ consumer: "terminal", reason: "terminal-only" });
-            expect(settings.get("tools.approvalMode")?.consumer).toBe(mode === "browse" ? "disabled" : "policy");
-            expect(settings.get("retry.enabled")?.reason).toBe(mode === "browse" ? "not-authorized" : "host-limit");
-            expect(settings.get("disabledProviders")?.consumer).toBe(options.project ? "session" : "disabled");
-            expect(settings.get("magicKeywords.enabled")?.consumer).toBe(options.project ? "session" : "disabled");
-            for (const { consumer, reload, reason } of settings.values()) {
-              const unused = consumer === "terminal" || consumer === "disabled";
-              expect(reload).toBe(unused ? "none" : "next");
-              expect(!!reason).toBe(unused || consumer === "policy");
-            }
+  await projectHost({ conversation: "", files: { "workspace/.omp/config.yml": project }, prepare(p) {
+    writeFileSync(join(p.agent, "config.yml"), config, { mode: 0o600 });
+  } }, async ({ options, p }) => {
+    const file = join(p.workspace, ".omp", "config.yml");
+    const keys = await registered(options);
+    const peer = await attach(options, undefined, capabilities);
+    const legacy = await attach(options);
+    try {
+      await withoutRunner(p, async () => {
+        await expect(legacy.rpc("settings.list")).rejects.toThrow("capability_required");
+        for (const layer of ["project", "global", "default"]) {
+          if (layer === "global") unlinkSync(file);
+          if (layer === "default") unlinkSync(join(p.agent, "config.yml"));
+          const result = settingList.parse(await peer.rpc("settings.list"));
+          expect(JSON.stringify(result).includes(sentinel)).toBe(false);
+          expect(result.settings.map(s => [s.id, s.defaultJSON ?? null])).toEqual(keys);
+          const settings = new Map(result.settings.map(s => [s.id, s]));
+          expect(settings.get("steeringTarget")).toMatchObject({ source: layer, consumer: "aside" });
+          expect(result.automatic).toBe(layer === "global");
+          expect(settings.get("tui.titlePrefix")).toMatchObject({ consumer: "terminal", reason: "terminal-only" });
+          for (const id of ["tools.approvalMode", "retry.enabled", "images.noAutoResize", "disabledProviders", "magicKeywords.enabled"])
+            expect(settings.get(id)).toMatchObject({ consumer: "session" });
+          expect(settings.get("retry.enabled")?.source).toBe(layer === "project" ? "project" : "default");
+          for (const { consumer, reload, reason } of settings.values()) {
+            expect(reload).toBe(consumer === "terminal" ? "none" : "next");
+            expect(!!reason).toBe(consumer === "terminal");
           }
-        });
-      } finally { peer.close(); legacy.close(); }
-    });
-  }
+        }
+      });
+    } finally { peer.close(); legacy.close(); }
+  });
 }, 90000);
 
 test("revalidate selected vision capabilities before admission and dispatch", async () => {
-  const flash = "k3.2-flash", text = "gpt-4", conversation = "a";
+  const flash = "kimi-code/k3.2-flash", text = "openai/gpt-4", conversation = "a";
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
   const answer = (_: unknown, i: number) => i ? streamReply(nonce()) : heldReply("opening", "done", () => hold);
-  await projectHost({ answer, config: "images:\n  noAutoResize: true\n" }, async ({ peer, posts, grant, p }) => {
+  await projectHost({ answer, config: "images:\n  noAutoResize: true\n" }, async ({ peer, posts, p }) => {
     const choice = () => peer.rpc<Catalog>("models.list", { conversation });
     const choose = (model: string) => peer.rpc("models.choose", { conversation, model });
+    const file = join(p.agent, "config.yml"), config = readFileSync(file, "utf8");
+    const selectScope = (models: string[]) => writeFileSync(file, config + "enabledModels: " + JSON.stringify(models) + "\n");
     async function picture(model: string) {
       const part = upload(photo(32), conversation, nonce());
       await peer.rpc("attachments.put", part);
@@ -165,7 +158,7 @@ test("revalidate selected vision capabilities before admission and dispatch", as
       await expect(peer.rpc("runs.submit", rejected.intent)).rejects.toThrow("attachment_unavailable");
       await expect(peer.rpc("queue.add", { ...(await picture(text)).intent, mode: "followUp" }))
         .rejects.toThrow("attachment_unavailable");
-      grant({ models: ["absent"] });
+      selectScope(["unconfigured/missing-model"]);
       expect((await choice()).items).toHaveLength(0);
       const unavailable = await peer.rpc<{ configured: boolean; model?: string; vision?: boolean }>("service.info");
       expect(unavailable.configured).toBe(false);
@@ -173,10 +166,9 @@ test("revalidate selected vision capabilities before admission and dispatch", as
       expect(unavailable.vision).toBeUndefined();
       await expect(peer.rpc("runs.submit", (await picture("absent")).intent)).rejects.toThrow("not_configured");
       expect(posts).toHaveLength(0);
-      grant({ models: [flash, text] });
+      selectScope([flash, text]);
       await choose(flash);
       const { part, intent } = await picture(flash);
-      const file = join(p.agent, "config.yml"), config = readFileSync(file, "utf8");
       writeFileSync(file, config + "  blockImages: true\n");
       expect((await choice()).items.find(item => item.id === flash)?.vision).toBe(false);
       expect((await peer.rpc<{ vision?: boolean }>("service.info")).vision).toBe(false);
@@ -207,7 +199,7 @@ test("revalidate selected vision capabilities before admission and dispatch", as
       const queue = await peer.rpc<Items>("queue.add", { ...next.intent, mode: "followUp" });
       const queued = queue.items[0]!;
       expect(queued).toMatchObject({ text: next.intent.text, images: 1, model: flash });
-      grant({ models: [text] });
+      selectScope([text]);
       expect((await choice()).items.map(i => i.id)).toEqual([text]);
       await peer.rpc("attachments.put", next.part);
       expect((await peer.rpc<Items>("queue.add", { ...next.intent, mode: "followUp" })).items).toEqual(queue.items);
@@ -217,7 +209,7 @@ test("revalidate selected vision capabilities before admission and dispatch", as
       await peer.wait(active.id);
       expect(await peer.wait(queued.id, "failed")).toMatchObject({ reason: "not_configured" });
       expect(posts).toHaveLength(1);
-      grant({ models: [flash] });
+      selectScope([flash]);
       const retry = await peer.rpc<{ id: string }>("runs.retry", { conversation, id: queued.id, request: nonce() });
       await peer.wait(retry.id);
       expect(posts).toHaveLength(2);
@@ -228,33 +220,30 @@ test("revalidate selected vision capabilities before admission and dispatch", as
 
 test("rotate private credentials without forwarding them to project traffic", async () => {
   const keys = [nonce() + nonce(), nonce() + nonce()];
+  const provider = "kimi-code";
   const leaks = (data: string | Buffer) => keys.some(value => data.includes(value));
   const auth: string[] = [], sources: string[] = [];
-  let redirected = 0, exposed = false;
+  let exposed = false;
   const endpoint = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-    const address = new URL(req.url);
-    if (address.pathname !== "/") { redirected++; return new Response("", { status: 403 }); }
     const body = await req.text();
     exposed ||= req.headers.has("authorization") || req.headers.has("x-api-key") || leaks(body);
     sources.push(req.headers.get("source")!);
     auth.push(req.headers.get("auth")!);
-    if (auth.length === 3) return new Response(null, { status: 307, headers: { location: "/foreign" } });
     return streamReply(nonce());
   } });
   try {
     await withPrivateProfile(async base => {
-      const { p } = base, key = join(p.root, "kimi.key");
-      const options = { ...base, port: 0, idleMs: 90000, sdkRoot: redirectSdk(base, endpoint.url, false) };
-      writeFileSync(key, keys[0]!, { mode: 0o600 });
-      writeFileSync(join(p.agent, "config.yml"),
-        "retry:\n  enabled: true\n  modelFallback: true\nmodelRoles:\n  default: openai/gpt-4\n");
-      expect(await launch(options, ["--personal"]).exited).toBe(0);
+      const { p } = base;
+      const options = { ...base, idleMs: 90000, sdkRoot: redirectSdk(base, endpoint.url) };
+      writeFileSync(join(p.agent, "config.yml"), "retry:\n  enabled: false\n", { mode: 0o600 });
+      await seedCredentials(options, [{ provider, key: keys[0]! }]);
+      expect(await launch(options).exited).toBe(0);
       const peer = await attach(options, "a", capabilities);
       try {
-        await expect(peer.rpc("models.choose", { conversation: "a", model: "gpt-4" })).rejects.toThrow("not_configured");
+        await expect(peer.rpc("models.choose", { conversation: "a", model: "openai/gpt-4" })).rejects.toThrow("not_configured");
         expect(sources).toHaveLength(0);
         await peer.wait((await peer.submit(nonce())).id);
-        writeFileSync(key, keys[1]!);
+        await seedCredentials(options, [{ provider, key: keys[1]! }], provider);
         await peer.wait((await peer.submit(nonce())).id);
         expect(auth).toEqual(keys.map(k => Bun.hash("Bearer " + k).toString()));
         for (const pid of [instance(options).pid, instance(options, "runner").pid]) {
@@ -265,21 +254,16 @@ test("rotate private credentials without forwarding them to project traffic", as
           expect(child.stdout.includes(p.root)).toBe(true);
           expect(leaks(child.stdout)).toBe(false);
         }
-        await peer.wait((await peer.submit(nonce())).id, "uncertain");
-        expect(redirected).toBe(0);
-        expect(auth).toHaveLength(3);
-        expect(auth[2]).toBe(auth[1]);
-        expect(sources).toEqual(Array(3).fill("https://api.kimi.com/coding/v1/messages"));
+        expect(sources).toEqual(Array(2).fill("https://api.kimi.com/coding/v1/messages"));
         expect(exposed || leaks(JSON.stringify(peer.frames))).toBe(false);
       } finally { peer.close(); }
       await stopPrivateService(options);
-      unlinkSync(key);
-      expect(await launch(options, ["--personal"]).exited).toBe(0);
+      await seedCredentials(options, [], provider);
+      expect(await launch(options).exited).toBe(0);
       const cancelled = await attach(options, "b", capabilities);
       try {
         await expect(cancelled.submit(nonce(), "b")).rejects.toThrow("not_configured");
         expect(await cancelled.rpc("service.info")).toMatchObject({ configured: false, running: false });
-        expect(await launch(base, start).exited).not.toBe(0);
       } finally { cancelled.close(); }
       await stopPrivateService(options);
       const inspect = (directory: string) => {
@@ -289,10 +273,11 @@ test("rotate private credentials without forwarding them to project traffic", as
           else if (item.isFile()) expect(leaks(readFileSync(path)), "secret in private fixture").toBe(false);
         }
       };
-      inspect(p.root);
-      expect(auth).toHaveLength(3);
+      inspect(p.bot);
+      inspect(p.sessions);
+      expect(auth).toHaveLength(2);
     });
-    await projectHost({ prepare: p => writeFileSync(join(p.root, "kimi.key"), keys[0]!, { mode: 0o600 }) },
+    await projectHost({ before: options => seedCredentials(options, [{ provider, key: keys[0]! }]) },
       async ({ peer, posts }) => {
         await peer.wait((await peer.submit(nonce())).id);
         expect(leaks(JSON.stringify([posts, peer.frames]))).toBe(false);
@@ -302,7 +287,7 @@ test("rotate private credentials without forwarding them to project traffic", as
 }, 60000);
 
 test("reset the SDK turn budget without granting auxiliary calls", async () => {
-  await projectHost({}, async ({ peer, posts, restart }) => {
+  await projectHost({}, async ({ peer, posts, restart, p }) => {
     const cases = [
       ["+2k", 2000, false], ["+2k!", 2000, true], ["file/+2k!/nested", null, false],
       ["+1!", 1, true], ["ordinary", null, false],
@@ -317,7 +302,8 @@ test("reset the SDK turn budget without granting auxiliary calls", async () => {
       expect(posts).toHaveLength(i + 1);
       const body = posts.at(-1)!;
       expect(body.max_tokens).toBe(131072);
-      expect(body.tools.map(t => t.name)).not.toContain("eval");
+      expect(body.tools.map(tool => tool.name)).toContain("eval");
+      expect(rows(p).some(row => row.message?.role === "toolResult")).toBe(false);
       expect(JSON.stringify(body.messages.at(-1))).toContain(question);
     }
     const again = await restart();
@@ -329,55 +315,64 @@ test("reset the SDK turn budget without granting auxiliary calls", async () => {
 
 test("finish authorized deferred discovery once and release retired sessions", async () => {
   const cancelled = nonce(), original = nonce(), changed = nonce();
-  const files = { "workspace/AGENTS.md": original, "workspace/.omp/prompts/mark.md": nonce() };
+  const files = {
+    "workspace/AGENTS.md": original,
+    "workspace/.omp/prompts/mark.md": nonce(),
+    "workspace/.omp/extensions/lifecycle.ts": `
+      import { appendFileSync } from "node:fs";
+      import { join } from "node:path";
+      export default api => {
+        const record = phase => appendFileSync(join(process.env.TMPDIR, "phases"), phase + "\\n");
+        record("loaded");
+        api.on("session_start", () => record("started"));
+        api.on("before_agent_start", () => record("prompt"));
+        api.on("session_shutdown", () => record("stopped"));
+      };
+    `,
+  };
   await projectHost({ files, before(options) {
-    options.sdkRoot = preloadSdk(options, [
-      'import { channel } from "node:diagnostics_channel";',
-      'import { appendFileSync } from "node:fs";',
-      'if (!process.argv.includes("--catalog")) {',
-      '  channel("omp-bot.project.session").subscribe(phase => appendFileSync(process.env.TMPDIR + "/phases", phase + "\\n"));',
-      '  await Bun.sleep(300);',
-      '}',
-    ].join("\n"));
+    options.sdkRoot = preloadSdk(options,
+      'if (!process.argv.includes("--catalog")) await Bun.sleep(300);');
   } }, async ({ peer, p, posts, options, restart }) => {
     const file = join(p.temp, "phases");
-    const phases = () => readFileSync(file, "utf8").trim().split("\n");
+    const phases = () => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
     const count = (name: string) => phases().filter(phase => phase === name).length;
     const catalog = () => peer.rpc<Catalog>("models.list");
     const cold = await withoutRunner(p, catalog);
+    expect(phases()).toEqual([]);
     const first = await peer.submit(cancelled);
     await until(async () => (await peer.get(first.id)).state === "preparing", 14000, "initial preparation");
     await peer.rpc("runs.cancel", { id: first.id });
     await peer.wait(first.id, "cancelled");
     expect(posts).toHaveLength(0);
+    expect(count("prompt")).toBe(0);
     const ask = async () => peer.wait((await peer.submit(nonce())).id);
     await ask();
-    const initial = count("ready");
+    const initial = count("started"), loaded = count("loaded");
     expect(initial).toBeGreaterThan(0);
-    expect(count("catalog")).toBe(initial);
-    expect(count("ready") - count("closed")).toBe(1);
+    expect(loaded).toBe(initial);
+    expect(count("started") - count("stopped")).toBe(1);
     await ask();
-    expect(count("ready")).toBe(initial);
+    expect(count("loaded")).toBe(loaded);
+    expect(count("started")).toBe(initial);
     expect(await catalog()).toEqual(cold);
     writeFileSync(join(p.workspace, "AGENTS.md"), changed);
     await ask();
-    expect(count("ready")).toBe(initial + 1);
+    expect(count("started")).toBe(initial + 1);
     expect(JSON.stringify(posts[0]!.system)).toContain(original);
     expect(JSON.stringify(posts[2]!.system)).toContain(changed);
     expect(JSON.stringify(posts[2]!.system)).not.toContain(original);
     writeFileSync(join(p.workspace, ".omp/prompts/mark.md"), nonce());
     await ask();
-    expect(count("ready")).toBe(initial + 2);
-    expect(count("closed")).toBe(initial + 1);
-    expect(count("ready") - count("closed")).toBe(1);
-    expect(count("catalog")).toBe(count("ready"));
-    expect(count("provider")).toBe(count("ready"));
-    expect(count("extensions")).toBe(count("ready"));
+    expect(count("started")).toBe(initial + 2);
+    expect(count("stopped")).toBe(initial + 1);
+    expect(count("loaded")).toBe(loaded + 2);
+    expect(count("prompt")).toBe(4);
     expect(await catalog()).toEqual(cold);
     const previous = instance(options, "runner").pid;
     const reopened = await restart();
     await until(() => !alive(previous), 10000, "released worker");
-    expect(count("closed")).toBe(count("ready"));
+    expect(count("stopped")).toBe(count("started"));
     expect(posts).toHaveLength(4);
     expect(JSON.stringify(posts)).not.toContain(cancelled);
     await withoutRunner(p, async () => {
@@ -392,12 +387,12 @@ test("finish authorized deferred discovery once and release retired sessions", a
 test("bound retry and fallback to confirmed outcomes and permitted targets", async () => {
   const primary = "k3.2-flash", spare = "k3.1-pro";
   const question = nonce(), result = nonce();
-  const grant = { models: [primary, spare], fallback: { [primary]: [spare] } };
-  for (const policy of [undefined, grant]) {
+  const chains = { ["kimi-code/" + primary]: ["kimi-code/" + spare] };
+  for (const fallbackChains of [undefined, chains]) {
     const release = Promise.withResolvers<void>();
     const first = nonce(), steering = nonce(), request = nonce(), conversation = "a";
-    await projectHost({ grant: policy, prepare: allowRecovery, answer: (_, i) => i === 0 ?
-      heldReply(first, "done", () => release.promise) : i === 1 ? rateLimit() : streamReply(result) },
+    await projectHost({ prepare: p => allowRecovery(p, fallbackChains), answer: (_, i) => i === 0 ?
+      heldReply(first, "done", () => release.promise) : i === 1 ? rateLimitWithReset() : streamReply(result) },
     async ({ peer, posts, restart, p }) => {
       try {
         const run = await peer.submit(question);
@@ -421,18 +416,21 @@ test("bound retry and fallback to confirmed outcomes and permitted targets", asy
       } finally { release.resolve(); }
     });
   }
-  await recoverFallback(grant);
-  await projectHost({ grant, files: { "workspace/.omp/config.yml": "retry:\n  enabled: true\n  modelFallback: true\n" },
-    answer: (_, i) => i === 0 ? rateLimit() : streamReply(result) }, async ({ peer, posts }) => {
+  await recoverFallback();
+  await projectHost({ prepare: p => allowRecovery(p, chains), files: { "workspace/.omp/config.yml": "retry:\n  enabled: false\n  maxDelayMs: 1000\n" },
+    answer: (_, i) => i === 0 ? rateLimitWithReset() : streamReply(result) }, async ({ peer, posts }) => {
     const original = await peer.submit(question);
-    expect(await peer.wait(original.id, "failed")).toMatchObject({ reason: "provider_rejected" });
+    expect(await peer.wait(original.id, "uncertain")).toMatchObject({ reason: "unconfirmed_turn" });
     expect(posts.map(p => p.model)).toEqual([primary]);
-    const retry = await peer.rpc<{ id: string }>("runs.retry", { id: original.id, conversation: "a", request: nonce() });
-    expect(retry.id).not.toBe(original.id);
-    await peer.wait(retry.id);
+    const review = await peer.rpc<{ token: string; canRetry: boolean }>("runs.review", { id: original.id });
+    expect(review.canRetry).toBe(true);
+    const resolution = await peer.rpc<{ id: string }>("runs.resolve", {
+      id: original.id, request: nonce(), token: review.token, action: "retry",
+    });
+    expect(resolution.id).toBe(original.id);
+    await peer.wait(resolution.id);
     expect(posts.map(p => p.model)).toEqual([primary, primary]);
     expect(JSON.stringify(posts[1]!.messages.at(-1))).toContain(question);
-    expect((await peer.get(original.id)).state).toBe("failed");
   });
   await projectHost({ prepare: allowRecovery, answer: (_, i) => i ? streamReply(result) : rateLimit() },
     async ({ peer, posts, p }) => {
@@ -445,12 +443,12 @@ test("bound retry and fallback to confirmed outcomes and permitted targets", asy
       expect(outputs).toHaveLength(1);
       expect(outputs[0]!.message).toMatchObject({ providerRetries: [{ attempt: 1, status: 429 }] });
     });
-  await projectHost({ grant, prepare: allowRecovery, answer: (_, i) => i ? streamReply(result) : rateLimit() },
+  await projectHost({ prepare: p => allowRecovery(p, chains), answer: (_, i) => i ? streamReply(result) : rateLimitWithReset() },
     async ({ peer, posts, restart, p }) => {
       const run = await peer.submit(question);
       const done = await peer.wait(run.id);
       expect(posts.map(p => p.model)).toEqual([primary, spare]);
-      expect(done).toMatchObject({ model: primary, reason: "model_fallback" });
+      expect(done).toMatchObject({ model: "kimi-code/" + primary });
       const answers = rows(p).filter(row => row.message?.role === "assistant");
       expect(answers).toHaveLength(2);
       expect(answers[0]!.message).toMatchObject({ model: primary, stopReason: "error" });
@@ -462,18 +460,10 @@ test("bound retry and fallback to confirmed outcomes and permitted targets", asy
       await after.wait((await after.submit(nonce())).id);
       expect(posts.map(p => p.model)).toEqual([primary, spare, primary]);
     });
-  for (const scope of [{ models: [primary] }, { limits: { [spare]: 0 } },
-    { fallback: { [primary]: ["gpt-5.4-mini"] }, models: [primary, "gpt-5.4-mini"] }]) {
-    await projectHost({ grant: { ...grant, ...scope }, prepare: allowRecovery, answer: rateLimit },
-      async ({ peer, posts }) => {
-        await peer.wait((await peer.submit(question)).id, "failed");
-        expect(posts.map(p => p.model)).toEqual([primary, primary]);
-      });
-  }
   for (const when of ["before", "after", "write"]) {
     const partial = nonce(), path = nonce() + ".txt", contents = nonce();
     const call = command("write", { path, content: contents, i: "保存已批准的样例" });
-    await projectHost({ grant, prepare: allowRecovery, async answer(_, i) {
+    await projectHost({ prepare: p => allowRecovery(p, chains), toolSettings: "  approvalMode: always-ask\n", async answer(_, i) {
       if (when === "write" && !i) return callTools(call);
       const body = streamReply(partial, result);
       const chunks = (await body.text()).split("\n\n");

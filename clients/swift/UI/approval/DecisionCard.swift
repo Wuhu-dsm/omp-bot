@@ -226,7 +226,7 @@ final class DecisionCard: Plane {
             refusal = add("拒绝") { [weak self] in self?.answer(.deny, token) }
             if session {
                 more = add("更多范围", .accent) { [weak self] in self?.toggleScope() }
-                scope = add("本会话允许受限命令", .line) { [weak self] in self?.answer(.session, token) }
+                scope = add("本会话允许同类调用", .line) { [weak self] in self?.answer(.session, token) }
                 scope?.isHidden = true
                 scope?.isEnabled = false
             }

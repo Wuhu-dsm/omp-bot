@@ -7,6 +7,12 @@ enum ReplyBubbles {
     static let sideActionWidth: CGFloat = 42
     static let compactWidth: CGFloat = 430
 
+    static func maximumWidth(in column: CGFloat, user: Bool = false) -> CGFloat {
+        let compact = column <= 540
+        let ratio: CGFloat = user ? (compact ? 0.89 : 0.86) : (compact ? 0.94 : 0.89)
+        return max(1, min(user ? 450 : 494, floor(column * ratio)))
+    }
+
     static func prepare(_ rich: ReadingMarkup, width: CGFloat) -> [NSRange] {
         let text = rich.text
         let content = text.string as NSString
@@ -22,6 +28,7 @@ enum ReplyBubbles {
         if start < text.length { runs.append(NSRange(location: start, length: text.length - start)) }
 
         let side = width >= compactWidth && rich.parts.isEmpty ? sideActionWidth : 0
+        let trailing = max(side, width - maximumWidth(in: width))
         let pad = DesktopMetrics.bubblePaddingX
         let vertical = DesktopMetrics.bubblePaddingY
         let visible = runs.filter {
@@ -43,7 +50,7 @@ enum ReplyBubbles {
             restyle(run) { style in
                 style.firstLineHeadIndent += pad
                 style.headIndent += pad
-                style.tailIndent -= pad + side
+                style.tailIndent -= pad + trailing
             }
             let first = content.paragraphRange(for: NSRange(location: run.location, length: 0))
             let last = content.paragraphRange(for: NSRange(location: end - 1, length: 0))

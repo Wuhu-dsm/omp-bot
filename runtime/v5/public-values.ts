@@ -6,7 +6,7 @@ export const positive = z.number().int().positive();
 export const uuid = z.string().uuid();
 export const model = z.string().min(1).max(128);
 export const effort = z.string().regex(/^[a-z][a-z_-]{0,31}$/);
-export const localServer = z.enum(["alpha", "beta"]);
+export const localServer = z.string().min(1).max(128);
 
 export const providerHandle = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 export const providerList = z.strictObject({
@@ -121,13 +121,13 @@ export const localCatalog = z.strictObject({
   servers: z.array(z.strictObject({
     name: localServer,
     status: z.enum(["connected", "connecting", "disconnected"]),
-    tools: toolNames, resources: z.array(z.string().max(128)).max(8),
-    prompts: toolNames, instructions: z.string().max(512).optional(),
-  })).max(2),
+    tools: toolNames, resources: z.array(z.string().max(1024)).max(256),
+    prompts: toolNames, instructions: z.string().max(32768).optional(),
+  })).max(128),
 });
 export type LocalCatalog = z.infer<typeof localCatalog>;
 
-export const scope = z.enum(["file", "m", "chat", "git", "int", "ssh", "s"]);
+export const scope = z.enum(["file", "m", "chat", "git", "int", "ssh"]);
 export const mention = z.strictObject({
   kind: scope, title: z.string().min(1).max(512), detail: z.string().max(512),
   facts: z.strictObject({ context: z.string().max(48), price: z.string().max(48) }).optional(),
@@ -141,7 +141,6 @@ const promptChip = z.strictObject({
   imageKey: z.uuidv4().optional(),
   verbatim: z.literal(true).optional(),
   reference: z.strictObject({
-    grant: z.uuidv4().optional(),
     generation: z.uuidv4().optional(),
     kind: scope,
     title: z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),

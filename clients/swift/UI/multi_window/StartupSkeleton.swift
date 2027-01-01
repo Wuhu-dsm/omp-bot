@@ -11,7 +11,7 @@ struct StartupGeometry {
     init(_ size: CGSize, restoring: Bool) {
         let rail = DesktopMetrics.railWidth, list = DesktopMetrics.sidebarMin
         let narrow = DesktopMetrics.narrow(size.width)
-        let bottom = size.height - DesktopMetrics.footer
+        let bottom = size.height
         let top = DesktopMetrics.titleHeight(size.height)
         let left = narrow ? 0 : rail + list
         side = left
@@ -26,12 +26,13 @@ struct StartupGeometry {
             else { blocks.addRoundedRect(in: frame, cornerSize: CGSize(width: r, height: r)) }
         }
         if !narrow {
-            let compact = bottom < 580
-            let step: CGFloat = compact ? 50 : 56
-            let last = bottom - (compact ? 51 : 62)
-            let first = (84 + last - (step * 4 + 44)) / 2
+            let compact = bottom < 630
+            let step: CGFloat = compact ? 50 : 58
+            let last = bottom - 56
+            let first = bottom / 2 - step - 22
             block(rail / 2 - 22, first, 44, 44, 22)
-            for index in 1...4 { block(rail / 2 - 12, first + 10 + step * CGFloat(index), 24, 24) }
+            for index in 1...2 { block(rail / 2 - 12, first + 10 + step * CGFloat(index), 24, 24) }
+            block(rail / 2 - 12, last - (compact ? 48 : 56) + 10, 24, 24)
             block(rail / 2 - 12, last + 10, 24, 24)
             block(rail + 12, 12, list - 60, 36, 18)
             for (index, fraction) in [0.66, 0.52, 0.74].enumerated() {
@@ -40,7 +41,7 @@ struct StartupGeometry {
         }
 
         if restoring {
-            let height = Composer.compactHeight
+            let height = Composer.conversationHeight(size.height)
             let y = bottom - (size.height < 560 ? 9 : 16) - height
             tray = CGRect(x: x, y: y, width: width, height: height)
             for (index, factor) in [CGFloat(1) / 3, 0.5, 0.4].enumerated() {
@@ -56,9 +57,9 @@ struct StartupGeometry {
             let diameter = min(home.diameter, max(0, y - gap - top))
             block(center - diameter / 2, y - gap - diameter, diameter, diameter, diameter / 2)
             if showTitle { block(center - 96, y - gap / 2 - 12, 192, 20, 10) }
-            let locationWidth = min(214, width - 12)
-            block(center - locationWidth / 2, y, locationWidth, 28, 14)
-            tray = CGRect(x: x, y: y + 36, width: width, height: Composer.welcomeHeight - 36)
+            let leading = left + (narrow ? 136 : 56)
+            block(leading, (top - 14) / 2, min(162, max(0, size.width - leading - 48)), 14, 7)
+            tray = CGRect(x: x, y: y, width: width, height: Composer.mainHeight)
         }
         shapes = blocks
     }
@@ -86,15 +87,21 @@ struct StartupSkeleton: View {
             }
             positions.shapes.fill(Color(nsColor: p.ink))
                 .opacity((p.highContrast ? 0.12 : 0.04) * (pulse.dimmed ? 0.5 : 1))
-            DesktopSurface(palette: p, role: .composer)
+            DesktopSurface(palette: p, role: .composer, radius: DesktopMetrics.trayRadius)
                 .frame(width: tray.width, height: tray.height)
                 .desktopTrayShadow(palette: p)
+                .overlay(alignment: .topLeading) {
+                    Capsule().fill(Color(nsColor: p.ink).opacity(0.06)).frame(width: 104, height: 12)
+                        .padding(.top, 23).padding(.leading, 21)
+                }
                 .overlay(alignment: .bottom) {
                     HStack(spacing: 8) {
                         NianGaoSymbol(.plus, look, size: 18).foregroundStyle(Color(nsColor: p.secondary))
                             .frame(width: 32, height: 32)
                         Capsule().frame(width: 64, height: 12)
                         Spacer(minLength: 0)
+                        Capsule().frame(width: 44, height: 12)
+                        Circle().frame(width: 16, height: 16).padding(.horizontal, 4)
                         Capsule().frame(width: 12, height: 20).padding(.horizontal, 4)
                         Circle().frame(width: 32, height: 32)
                     }

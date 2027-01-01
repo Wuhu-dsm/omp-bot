@@ -104,9 +104,11 @@ final class BubbleActions: Plane {
         passesClicks = true
         button.radius = size / 2
         if side {
-            button.place(bubble.width + 8, (bubble.height - size) / 2, size, size)
+            button.frame = NSRect(x: bubble.width + 8, y: (bubble.height - size) / 2, width: size, height: size)
         } else {
-            button.place(reply ? 0 : bounds.width - size - 6, bubble.height, size, size)
+            // TextKit can place the bubble on a half-point boundary.
+            // Keep the full copy target inside the reserved inter-message gap.
+            button.frame = NSRect(x: reply ? 0 : bounds.width - size - 6, y: bubble.height, width: size, height: size)
         }
         addSubview(button)
         button.alphaValue = active ? 1 : 0

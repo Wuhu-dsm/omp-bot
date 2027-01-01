@@ -1,33 +1,20 @@
-import { permittedProviders, readPrivateKey, loginAccess, readDomain, readProjections, readerChannel } from "./access.ts";
-import { inspectAliases, resolveGrants } from "./managed.ts";
-import { projectGrant, configurationKey } from "../project.ts";
+import { loginAccess, readDomain, readProjections, readerChannel } from "./access.ts";
+import { configurationKey } from "../project.ts";
 import { createServer, type Socket } from "node:net";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
-import { credential, loadOptions, oauthStore, personalModelsFile, hasModelSource } from "../profile.ts";
+import { credential, loadOptions, oauthStore, modelsFile, hasModelSource } from "../profile.ts";
 import { providerHandle, signInInput } from "../public-values.ts";
 import { ownEndpoint } from "../host/endpoint.ts";
 import { parallelism, type Command, type Key, type Notice, type Prepare, type Snapshot, type Result } from "../execution.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { predict } from "./prediction.ts";
-import { diagnostics, trustedDiagnostics } from "./diagnostics.ts";
-import { localMcp } from "./local-mcp.ts";
 
 const mode = process.argv[2];
-if (mode === "--project-mcp") {
-  if (process.argv.length === 5) await localMcp(process.argv[3], process.argv[4]);
-  process.exit(0);
-}
-
-if (mode === "--diagnostics") {
-  await diagnostics();
-  process.exit(0);
-}
-
 if (mode === "--predict") {
-  await predict(loadOptions(["--browse"]), OmpAdapter.predictor);
+  await predict(loadOptions(), OmpAdapter.predictor);
   process.exit(0);
 }
 
@@ -43,12 +30,10 @@ function runnerOptions() {
 }
 const options = runnerOptions();
 const { p, sdkRoot } = options;
-const providers = await permittedProviders(options, OmpAdapter.modelFormatter);
-const readCredential = () => readPrivateKey(p);
 
 if (mode === "--mentions") {
   const closed = readerChannel(p, "mentions-");
-  const provider = OmpAdapter.mentionProvider(sdkRoot, () => readDomain(options, providers));
+  const provider = OmpAdapter.mentionProvider(sdkRoot, () => readDomain(options));
   process.on("message", async job => {
     const input = job as Parameters<Awaited<typeof provider>>[0] & { id: string };
     const value = await provider.then(run => run(input)).catch(() => undefined);
@@ -59,18 +44,14 @@ if (mode === "--mentions") {
 }
 
 if (mode === "--sign-in") {
-  const input = JSON.parse(await Bun.stdin.text());
-  const { access, scratch, current } = loginAccess(options, providers, input);
-  const value = await OmpAdapter.signIn(sdkRoot, access, input.action ? {
-    current, scratch, port: options.port!, action: input.action, method: input.method, account: input.account,
-  } : undefined);
+  const value = await OmpAdapter.signIn(sdkRoot, loginAccess(options));
   await Bun.write(Bun.stdout, JSON.stringify(value));
   process.exit(0);
 }
 
 if (mode === "--oauth-account") {
   const { action, account, method: input, interactive } = JSON.parse(await Bun.stdin.text());
-  if (!options.oauth || !process.connected || !process.send || process.env.PI_CODING_AGENT_DIR !== p.agent ||
+  if (!process.connected || !process.send || process.env.PI_CODING_AGENT_DIR !== p.agent ||
       action !== "login" && action !== "logout") throw Error("invalid_login");
   const method = providerHandle.parse(input);
   const credentialId = action === "logout" ? Number(providerHandle.parse(account)) : undefined;
@@ -123,20 +104,19 @@ if (mode === "--oauth-account") {
 }
 
 if (mode === "--catalog") {
-  await readProjections(options, providers, OmpAdapter.catalog);
+  await readProjections(options, OmpAdapter.catalog);
   process.exit(0);
 }
 if (mode === "--preferences-reader") {
-  await readProjections<{ query?: string; scratch?: string }>(options, providers,
+  await readProjections<{ query?: string; scratch?: string }>(options,
     (root, domain, input) => OmpAdapter.preferences(root, domain, { query: input?.query }), runnerOptions);
   process.exit(0);
 }
 if (mode === "--preferences") {
   if (process.env.PI_CODING_AGENT_DIR !== p.agent) throw Error("invalid_catalog");
   const input = JSON.parse(await Bun.stdin.text());
-  const domain = readDomain(options, providers, input?.scratch);
+  const domain = readDomain(options, input?.scratch);
   if (input.customProviders) {
-    if (!options.oauth) throw Error("forbidden");
     const file = domain.modelConfig ?? join(p.agent, "models.yml");
     const staged = input.scratch && join(input.scratch, basename(file));
     try {
@@ -150,7 +130,6 @@ if (mode === "--preferences") {
     process.exit(0);
   }
   const result = input.center ? await OmpAdapter.catalog(sdkRoot, domain, input) :
-    input.secrets ? await inspectAliases(options, OmpAdapter.named, input.scratch, input.secrets) :
     await OmpAdapter.preferences(sdkRoot, domain, input);
   await Bun.write(Bun.stdout, JSON.stringify(result));
   process.exit(0);
@@ -161,20 +140,17 @@ if (mode === "--dashboard") {
     resolve => process.once("message", resolve));
   const request = await Promise.race([closed, query]);
   if (request) {
-    const database = options.oauth ? oauthStore(p) : undefined;
+    const database = oauthStore(p);
     const result = await Promise.race([
-      closed, OmpAdapter.dashboard(options.sdkRoot, p.sessions, request.sources,
-        options.personal && !options.oauth && providers[0]?.usage ?
-          { provider: providers[0].id, endpoint: providers[0].usage, key: readCredential } : undefined,
-        options.project ? { agent: p.agent, workspace: p.workspace, accounts: projectGrant(p).accounts ?? [] } : undefined,
-        database ? { database, agent: p.agent, refresh: request.refresh } : undefined),
+      closed, OmpAdapter.dashboard(sdkRoot, p.sessions, request.sources,
+        database ? { database, agent: p.agent, workspace: p.workspace, refresh: request.refresh } : undefined),
     ]);
     if (result && process.connected) process.send?.(result);
   }
   await closed;
   process.exit(0);
 }
-if ((!options.personal && !options.port) || process.env.PI_CODING_AGENT_DIR !== p.agent)
+if (process.env.PI_CODING_AGENT_DIR !== p.agent)
   throw Error("invalid_runner_profile");
 
 const listen = ownEndpoint(options, "runner");
@@ -182,27 +158,15 @@ const secret = credential(p, "runner");
 const adapter = new OmpAdapter({
   ...p,
   sdkRoot: options.sdkRoot,
-  project: options.project,
-  authorization: options.project ? () => {
-    const grant = projectGrant(p);
-    if (grant.tools?.includes("lsp") && !trustedDiagnostics(p, options.sdkRoot, import.meta.path))
-      grant.tools = grant.tools.filter(name => name !== "lsp");
-    return grant;
-  } : options.personal ? () => ({}) : undefined,
-  diagnosticRunner: options.project || options.personal ? import.meta.path : undefined,
-  revision: () => configurationKey(p, !!(options.project || options.personal), options.oauth),
+  revision: () => configurationKey(options),
   inventoryChanged(conversation) {
     const job = [...jobs.values()].find(j => j.input.conversation === conversation && j.view.phase === "executing");
     if (!job?.view.tools || job.abort) return;
     job.view.tools.inventory = adapter.tools(conversation);
     publish(job);
   },
-  model: options.personal !== undefined ? {
-    personal: options.personal, providers, key: readCredential,
-    oauthDatabase: options.oauth ? () => oauthStore(p) : undefined,
-    modelConfig: options.personal === true ? () => personalModelsFile(p) : undefined,
-  } :
-    { port: options.port, project: options.project, providers },
+  oauthDatabase: () => oauthStore(p),
+  modelConfig: () => modelsFile(p),
   offsets: (sdk, hint) => {
     // The controller may be disconnected at completion. Keep at most one bounded
     // offset list on the job until ACK. A later disposal may refresh it separately.
@@ -321,11 +285,8 @@ async function prepare(input: Prepare) {
     // The reviewed evidence may have changed during a restart or while queued.
     // A committed retry is scoped to the version that the reviewer actually saw.
     if (input.rewind && !input.retryVersion) throw Error("stale_version");
-    if (input.action && (!(options.project || options.personal) || !input.binding)) throw Error("cannot_open_session");
-    if (options.personal && !input.checkout) {
-      if (!options.oauth) readCredential();
-      else if (!hasModelSource(options)) throw Error("not_configured");
-    }
+    if (input.action && !input.binding) throw Error("cannot_open_session");
+    if (!input.checkout && !hasModelSource(options)) throw Error("not_configured");
     if (input.binding) job.unlock = adapter.reserve(input.binding);
     job.view.binding = await adapter.prepare(
       input.conversation,
@@ -355,7 +316,7 @@ async function prepare(input: Prepare) {
     complete(job, { state: input.rewind ? "uncertain" : "failed", reason });
   }
 }
-async function execute(job: Job, grants?: import("../execution.ts").Grants) {
+async function execute(job: Job) {
   if (job.view.phase !== "ready" || job.abort) return;
   job.view.phase = "executing";
   publish(job);
@@ -365,10 +326,8 @@ async function execute(job: Job, grants?: import("../execution.ts").Grants) {
       if (job.abort) return complete(job, { state: "cancelled" });
       publish(job);
     }
-    const authorized = grants && await resolveGrants(options, OmpAdapter.named, grants).catch(() => null);
     if (job.abort) return complete(job, { state: "cancelled" });
-    if (authorized === null) return complete(job, { state: "failed", reason: "attachment_unavailable" });
-    const result = await adapter.execute({ ...job.input, grants: authorized }, {
+    const result = await adapter.execute(job.input, {
       delta: (text, kind, replaceBytes) => {
         const send = (part: string) => {
           const seq = ++job.seq;
@@ -390,7 +349,7 @@ async function execute(job: Job, grants?: import("../execution.ts").Grants) {
           start = end;
         }
       },
-      approve: (description, id, signal, session) => job.approvals.ask(description, id, signal, session),
+      approve: (description, id, signal, session, grants) => job.approvals.ask(description, id, signal, session, grants),
       progress: row => {
         const tools = job.view.tools;
         if (!tools || job.abort) return;
@@ -495,7 +454,7 @@ function command(cmd: Exclude<Command, { op: "attach" | "images" }>) {
   if (!job || job.input.attempt !== cmd.attempt) return;
   switch (cmd.op) {
     case "execute":
-      void execute(job, cmd.grants);
+      void execute(job);
       break;
     case "ack":
       if (job.view.phase === "ended") {
@@ -575,10 +534,6 @@ listen(
         clearTimeout(timeout);
         if (current?.socket === socket) {
           current = undefined;
-          for (const { input, view } of jobs.values()) {
-            if (view.phase === "executing" && input.chips?.some(chip => chip.reference?.grant))
-              command({ op: "abort", id: input.id, attempt: input.attempt });
-          }
           // Keep the original approval deadline. Start the disconnected grace
           // period as well when the peer disappeared between completion and ACK.
           if (jobs.size) armIdle();

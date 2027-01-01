@@ -6,11 +6,10 @@ import { compareRuns } from "./project-pair.ts";
 import { projectHost } from "./project-host.ts";
 import { sessionPair, type Action, type SessionRun } from "./session-pair.ts";
 import { compileShell } from "./shell.ts";
-import { callTools, command, lastResults, nonce, text } from "./tool-scenario.ts";
+import { configureToolApproval, answer, approval, callTools, command, lastResults, nonce, text } from "./tool-scenario.ts";
 
 beforeAll(compileShell, 360000);
 
-const active = { tools: ["read"] };
 const request = (calls?: Action["calls"]): Action => ({ prompt: "q" + nonce(), reply: nonce(), calls });
 const read = (path: string) => command("read", { path, i: "查阅已在当前任务中选定的技能" });
 const invoke = (token: string, expanded: string): Action =>
@@ -46,7 +45,7 @@ test("resolve colliding skills and distinguish manual discovery from exclusion",
     read("skill://agent/pilot~2")];
   const steps = [request([calls]), invoke("skill:pilot", local.body), invoke("skill:agent/pilot", account.body),
     invoke("skill:agent/pilot~2", alias.body), invoke("skill:hand", hidden.body), invoke("skill:manual", manual.body), request()];
-  const pair = await sessionPair({ grant: active, files, config, steps }, async run => {
+  const pair = await sessionPair({ files, config, steps }, async run => {
     if (run.lane === "desktop") {
       const menu = (await commands(run)).filter(c => c.kind === "skill");
       expect(menu.map(entry => entry.name).sort()).toEqual(["skill:agent/pilot", "skill:agent/pilot~2", "skill:hand", "skill:manual", "skill:pilot"]);
@@ -56,7 +55,7 @@ test("resolve colliding skills and distinguish manual discovery from exclusion",
       const posts = await run.ask(index);
       expect(posts).toHaveLength(index === 0 ? 2 : 1);
       for (const { body } of posts) {
-        expect(body.tools.map(t => t.name)).toEqual(["read"]);
+        expect(body.tools.map(t => t.name)).toEqual(expect.arrayContaining(["read", "glob"]));
         const system = JSON.stringify(body.system);
         for (const hit of [local, account, alias]) expect(system.split(hit.summary)).toHaveLength(2);
         for (const other of [manual, hidden, blocked, ignored]) expect(system).not.toContain(other.summary);
@@ -90,8 +89,21 @@ test("resolve colliding skills and distinguish manual discovery from exclusion",
   });
   expect(compareRuns("M3.0.7-01", [pair]).requests).toHaveLength(8);
 
+  const explicit = invoke("skill:pilot", local.body);
+  const deniedRead = await sessionPair({
+    files, config, toolSettings: "  approval:\n    read: deny\n", steps: [explicit],
+  }, async run => {
+    if (run.lane === "desktop") expect((await commands(run)).filter(c => c.kind === "skill")).toEqual([]);
+    const [post] = await run.ask(0);
+    const input = JSON.stringify(post?.body.messages.at(-1));
+    expect(input).toContain(local.body);
+    expect(input).not.toContain(account.body);
+    expect(JSON.stringify(run.history())).toContain(local.body);
+  });
+  expect(compareRuns("M3.0.7-01", [deniedRead]).requests).toHaveLength(1);
+
   const excluded = [read("skill://blocked"), read("skill://omit"), read("skill://agent/pilot~3")];
-  await projectHost({ files, grant: active, config, answer: (_, i) => i ? streamReply(nonce()) : callTools(...excluded) },
+  await projectHost({ files, config, answer: (_, i) => i ? streamReply(nonce()) : callTools(...excluded) },
     async ({ peer, posts }) => {
       await peer.wait((await peer.submit(nonce())).id);
       const feedback = lastResults(posts[1]!);
@@ -101,28 +113,49 @@ test("resolve colliding skills and distinguish manual discovery from exclusion",
       for (const item of [blocked, ignored]) expect(JSON.stringify(posts)).not.toContain(item.body);
     });
 
-  for (const disabled of [false, true]) {
-    await projectHost({ files, grant: disabled ? active : { tools: [] },
-      config: disabled ? "skills:\n  enableSkillCommands: false\n" : config },
-      async ({ peer, posts }) => {
-        const menu = (await peer.rpc<Menu>("commands.list")).commands.filter(c => c.kind === "skill");
-        if (disabled) expect(menu).toEqual([]);
-        else {
-          expect(menu).toHaveLength(5);
-          expect(menu.every(c => c.reason === "read_required")).toBe(true);
-        }
-        for (const name of ["pilot", "agent/pilot", "agent/pilot~2", "hand", "manual", "blocked", "omit"]) {
-          const task = await peer.submit("/skill:" + name + " " + nonce());
-          expect((await peer.wait(task.id, "failed")).reason).toBe("input_unavailable");
-        }
-        expect(posts).toHaveLength(0);
-      });
-  }
+  const names = ["pilot", "agent/pilot", "agent/pilot~2", "hand", "manual", "blocked", "omit"];
+  const restricted = [read("skill://pilot"), read("skill://pilot")];
+  await projectHost({ files, config,
+    answer: (_, index) => index % 2 === 0 ? callTools(restricted[index / 2]!) : streamReply(nonce()) },
+    async ({ peer, posts, p }) => {
+      const discover = async () => (await peer.rpc<Menu>("commands.list")).commands.filter(c => c.kind === "skill");
+      for (const [index, policy] of (["deny", "prompt"] as const).entries()) {
+        const prior = index * 2;
+        configureToolApproval(p, { read: policy });
+        expect(await discover()).toEqual([]);
+        expect(posts).toHaveLength(prior);
+
+        const task = await peer.submit(nonce());
+        const call = restricted[index]!;
+        if (policy === "prompt") await answer(peer, (await approval(peer, call.id)).id, "deny");
+        await peer.wait(task.id);
+        expect(posts).toHaveLength(prior + 2);
+        expect(posts[prior]!.tools.map(tool => tool.name)).toContain("read");
+        const results = lastResults(posts[prior + 1]!);
+        expect(results).toMatchObject([{ tool_use_id: call.id, is_error: true }]);
+        expect(JSON.stringify(results)).not.toContain(local.body);
+        expect(peer.frames.filter(frame => frame.method === "approval.request").length).toBe(index);
+      }
+      configureToolApproval(p, {});
+      const restored = await discover();
+      expect(restored.map(({ name }) => name)).toContain("skill:pilot");
+      expect(restored.every(c => !c.reason)).toBe(true);
+    });
+  await projectHost({ files, config: "skills:\n  enableSkillCommands: false\n" },
+    async ({ peer, posts }) => {
+      const menu = (await peer.rpc<Menu>("commands.list")).commands.filter(c => c.kind === "skill");
+      expect(menu).toEqual([]);
+      for (const name of names) {
+        const task = await peer.submit("/skill:" + name + " " + nonce());
+        expect((await peer.wait(task.id, "failed")).reason).toBe("input_unavailable");
+      }
+      expect(posts).toHaveLength(0);
+    });
 }, 120000);
 
 test("reload two isolated project inventories without reviving removed resources", async () => {
   const marker = nonce();
-  await projectHost({ grant: active, files: { "workspace/.omp/commands/pulse.md": marker + " $1\n" } },
+  await projectHost({ files: { "workspace/.omp/commands/pulse.md": marker + " $1\n" } },
     async ({ peer, posts, p }) => {
       const file = join(p.agent, "config.yml"), original = readFileSync(file, "utf8");
       const command = async () => (await peer.rpc<Menu>("commands.list")).commands.find(c => c.name === "pulse");
@@ -144,7 +177,6 @@ test("reload two isolated project inventories without reviving removed resources
     const fallback = "common" + nonce(), primary = "project" + own, changed = "revision" + nonce();
     const extra = "badge" + own, live = skill("pilot"), early = skill("reserved");
     const commandSource = (id: string) => "---\ndescription: 合成命令\n---\n" + id + " $1\n";
-    const grant = { tools: ["read", "glob"] };
     const local = "workspace/.omp/commands/pulse.md";
     const extraFile = "workspace/.omp/commands/badge.md", extraSkill = "workspace/.omp/skills/pilot/SKILL.md";
     const files = {
@@ -157,7 +189,7 @@ test("reload two isolated project inventories without reviving removed resources
     const steps: Action[] = [invoke("pulse", primary), invoke("pulse", changed),
       { ...invoke("badge", extra), calls: [[read("skill://pilot")]] },
       invoke("pulse", fallback), request([[read("marker.txt")]])];
-    const pair = await sessionPair({ files, steps, grant }, async run => {
+    const pair = await sessionPair({ files, steps }, async run => {
       const configFile = join(run.p.agent, "config.yml");
       const original = readFileSync(configFile, "utf8");
       const install = (name: string, source: string) => {
@@ -180,7 +212,10 @@ test("reload two isolated project inventories without reviving removed resources
         const posts = await run.ask(i);
         expect(posts).toHaveLength(steps[i]!.calls ? 2 : 1);
         for (const { body } of posts) {
-          expect(body.tools.map(t => t.name)).toEqual(phase === 2 ? active.tools : grant.tools);
+          const names = body.tools.map(t => t.name);
+          expect(names).toEqual(expect.arrayContaining(["read", "glob"]));
+          expect(names.includes("task")).toBe(phase !== 2);
+          if (phase !== 2) expect(names).toEqual(run.requests[0]!.body.tools.map(t => t.name));
           expect(JSON.stringify(body)).not.toContain(foreign);
           const system = JSON.stringify(body.system);
           expect(system.includes(live.summary)).toBe(phase === 1);
@@ -212,15 +247,13 @@ test("reload two isolated project inventories without reviving removed resources
       await ask(2, 1);
       await run.release();
       for (const file of [local, extraFile, extraSkill]) unlinkSync(join(run.root, file));
-      appendFileSync(configFile, "skills:\n  ignoredSkills: [reserved]\n");
-      writeFileSync(join(run.root, "project.json"), JSON.stringify(active));
-      await run.open({ name: "a", reply: steps[2]!.reply }, false, active);
+      appendFileSync(configFile, "skills:\n  ignoredSkills: [reserved]\ntask:\n  maxRecursionDepth: 0\n");
+      await run.open({ name: "a", reply: steps[2]!.reply });
       await inventory(2);
       await ask(3, 2);
       await run.release();
       writeFileSync(configFile, original);
-      writeFileSync(join(run.root, "project.json"), JSON.stringify(grant));
-      await run.open({ name: "a", reply: steps[3]!.reply }, false, grant);
+      await run.open({ name: "a", reply: steps[3]!.reply });
       await inventory(3);
       await ask(4, 3);
       expect(JSON.stringify(run.history())).not.toContain(foreign);

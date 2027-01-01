@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Options, Profile } from "../profile.ts";
 import { until } from "./fixture.ts";
-import { attach, heldReply, instance, launch, stopPrivateService, streamReply, withPrivateProfile } from "./host.ts";
+import { attach, heldReply, instance, launch, stopPrivateService, streamReply, withPrivateProfile, seedCredentials } from "./host.ts";
 import { intercept } from "./parity.ts";
 import { interjection } from "./rich-input.ts";
 import { windowCase } from "./shell.ts";
@@ -78,9 +78,9 @@ async function withInput<T>(lane: Lane, script: Scenario, drive: (source: Wire) 
       const sdkRoot = intercept(opts, local.url);
       const options = { ...opts, port: 0, sdkRoot, idleMs: 60000 };
       if (lane === "desktop") {
-        writeFileSync(join(p.root, "kimi.key"), key, { mode: 0o600 });
+        await seedCredentials(options, [{ provider: "kimi-code", key }]);
         writeFileSync(join(p.root, "input.json"), JSON.stringify(script.inputs));
-        expect(await launch(options, ["--personal"]).exited).toBe(0);
+        expect(await launch(options).exited).toBe(0);
       }
       const wait = (i: number) => until(() => {
         if (issue) throw Error(issue);

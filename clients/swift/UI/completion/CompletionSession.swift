@@ -12,25 +12,17 @@ extension Completions {
             guard let self, let connection = session?.connection else { throw ClientError.disconnected }
             let list = body.sidebar.host.rootView
             var visible = [String: String]()
-            let project = session?.service?.project == true
+            let hasWorkspace = session?.service?.workspace != nil
             let selected = session?.selection
-            if project, let selected { visible[selected] = "当前会话" }
+            if hasWorkspace, let selected { visible[selected] = "当前会话" }
             for run in list.runs where run.conversation != selected {
                 guard let title = list.names[run.conversation], !title.isEmpty, title.utf16.count <= 256,
                       !ProtectedPaste.matches(title) else { continue }
                 visible[run.conversation] = title
                 if visible.count == 128 { break }
             }
-            let editing = project && session?.access == .edit ? selected : nil
-            var aliases = [String]()
-            if scope == nil || scope == "s" {
-                if let editing {
-                    aliases = try await connection.protectedEntries(editing).items.map(\.title)
-                } else if !project && body.state.editable {
-                    aliases = body.editor.secretNames
-                }
-            }
-            let page = try await connection.mentions(token: token, scope: scope, aliases: Array(aliases.prefix(128)),
+            let editing = hasWorkspace && session?.access == .edit ? selected : nil
+            let page = try await connection.mentions(token: token, scope: scope,
                 sessions: visible, conversation: connection.supportsTools && (scope == nil || scope == "int") ? editing : nil)
             guard session?.connection === connection, session?.selection == selected else { throw ClientError.disconnected }
             return page

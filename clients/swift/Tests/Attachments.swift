@@ -80,66 +80,15 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
         try check(input.string == "前后" && shelf.items.isEmpty, "connection password bypassed paste protection")
         editor.pasteText(secret, protection: .cancel)
         let cancelled = input.string
-        editor.resolveAlias = { _ in try aliasPage("other", raw: "@s:other") }
-        editor.pasteText(secret, protection: .protect("wrong"))
-        await editor.pendingAlias?.value
-        try check(input.string == cancelled && editor.secretNames.isEmpty, "accepted an unrelated alias")
-        editor.resolveAlias = { name in try aliasPage(name, raw: "unused") }
-        editor.pasteText(secret, protection: .protect("stale"))
-        editor.replace(cancelled)
-        await editor.pendingAlias?.value
-        input.setSelectedRange(NSRange(location: 1, length: 0))
-        editor.pasteText(secret, protection: .protect("lost"))
-        body.window?.makeFirstResponder(nil)
-        await editor.pendingAlias?.value
-        try check(input.string == cancelled && editor.secretNames.isEmpty && shelf.items.isEmpty,
-                  "alias survived a draft change or loss of focus")
-        try check(body.window?.makeFirstResponder(input) == true, "lost protected paste focus")
-        input.setSelectedRange(NSRange(location: 1, length: 0))
-        var queried = [String](), blocked = [Bool]()
-        editor.resolveAlias = { name in
-            queried.append(name)
-            return try aliasPage(name, raw: name == "sample" ? "@s:sample" : "fixture-only-value")
-        }
-        for name in ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"] {
-            editor.pasteText(secret, protection: .protect(name))
-            await editor.pendingAlias?.value
-            let denied = input.string == "前后" && !editor.secretNames.contains(name) && shelf.items.isEmpty
-            if !denied { input.deleteBackward(nil) }
-            blocked.append(denied)
-        }
-        try check(queried == ["sample"], "unsafe name reached alias lookup")
-        editor.pasteText(secret, protection: .protect("sample"))
-        await editor.pendingAlias?.value
-        let named = input.string
-        body.layoutSubtreeIfNeeded()
-        let protected = input.subviews.compactMap { ($0 as? NSHostingView<DesktopBadge>)?.rootView }
-        try check(input.chipRanges() == [.init(location: 1, length: 9)] && protected.map(\.symbol) == ["key"] &&
-                  protected.map(\.title) == ["sample"] && shelf.height == 0, "protected alias is plain text")
-        input.deleteBackward(nil)
-        try check(input.string == "前后" && shelf.items.isEmpty, "protected alias split on backspace")
-        editor.pasteText(secret, protection: .protect(""))
-        await editor.pendingAlias?.value
-        try check(input.string == "前fixture-only-value后" && editor.secretNames == ["sample"],
-                  "temporary protection rebuilt the insertion or persisted the alias")
-        try check(!input.string.contains(secret) && !shelf.composed(input.string).contains(secret), "leaked protected value")
-        editor.pasteText(secret, protection: .original)
-        try check(input.string.contains(secret), "explicit original unavailable")
-        for name in ["sample", ""] {
-            editor.replace("图文 ")
-            editor.pasteText(secret, protection: .protect(name))
-            await editor.pendingAlias?.value
-            try check(input.chipRanges().count == 1 && shelf.composition(input.string).chips.count == 1 &&
-                      shelf.composed(input.string) == input.string, "missing alias or changed raw text")
-            let expected = name.isEmpty ? "图文 fixture-only-value" : "图文 @s:sample"
-            try check(input.string == expected && body.completions.isHidden,
-                      "resolved reference still intercepts submit")
-            var sent = [String]()
-            editor.onSubmit = { sent.append($0) }
-            if name.isEmpty { editor.send.perform?() } else { input.keyDown(with: key(36, "\r")) }
-            try check(sent == [input.string] && !input.string.contains(secret), "resolved paste not sent exactly once")
-        }
-        return [cancelled, named, editor.secretNames.first ?? "", probes, blocked]
+        let selected = editor.pasteLocation()
+        input.setSelectedRange(.init(location: 2, length: 0))
+        editor.pasteText(secret, protection: .original, at: selected)
+        try check(input.string == cancelled && shelf.items.isEmpty, "paste consent outlived the original selection")
+        input.setSelectedRange(selected.range)
+        editor.pasteText(secret, protection: .original, at: selected)
+        let insertedOriginal = input.string == "前" + secret + "后"
+        try check(insertedOriginal && shelf.items.isEmpty, "explicit original did not stay inline")
+        return [cancelled, insertedOriginal, probes]
     }
     let png = testPNG
     editor.replace("")
@@ -207,15 +156,6 @@ func attachmentChecks(_ body: Workspace, _ action: String) async throws -> [Any]
     return shelf.items.map(\.id)
 }
 
-func aliasPage(_ title: String, raw: String) throws -> MentionPage {
-    let id = title.isEmpty ? "e-fixture" : title
-    let item: [String: Any] = ["kind": "s", "title": id, "detail": "", "value": raw,
-                               "replacement": "unused", "directory": false]
-    let data = try JSONSerialization.data(withJSONObject: ["scope": "s", "items": [item],
-                                                          "protection": ["input": title, "id": id]] as [String: Any])
-    return try JSONDecoder().decode(MentionPage.self, from: data)
-}
-
 @MainActor
 func checkBadgeBaseline(_ badge: NSHostingView<DesktopBadge>, at index: Int, dy: CGFloat = 0) throws {
     guard let input = badge.superview as? NSTextView, let layout = input.layoutManager else {
@@ -249,7 +189,12 @@ func badgeChecks(_ body: Workspace, root: URL) async throws -> [String] {
     try check(input.receivePaste?(board, false) == true, "missing image paste")
     let file = root.appendingPathComponent("合成样本.txt")
     try Data("内容".utf8).write(to: file)
-    editor.addFiles([file])
+    let presenter = editor.presentFiles
+    var opened = 0
+    editor.presentFiles = { _, finish in opened += 1; finish([file]) }
+    try check(editor.addFile.accessibilityPerformPress() && opened == 1 && body.composerPopup == nil,
+              "attachment button did not dispatch directly to a single picker")
+    editor.presentFiles = presenter
     await editor.pendingRead?.value
     let pasted = String(repeating: "段落\n", count: 100)
     editor.pasteText(pasted)

@@ -1,6 +1,8 @@
+import { configureToolApproval } from "./tool-scenario.ts";
 import { expect, test } from "bun:test";
 import { Steering, type DeliverySession, type QueueAgent } from "../../omp-adapter/src/delivery.ts";
-import { composeTurn, type RichSDK } from "../../omp-adapter/src/rich-input.ts";
+import { composeTurn, draft, type RichSDK } from "../../omp-adapter/src/rich-input.ts";
+import { displayPrompt } from "../../omp-adapter/src/prompt-chips.ts";
 import { admission } from "../server/delivery.ts";
 import type { PromptChip } from "../protocol.ts";
 
@@ -22,7 +24,7 @@ test("distinguish literal paste markers from tagged text at grapheme boundaries"
     expect(() => send(bad)).toThrow();
 });
 
-test("isolate image block keys by submission without trusting names or paths", () => {
+test("isolate image block keys by submission without trusting names or paths", async () => {
   const key = crypto.randomUUID(), second = crypto.randomUUID();
   const image = { type: "image" as const, mimeType: "image/png", data: "AA==" };
   const chip = (imageIndex: number, imageKey?: string) =>
@@ -38,6 +40,25 @@ test("isolate image block keys by submission without trusting names or paths", (
   expect(() => accepted([attempt])).toThrow("attachment_unavailable");
   expect(() => accepted([chip(2, key)])).toThrow("attachment_unavailable");
   expect(() => accepted([chip(0, "/private/one.png")])).toThrow("attachment_unavailable");
+
+  const source = join(process.env.V5_SDK_ROOT!, "packages/coding-agent/src");
+  const atoms = await import(join(source, "atoms/index.ts"));
+  const { readImageHeaderDimensions } = await import(join(source, "utils/image-resize.ts"));
+  const sdk = { ...atoms, readImageHeaderDimensions } as RichSDK;
+  const originals = [12, 16, 20].map(side => ({ ...image, data: photo(side).toString("base64") }));
+  const annotated = draft(sdk, "中间", originals, [chip(2), { ...chip(0), offset: 2 }]);
+  expect(annotated.images.map(item => originals.indexOf(item))).toEqual([0, 2]);
+  expect(annotated.chips?.map(value => value.imageIndex)).toEqual([1, 0]);
+  const bound = new atoms.SessionAtomRefs().bindSubmission(annotated.richText, annotated.images);
+  expect(bound.imageRefs).toEqual([2, 1]);
+
+  const uri = "session://" + crypto.randomUUID(), title = "当前会话";
+  const [range] = atoms.typedRichTextRanges(uri, { mentionHost: { sessionTitle: () => title } });
+  const richText = [range!.atom, " 保留空格"];
+  const stored = atoms.richTextToPlainCopy(richText);
+  expect(stored).toBe(uri + " 保留空格");
+  expect(displayPrompt(stored, { richText, ompBotPromptChips: [{ offset: 0, length: uri.length,
+    label: "〔引用 #1〕", reference: { kind: "chat", title } }] })).toBe(stored);
 });
 
 import { Uploads } from "../server/uploads.ts";
@@ -101,7 +122,7 @@ test("project command inventory follows real SDK providers permissions aliases a
       "workspace/.omp/skills/native-demo/SKILL.md": "---\nname: native-demo\ndescription: 模拟\n---\n" + secret,
     };
     seed(options, { files, steps: [] });
-    const ledger = new Ledger(p.db), models = new Models({ ...options, project: true }, ledger);
+    const ledger = new Ledger(p.db), models = new Models(options, ledger);
     const read = async (source = models) => {
       const { commands } = await source.inspect();
       expect(Array.isArray(commands)).toBe(true);
@@ -133,13 +154,36 @@ test("project command inventory follows real SDK providers permissions aliases a
       const after = await read();
       expect(after.has("chinese")).toBe(false);
       expect(after.get("moved")?.kind).toBe("template");
-      writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools: ["bash"] }), { mode: 0o600 });
-      const locked = await read();
-      expect(locked.get("moved")?.reason).toBe("read_required");
-      expect(locked.get("example")?.reason).toBe("read_required");
-      expect(locked.get("skill:native-demo")?.reason).toBe("read_required");
-      const personal = await read(new Models(options, ledger));
-      expect(personal.size).toBe(0);
+      const names = ["moved", "example", "skill:native-demo"];
+      const defaults = await read();
+      for (const name of names) {
+        expect(defaults.get(name)?.name).toBe(name);
+        expect(defaults.get(name)?.reason).toBeUndefined();
+      }
+
+      const config = join(p.workspace, ".omp/config.yml");
+      writeFileSync(config, "tools:\n  approval:\n    read: allow\n", { mode: 0o600 });
+      const allowed = await read();
+      for (const name of names) expect(allowed.get(name)?.reason).toBeUndefined();
+      for (const policy of ["prompt", "deny"]) {
+        configureToolApproval(p, { read: policy });
+        const restricted = await read();
+        for (const name of names) expect(restricted.has(name)).toBe(false);
+      }
+      configureToolApproval(p, { read: "allow" });
+      const restored = await read();
+      for (const name of names) expect(restored.get(name)?.reason).toBeUndefined();
+
+      for (const settings of ["approvalMode: always-ask-cached", "restrictedFolders: [.omp/prompts]"]) {
+        writeFileSync(config, "tools:\n  " + settings + "\n", { mode: 0o600 });
+        const restricted = await read();
+        expect(restricted.get("quit")?.kind).toBe("builtin");
+        for (const name of names) expect(restricted.has(name)).toBe(false);
+      }
+      const reopened = new Models(options, ledger);
+      try {
+        expect(await read(reopened)).toEqual(await read());
+      } finally { reopened.stop(true); }
     } finally { ledger.close(); }
   }), 30000);
 
@@ -281,7 +325,9 @@ test("keep document and tool preview identities distinct with equal labels", asy
 
 async function identicalSteeringEvidence() {
   const { SessionAtomRefs } = await import(join(process.env.V5_SDK_ROOT!, "packages/coding-agent/src/atoms/session-refs.ts"));
-  const sdk = { SessionAtomRefs } as RichSDK;
+  const sdk = { SessionAtomRefs, richTextToLlmText: (parts: string[]) => parts.join(""),
+    containsSecretPlaceholder: () => false, isContinueShortcut: () => false, parseFileSlashInvocation: () => undefined,
+    parseSkillInvocation: () => undefined } as unknown as RichSDK;
   const text = "请检查相同内容";
   const message = () => ({ role: "user", timestamp: 1700000000000, steering: true as const, content: [{ type: "text", text }] });
   for (const fault of ["none", "hook", "end", "store", "duplicate end", "duplicate id"]) {
@@ -301,7 +347,7 @@ async function identicalSteeringEvidence() {
       },
       getQueuedMessages: () => ({ steering: [], followUp: [], liveSteered: 0 }),
     };
-    const steering = new Steering(session as DeliverySession, composeTurn(sdk, { getBranch: () => [] }), sdk);
+    const steering = new Steering(session as DeliverySession, composeTurn(sdk, { getBranch: () => [] }), sdk, { cwd: "", agent: "", read: true, admitImages: () => true });
     expect(await steering.join("one", text)).toBe(true);
     expect(await steering.join("two", text)).toBe(true);
     expect(await steering.join("two", text)).toBe(false);
@@ -353,12 +399,6 @@ test("retain consumed steering decisions only for the original attempt", () =>
         const owner = ledger.claim(worker)!;
         expect(ledger.authorize(owner, { sdk: conversation, file: conversation + ".jsonl" })).toBe(true);
         const earlier = issue("followUp"), later = [issue("steer"), issue("steer")];
-        const queue = new Delivery(ledger), before = queue.list(conversation);
-        const edit = { conversation, id: later[0]!.id, text: "@s:临时", request: crypto.randomUUID(),
-          chips: [{ offset: 0, length: 5, label: "〔引用 #1〕",
-            reference: { kind: "s" as const, title: "临时", grant: crypto.randomUUID() } }] };
-        expect(() => queue.edit(edit)).toThrow("attachment_unavailable");
-        expect(queue.list(conversation)).toEqual(before);
         for (const steer of later) {
           expect(steer.seq).toBeGreaterThan(earlier.seq);
           expect(new Delivery(ledger).claim(steer, worker)!.parent?.attempt).toBe(owner.attempt);

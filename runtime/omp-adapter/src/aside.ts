@@ -1,5 +1,5 @@
 import type { Agent, Store } from "./session-types.ts";
-import type { PromptImage, projectTransport } from "./model.ts";
+import type { PromptImage } from "./model.ts";
 import type { DeliveryTask } from "./delivery.ts";
 import type { ReplyDelta } from "./replies.ts";
 import { scan, type Binding } from "./journal.ts";
@@ -35,7 +35,7 @@ export type AsideAPI = {
 };
 export type Side = { answer: string; branch: boolean; mode: "answer" | "blocked" | "suggestion"; text?: string };
 export type SideState = {
-  inject?: boolean; transport?: ReturnType<typeof projectTransport>; controller?: AbortController;
+  inject?: boolean; controller?: AbortController;
   replay?: object[]; scope?: Scope; busy: boolean;
   invalid: boolean; session: Agent; store: Store; binding: Binding; rich: RichSDK;
 };
@@ -56,24 +56,11 @@ export function transfer(api: AsideAPI, store: Store, task: DeliveryTask, answer
     : { branch, answer, mode: "blocked" };
 }
 
-async function prefix(api: RichSDK, dir: string, binding: Binding | null, parent?: SideState) {
-  if (!binding) return { messages: [], stream: null, leaf: null };
-  if (parent && !parent.invalid && parent.binding.sdk === binding.sdk && parent.binding.file === binding.file) {
-    const { messages, streamMessage } = parent.session.agent.state;
-    return { messages: structuredClone(messages), stream: structuredClone(streamMessage), leaf: parent.store.getLeafId() };
-  }
+async function prefix(api: RichSDK, dir: string, binding: Binding | null) {
+  if (!binding) return { messages: [], leaf: null };
   const { bytes, graph, leaf } = await scan(dir, binding);
   const rows = Array.from(graph.values(), p => JSON.parse(bytes.toString("utf8", p.offset, p.end)));
-  return { messages: api.buildSessionContext(rows, leaf).messages, stream: null, leaf };
-}
-
-// Side reads run through a separate SDK tool slate, outside the primary
-// agent loop. Keep the SDK preflight and limit the slate to enabled read tools.
-function sideTools(item: SideState) {
-  const { session } = item;
-  if (!item.scope) return [] as string[];
-  return session.getEnabledToolNames().filter(name =>
-    ["read", "grep", "glob"].includes(name) && session.getActiveToolNames().includes(name));
+  return { messages: api.buildSessionContext(rows, leaf).messages, leaf };
 }
 
 function render(item: SideState, task: DeliveryTask, text: string): Prompt {
@@ -81,7 +68,7 @@ function render(item: SideState, task: DeliveryTask, text: string): Prompt {
   const invocation = rich.parseFileSlashInvocation(task.input);
   const command = session.slashCommands.find(row => row.name === invocation?.name);
   const textOnly = command?.side === true && !task.chips?.some(part => part.verbatim && part.offset === 0);
-  if (textOnly && (!scope?.read || task.images?.length || task.secrets)) throw new InputRefused();
+  if (textOnly && (!scope?.read || task.images?.length)) throw new InputRefused();
   const question = textOnly ? rich.renderFileSlashCommand(command, invocation!.args) : text;
   const working = task.working === true;
   const inject = working || item.inject === true;
@@ -90,44 +77,34 @@ function render(item: SideState, task: DeliveryTask, text: string): Prompt {
 
 export async function ask(item: SideState, dir: string, task: DeliveryTask, delta: ReplyDelta,
   cancelled: () => boolean, history: History, parent?: SideState) {
-  const { session, store, rich, transport } = item;
-  if (!transport || !task.aside || !session.model) throw new InputRefused();
+  const { session, store, rich } = item;
+  if (!task.aside || !session.model) throw new InputRefused();
   const controller = item.controller = new AbortController();
   const { signal } = controller;
   const [prior, other] = history.getRecords();
   if (other) throw Error("ambiguous_topic");
-  const snapshot = await prefix(rich, dir, task.aside.binding, parent);
+  const binding = task.aside.binding;
+  const live = parent && binding && !parent.invalid && !parent.session.isDisposed &&
+    parent.binding.sdk === binding.sdk && parent.binding.file === binding.file &&
+    parent.session.model?.provider === session.model.provider && parent.session.model.id === session.model.id
+    ? parent : undefined;
+  const snapshot = live ? undefined : await prefix(rich, dir, binding);
   if (cancelled() || signal.aborted) return;
   if (item.scope) {
     try { await verifySelections(rich, item.scope, task.input, task.chips); }
     catch { throw new InputRefused(); }
   }
-  const user = composeTurn(rich, store, false, task.secrets)(task.input, task.images, task.chips);
+  const user = composeTurn(rich, store)(task.input, task.images, task.chips);
   const prompt = render(item, task, user.richText ? rich.richTextToLlmText(user.richText, { obfuscator: session.obfuscator }).trim() : task.input);
-  const start = rich.beginBtwTurn(prompt.question, snapshot.leaf, prior, prompt.images);
+  const start = rich.beginBtwTurn(prompt.question, live ? live.store.getLeafId() : snapshot!.leaf, prior, prompt.images);
   await history.upsert(start.record);
   const { agent } = session;
-  const own = agent.state.messages, stream = agent.state.streamMessage;
-  const prepare = session.prepareConversationRequest;
-  const allowed = sideTools(item);
+  const own = agent.state.messages;
   let status: Turn["status"] = "error", answer = "";
   try {
-    // The SDK owns ephemeral snapshot construction, including the in-flight
-    // assistant prefix and side-only reminder. Never modify the parent agent.
-    agent.replaceMessages(snapshot.messages);
-    agent.state.streamMessage = snapshot.stream;
-    session.prepareConversationRequest = (model, context, options) => {
-      const next = prepare.call(session, model, context, options);
-      return { ...next, options: transport.side(model, next.options) };
-    };
+    if (snapshot) agent.replaceMessages(snapshot.messages);
     if (signal.aborted || cancelled()) { status = "cancelled"; return; }
-    const result = await rich.runBtwTurn({
-      model: session.model,
-      runEphemeralTurn(query) {
-        const names = query.readTools.names.filter(name => allowed.includes(name));
-        return session.runEphemeralTurn({ ...query, readTools: { names } });
-      },
-    }, { ...prompt, history: start.history, replay: item.replay,
+    const result = await rich.runBtwTurn(live?.session ?? session, { ...prompt, history: start.history, replay: item.replay,
       conversationKey: start.conversationKey, signal,
       onTextDelta(text) { if (!signal.aborted) { answer += text; delta(text); } },
     });
@@ -146,9 +123,7 @@ export async function ask(item: SideState, dir: string, task: DeliveryTask, delt
     if (signal.aborted || cancelled()) { status = "cancelled"; return; }
     throw error;
   } finally {
-    agent.replaceMessages(own);
-    agent.state.streamMessage = stream;
-    session.prepareConversationRequest = prepare;
+    if (snapshot) agent.replaceMessages(own);
     item.controller = undefined;
     if (status !== "complete") item.replay = undefined;
     await history.upsert(rich.patchLatestBtwTurn(start.record, { status, answer, updatedAt: Date.now() }));

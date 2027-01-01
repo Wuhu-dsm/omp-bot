@@ -83,8 +83,10 @@ private func openTool(_ body: Workspace, call: String, expected: String) throws 
           let button = row.control as? Action else { throw InspectionFailure("tool disclosure missing") }
     try check(!doc.string.contains(expected), "tool body expanded before selection")
     button.performClick(nil)
-    pane.layoutSubtreeIfNeeded()
-    try check(doc.string.contains(expected) && !body.reading.drawer.presented, "wrong tool result opened")
+    body.layoutSubtreeIfNeeded()
+    try check(!doc.string.contains(expected) && body.reading.drawer.presented &&
+              body.reading.drawer.resultPaper.text.string.contains(expected), "tool result escaped the reading drawer")
+    body.reading.close()
 }
 
 @MainActor

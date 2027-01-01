@@ -22,12 +22,19 @@ final class ReadingTools {
         shelf.revoke = { [weak drawer] url in drawer?.revoke(url) }
         drawer.resolveDocument = { [weak shelf] url in shelf?.selectedDocument(url)?.previewURL }
         body.transcript.onLink = { [weak body] url in body?.openReadingURL(url) }
-        body.transcript.onLinesChanged = { [weak self] in self?.search?.changeScope() }
+        body.transcript.onLinesChanged = { [weak self] in
+            self?.search?.changeScope()
+            self?.body.refreshInspectorActivity()
+        }
     }
 
     func handle(_ event: NSEvent) -> Bool {
         if let search { return search.handle(event) }
-        if event.keyCode == 53 && drawer.presented { close(); return true }
+        if event.keyCode == 53 && drawer.presented {
+            if drawer.expanded { drawer.restoreSplit() }
+            else if !drawer.backFromResult() { close() }
+            return true
+        }
         let flags = event.modifierFlags.intersection([.control, .command, .shift, .option])
         if flags == .option && event.keyCode == 44 || flags == .command && event.keyCode == 3 {
             start("")
@@ -52,7 +59,14 @@ final class ReadingTools {
         body.aside.close()
         saveFocus()
         drawer.show(url) { [weak self] url in self?.localText?(url) }
-        body.window?.makeFirstResponder(drawer.browser ?? drawer.text)
+        body.window?.makeFirstResponder(drawer.readerFocus)
+    }
+
+    func open(_ result: ToolReadingResult) {
+        body.aside.close()
+        saveFocus()
+        drawer.show(result)
+        body.window?.makeFirstResponder(drawer.readerFocus)
     }
 
     func start(_ query: String, links: Bool = false) {
@@ -85,6 +99,12 @@ final class ReadingTools {
         let term = search?.field.stringValue ?? ""
         guard let hit else { close(); return }
         if case .message(let id, let number) = hit.action {
+            if !preview, let result = body.transcript.result(id, matching: term, occurrence: number) {
+                body.transcript.reveal(id)
+                close(keep: true)
+                body.openToolResult(result)
+                return
+            }
             body.transcript.reveal(id, matching: term, occurrence: number)
             if !preview { close(keep: true) }
             return
@@ -129,5 +149,10 @@ extension Workspace {
     func openReadingURL(_ url: URL) {
         guard card.state?.token == nil, state.approval == nil, state.review == nil else { return }
         reading.open(url)
+    }
+
+    func openToolResult(_ result: ToolReadingResult) {
+        guard card.state?.token == nil, state.approval == nil, state.review == nil else { return }
+        reading.open(result)
     }
 }

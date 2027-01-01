@@ -30,14 +30,14 @@ test("M5.3 bind Swift setting drafts to their preview and page sequence", async 
       if (request.method === "settings.view") {
         const { offset = 0, query, preview: ticket } = request.params;
         const source = ticket ? preview : catalog;
-        const result = { revision, writable: true, tabs: ["model"], preview: ticket, restrictions: [],
+        const result = { revision, writable: true, tabs: ["model"], preview: ticket,
           total: query ? 1 : catalog.length, next: !query && !offset ? 64 : undefined,
           items: query ? [source[query === "old" ? 1 : 0]] : source.slice(offset, offset + 64) };
         if (fault === "duplicate" && offset) send(data({ ...result, items: [catalog[0]] }));
         else if (fault === "missing" && offset) send(data({ ...result, items: [] }));
         else if (fault === "revision" && offset) send(data({ ...result, revision: "2".repeat(64) }));
         else if (fault === "foreign" && ticket) send(data({ ...result, preview: late }));
-        else if (fault === "policy" && offset) send(data({ ...result, restrictions: [{ tool: "read", effective: "deny" }] }));
+        else if (fault === "unknown" && offset) send(data({ ...result, restrictions: [{ tool: "read", effective: "deny" }] }));
         else if (query === "old") setTimeout(() => send(data(result)), 120);
         else send(success("settings.view", data(result)));
       } else if (request.method === "settings.stage") {
@@ -61,7 +61,7 @@ test("M5.3 bind Swift setting drafts to their preview and page sequence", async 
   ]);
   expect(calls("settings.stage")).toEqual([{ revision, edits }, { revision, edits }]);
   expect(calls("settings.finish")).toEqual([{ token, confirm: false }, { token: late, confirm: false }]);
-  for (const fault of ["duplicate", "missing", "revision", "policy", "foreign", "substituted", "private"]) {
+  for (const fault of ["duplicate", "missing", "revision", "unknown", "foreign", "substituted", "private"]) {
     expect(await run(fault), fault).toEqual({ invalid: true, ready: false, preview: false });
     expect(calls("settings.finish").every(call => (call as { confirm: boolean }).confirm === false)).toBe(true);
   }

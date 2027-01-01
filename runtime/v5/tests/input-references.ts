@@ -1,15 +1,15 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { childEnv, type Profile } from "../profile.ts";
 import { streamReply } from "./host.ts";
 import { until } from "./fixture.ts";
 import { history } from "./transcript.ts";
-import { answer, approval, callTools, command, lastResults, nonce, reopenProject, rows, text, toolScenario } from "./tool-scenario.ts";
+import { configureToolApproval, answer, approval, callTools, command, fixtureMcpServers, lastResults, nonce, reopenProject, rows, text, toolScenario } from "./tool-scenario.ts";
 
 function repository(p: Profile, reference: string) {
   const root = p.workspace, base = join(root, ".source"), checkout = join(root, ".linked");
-  const env = { ...childEnv({ p, sdkRoot: process.env.V5_SDK_ROOT!, port: 0, idleMs: 0, approvalMs: 0 }),
+  const env = { ...childEnv({ p, sdkRoot: process.env.V5_SDK_ROOT!, idleMs: 0, approvalMs: 0 }),
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
   const git = (args: string[], stdin = "") => {
     const proc = Bun.spawnSync(["/usr/bin/git", ...args], {
@@ -44,7 +44,10 @@ const mention = (url: string, reference: Entry) => ({
   chips: [{ offset: 3, length: url.length, label: "〔引用 #1〕", reference }],
 });
 type Catalog = { state: string; generation?: string; servers: { name: string; status: string; resources: string[] }[] };
-const project = { tools: ["read", "mcp__alpha_report_value"], mcp: { servers: ["alpha" as const] } };
+function installMcp(p: Profile) {
+  appendFileSync(join(p.agent, "config.yml"), "mcp:\n  shared: false\n");
+  writeFileSync(join(p.workspace, ".mcp.json"), JSON.stringify({ mcpServers: fixtureMcpServers("alpha") }), { mode: 0o600 });
+}
 export async function projectReferences() {
   const ref = "release-" + nonce(), file = "中文 空格.txt", data = nonce();
   let git: ReturnType<typeof repository>, matched = 0;
@@ -53,7 +56,7 @@ export async function projectReferences() {
       (await peer.rpc<{ items: string[] }>("editor.complete", { scope, query })).items;
     const pick = async (kind: string, token: string, value: string) => {
       const page = await peer.rpc<{ items: (Entry & { value: string })[] }>("editor.mentions",
-        { token, scope: kind, aliases: [], sessions: [] });
+        { token, scope: kind, sessions: [] });
       const target = page.items.find(row => row.value === value);
       expect(target, JSON.stringify(page)).toBeDefined();
       return { kind: target!.kind, title: target!.title };
@@ -93,10 +96,18 @@ export async function projectReferences() {
     await expect(send(branch, { kind: "git", title: ref })).rejects.toThrow("attachment_unavailable");
     await expect(send("^kimi-code/unknown", { kind: "m", title: "unknown" })).rejects.toThrow("attachment_unavailable");
     expect(posts).toHaveLength(after);
-    writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools: [] }));
-    expect(await complete("file", "中文")).toEqual([]);
-    expect(await complete("git", ref)).toEqual([]);
-    writeFileSync(join(p.root, "project.json"), JSON.stringify({ tools: ["read"] }));
+    expect(await complete("file", "中文")).toEqual([file]);
+    expect(await complete("git", ref)).toContain(tag);
+    for (const policy of ["prompt", "deny"]) {
+      configureToolApproval(p, { read: policy });
+      expect(await complete("file", "中文")).toEqual([]);
+      expect(await complete("git", ref)).toEqual([]);
+      await expect(send('@"' + file + '"', { kind: "file", title: file })).rejects.toThrow("attachment_unavailable");
+      expect(posts).toHaveLength(after);
+    }
+    configureToolApproval(p, {});
+    expect(await complete("file", "中文")).toEqual([file]);
+    expect(await complete("git", ref)).toContain(tag);
     writeFileSync(join(p.workspace, ".git"), "gitdir: ../untrusted\n");
     expect(await complete("git", ref)).toEqual([]);
   }, { prepare(p) {
@@ -123,7 +134,7 @@ export async function integrationReference() {
     expect(ready.servers).toHaveLength(1);
     expect(ready.servers[0]).toMatchObject({ name: "alpha", status: "connected", resources: [path.slice(6)] });
     const page = await peer.rpc<{ generation?: string; items: (Entry & { value: string })[] }>("editor.mentions",
-      { token: "@int:alpha", conversation: "a", aliases: [], sessions: [] });
+      { token: "@int:alpha", conversation: "a", sessions: [] });
     expect(page.generation).toBe(ready.generation);
     expect(page.items.map(item => item.value)).toEqual([path]);
     const reference = { kind: "int", title: page.items[0]!.title, generation: page.generation! };
@@ -148,7 +159,7 @@ export async function integrationReference() {
     expect((await catalog()).servers).toEqual([]);
     await expect(send()).rejects.toThrow("attachment_unavailable");
     expect(posts).toHaveLength(3);
-  }, project);
+  }, { prepare: installMcp, approval: { read: "prompt" } });
   return result;
 }
 
@@ -185,7 +196,8 @@ export async function desktopReferences() {
       expect(posts).toHaveLength(2);
     } finally { cold.close(); }
     selected = composition;
-  }, { ...project, prepare(p) {
+  }, { prepare(p) {
+    installMcp(p);
     repository(p, ref);
     writeFileSync(join(p.workspace, file), value);
     writeFileSync(join(p.workspace, "sample.md"), secret);

@@ -732,7 +732,12 @@ func feedback(_ client: ChatWindow) async throws -> [String] {
     try check(client.transcript.lines.map(\.text) == ["相同的问题", "历史回答", "相同的问题"],
               "missing, duplicate or persisted waiting line")
     let submitted = try inspectProgress(in: doc)
+    let submittedTop = doc.submittedTop
+    try check(submittedTop > 16, "sending did not reserve room for the reply")
     try await inspectSentBubble(doc, animates: view.look.animatesControls)
+    try await wait { abs(scroll.contentView.bounds.minY - submittedTop) < 1 }
+    try check(doc.frame.height - submittedTop >= scroll.contentSize.height - 1,
+              "the sent question cannot stay at the top while waiting")
     try await wait { session.streaming == " \n" }
     try check(working(client), "whitespace hid the waiting state")
     let waiting = try waitingDots(in: doc)

@@ -61,7 +61,7 @@ final class ModelMenu {
     private(set) var directory: ModelCenter?
     private var taskChoices = [String?: String]()
     var taskModel: String? { taskChoices[conversation] }
-    var canPickTask: Bool { project && owner?.supportsModelCenter == true }
+    var canPickTask: Bool { requiresCatalog && owner?.supportsModelCenter == true }
     private var browsing: Task<Void, Never>?
     var loadingDirectory: Bool { browsing != nil }
     private var saving = false
@@ -69,7 +69,7 @@ final class ModelMenu {
 
     init(_ body: Workspace) { self.body = body }
 
-    private var project: Bool { body.state.service?.project == true }
+    private var requiresCatalog: Bool { body.state.service?.workspace != nil }
     var selected: ModelSelection? {
         if let initial { return initial }
         guard let catalog, option(catalog.model) != nil else { return nil }
@@ -211,7 +211,7 @@ final class ModelMenu {
             update = nil
             saving = false
             display()
-            if catalog != nil && (project || body.quickPicker != nil) { loadDirectory(refresh: true) }
+            if catalog != nil && (requiresCatalog || body.quickPicker != nil) { loadDirectory(refresh: true) }
         }
     }
 
@@ -230,7 +230,7 @@ final class ModelMenu {
               session.access == .edit else { throw ClientError.staleSelection }
         catalog = result
         if welcome == choice { welcome = nil }
-        if project { loadDirectory(refresh: true) }
+        if requiresCatalog { loadDirectory(refresh: true) }
     }
 
     func loadDirectory(refresh: Bool = false) {
@@ -310,7 +310,7 @@ final class ModelMenu {
     }
 
     func permitsSteer(_ run: Run?, withImages: Bool) -> Bool {
-        guard let run, !project || run.model != nil else { return false }
+        guard let run, !requiresCatalog || run.model != nil else { return false }
         if let once, once.model != run.model || (once.effort != nil && once.effort != run.effort) { return false }
         return !withImages || vision(run.model) == true
     }
@@ -319,11 +319,10 @@ final class ModelMenu {
         let state = body.state, editor = body.editor
         let choice = once ?? selected
         let current = choice.flatMap { option($0.model) }
-        let hub = state.service?.canConfigureModels == true && owner?.supportsModelCenter == true
+        let hub = state.service?.workspace != nil && owner?.supportsModelCenter == true
         editor.badge = ModelBadge(provider: current?.provider,
             preset: hub ? directory?.modified ?? directory?.active ?? "预设" : nil,
             modified: directory?.modified != nil, selectable: !saving && !options.isEmpty)
-        let requiresCatalog = project
         editor.modelReady = !saving && (!requiresCatalog || current != nil)
         editor.attachments.visionUnknown = requiresCatalog && current?.vision == nil
         if requiresCatalog { editor.attachments.vision = current?.vision == true }
@@ -339,10 +338,14 @@ final class ModelMenu {
         } else {
             editor.showModel(once.map { caption($0) + " · 本轮" })
         }
-        if project, let live = state.active, live.state.inFlight, let model = live.model {
-            body.status.modelName("项目 · " + caption(.init(model: model, effort: live.effort)))
-        } else if project, let selected {
-            body.status.modelName("项目 · " + caption(selected))
+        if !state.connected || state.selected == session?.selection && !state.loading &&
+            (!requiresCatalog || catalog != nil || update == nil) {
+            editor.finishSessionTools()
+        }
+        if requiresCatalog, let live = state.active, live.state.inFlight, let model = live.model {
+            body.status.modelName(caption(.init(model: model, effort: live.effort)))
+        } else if requiresCatalog, let selected {
+            body.status.modelName(caption(selected))
         }
     }
 }

@@ -5,7 +5,6 @@ import { createServer } from "node:net";
 import {
   chmodSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdtempSync,
   readdirSync,
@@ -18,79 +17,65 @@ import {
 import { join } from "node:path";
 import { acquire, childEnv, credential } from "../profile.ts";
 import { alive, until } from "./fixture.ts";
-import { attach, errorReply, instance, launch, preloadSdk, redirectSdk, start, streamReply, withModel, withPrivateProfile } from "./host.ts";
+import { attach, instance, launch, preloadSdk, redirectSdk, seedCredentials, start, stopPrivateService, streamReply, withModel, withPrivateProfile } from "./host.ts";
 import { sample } from "./loopback.ts";
 
-test("M5.1 bind a personal launch to one permitted registry identity", () =>
+test("M5.1 choose an SDK model by its qualified registry identifier", () =>
   withPrivateProfile(async base => {
-    const marker = crypto.randomUUID(), key = join(base.p.root, "kimi.key");
-    const observations: { model: string; source: string | null }[] = [];
+    const marker = crypto.randomUUID(), key = crypto.randomUUID();
+    const requests: { model: string; source: string | null; auth: string | null }[] = [];
     const local = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
       const body = await req.json() as { model: string };
-      observations.push({ model: body.model, source: req.headers.get("source") });
+      requests.push({ model: body.model, source: req.headers.get("source"), auth: req.headers.get("auth") });
       return streamReply(marker);
     } });
+    let peer: Awaited<ReturnType<typeof attach>> | undefined;
     try {
-      const opts = { ...base, port: 0, sdkRoot: redirectSdk(base, local.url, false) };
-      const token = crypto.randomUUID();
-      writeFileSync(key, token, { mode: 0o600 });
-      for (const denied of ["openai/gpt-4", "kimi-code/unlisted", "k3.1-pro", "Kimi K3.1 Pro", "other/k3.1-pro"]) {
-        expect(await launch(opts, ["--personal", denied]).exited).not.toBe(0);
-        expect(existsSync(opts.p.api)).toBe(false);
+      const opts = { ...base, sdkRoot: redirectSdk(base, local.url) };
+      await seedCredentials(opts, [{ provider: "kimi-code", key }]);
+      await start(opts);
+      peer = await attach(opts, "a", ["desktop", "models"]);
+      const menu = await peer.rpc<{ items: { id: string }[] }>("models.list", { conversation: "a" }, 11000);
+      const pro = "kimi-code/k3.1-pro", flash = "kimi-code/k3.2-flash";
+      expect(menu.items.map(row => row.id)).toEqual(expect.arrayContaining([pro, flash]));
+      expect(JSON.stringify(menu)).not.toContain(key);
+      for (const model of ["other/k3.1-pro", "kimi-code/unlisted", "Kimi K3.1 Pro"]) {
+        await expect(peer.rpc("models.choose", { conversation: "a", model })).rejects.toThrow("not_configured");
       }
-      const args = ["--personal", "kimi-code/k3.1-pro"];
-      expect(await launch(opts, args).exited).toBe(0);
-      const peer = await attach(opts, "a", ["desktop", "models"]);
-      const catalog = await peer.rpc<{ items: object[] }>("models.list", { conversation: "a" });
-      expect(catalog.items).toMatchObject([{ id: "k3.1-pro", provider: "kimi-code", vision: true, tools: true }]);
-      expect(JSON.stringify(catalog)).not.toContain(token);
-      expect(await launch(opts, ["--personal", "kimi-code/k3.2-flash"]).exited).not.toBe(0);
-      expect(observations).toHaveLength(0);
-      await peer.wait((await peer.submit("probe " + crypto.randomUUID())).id);
+      expect(requests).toHaveLength(0);
+      await peer.rpc("models.choose", { conversation: "a", model: pro });
+      await peer.wait((await peer.submit("核对 SDK 模型 " + crypto.randomUUID())).id);
       expect((await peer.page()).items.at(-1)?.text).toBe(marker);
-      unlinkSync(key);
-      expect(await peer.rpc("models.list")).toEqual({ items: [], model: "" });
-      await expect(peer.submit("revoked")).rejects.toThrow("not_configured");
-      expect(observations).toEqual([{ model: "k3.1-pro", source: "https://api.kimi.com/coding/v1/messages" }]);
-      peer.close();
-    } finally { local.stop(true); }
+      expect(requests).toEqual([{ model: "k3.1-pro", source: "https://api.kimi.com/coding/v1/messages",
+        auth: Bun.hash("Bearer " + key).toString() }]);
+    } finally { peer?.close(); local.stop(true); }
   }), 30000);
 
-test("select the allowed Pro preset without reusing a Flash service", () =>
+test("use the SDK default role without changing the service identity", () =>
   withPrivateProfile(async opts => {
     const key = crypto.randomUUID(), answer = "PRO_" + crypto.randomUUID();
-    const requests: { model: string; source: string | null }[] = [];
-    const local = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const body = await request.json() as { model: string };
-        requests.push({ model: body.model, source: request.headers.get("source") });
-        return streamReply(answer);
-      },
-    });
+    const requests: string[] = [];
+    const local = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      requests.push((await req.json() as { model: string }).model);
+      return streamReply(answer);
+    } });
+    let peer: Awaited<ReturnType<typeof attach>> | undefined;
     try {
-      const sdkRoot = redirectSdk(opts, local.url, false);
-      writeFileSync(join(opts.p.root, "kimi.key"), key, { mode: 0o600 });
-      const enabled = { ...opts, port: 0, sdkRoot };
-      const child = launch(enabled, ["--personal", "kimi-code/k3.1-pro"]);
-      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
-      const peer = await attach(opts, "a");
-      expect(await peer.rpc("service.info")).toMatchObject({ model: "Kimi K3.1 Pro", project: true });
-      expect(await launch(enabled, ["--personal"]).exited).not.toBe(0);
-      const task = await peer.submit("核对 Kimi 联调模型");
-      await peer.wait(task.id);
-      expect(requests).toEqual([{ model: "k3.1-pro", source: "https://api.kimi.com/coding/v1/messages" }]);
+      const enabled = { ...opts, sdkRoot: redirectSdk(opts, local.url) };
+      await seedCredentials(enabled, [{ provider: "kimi-code", key }]);
+      writeFileSync(join(opts.p.agent, "config.yml"), "modelRoles:\n  default: kimi-code/k3.1-pro\n", { mode: 0o600 });
+      const ready = await start(enabled);
+      peer = await attach(opts, "a");
+      expect(await peer.rpc("service.info", {}, 11000)).toMatchObject({ model: "K3.1 Pro", workspace: opts.p.workspace });
+      expect(await start(enabled)).toEqual(ready);
+      await peer.wait((await peer.submit("核对 SDK 默认角色")).id);
+      expect(requests).toEqual(["k3.1-pro"]);
       expect((await peer.page()).items.at(-1)?.text).toBe(answer);
-      peer.close();
-    } finally {
-      local.stop(true);
-    }
+    } finally { peer?.close(); local.stop(true); }
   }), 30000);
 
 test("discover one private service without implicitly enabling a model", () =>
   withPrivateProfile(async (opts) => {
-    writeFileSync(join(opts.p.root, "kimi.key"), crypto.randomUUID(), { mode: 0o600 });
     const [a, b] = await Promise.all([start(opts), start(opts)]);
     expect(a).toEqual({ version: 1, epoch: 1 });
     expect(b).toEqual(a);
@@ -110,219 +95,93 @@ test("discover one private service without implicitly enabling a model", () =>
     peer.close();
   }));
 
-test("keep local model selection explicit and reject unsafe or revoked credentials", () =>
-  withPrivateProfile(async (opts) => {
+test("reject obsolete startup arguments and reuse one unconfigured service", () =>
+  withPrivateProfile(async opts => {
     const { p } = opts;
-    const key = join(p.root, "kimi.key"), other = join(p.root, "other");
-    expect(await launch(opts, ["--loopback", "--personal"]).exited).not.toBe(0);
-    expect(await launch(opts, ["--personal"]).exited).not.toBe(0);
-    const enabled = { ...opts, port: 0 };
-    const child = launch(enabled, ["--personal"]);
-    expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
+    const failure = Bun.spawn([
+      process.execPath, "--no-env-file", "--no-install", join(import.meta.dir, "../host/main.ts"), "--loopback",
+    ], { cwd: p.workspace, env: childEnv(opts), stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    expect(await failure.exited, await new Response(failure.stderr).text()).not.toBe(0);
+    expect(existsSync(p.api)).toBe(false);
+    const ready = await start(opts);
+    expect(await start(opts)).toEqual(ready);
     const peer = await attach(opts);
-    const disabled = async () => {
-      expect(await peer.rpc("service.info")).toMatchObject({ configured: false, running: false });
-      await expect(peer.submit("本轮不可投递")).rejects.toThrow("not_configured");
-    };
-    await disabled();
-    writeFileSync(key, "", { mode: 0o600 });
-    await disabled();
-    writeFileSync(key, "x".repeat(514));
-    await disabled();
-    writeFileSync(key, crypto.randomUUID());
-    chmodSync(key, 0o644);
-    await disabled();
-    chmodSync(key, 0o600);
-    linkSync(key, other);
-    await disabled();
-    unlinkSync(key);
-    symlinkSync(other, key);
-    await disabled();
-    unlinkSync(key);
-    renameSync(other, key);
-    expect(await peer.rpc("service.info")).toMatchObject({ configured: true, model: "Kimi K3.2 Flash", project: true });
-    expect(await launch(opts, ["--loopback"]).exited).not.toBe(0);
-    expect(await launch(opts).exited).not.toBe(0);
-    unlinkSync(key);
-    await disabled();
-    expect(await peer.rpc("runs.list")).toEqual([]);
-    expect(existsSync(p.internal)).toBe(false);
-    peer.close();
+    try {
+      expect(await peer.rpc("service.info")).toMatchObject({ configured: false, running: false, workspace: p.workspace });
+      await expect(peer.submit("无模型时不可投递")).rejects.toThrow("not_configured");
+      expect(await peer.rpc("runs.list")).toEqual([]);
+      expect(existsSync(join(p.bot, "domain"))).toBe(false);
+      expect(existsSync(p.internal)).toBe(false);
+    } finally { peer.close(); }
   }));
 
-test("send a private chat through the pinned Kimi model at the isolated transport boundary", () =>
-  withPrivateProfile(async (opts) => {
-    const { p } = opts;
+test("send and reopen a Kimi conversation through the SDK", () =>
+  withPrivateProfile(async base => {
+    const { p } = base;
     const key = crypto.randomUUID(), answer = crypto.randomUUID(), resumed = crypto.randomUUID();
-    const absolute = join(p.temp, "absolute.txt");
-    const prompt = "/skill:demo @AGENTS.md @../kimi.key @s:provider-key @" + absolute + " " + crypto.randomUUID();
-    const followup = "!touch live-command @AGENTS.md";
-    const privateText = crypto.randomUUID(), nextKey = crypto.randomUUID();
-    const pause = Promise.withResolvers<void>();
+    const prompt = "核对普通入口 " + crypto.randomUUID();
+    const instructions = "工作区规则 " + crypto.randomUUID();
     const requests: { source: string | null; auth: string | null; body: string }[] = [];
     const local = Bun.serve({
       hostname: "127.0.0.1", port: 0,
       async fetch(req) {
         if (req.headers.has("authorization") || req.headers.has("x-api-key")) return new Response(null, { status: 400 });
         requests.push({ source: req.headers.get("source"), auth: req.headers.get("auth"), body: await req.text() });
-        if (requests.length === 9) await pause.promise;
-        if (requests.length >= 9 && requests.length <= 11) return streamReply(resumed);
-        if (requests.length === 2) return errorReply("api_error", nextKey, 503);
-        if (requests.length === 4) return errorReply("overloaded_error", nextKey);
-        if (requests.length === 5) return streamReply("");
-        if (requests.length === 6) return streamReply({ type: "redacted_thinking", data: "hidden" });
-        if (requests.length === 7 || requests.length === 8) return streamReply(resumed);
-        if (requests.length > 2) return errorReply("authentication_error", nextKey, 401);
-        return streamReply(answer, " " + key.slice(0, 17), key.slice(17));
+        return streamReply(requests.length === 1 ? answer : resumed);
       },
     });
+    const options = { ...base, sdkRoot: redirectSdk(base, local.url) };
+    let peer: Awaited<ReturnType<typeof attach>> | undefined;
     try {
-      const sdkRoot = redirectSdk(opts, local.url);
-      const workspaceFile = join(p.workspace, ":memory:");
-      writeFileSync(workspaceFile, privateText);
-      chmodSync(workspaceFile, 0o400);
-      writeFileSync(join(p.workspace, "AGENTS.md"), privateText);
-      writeFileSync(absolute, privateText);
-      writeFileSync(join(p.agent, "models.yml"), JSON.stringify({
-        providers: { "kimi-code": { baseUrl: local.url + privateText } },
-      }));
-      writeFileSync(join(p.root, "kimi.key"), key + "\n", { mode: 0o600 });
-      const child = launch({ ...opts, port: 0, sdkRoot }, ["--personal"]);
-      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
-      const peer = await attach(opts, "a");
-      const hold = join(sdkRoot, "registration");
-      const cancelled = await peer.submit("待撤回");
-      try {
-        await until(() => existsSync(hold), 10000, "SDK registration");
-        expect((await peer.get(cancelled.id)).state).toBe("running");
-        expect(await peer.rpc("runs.cancel", { id: cancelled.id })).toMatchObject({ state: "cancelling" });
-        const before = readdirSync(p.sessions);
-        const rejectedProfile = await attach(opts, "bad");
-        writeFileSync(join(p.root, "kimi.key"), "wrong\n" + key);
-        const invalid = await rejectedProfile.submit("无效格式", "bad");
-        await rejectedProfile.wait(invalid.id, "failed");
-        expect(readdirSync(p.sessions)).toEqual(before);
-        rejectedProfile.close();
-        writeFileSync(join(p.root, "kimi.key"), key + "\n");
-      } finally {
-        if (existsSync(hold)) unlinkSync(hold);
-      }
-      const state = await until(async () => {
-        const { state } = await peer.get(cancelled.id);
-        return state !== "cancelling" && state;
-      });
-      expect({ state, posts: requests.length }).toEqual({ state: "cancelled", posts: 0 });
-      expect((await peer.page()).items).toEqual([]);
-      const turn = await peer.submit(prompt);
-      await peer.wait(turn.id);
-      const visible = (await peer.page()).items.map((m) => m.text);
-      expect(visible[0]).toBe(prompt);
-      const deltas = peer.frames.filter((f) => f.method === "message.delta").map((f) => f.params?.text).join("");
-      for (const text of [visible[1]!, deltas]) {
-        expect(text).toContain(answer);
-        expect(text.includes(key)).toBe(false);
-      }
+      await seedCredentials(options, [{ provider: "kimi-code", key }]);
+      writeFileSync(join(p.workspace, "AGENTS.md"), instructions);
+      writeFileSync(join(p.agent, "config.yml"), "modelRoles:\n  default: kimi-code/k3.2-flash:high\n", { mode: 0o600 });
+      await start(options);
+      peer = await attach(options, "a", ["desktop", "models", "tools"]);
+      await peer.wait((await peer.submit(prompt)).id);
+      expect((await peer.page()).items.at(-1)?.text).toBe(answer);
       expect(requests).toHaveLength(1);
-      const { source, auth, body } = requests[0]!;
-      expect(source?.split("?")[0]).toBe("https://api.kimi.com/coding/v1/messages");
-      expect(auth).toBe(Bun.hash("Bearer " + key).toString());
-      expect(JSON.parse(body)).toMatchObject({
-        model: "k3.2-flash", thinking: { type: "adaptive" }, output_config: { effort: "high" }, stream: true,
-      });
-      expect(JSON.parse(body).tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["read", "bash", "edit", "write"]));
-      expect(JSON.stringify(JSON.parse(body).system ?? [])).toContain(privateText);
-      expect(body).toContain(prompt);
-      expect(body).not.toContain("待撤回");
-      expect(body.replace(prompt, "").includes(key)).toBe(false);
-      writeFileSync(join(p.root, "kimi.key"), nextKey);
-      const rejected = await peer.submit(followup);
-      await peer.wait(rejected.id, "uncertain");
-      expect(requests).toHaveLength(2);
-      expect(requests[1]?.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
-      for (const turn of [prompt, answer, followup]) expect(requests[1]?.body).toContain(turn);
-      for (const word of [key, nextKey]) expect(requests[1]?.body.replace(prompt, "").includes(word)).toBe(false);
-      for (const cwd of [p.workspace, p.home]) expect(existsSync(join(cwd, "live-command"))).toBe(false);
-      expect(JSON.stringify(await peer.page()).includes(nextKey)).toBe(false);
-      for (const conversation of ["unauthorized", "overloaded", "empty", "private-only"]) {
-        const other = await attach(opts, conversation);
-        const run = await other.submit(conversation, conversation);
-        await other.wait(run.id, "uncertain");
-        expect(requests.at(-1)?.body).toContain(conversation);
-        expect(requests.at(-1)?.body.includes(answer)).toBe(false);
-        other.close();
-      }
-      expect(requests).toHaveLength(6);
-      const id = rejected.id;
-      const { token } = await peer.rpc<{ token: string }>("runs.review", { id });
-      await peer.rpc("runs.resolve", { id, token, request: crypto.randomUUID(), action: "retry", acceptReplayRisk: true });
-      await peer.wait(id);
-      expect((await peer.page()).items.at(-1)?.text).toBe(resumed);
-      expect(requests.at(-1)?.body).toContain(followup);
-      expect(requests.at(-1)?.body).toContain(answer);
-      const selected = await attach(opts, "photo");
-      const part = upload(photo(32), "photo");
-      const send = { conversation: "photo", request: part.request, text: "只识别选择的图片", images: [part.sha256],
-        chips: [{ offset: 8, length: 0, label: "〔图片 #7〕", imageIndex: 0 }] };
-      await selected.rpc("attachments.put", part);
-      expect(requests).toHaveLength(7);
-      const imageRun = await selected.rpc<{ id: string }>("runs.submit", send);
-      await selected.wait(imageRun.id);
-      const last = requests.at(-1)!.body;
-      expect(last.includes(part.data)).toBe(true);
-      expect(JSON.parse(last).messages.at(-1).content.some((part: { text?: string }) => part.text === send.text + '<IMG id="1" size="32x32"/> ')).toBe(true);
-      expect(last.includes("〔图片") || last.includes("ompBotPromptChips") || last.includes("file://")).toBe(false);
-      expect(last.includes(prompt)).toBe(false);
-      await selected.rpc("attachments.put", part);
-      expect(await selected.rpc("runs.submit", send)).toMatchObject({ duplicate: true, id: imageRun.id });
-      const other = upload(photo(32), "photo");
-      await selected.rpc("attachments.put", other);
-      await expect(selected.rpc("runs.submit", { ...send, images: [other.sha256] })).rejects.toThrow("conflict");
-      selected.close();
-      const during = await attach(opts, "delivery", ["desktop", "queue"]);
-      const main = await during.submit("原始请求", "delivery");
-      await until(() => requests.length === 9);
-      const next = "插话继续", after = "结束后发送";
-      for (const [mode, text] of [["steer", next], ["followUp", after]] as const) {
-        await during.rpc("queue.add", { conversation: "delivery", request: mode, text, mode });
-      }
-      const steering = await during.rpc<{ id: string }>("runs.lookup", { request: "steer" });
-      await during.event("run.changed", f => f.params?.id === steering.id && f.params.reason === "steer_queued");
-      expect(requests).toHaveLength(9);
-      pause.resolve();
-      await during.wait(main.id);
-      for (const request of ["steer", "followUp"]) {
-        const current = await during.rpc<{ id: string }>("runs.lookup", { request });
-        await during.wait(current.id);
-      }
-      expect(requests).toHaveLength(11);
-      expect(requests[9]?.body).toContain(next);
-      expect(requests[9]?.body).not.toContain(after);
-      expect(requests[10]?.body).toContain(after);
-      for (const message of requests.slice(8)) {
-        expect(message.auth).toBe(Bun.hash("Bearer " + nextKey).toString());
-        expect(message.body.includes(key) || message.body.includes(nextKey)).toBe(false);
-      }
-      during.close();
-      for (const req of requests) expect(req.body.includes(key) || req.body.includes(nextKey)).toBe(false);
-      await peer.rpc("service.stop");
+      const first = JSON.parse(requests[0]!.body);
+      expect(first).toMatchObject({ model: "k3.2-flash", thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+      expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["read", "bash", "edit", "write"]));
+      expect(JSON.stringify(first.system)).toContain(instructions);
+      expect(requests[0]!.body).toContain(prompt);
+
+      writeFileSync(join(options.p.agent, "config.yml"), "images:\n  noAutoResize: true\n", { mode: 0o600 });
+      const selected = await attach(options, "photo", ["desktop", "models", "tools"]);
+      try {
+        const part = upload(photo(32), "photo");
+        const send = { conversation: "photo", request: part.request, text: "只识别选择的图片", images: [part.sha256],
+          chips: [{ offset: 8, length: 0, label: "〔图片 #7〕", imageIndex: 0 }] };
+        await selected.rpc("attachments.put", part);
+        const imageRun = await selected.rpc<{ id: string }>("runs.submit", send);
+        await selected.wait(imageRun.id);
+        const last = requests[1]!.body;
+        expect(last).toContain(part.data);
+        expect(last).not.toContain(prompt);
+        expect(JSON.parse(last).messages.at(-1).content.some((block: { text?: string }) =>
+          block.text?.includes('<IMG id="1" size="32x32"/>'))).toBe(true);
+        await selected.rpc("attachments.put", part);
+        expect(await selected.rpc("runs.submit", send)).toMatchObject({ duplicate: true, id: imageRun.id });
+        expect(requests).toHaveLength(2);
+      } finally { selected.close(); }
+
       peer.close();
-      await until(() => !existsSync(p.api) && !existsSync(p.internal), 12000, "isolated Kimi service exit");
-      expect(requests.map((r) => r.source?.split("?")[0])).toEqual(Array(11).fill("https://api.kimi.com/coding/v1/messages"));
-      expect(readFileSync(workspaceFile, "utf8")).toBe(privateText);
-      for (const base of [p.bot, p.agent, p.home, p.temp]) {
-        for (const path of readdirSync(base, { recursive: true, encoding: "utf8" })) {
-          const file = join(base, path);
-          if (lstatSync(file).isFile()) {
-            const bytes = readFileSync(file);
-            expect(bytes.includes(key) || bytes.includes(nextKey), path).toBe(false);
-          }
-        }
+      await stopPrivateService(options);
+      await start(options);
+      peer = await attach(options, "a", ["desktop", "models", "tools"]);
+      const followup = "重开后继续 " + crypto.randomUUID();
+      await peer.wait((await peer.submit(followup)).id);
+      expect((await peer.page()).items.at(-1)?.text).toBe(resumed);
+      expect(requests).toHaveLength(3);
+      for (const text of [prompt, answer, followup]) expect(requests[2]!.body).toContain(text);
+      for (const request of requests) {
+        expect(request.source?.split("?")[0]).toBe("https://api.kimi.com/coding/v1/messages");
+        expect(request.auth).toBe(Bun.hash("Bearer " + key).toString());
+        expect(request.body).not.toContain(key);
       }
-    } finally {
-      pause.resolve();
-      local.stop(true);
-    }
-  }));
+    } finally { peer?.close(); local.stop(true); }
+  }), 60000);
 
 test("never report ready for a competing workspace during first launch", () =>
   withPrivateProfile(async (opts) => {
@@ -333,7 +192,7 @@ test("never report ready for a competing workspace during first launch", () =>
     const lease = acquire(opts.p, "host")!;
     expect(lstatSync(lock).mode & 0o777).toBe(0o600);
     const a = launch(opts);
-    const b = launch(opts, ["--browse"], { V5_WORKSPACE: other });
+    const b = launch(opts, { V5_WORKSPACE: other });
     try {
       await Bun.sleep(250);
       expect([a.exitCode, b.exitCode]).toEqual([null, null]);
@@ -396,7 +255,7 @@ test("refuse competing identities and incompatible versions without replacing a 
       writeFileSync(token, "e".repeat(64));
       expect(await launch(opts).exited).not.toBe(0);
       writeFileSync(token, secret);
-      expect(await launch(opts, ["--browse"], { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
+      expect(await launch(opts, { V5_WORKSPACE: p.temp }).exited).not.toBe(0);
       writeFileSync(marker, JSON.stringify({ ...original, version: 99 }));
       expect(await launch(opts).exited).not.toBe(0);
     } finally {
@@ -630,10 +489,12 @@ test(
         lab.options.idleMs = 1200;
         lab.options.sdkRoot = preloadSdk(lab.options, `
           import { appendFileSync, existsSync } from "node:fs";
-          const path = import.meta.dir + "/starts";
-          const first = !existsSync(path);
-          appendFileSync(path, first ? "failed;" : "retry;");
-          if (first) process.exit(71);
+          if (process.argv[1]?.endsWith("/runner/main.ts") && process.argv.length === 2) {
+            const path = import.meta.dir + "/starts";
+            const first = !existsSync(path);
+            appendFileSync(path, first ? "failed;" : "retry;");
+            if (first) process.exit(71);
+          }
         `);
       },
     ),
@@ -686,78 +547,44 @@ test(
   30000,
 );
 
-test("fetch Kimi quota only for a negotiated dashboard and never redirect credentials", () =>
+test("read the SDK quota only after negotiating dashboard access", () =>
   withPrivateProfile(async opts => {
     const key = crypto.randomUUID(), secret = crypto.randomUUID(), reset = Date.now() + 5_000_000;
     const received: unknown[] = [];
     const local = Bun.serve({
       hostname: "127.0.0.1", port: 0,
-      async fetch(request) {
-        received.push(await request.json());
-        if (received.length > 1) return new Response(null, { status: 307, headers: { location: "https://invalid.invalid/" } });
-        return Response.json({
-          usage: { limit: 100, remaining: 81, resetTime: reset },
-          limits: [{ detail: { limit: 200, used: 180, resetTime: reset }, window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" } }],
-          private: secret,
-        });
+      async fetch(req) {
+        received.push(await req.json());
+        return Response.json({ usage: { limit: 100, remaining: 81, resetTime: reset }, private: secret });
       },
     });
+    let reader: Awaited<ReturnType<typeof attach>> | undefined, observer: typeof reader;
     try {
       const sdkRoot = preloadSdk(opts, `
         const send = globalThis.fetch;
         globalThis.fetch = (input, init) => {
           const request = new Request(input, init);
-          const seen = {
-            url: request.url, method: request.method, redirect: request.redirect, noBody: request.body === null,
-            headers: [...request.headers.keys()], digest: Bun.hash(request.headers.get("authorization") ?? "").toString(),
-          };
-          return send("${local.url}", { method: "POST", body: JSON.stringify(seen), redirect: "manual" });
+          return send("${local.url}", { method: "POST", body: JSON.stringify({
+            url: request.url, method: request.method, noBody: request.body === null,
+            digest: Bun.hash(request.headers.get("authorization") ?? "").toString(),
+          }) });
         };
       `);
-      const path = join(opts.p.root, "kimi.key");
-      writeFileSync(path, key, { mode: 0o600 });
-      const denied = Bun.spawn([
-        "/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-outbound)",
-        process.execPath, "--no-env-file", "--no-install", "--config=" + join(sdkRoot, "bunfig.toml"),
-        join(import.meta.dir, "../runner/main.ts"), "--dashboard", "--personal",
-      ], { cwd: opts.p.home, env: childEnv({ ...opts, port: 0, sdkRoot }),
-        stdin: new Blob(["[]"]), stdout: "ignore", stderr: "ignore" });
-      expect(await denied.exited).not.toBe(0);
-      const child = launch({ ...opts, port: 0, sdkRoot }, ["--personal"]);
-      expect(await child.exited, await new Response(child.stderr).text()).toBe(0);
-      const reader = await attach(opts, undefined, ["desktop", "usageDashboard"]);
-      const legacy = await attach(opts);
-      const load = (refresh: boolean) => reader.rpc("usage.dashboard", { refresh });
-      try {
-        expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
-        expect(received).toHaveLength(0);
-        const view = await load(false);
-        expect(view).toMatchObject({
-          quotaStatus: "available", providers: [{ provider: "kimi-code", windows: [
-            { label: "Weekly limit", fraction: 0.19, resetAt: reset },
-            { label: "5h limit", fraction: 0.9, resetAt: reset },
-          ] }], totalRequests: 0, models: [],
-        });
-        for (const word of [secret, key, opts.p.root]) expect(JSON.stringify(view).includes(word)).toBe(false);
-        await expect(legacy.rpc("usage.dashboard", { refresh: true })).rejects.toThrow("capability_required");
-        expect(await load(false)).toMatchObject({ quotaStatus: "available" });
-        expect(received).toHaveLength(1);
-        expect(existsSync(join(opts.p.agent, "kimi-device-id"))).toBe(false);
-        chmodSync(path, 0o400);
-        expect(await load(false)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
-        expect(received).toHaveLength(1);
-        chmodSync(path, 0o600);
-        expect(await load(true)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
-        expect(received).toHaveLength(2);
-        unlinkSync(path);
-        expect(await load(false)).toMatchObject({ quotaStatus: "unavailable", providers: [] });
-        expect(received).toHaveLength(2);
-        for (const probe of received) expect(probe).toEqual({
-          url: "https://api.kimi.com/coding/v1/usages", method: "GET", redirect: "error", noBody: true,
-          headers: ["authorization"], digest: Bun.hash("Bearer " + key).toString(),
-        });
-        expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
-        expect(await reader.rpc("sessions.list")).toEqual([]);
-      } finally { reader.close(); legacy.close(); }
-    } finally { local.stop(true); }
+      const options = { ...opts, sdkRoot };
+      await seedCredentials(options, [{ provider: "kimi-code", key }]);
+      await start(options);
+      reader = await attach(options, undefined, ["desktop", "usageDashboard", "usageDetails"]);
+      observer = await attach(options);
+      expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
+      await expect(observer.rpc("usage.dashboard", { refresh: true })).rejects.toThrow("capability_required");
+      expect(received).toHaveLength(0);
+      const view = await reader.rpc("usage.dashboard", { refresh: true, details: true });
+      expect(view).toMatchObject({ quotaStatus: "available", details: { accountQuotas: [{
+        provider: "kimi-code", report: { limits: [expect.objectContaining({ remaining: 81, resetAt: reset })] },
+      }] } });
+      expect(received).toEqual([{ url: "https://api.kimi.com/coding/v1/usages", method: "GET", noBody: true,
+        digest: Bun.hash("Bearer " + key).toString() }]);
+      for (const word of [secret, key, opts.p.root]) expect(JSON.stringify(view)).not.toContain(word);
+      expect(await reader.rpc("service.info")).toMatchObject({ running: false, active: 0 });
+    } finally { reader?.close(); observer?.close(); local.stop(true); }
   }), 30000);

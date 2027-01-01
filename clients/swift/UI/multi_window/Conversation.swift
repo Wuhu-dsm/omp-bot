@@ -38,8 +38,9 @@ final class Conversation {
     private var cursor: String?
     private var loaded = false
     private var reading = false
-    private var pendingPreview: (anchor: String, restoring: Bool)?
+    private var pendingPreview: (anchor: String?, restoring: Bool)?
     private var previewTask: Task<Void, Never>?
+    private var probedHistoryTail = false
     private var refreshedPreview: (writer: String, tail: String)?
     private(set) var lines = [TranscriptLine]()
     private(set) var canReadMore = false
@@ -67,6 +68,7 @@ final class Conversation {
         }
         if changed {
             pendingPreview = nil
+            probedHistoryTail = false
             pages = []
             cursor = nil
             loaded = false
@@ -79,6 +81,14 @@ final class Conversation {
                 // Paint the bounded preview immediately, then resolve recent media and large replies.
                 pendingPreview = (recent.id, false)
             }
+        }
+        // A snapshot contains dialogue only. On cold open, one history page
+        // recovers short tool-only turns and standalone executions as well.
+        let runningHere = session.active?.conversation == name && session.active?.state.inFlight == true
+        if pendingPreview == nil, !loaded, !probedHistoryTail, !runningHere, name != nil,
+           snapshot.version != nil, session.historyReady {
+            probedHistoryTail = true
+            pendingPreview = (nil, false)
         }
         if let pendingPreview, previewTask == nil, session.historyReady {
             previewTask = Task { [weak self, weak session, weak transcript] in
@@ -119,15 +129,16 @@ final class Conversation {
         }
         if let name {
             for i in lines.indices where !lines[i].images.isEmpty && lines[i].imageNames.isEmpty {
-                lines[i].imageNames = titles.names(conversation: name, entry: lines[i].id, chips: lines[i].chips)
+                lines[i].imageNames = titles.names(conversation: name, chips: lines[i].chips)
             }
         }
         let historyCalls = Set(lines.compactMap { $0.operation?.call })
-        for event in session.tools where !historyCalls.contains(event.toolCallId) {
+        let visibleTools = session.tools.filter { !historyCalls.contains($0.toolCallId) }.map { event in
             let id = "tool-" + event.id + "-" + event.toolCallId
-            lines.append(TranscriptLine(id: id, role: "toolResult", text: "调用编号 " + event.toolCallId,
-                                        thinking: nil, operation: ToolRow(event)))
+            return TranscriptLine(id: id, role: "toolResult", text: "",
+                                  thinking: nil, operation: ToolRow(event))
         }
+        lines.append(contentsOf: visibleTools)
         var streamingID: String?
         var live = session.streaming, summary = session.streamingSummary
         if session.loading, state == .completed || state == .cancelled,
@@ -136,7 +147,8 @@ final class Conversation {
             summary = last.thinking
         }
         let hasText = live.contains { !$0.isWhitespace } || summary != nil
-        let awaiting = session.connected && session.approval == nil && !hasText &&
+        let toolsInFlight = visibleTools.contains { $0.operation?.active == true }
+        let awaiting = session.connected && session.approval == nil && !hasText && !toolsInFlight &&
             (pending || state == .queued || state == .preparing || state == .running)
         if let run = session.active, hasText,
            run.state.inFlight || run.state == .cancelled || finishing,
@@ -163,9 +175,9 @@ final class Conversation {
         try await load(session, all: all)
     }
 
-    private func loadPreview(_ session: DesktopSession, through anchor: String) async {
+    private func loadPreview(_ session: DesktopSession, through anchor: String?) async {
         do {
-            try await load(session, through: anchor)
+            try await load(session, through: anchor, recentOnly: anchor == nil)
         } catch {
             guard !Task.isCancelled else { return }
             guard case ClientError.service("stale_version") = error, let run = session.active,
@@ -179,17 +191,19 @@ final class Conversation {
         }
     }
 
-    private func load(_ session: DesktopSession, through anchor: String? = nil, all: Bool = false) async throws {
+    private func load(_ session: DesktopSession, through anchor: String? = nil, all: Bool = false,
+                      recentOnly: Bool = false) async throws {
         guard let id = selected else { return }
         let version = tail.version
         var remaining = lines.count + tail.items.count
         let old = Set(lines.map(\.id))
         repeat {
             try Task.checkCancellation()
-            let result = try await session.history(cursor: cursor, limit: anchor == nil && !all ? nil : 100)
+            let result = try await session.history(cursor: cursor, limit: anchor == nil && !all && !recentOnly ? nil : 100)
             try Task.checkCancellation()
             var extra = [TranscriptLine]()
-            let completed = Set(result.items.compactMap { $0.tool?.call } + pages.compactMap { $0.operation?.call })
+            let representedCalls = Set(result.items.compactMap { $0.tool?.call } +
+                                       pages.compactMap { $0.operation?.call } + session.tools.map(\.toolCallId))
             var expanded = false
             for row in result.items {
                 var body = row.text, summary = row.thinking, parts = row.parts, chips = row.chips
@@ -210,7 +224,7 @@ final class Conversation {
                 var images = [Data]()
                 var indices = [Int]()
                 for part in parts ?? [] {
-                    if part.type == "toolCall", let tool = part.name, !completed.contains(part.id ?? "") {
+                    if part.type == "toolCall", let tool = part.name, !representedCalls.contains(part.id ?? "") {
                         body += (body.isEmpty ? "" : "\n") + "调用工具 · " + tool
                     }
                     guard part.type == "attachment", part.media == "image", let index = part.index else { continue }
@@ -226,12 +240,14 @@ final class Conversation {
                         body += (body.isEmpty ? "" : "\n") + "第 \(index + 1) 张图片不可用"
                     }
                 }
-                let operation = ToolRow(row.tool)
+                let operation = ToolRow(history: row)
                 guard !body.isEmpty || summary != nil || !images.isEmpty || operation != nil else { continue }
                 let prefix = ["user", "assistant"].contains(row.role) || operation != nil ? "" : "历史记录 · "
                 var line = TranscriptLine(id: row.id, role: row.role, text: prefix + body, thinking: summary)
                 line.operation = operation
-                line.category = row.category ?? .markdownText
+                // The journal classifies a mixed assistant entry by its tool call.
+                // Its prose is still an assistant message, separate from tool output.
+                line.category = row.role == "assistant" && !body.isEmpty ? .markdownText : row.category ?? .markdownText
                 line.images = images
                 line.imageIndices = indices
                 line.chips = chips ?? []
@@ -248,7 +264,7 @@ final class Conversation {
             if let anchor {
                 remaining -= result.items.count
                 if remaining <= 0 || extra.contains(where: { $0.id == anchor }) { break }
-            } else if expanded && !all { break }
+            } else if recentOnly || expanded && !all { break }
         } while cursor != nil
     }
 }

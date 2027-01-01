@@ -23,9 +23,10 @@
 
 - **分层**　Swift 原生桌面仅用公开双工 IPC。TypeScript Server 使用 Bun、Zod 和产品 SQLite，独占业务写。独立 Runner 经 `runtime/omp-adapter` 调用 OMP SDK。冷读只用适配包的只读入口，不改业务状态、锁或执行租约，不唤醒 Runner。按[存储与恢复约定](docs/proposals/5.0/ownership.md)保持受理先提交、同会话串行、执行代次隔离、未知结果禁止自动重发。审批归原尝试与调用，切回重新计满 500 ms。首版不接 Bot 或外部网关。
 - **SDK 职责**　能直调就直调。解析、编号、转换和模型语义沿用锁定上游，适配层只做必要的类型、权限与隐私边界转换。[边界情况](docs/manual-acceptance/m3.0/ownership.md#边界情况的处理)先复现并核对上游，优先删掉重复逻辑或纠正调用。禁止为猜测、单个样例或旧版本堆叠特例和兼容路径。用实际输入和下游结果验证。
+- **统一执行**　同一工作区及 SDK 配置始终进入同一会话路径。以锁定 SDK 和 TUI 的实际行为为验收依据。会话分类、环境标签和历史版本不得引出额外的产品执行分支。拆除重复判断或旧入口时直接复用 SDK，缺少 SDK 能力时记录缺口。验收数据与回环由夹具提供。
 - **上游只读**　版本与构建以[上游台账](docs/fork-ledger.md)为准。禁改 `vendor/oh-my-pi`、做补丁或私有上游提交、使用 `runRpcMode` 或改 `gen:rpc`。在独立导出目录用上游 `build:native`，通过 `PI_NATIVES_DIR` 加载。
 - **数据目录**　日用与验收共用同一入口和 SDK 能力。目录仅决定读写哪份数据。账号管理、调度、用量和登录能力直接沿用锁定 SDK。
-- **环境**　新增或下载软件先列名称与来源并等批准。进程启动前使用环境白名单，隔离 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP/TMP` 和缓存。不得触碰真实 `~/.omp/`，不得自动加载环境文件。用户可在本机独立个人域完成已接通的 SDK 浏览器授权。真实供应商联调按[本轮授权](docs/decisions.md#当前交付范围)执行。只交给 Runner 指定的单个凭据，禁止整份导入、记录、提交或打包。门禁和真窗 QA 使用无认证回环。
+- **环境**　新增或下载软件先列名称与来源并等批准。进程启动前使用环境白名单，隔离 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP/TMP` 和缓存。不得触碰真实 `~/.omp/`，不得自动加载环境文件。用户可在本机为指定的 SDK 数据目录完成浏览器授权。真实供应商联调按[本轮授权](docs/decisions.md#当前交付范围)执行。只交给 Runner 指定的单个凭据，禁止整份导入、记录、提交或打包。门禁和真窗 QA 使用无认证回环。
 - **可见界面**　当前只交付 macOS。先看[年糕 B 规格](docs/ui-spec.md#macos-校对顺序)、[交互组件库](docs/ui-signed/niangao/library.html)和[原生组件](docs/macos-components.md)。新 UI 需求先做可交互稿，记录用户确认范围，更新[矩阵](docs/ui-spec.md#原型状态矩阵prototype-gate)、规格和可执行反例，再写原生代码。`Signed` 限已确认的交互，`Inherited` 只允许现有模块复用 B 的外观。旧稿只读封存，静态图和历史验收不得充当现行签收。原型与演示数据不得进入产品。复用 DesktopKit、原生事件、系统字体与等宽代码，纯色层级，只有菜单可模糊。简体中文，复合组件保留图文与操作。复核明暗、空错态、焦点、悬停移出、选中、输入光标、折展中段、快速反向及辅助功能。按[复验流程](docs/testing.md#macos-应用与真窗复验)将同批 WebP 附到验收总表。仅隔离预览抽屉可用系统 WebView，禁止宿主桥与凭据暴露。
 - **真窗**　常规开发和评审不开可见窗口。独立 [QA](.agents/agents/omp-bot-ui-qa.md) 在 L3.5a 核对真实窗口的呈现与交互，在 L3.5b 核对签名包的界面和分发入口。请求、权限、落盘、恢复等业务断言在功能层核对。同一业务用例使用代表性外观，换肤、减动和缩放复用同一界面状态。[分层取证](docs/testing.md#功能验证与界面校对)记录同候选来源。L4 仅保留中文 IME 候选、跨屏 DPI、高刷主观流畅度和托盘物理手感。
 - **精简与实测**　生产源码超 500 行告警、超 800 行阻断。禁新增顶层脚本、`prove_*` / `check_*` / `verify_*` 或 `experiments/`。L3 产品冒烟最多三条。Windows 内存按 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet` 分列，禁估算、插值或用 GC 低点代替稳态。

@@ -26,7 +26,7 @@ final class RailAction: Action {
     init(_ look: DesktopAppearance, _ icon: NianGaoIcon, _ label: String) {
         glyph = NianGaoRailIcon(icon, look)
         hintText = label
-        size = icon == .chat || icon == .search ? 32 : 24
+        size = 24
         super.init(look, label)
         wantsLayer = true
         addSubview(glyph)
@@ -108,31 +108,33 @@ final class RailAction: Action {
 }
 
 final class NavigationRail: TitleStrip {
-    let avatar: CatboyView
     let hint: RailHint
-    let chat, search, activity, aside, compose, settings: RailAction
+    let chat, search, activity: RailAction
+    let theme, more: Action
     private let look: DesktopAppearance
     private let border = Plane()
+    var portraitFrame: NSRect { .init(x: bounds.midX - 24, y: portraitTop, width: 48, height: 48) }
     var portraitTop: CGFloat = 36 {
         didSet { if portraitTop != oldValue { needsLayout = true } }
     }
 
     init(_ look: DesktopAppearance) {
         self.look = look
-        avatar = CatboyView(look)
         hint = RailHint(look)
         chat = RailAction(look, .chat, "对话")
         search = RailAction(look, .search, "搜索会话 ⌘K")
         activity = RailAction(look, .activity, "动态")
-        aside = RailAction(look, .prChat, "侧边聊天")
-        compose = RailAction(look, .compose, "新建会话")
-        settings = RailAction(look, .gear, "设置")
+        theme = Action(look, "切换明暗主题")
+        more = RailMenuAction(look, "更多选项")
         super.init(frame: .zero)
         wantsLayer = true
         border.wantsLayer = true
         border.passesClicks = true
-        install(border, avatar, chat, search, activity, aside, compose, settings)
-        for button in [chat, search, activity, aside, compose, settings] { button.hint = hint }
+        install(border, chat, search, activity, theme, more)
+        theme.radius = 22
+        more.radius = 22
+        theme.perform = { [weak look] in look?.toggleTheme() }
+        for button in [chat, search, activity] { button.hint = hint }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -140,24 +142,42 @@ final class NavigationRail: TitleStrip {
     func apply() {
         layer?.backgroundColor = look.palette.stock.cgColor
         border.layer?.backgroundColor = look.palette.line.cgColor
-        avatar.appearanceChanged()
         hint.apply()
-        for button in [chat, search, activity, aside, compose, settings] { button.refresh() }
+        theme.setAccessibilityValue(look.isDark ? "深色" : "浅色")
+        theme.image = (look.isDark ? NianGaoIcon.sun : .moon).image(look, size: 20)
+        for button in [chat, search, activity] { button.refresh() }
+        more.needsDisplay = true
     }
 
     override func layout() {
         super.layout()
         let height = bounds.height
-        let compact = height < 580
-        avatar.place(bounds.midX - 24, portraitTop, 48, 48)
-        settings.place(bounds.midX - 22, height - (compact ? 51 : 62), 44, 44)
-        let step: CGFloat = compact ? 50 : 56
-        let start = (avatar.frame.maxY + settings.frame.minY - (step * 4 + 44)) / 2
-        for (i, action) in [chat, search, activity, aside, compose].enumerated() {
+        let compact = height < 630
+        more.place(bounds.midX - 22, height - 56, 44, 44)
+        theme.place(bounds.midX - 22, more.frame.minY - (compact ? 48 : 56), 44, 44)
+        let step: CGFloat = compact ? 50 : 58
+        let start = height / 2 - step - 22
+        for (i, action) in [chat, search, activity].enumerated() {
             action.place(bounds.midX - 22, start + CGFloat(i) * step, 44, 44)
         }
         border.place(bounds.width - 1, 0, 1, height)
         hint.align()
+    }
+}
+
+private final class RailMenuAction: Action {
+    override func drawFace(_ dirtyRect: NSRect) {
+        super.drawFace(dirtyRect)
+        colors(theme.palette).ink.setStroke()
+        let lines = NSBezierPath()
+        lines.lineWidth = 1.6
+        lines.lineCapStyle = .round
+        for offset in [-3.5, 3.5] {
+            let y = bounds.midY + offset
+            lines.move(to: CGPoint(x: bounds.midX - 8, y: y))
+            lines.line(to: CGPoint(x: bounds.midX + 8, y: y))
+        }
+        lines.stroke()
     }
 }
 

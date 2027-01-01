@@ -35,11 +35,11 @@ extension Composer {
     }
 
     func insertReference(_ value: String, kind: String, title: String, replacing range: NSRange,
-                         grant: String? = nil, generation: String? = nil) {
+                         generation: String? = nil) {
         guard let reference = PromptReference.selected(kind: kind, title: title, value: value) else { return }
         insertingCompletion = true
         defer { insertingCompletion = false }
-        let selected = PromptReference(kind: reference.kind, title: reference.title, grant: grant, generation: generation)
+        let selected = PromptReference(kind: reference.kind, title: reference.title, generation: generation)
         insertTag(attachments.mention(selected, value: value), replacing: range)
     }
 
@@ -93,16 +93,25 @@ extension Composer {
         }
     }
 
-    @objc func chooseAttachments() {
-        guard let window, input.isEditable, !input.hasMarkedText() else { return }
+    func chooseAttachments() {
+        guard let window, window.attachedSheet == nil, addFile.canDispatch,
+              !isHiddenOrHasHiddenAncestor, input.isEditable, !input.hasMarkedText() else { return }
+        (window.contentView as? Workspace)?.completions.dismiss()
+        let position = pasteLocation()
+        presentFiles(window) { [weak self, weak window] urls in
+            guard let self, let window, self.window === window, !urls.isEmpty else { return }
+            addFiles(urls, at: position)
+        }
+    }
+
+    static func openFiles(in window: NSWindow, completion: @escaping @MainActor ([URL]) -> Void) {
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
         picker.canChooseDirectories = false
         picker.resolvesAliases = false
         picker.prompt = "添加到草稿"
-        let position = pasteLocation()
-        picker.beginSheetModal(for: window) { [weak self] result in
-            if result == .OK { self?.addFiles(picker.urls, at: position) }
+        picker.beginSheetModal(for: window) { result in
+            completion(result == .OK ? picker.urls : [])
         }
     }
 
@@ -160,20 +169,6 @@ extension Composer {
             guard let protection else { askProtection(text, at: position); return }
             switch protection {
             case .cancel: return
-            case .protect(let name):
-                guard name.isEmpty || ProtectedPaste.safeName(name, for: text) else {
-                    if window?.isVisible == true { NSSound.beep() }
-                    return
-                }
-                if attachments.project {
-                    guard let protectPaste else { return }
-                    Task { [weak self] in
-                        if let self { await protectPaste(self, text, name, position) }
-                    }
-                    return
-                }
-                protect(name, remember: !name.isEmpty, at: position)
-                return
             case .original: break
             }
         }
@@ -197,67 +192,23 @@ extension Composer {
     }
 
     var interpreterBlocked: Bool {
-        guard attachments.project && !literalDraft else { return false }
+        guard attachments.workspace != nil && !literalDraft else { return false }
         let text = input.string.drop(while: \.isWhitespace)
         if text.hasPrefix("!") { return true }
         guard text.hasPrefix("$"), let next = text.dropFirst(text.hasPrefix("$$") ? 2 : 1).first else { return false }
         return " \t\r\n".contains(next)
     }
 
-    func bindAliases(_ session: DesktopSession, report: @escaping (String) -> Void) {
-        aliasError = report
-        resolveAlias = { [weak self, weak session] alias in
-            guard let self, let connection = session?.connection else { throw ClientError.disconnected }
-            let selected = session?.selection
-            let page = try await connection.mentions(token: "@", scope: "s",
-                aliases: Array(secretNames.prefix(128)), sessions: [:], protectAlias: alias)
-            guard session?.connection === connection, session?.selection == selected else { throw ClientError.staleSelection }
-            return page
-        }
-    }
-
-    // Keep the original paste outside the async task and the lookup request.
-    private func protect(_ alias: String, remember: Bool, at position: PasteLocation) {
-        pendingAlias?.cancel()
-        pendingAlias = Task { [weak self, resolveAlias] in
-            guard !Task.isCancelled else { return }
-            let page = try? await resolveAlias?(alias)
-            guard let self, !Task.isCancelled, position == pasteLocation(), input.isEditable, !input.hasMarkedText(),
-                  let window, window.firstResponder === input, !window.isVisible || window.isKeyWindow else { return }
-            pendingAlias = nil
-            guard let page, let match = page.protection, match.input == alias,
-                  page.items.count == 1, let item = page.items.first, item.kind == "s", item.title == match.id,
-                  PromptReference.selected(kind: item.kind, title: item.title, value: item.value) != nil else {
-                aliasError?("无法创建密钥引用，原文未粘贴。")
-                return
-            }
-            insertReference(item.value, kind: item.kind, title: item.title, replacing: position.range)
-            if remember { secretAliases.insert(match.id) }
-        }
-    }
-
     private func askProtection(_ text: String, at location: PasteLocation) {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "检测到可能的敏感内容"
-        let notice = attachments.project
-            ? "保护后仅在本次编辑期间可用。原文只在本机内存中处理，模型只接收占位符。"
-            : "保护只插入名称，无法取用原文。原文不会发送或保存。"
-        alert.informativeText = ProtectedPaste.mask(text) + "\n" + notice
-        let field = NSTextField(frame: .init(x: 0, y: 0, width: 292, height: 26))
-        field.font = theme.font(.body)
-        field.placeholderString = "可选名称，留空使用临时引用"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "保护")
+        alert.informativeText = ProtectedPaste.mask(text)
         alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "粘贴原文")
-        alert.beginSheetModal(for: window) { [weak self] reply in
-            let action: ProtectedPaste = switch reply {
-            case .alertFirstButtonReturn: .protect(field.stringValue)
-            case .alertThirdButtonReturn: .original
-            default: .cancel
-            }
-            self?.pasteText(text, protection: action, at: location)
+        alert.addButton(withTitle: "粘贴原文").keyEquivalent = ""
+        alert.beginSheetModal(for: window) { [weak self, weak window] reply in
+            guard reply == .alertSecondButtonReturn, let self, let window, self.window === window else { return }
+            pasteText(text, protection: .original, at: location)
         }
     }
 

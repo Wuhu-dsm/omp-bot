@@ -32,7 +32,7 @@ private struct ModelSurface: View {
                 VStack(spacing: 0) {
                     if desk.loading || desk.page == nil {
                         HStack {
-                            Text(desk.presetMode == nil ? "模型中心" : "模型预设").font(.desktop(.panelTitle))
+                            Text(desk.presetMode == nil ? "模型设置" : "模型预设").font(.desktop(.panelTitle))
                             Spacer()
                             HubClose(title: "关闭") { desk.context.close() }
                         }.padding(14)
@@ -42,7 +42,7 @@ private struct ModelSurface: View {
                     } else if desk.presetMode != nil {
                         PresetEditor(compact: compact, short: area.size.height < 275)
                     } else {
-                        HubPanel(rail: area.size.width >= 990, compact: compact, width: area.size.width)
+                        HubPanel(size: area.size)
                     }
                     if let message = desk.message, desk.strip == nil {
                         HStack(spacing: 7) {
@@ -88,117 +88,137 @@ private struct ModelSurface: View {
     }
 }
 
+/// Size to the actual card, including when the window itself is constrained.
+struct HubLayout {
+    let size: CGSize
+    var short: Bool { size.height < 645 }
+    var stacked: Bool { size.width < 570 }
+    var iconsOnly: Bool { size.width < 800 }
+    var small: Bool { size.width < 905 }
+    var condensed: Bool { size.width < 1010 }
+    var showMetrics: Bool { size.width >= 685 }
+    var roleCount: Int { size.width < 840 ? 0 : condensed ? 1 : 2 }
+    var side: CGFloat {
+        if iconsOnly { return 60 }
+        if small { return size.width >= 840 ? 185 : 162 }
+        return condensed ? 178 : size.width >= 1050 ? 206 : 202
+    }
+    func inspector(assigning: Bool) -> CGFloat {
+        if assigning { return small ? 286 : condensed ? 297 : 345 }
+        if !showMetrics { return 207 }
+        if small { return 232 }
+        return condensed ? 251 : size.width >= 1050 ? 310 : 290
+    }
+    var inset: CGFloat { !showMetrics ? 14 : condensed ? 16 : 20 }
+}
+
 private struct HubPanel: View {
     @EnvironmentObject private var desk: ModelWorkspace
-    let rail, compact: Bool
-    let width: CGFloat
+    let size: CGSize
+    private var layout: HubLayout { HubLayout(size: size) }
+    private var p: Palette { desk.look.palette }
+    private var assigning: Bool { desk.assignment != nil }
     @Namespace private var cursor
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.disabled(assigning).accessibilityHidden(assigning).opacity(assigning ? 0.62 : 1)
             Divider()
-            HStack(spacing: 0) {
-                if rail {
-                    sidebar.frame(width: min(224, width * 0.20))
-                    Divider()
-                }
-                if !compact || !desk.info {
-                    HubBrowserView(compact: compact)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if !compact { Divider() }
-                if !compact || desk.info {
-                    HubDetails()
-                        .frame(width: compact ? nil : min(324, max(278, width * 0.29)))
-                        .frame(maxWidth: compact ? .infinity : nil)
+            GeometryReader { area in
+                if layout.stacked {
+                    VStack(spacing: 0) {
+                        if !assigning && !desk.info { browser; Divider() }
+                        inspector.frame(height: assigning || desk.info ? nil : area.size.height * 0.30)
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        if !desk.info { browser; Divider() }
+                        inspector.frame(width: desk.info ? nil : layout.inspector(assigning: assigning))
+                    }
                 }
             }
+            .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: assigning)
             Divider()
-            HubFooter(width: width)
+            HubFooter(layout: layout)
         }
     }
 
     private var header: some View {
-        let p = desk.look.palette
-        return HStack(spacing: compact ? 8 : 12) {
-            if desk.target != nil {
-                HubAction("返回上一步", icon: "chevron.left", iconOnly: true) { desk.finishPicking() }
-            } else {
-                NianGaoSymbol(.chip, desk.look, size: 20)
-            }
-            Text("模型中心").font(.desktop(.title)).fixedSize()
-            if !rail {
-                Menu {
-                    ForEach(desk.scopeList.indices, id: \.self) { index in
-                        let choice = desk.scopeList[index]
-                        Button {
-                            desk.chooseScope(choice)
-                        } label: {
-                            let label = desk.scopeTitle(choice) + "　" + String(desk.scopeCount(choice))
-                            if choice == desk.scope { Label(label, systemImage: "checkmark") }
-                            else { Text(label) }
-                        }
-                    }
-                } label: {
-                    HStack {
-                        Text(desk.scopeTitle(desk.scope)).lineLimit(1)
-                        Text(String(desk.scopeCount(desk.scope))).monospacedDigit()
-                        Spacer(minLength: 0)
-                        NianGaoSymbol(.down, desk.look, size: 14)
-                    }
-                    .padding(.horizontal, 10).frame(height: 34)
-                    .background(DesktopSurface(palette: p, role: .tile, radius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: DesktopMetrics.controlRadius, style: .continuous)
-                        .strokeBorder(Color(nsColor: p.accent).opacity(desk.rail ? 1 : 0), lineWidth: DesktopStroke.focus))
+        let roles = desk.scope == .roles
+        let count = roles ? desk.rows.filter { if case .role = $0 { return true }; return false }.count : desk.choices.count
+        return HStack(spacing: layout.iconsOnly ? 14 : 22) {
+            HStack(spacing: 11) {
+                if desk.info {
+                    HubAction("返回列表", icon: "chevron.left", iconOnly: true) { desk.info = false }
+                } else if size.width >= 340 {
+                    NianGaoSymbol(.model, desk.look, size: 19)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .frame(width: width < 535 ? 110 : 142).accessibilityLabel("选择模型范围")
+                Text("模型设置").font(.desktop(.title, size: 17)).fixedSize()
             }
-            if desk.scope != .roles {
-                HubInput(field: .search, title: "搜索模型或供应商").frame(maxWidth: 420)
-                    .padding(.leading, rail ? 10 : 0)
-            } else if !compact {
-                Text("角色指派仅限本会话，轮换与备用链由工作区共用").font(.desktop(.caption)).foregroundStyle(Color(nsColor: p.muted)).lineLimit(1)
-            }
-            Spacer(minLength: 0)
+            .padding(.trailing, size.width < 460 ? 0 : 20)
+            .overlay(alignment: .trailing) { if size.width >= 460 { Divider().frame(height: 24) } }
+            HubInput(field: .search, title: roles ? "搜索角色或模型" : "搜索模型", inline: true)
+                .frame(maxWidth: .infinity)
             if !desk.editable && !desk.saving { HubToken(title: "只读") }
             else if desk.draft.dirty { HubToken(title: "未应用", active: true) }
-            if rail { Text(String(desk.scope == .roles ? desk.draft.roles.count : desk.choices.count)).monospacedDigit() }
-            if compact {
-                HubAction(desk.info ? "返回列表" : "查看详情", icon: desk.info ? "list.bullet" : "info.circle", iconOnly: true) {
-                    desk.info.toggle()
-                    desk.field = nil
-                }
+            if !desk.filtering && size.width >= 360 {
+                Text(String(count)).font(.desktop(.label)).monospacedDigit()
+                    .foregroundStyle(Color(nsColor: p.muted)).fixedSize()
+                    .accessibilityLabel(roles ? "\(count) 个角色" : "\(count) 个模型")
             }
-            HubClose(title: "关闭模型中心") { desk.leave() }
         }
-        .padding(.horizontal, compact ? 13 : 20)
-        .frame(height: compact ? 52 : 60)
+        .padding(.horizontal, layout.iconsOnly ? 18 : 23)
+        .frame(height: layout.short ? 51 : 59)
+    }
+
+    private var browser: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: layout.side - 1)
+                .background { DesktopSurface(desk.look, role: .dialog, radius: 0) }
+            Divider()
+            HubBrowserView(layout: layout)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .disabled(assigning).allowsHitTesting(!assigning)
+        .accessibilityHidden(assigning)
+        .opacity(assigning ? 0.62 : 1)
+    }
+
+    @ViewBuilder private var inspector: some View {
+        if let task = desk.assignment {
+            HubAssignmentPane(task: task, short: size.height < 485)
+        } else {
+            HubDetails(layout: layout)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private var sidebar: some View {
-        let p = desk.look.palette
         let all = desk.scopeList
-        let enabled = all.compactMap(\.provider).filter { desk.scopeAuthorized($0) }
-        let others = all.compactMap(\.provider).filter { !desk.scopeAuthorized($0) }
+        let providers = all.compactMap(\.provider)
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     sideRow(.roles).id(0)
                     sideRow(.all).id(1)
                     ForEach([true, false], id: \.self) { available in
-                        let ids = available ? enabled : others
+                        let ids = providers.filter { desk.scopeAuthorized($0) == available }
                         if !ids.isEmpty {
-                            Text(available ? "供应商" : "未登录").font(.desktop(.captionStrong))
+                            Text(available ? "供应商" : "未登录")
+                                .font(.desktop(.captionStrong, size: layout.iconsOnly ? 10 : 12))
                                 .foregroundStyle(Color(nsColor: p.muted))
-                                .padding(.leading, 12).padding(.top, 16).padding(.bottom, 6)
+                                .padding(.leading, layout.iconsOnly ? 0 : 10)
+                                .frame(maxWidth: .infinity, alignment: layout.iconsOnly ? .center : .leading)
+                                .padding(.top, layout.iconsOnly ? 12 : 19).padding(.bottom, 5)
                             ForEach(ids, id: \.self) { id in
-                                sideRow(.provider(id)).id(all.firstIndex(of: .provider(id)) ?? -1)
+                                sideRow(.provider(id), available: available)
+                                    .id(all.firstIndex(of: .provider(id)) ?? -1)
                             }
                         }
                     }
-                }.padding(16)
+                }
+                .padding(.horizontal, layout.small ? 7 : layout.condensed ? 9 : 11)
+                .padding(.vertical, layout.small ? 9 : 14)
                 .animation(desk.look.animatesControls ? DesktopMotion.selection : nil, value: desk.scope)
             }
             .hubObserve(desk.scope) { scope in
@@ -207,31 +227,44 @@ private struct HubPanel: View {
         }
     }
 
-    private func sideRow(_ scope: HubScope) -> some View {
-        let p = desk.look.palette
+    private func sideRow(_ scope: HubScope, available: Bool = true) -> some View {
         let selected = scope == desk.scope
-        let permitted = scope.provider.map { desk.scopeAuthorized($0) } ?? true
+        let name = desk.scopeTitle(scope)
+        let amount = available ? String(desk.scopeCount(scope)) : "未登录"
         return Button {
             desk.chooseScope(scope)
         } label: {
-            HStack(spacing: 6) {
-                if let id = scope.provider { ProviderMark(id: id, size: 20, look: desk.look) }
-                else { Image(systemName: scope == .roles ? "sparkles" : "list.bullet").settingsSymbol() }
-                Text(desk.scopeTitle(scope)).font(.desktop(selected ? .bodyStrong : .body))
-                    .lineLimit(1).minimumScaleFactor(DesktopTextRole.caption.size / DesktopTextRole.labelStrong.size).allowsTightening(true)
-                Spacer(minLength: 3)
-                if scope.provider != nil {
-                    Circle().fill(Color(nsColor: permitted ? p.success : p.line)).frame(width: 6, height: 6)
+            HStack(spacing: layout.condensed ? 7 : 9) {
+                if let id = scope.provider { ProviderMark(id: id, size: 18, look: desk.look) }
+                else {
+                    Group {
+                        if scope == .roles { Image(systemName: "star").font(.desktop(.title)) }
+                        else { NianGaoSymbol(.prList, desk.look, size: 18) }
+                    }
+                        .frame(width: 18, height: 18)
+                        .foregroundStyle(Color(nsColor: selected ? p.accent : p.ink))
                 }
-                if permitted { Text(String(desk.scopeCount(scope))).font(.desktop(.caption)).monospacedDigit().foregroundStyle(Color(nsColor: p.muted)) }
+                if !layout.iconsOnly {
+                    Text(name).font(.desktop(.label, size: layout.condensed ? 12.5 : 13))
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if available {
+                        Text(amount).font(.desktop(.caption)).monospacedDigit().fixedSize()
+                            .foregroundStyle(Color(nsColor: p.muted))
+                    } else {
+                        Circle().strokeBorder(Color(nsColor: p.muted)).frame(width: 7, height: 7)
+                    }
+                }
             }
-            .foregroundStyle(Color(nsColor: permitted ? p.ink : p.secondary))
-            .padding(.horizontal, 8).frame(height: 32)
+            .foregroundStyle(Color(nsColor: available ? p.ink : p.muted))
+            .padding(.horizontal, layout.condensed ? 8 : 10)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .background(HubHighlight(active: selected, namespace: cursor, focused: desk.rail))
-            .contentShape(Rectangle())
         }
         .buttonStyle(DesktopPress(motion: desk.look.animatesControls, palette: p))
+        .disabled(!available).opacity(available || p.highContrast ? 1 : 0.71)
+        .accessibilityLabel(name).accessibilityValue(amount)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(desk.scopeTitle(scope))
+        .help(available ? name : name + " · 未登录")
     }
 }

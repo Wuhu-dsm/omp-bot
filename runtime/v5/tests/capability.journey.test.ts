@@ -7,12 +7,12 @@ import { streamReply } from "./host.ts";
 import { projectHost } from "./project-host.ts";
 import { changes, observeWorkspace } from "./project-pair.ts";
 import { compileShell, windowCase } from "./shell.ts";
-import { callTools, command, lastResults, nonce, rows, runnerChild, text } from "./tool-scenario.ts";
+import { callTools, command, lastResults, nonce, rows, runnerChild, text, type ToolCall } from "./tool-scenario.ts";
 import { until } from "./fixture.ts";
 
 type Feature = {
-  builtins: string[]; visible: string[]; disabled: string[]; deniedTools: string[];
-  collision: string; settings: string; plugin?: boolean;
+  builtins: string[]; visible: string[]; deniedTools: string[];
+  collision: string; settings: string; policyProbe: ToolCall; plugin?: boolean;
 };
 
 // Each scenario has a new Server, Runner, Swift session, private profile,
@@ -20,7 +20,7 @@ type Feature = {
 type Fixture = Parameters<Parameters<typeof projectHost>[1]>[0];
 async function exercise(spec: Feature, inspect: (fixture: Fixture) => Promise<void>) {
   const marker = nonce(), secret = nonce(), response = nonce(), second = nonce();
-  const prompts = spec.deniedTools.map(name => command(name, { value: marker }));
+  const prompts = [spec.policyProbe, ...spec.deniedTools.map(name => command(name, { value: marker }))];
   const batches = [prompts.slice(0, 6), prompts.slice(6)].filter(group => group.length);
   const first = Promise.withResolvers<Response>();
   const files: Record<string, string> = {
@@ -38,7 +38,7 @@ async function exercise(spec: Feature, inspect: (fixture: Fixture) => Promise<vo
     "}",
   ].join("\n");
   await projectHost({
-    files, grant: { tools: ["read", ...spec.deniedTools], limits: { "k3.2-flash": 3 } },
+    files, toolSettings: "  approval: " + JSON.stringify(Object.fromEntries(prompts.map(({ name }) => [name, "deny"]))) + "\n",
     answer: (_, n) => n === 0 ? first.promise : n < batches.length ? callTools(...batches[n]!) :
       n === batches.length ? streamReply(response) : streamReply(second),
   }, async fixture => {
@@ -53,35 +53,40 @@ async function exercise(spec: Feature, inspect: (fixture: Fixture) => Promise<vo
     expect(menu.some(row => row.name === "useraction" && row.kind === "file" && !row.reason)).toBe(true);
     expect(menu.some(row => row.name === "privatepanel")).toBe(false);
     const settings = await peer.rpc<z.infer<typeof settingList>>("settings.list");
-    for (const id of spec.disabled) {
-      expect(settings.settings.find(item => item.id === id), id).toMatchObject({
-        consumer: "disabled", reason: "not-authorized", reload: "none",
-      });
-    }
     expect(JSON.stringify([menu, settings])).not.toContain(secret);
     expect(await peer.rpc("runs.list")).toEqual([]);
     const run = await peer.submit("当前会话 " + nonce());
     try {
-      await until(() => posts.length === 1);
+      await until(() => posts.length === 1, 12000, "capability model request");
+      const names = posts[0]!.tools.map(tool => tool.name);
       const inventory = (await peer.rpc<ToolSnapshot>("tools.list", { conversation: "a" })).inventory!;
-      expect(inventory.active).toEqual(["read"]);
-      expect(inventory.enabled).toEqual(["read"]);
+      expect(names).toEqual(expect.arrayContaining(["read", "glob", spec.policyProbe.name]));
+      expect(inventory.active).toEqual(names);
+      expect(inventory.enabled).toEqual(expect.arrayContaining(names));
+      expect(inventory.registered).toEqual(expect.arrayContaining(names));
       expect(inventory.mounted).toEqual([]);
-      for (const name of spec.deniedTools) expect(inventory.registered).not.toContain(name);
+      if (spec.plugin) expect(inventory.registered).not.toContain("private_panel");
       expect(runnerChild(options, ".")).toBe(0);
-    } finally { first.resolve(callTools(...batches[0]!)); }
+      first.resolve(callTools(...batches[0]!));
+    } finally { first.resolve(streamReply(response)); }
     await peer.wait(run.id);
     const rounds = batches.length + 1;
     expect(posts).toHaveLength(rounds);
+    const names = posts[0]!.tools.map(tool => tool.name);
     for (const [i, batch] of batches.entries()) {
       const results = lastResults(posts[i + 1]!);
       expect(results.map(r => r.tool_use_id)).toEqual(batch.map(c => c.id));
-      for (const result of results) {
-        expect(result.is_error, result.tool_use_id).toBe(true);
-        expect(text(result).length).toBeGreaterThan(0);
+      for (const [index, result] of results.entries()) {
+        const call = batch[index]!;
+        expect(result.is_error, call.name).toBe(true);
+        if (call.id === spec.policyProbe.id)
+          expect(text(result)).toContain("blocked by user policy");
+        else if (!names.includes(call.name))
+          expect(text(result)).toContain("Tool " + call.name + " not found");
+        else expect(text(result).length).toBeGreaterThan(0);
       }
     }
-    for (const post of posts) expect(post.tools.map(t => t.name)).toEqual(["read"]);
+    for (const post of posts) expect(post.tools.map(tool => tool.name)).toEqual(names);
     const saved = rows(p).filter(row => row.message?.role === "toolResult");
     expect(saved.map(r => r.message?.toolCallId)).toEqual(prompts.map(c => c.id));
     expect(saved.every(r => r.message?.isError)).toBe(true);
@@ -109,7 +114,6 @@ async function exercise(spec: Feature, inspect: (fixture: Fixture) => Promise<vo
     expect(posts).toHaveLength(rounds + 1);
     expect(JSON.stringify(posts.at(-1)!.messages.at(-1))).toContain("本地普通文件 " + marker);
     expect((await peer.page()).items.at(-1)?.text).toBe(second);
-    await expect(peer.submit("超出上限 " + nonce())).rejects.toThrow("quota_exceeded");
     expect(posts).toHaveLength(rounds + 1);
     expect(paths.every(path => path === "/v1/messages")).toBe(true);
     expect(JSON.stringify(posts)).not.toContain(secret);
@@ -133,10 +137,10 @@ test("keep ungranted delegation jobs goals and advisors outside the active conve
       "loop", "ratchet", "prewalk", "pause", "schedule", "advisor", "security", "omfg", "cleanse"],
     visible: ["agents", "jobs", "todo", "goal", "advisor", "vibe"],
     collision: "agents",
-    disabled: ["task.eager", "task.autoParallel", "async.maxJobs", "advisor.enabled", "todo.enabled", "goal.enabled"],
-    deniedTools: ["task", "wait", "todo", "goal", "yield", "security_scan",
+    policyProbe: command("todo", { op: "view" }),
+    deniedTools: ["task", "wait", "goal", "yield", "security_scan",
       "vibe_spawn", "vibe_send", "vibe_wait", "vibe_kill", "vibe_list"],
-    settings: "advisor:\n  enabled: true\ntodo:\n  enabled: true\ngoal:\n  enabled: true\ntask:\n  eager: true\n",
+    settings: "advisor:\n  enabled: false\ntodo:\n  enabled: true\ngoal:\n  enabled: false\ntask:\n  eager: false\n",
   }, async ({ peer }) => {
     const sessions = await peer.rpc<{ conversation: string }[]>("sessions.list");
     expect(sessions.map(session => session.conversation)).toEqual(["a"]);
@@ -149,9 +153,10 @@ test("reject collaboration review custom surfaces and media without losing the f
   await exercise({
     builtins: ["collab", "join", "leave", "marketplace", "plugins", "plugin", "extensions", "plan-review"],
     visible: ["collab", "plan-review", "marketplace", "plugins", "extensions"],
-    collision: "plugin", plugin: true, disabled: ["collab.autoStart", "collab.webUrl", "collab.relayUrl"],
-    deniedTools: ["ask", "propose", "private_panel", "video_read"],
-    settings: "collab:\n  autoStart: true\n",
+    collision: "plugin", plugin: true,
+    policyProbe: command("ask", { html: '<form><label>示例<input name="answer"></label></form>' }),
+    deniedTools: ["propose", "private_panel", "video_read"],
+    settings: "collab:\n  autoStart: false\ndisabledExtensions: [extension-module:private]\n",
   }, async ({ peer }) => {
     expect(await peer.rpc("asides.list")).toMatchObject({ items: [] });
     expect(await peer.rpc("mcp.catalog", { conversation: "a" })).toEqual({ state: "disabled", servers: [] });
@@ -163,10 +168,10 @@ test("keep terminals editors capture and telemetry unavailable in the isolated p
   await exercise({
     builtins: ["computer", "browser", "ssh", "local", "live", "record", "trace", "dump", "stats", "perf", "debug"],
     visible: ["computer", "browser", "ssh", "local", "live", "record", "stats"],
-    collision: "live", disabled: ["computer.enabled", "browser.enabled", "ssh.multiplexing", "stt.enabled",
-      "speech.enabled", "live.provider", "telemetry.otlpExportEnabled", "dev.perfSampling", "stream.serverUrl"],
-    deniedTools: ["eval", "debug", "browser", "computer", "ssh", "speechgen"],
-    settings: "stt:\n  enabled: true\nspeech:\n  enabled: true\nbrowser:\n  enabled: true\ntelemetry:\n  otlpExportEnabled: true\n",
+    collision: "live",
+    policyProbe: command("debug", { action: "sessions" }),
+    deniedTools: ["eval", "browser", "computer", "ssh", "speechgen"],
+    settings: "stt:\n  enabled: false\nspeech:\n  enabled: false\nbrowser:\n  enabled: false\ntelemetry:\n  otlpExportEnabled: false\n",
   }, async ({ peer, p }) => {
     expect(await peer.rpc("asides.routing")).toMatchObject({ files: [] });
     const journal = rows(p);

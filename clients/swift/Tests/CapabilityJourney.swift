@@ -75,27 +75,3 @@ func capabilityJourney(_ client: ChatWindow, root: URL) async throws -> Any {
               !client.window.isVisible && session.active?.id == run.id, "unreleased request")
     return ["id": run.id, "owner": session.selection ?? "", "seen": seen] as [String: Any]
 }
-
-@MainActor
-func capabilityRevocation(_ client: ChatWindow, current: Bool) async throws -> [String] {
-    let session = client.session, body = client.body
-    try check(!client.window.isVisible && session.connected, "expected an offscreen project")
-    try await session.focus(true)
-    let origin = current ? "b" : "a"
-    try await session.select(origin)
-    try await wait { session.canSend && body.editor.bar.rootView.revoke != nil }
-    guard let revoke = body.editor.bar.rootView.revoke else { throw InspectionFailure("missing revoke action") }
-    if !current {
-        try await session.select("b")
-        try await wait { session.canSend && session.selection == "b" && body.editor.bar.rootView.revoke != nil }
-    }
-    revoke()
-    if current {
-        try await wait { !body.error.isHidden && body.error.text.stringValue.contains("已撤销本会话") }
-    } else {
-        await Task.yield()
-        try await session.refreshService()
-        try await session.refreshService()
-    }
-    return [origin, session.selection ?? ""]
-}

@@ -193,7 +193,7 @@ private struct GalleryView: View {
                             Image(systemName: "chevron.down").font(.caption2)
                         }.frame(minWidth: 62, minHeight: 32)
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .menuStyle(.borderlessButton).buttonPointer().menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("缩放图片").help("缩放图片")
                 }
                 .monospacedDigit().padding(.horizontal, 9).frame(height: 36).background(control)

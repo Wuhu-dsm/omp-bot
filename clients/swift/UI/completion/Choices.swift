@@ -150,8 +150,8 @@ struct ChoiceList: View {
 
 struct ReferenceTabs: View {
     static let keys = SDKEditor.scopes
-    static let labels = ["文件", "模型", "会话", "Git", "集成", "SSH", "密钥"]
-    static let icons = ["doc", "shippingbox", "bubble.left", "arrow.triangle.branch", "puzzlepiece", "terminal", "key"]
+    static let labels = ["文件", "模型", "会话", "Git", "集成", "SSH"]
+    static let icons = ["doc", "shippingbox", "bubble.left", "arrow.triangle.branch", "puzzlepiece", "terminal"]
     static let height: CGFloat = 34
     let palette: Palette
     let motion: Bool

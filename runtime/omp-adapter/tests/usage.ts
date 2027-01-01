@@ -1,5 +1,4 @@
-// Isolated writer for the dashboard. Use the pinned manager and pin format,
-// including the no-new-pin case for consecutive answers on the same account.
+// Isolated writer for SDK credential and session records used by the dashboard.
 import { basename, join } from "node:path";
 import { mkdirSync, realpathSync } from "node:fs";
 import { OmpAdapter } from "../src/index.ts";
@@ -11,8 +10,18 @@ if (process.env.PI_CODING_AGENT_DIR !== agent || process.env.HOME !== join(root,
     realpathSync(process.cwd()) !== workspace) throw Error("isolated_fixture_required");
 const [mode, ...providers] = process.argv.slice(2);
 const provider = providers[0]!;
+const database = join(agent, "usage-credentials.db");
+const { AuthStorage } = await import(join(sdk, "packages/coding-agent/src/session/auth-storage.ts"));
+const scope = { database, agent, workspace, provider };
+async function addAccounts(ids: string[]) {
+  const auth = await AuthStorage.create(database, { copilotBillingProbe: false });
+  await auth.credentials.set(provider, ids.map(id => ({ type: "oauth", accountId: id,
+    access: crypto.randomUUID(), refresh: crypto.randomUUID(), expires: Number.MAX_SAFE_INTEGER })));
+  const accounts = Object.fromEntries(auth.credentials.list(provider).map((entry: { id: number; credential: { accountId: string } }) =>
+    [entry.credential.accountId, entry.id]));
+  return { auth, accounts };
+}
 if (mode === "resets") {
-  const { AuthStorage } = await import(join(sdk, "packages/coding-agent/src/session/auth-storage.ts"));
   let calls = 0;
   globalThis.fetch = Object.assign(async () => {
     ++calls;
@@ -29,13 +38,18 @@ if (mode === "resets") {
   }
   console.log(JSON.stringify({ rows, calls }));
 } else if (mode === "unsupported") {
-  let reads = 0;
-  const result = await OmpAdapter.dashboard(sdk, sessions, [], {
-    provider, endpoint: "https://invalid.invalid/", key() { ++reads; throw Error("not_authorized"); },
-  });
-  console.log(JSON.stringify({ result, reads }));
+  let calls = 0;
+  const { auth } = await addAccounts(["unsupported-identity"]);
+  auth.close();
+  globalThis.fetch = Object.assign(async () => {
+    ++calls;
+    throw Error("unsupported_probe");
+  }, { preconnect() {} }) as typeof fetch;
+  const result = await OmpAdapter.dashboard(sdk, sessions, [], scope);
+  console.log(JSON.stringify({ result, calls }));
 } else {
   const source = join(sdk, "packages/coding-agent/src");
+  const { auth, accounts } = await addAccounts(["red", "blue", "unreported"]);
   const { SessionManager } = await import(join(source, "index.ts"));
   const { credentialPinHash } = await import(join(source, "session/credential-pin.ts"));
   mkdirSync(sessions, { recursive: true, mode: 0o700 });
@@ -44,10 +58,11 @@ if (mode === "resets") {
   const model = "meter", aliases = ["red", "red", "blue"];
   for (const [index, account] of [...aliases, "red", "missing", "blue", "unreported", "private@example.invalid"].entries()) {
     const input = index + 1;
+    const credentialId = [0, 1, 2, 6].includes(index) ? accounts[account] : undefined;
     manager.appendMessage({ role: "user", content: "synthetic " + index, timestamp: Date.now() });
     const cacheRead = index === 2 ? 4 : 0, cacheWrite = index === 2 ? 2 : 0;
     const answer = manager.appendMessage({
-      role: "assistant", provider, model, api: "openai-completions", timestamp: Date.now(),
+      role: "assistant", provider, model, credentialId, api: "openai-completions", timestamp: Date.now(),
       content: [{ type: "text", text: "reply" }], stopReason: index === 3 ? "error" : "stop",
       usage: { input, output: 1, totalTokens: input + 1 + cacheRead + cacheWrite, cacheRead, cacheWrite,
         tokensMissing: account === "unreported",
@@ -58,7 +73,7 @@ if (mode === "resets") {
     const tip = manager.getLeafId();
     manager.appendCustomEntry(completeType, {
       id: "run-" + index, attempt: "try-" + index, sdk: binding.sdk, answer, tip: tip === answer ? undefined : tip,
-      edit: { model, account }, usage: { account, model: index === 5 ? "wrong" : model, capacity: 8192, used: 900,
+      edit: { model, account: credentialId === undefined ? account : String(credentialId) }, usage: { account, model: index === 5 ? "wrong" : model, capacity: 8192, used: 900,
         categories: [0, 0, 0, 0, 0, 900], input: 800, output: 100, cacheRead: 0, cacheWrite: 0, total: 900,
         cost: 900, missing: 0 },
     });
@@ -80,8 +95,11 @@ if (mode === "resets") {
   const page = await project(sessions, binding);
   const edit = await activeSelection(sessions, binding, () => true);
   const committed = await activeSelection(sessions, binding, id => id === "run-1");
-  const inspect = (ids: string[]) => OmpAdapter.dashboard(sdk, sessions, [binding], undefined,
-    { agent, workspace, accounts: ids.map(id => ({ provider, id })) });
-  console.log(JSON.stringify({ before: await inspect(["blue", "red", "unreported"]), after: await inspect(["blue"]),
-    usage: page.usage, edit, committed }));
+  try {
+    const before = await OmpAdapter.dashboard(sdk, sessions, [binding], scope);
+    await auth.credentials.removeById(provider, accounts.red);
+    await auth.credentials.removeById(provider, accounts.unreported);
+    const after = await OmpAdapter.dashboard(sdk, sessions, [binding], scope);
+    console.log(JSON.stringify({ before, after, ids: accounts, usage: page.usage, edit, committed }));
+  } finally { auth.close(); }
 }

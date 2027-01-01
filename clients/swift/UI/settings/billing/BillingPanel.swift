@@ -45,15 +45,11 @@ struct BillingContent: View {
                             }
                             switch flow.tab {
                             case .overview:
-                                if !flow.project || report.details?.quota != nil || report.details?.accountQuotas?.isEmpty == false {
-                                    providerQuota(report, width: width)
-                                }
+                                providerQuota(report, width: width)
                                 summary(report, width: width)
                                 UsageActivity(report: report, palette: palette, width: width,
                                               pinnedDay: flow.day, selectDay: { flow.day = $0 })
-                                if flow.project { currentProject(report) }
                             case .details: details(width: width)
-                            case .limits: limits
                             }
                             if let zone = report.details?.timeZone { note("本地时区 · " + zone, symbol: "clock") }
                         }
@@ -73,10 +69,8 @@ struct BillingContent: View {
     }
 
     private var toolbar: some View {
-        let tabs = BillingFlow.Tab.allCases.filter { flow.project || $0 != .limits }
+        let tabs = BillingFlow.Tab.allCases
         return HStack(spacing: 12) {
-            DesktopBadge(title: flow.project ? "当前项目" : "本机记录",
-                       symbol: flow.project ? "folder" : "person", palette: palette)
             PanelTabs(names: tabs.map(\.title), selected: flow.tab.rawValue, palette: palette,
                       motion: context.look.animatesControls && !reduced) { flow.tab = tabs[$0] }
                 .fixedSize()
@@ -123,32 +117,6 @@ struct BillingContent: View {
                 }
             }
         }.padding(.vertical, 15).background(DesktopSurface(palette: palette, role: .tile))
-    }
-
-    private func currentProject(_ report: UsageDashboard) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("当前项目").font(.desktop(.title))
-                Spacer()
-                link("查看全部限额") { flow.tab = .limits }
-            }
-            VStack(spacing: 0) {
-                if let item = flow.currentBudget { budget(item) }
-                else { detail(flow.currentModel?.title ?? "未选择模型", "上限未上报", "—") }
-                Divider()
-                detail("供应商余额", report.quotaStatus == "unsupported" ?
-                       "项目没有获准的供应商额度报告。" : "未收到供应商的额度报告。", "—")
-            }.background(DesktopSurface(palette: palette, role: .tile))
-        }
-    }
-
-    func link(_ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title).font(.desktop(.labelStrong))
-                NianGaoSymbol(.right, context.look, size: 15)
-            }.foregroundStyle(Color(nsColor: palette.accent)).padding(.horizontal, 10).frame(height: 28)
-        }.buttonStyle(press)
     }
 
     func detail(_ title: String, _ subtitle: String, _ value: String) -> some View {

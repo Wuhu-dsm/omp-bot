@@ -13,10 +13,9 @@ enum DesktopStroke {
 enum DesktopMetrics {
     static func narrow(_ width: CGFloat) -> Bool { width < 840 }
     static func titleHeight(_ height: CGFloat) -> CGFloat { height < 560 ? 47 : 60 }
-    static let footer: CGFloat = 30
     static let gutter: CGFloat = 10
     static let railWidth: CGFloat = 78
-    static let sidebarMin: CGFloat = 240
+    static let sidebarMin: CGFloat = 242
     static let sidebarMax: CGFloat = 420
     static let rowHeight: CGFloat = 36
     static let sendSize: CGFloat = 32
@@ -29,7 +28,7 @@ enum DesktopMetrics {
     static let infoActionHeight: CGFloat = 36
     static let dialogRadius: CGFloat = 24
     static let editorRadius: CGFloat = 32
-    static let trayRadius: CGFloat = 32
+    static let trayRadius: CGFloat = 26
     static let messageWidth: CGFloat = 720
     static let bubbleMaxWidth: CGFloat = 520
     static let bubbleRadius: CGFloat = 22
@@ -39,6 +38,14 @@ enum DesktopMetrics {
     static let bubblePaddingY: CGFloat = 11
     static let bubbleGap: CGFloat = 4
     static let groupGap: CGFloat = 16
+    static let transcriptSideInset: CGFloat = 9
+
+    static func conversationTop(_ height: CGFloat) -> CGFloat {
+        if height <= 530 { return 87 }
+        if height <= 651 { return 111 }
+        if height <= 740 { return 126 }
+        return 132
+    }
 }
 
 enum DesktopMotion {
@@ -83,6 +90,44 @@ func styleInsetField(_ field: NSTextField, in theme: DesktopAppearance, placehol
     field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
         .font: theme.font(.body), .foregroundColor: p.muted
     ])
+}
+
+extension View {
+    /// Delegate enter, exit and overlapping targets to the window. No shared
+    /// cursor stack to unbalance when a row is removed under the pointer.
+    func buttonPointer(_ available: Bool = true) -> some View {
+        modifier(ButtonPointer(available: available))
+    }
+}
+
+private struct ButtonPointer: ViewModifier {
+    let available: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.pointerStyle(enabled && available ? .link : nil)
+        } else {
+            content.background {
+                if enabled && available {
+                    CursorRegion().allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        }
+    }
+}
+
+/// On 13 and 14 the cursor rect is clipped by the native scroll viewport.
+private struct CursorRegion: NSViewRepresentable {
+    final class Region: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func resetCursorRects() {
+            if !visibleRect.isEmpty { addCursorRect(visibleRect, cursor: .pointingHand) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Region { Region(frame: .zero) }
+    func updateNSView(_ view: Region, context: Context) {}
 }
 
 struct DesktopPress: ButtonStyle {
@@ -136,6 +181,7 @@ struct DesktopFeedback: ViewModifier {
                     .accessibilityHidden(true)
             }
             .animation(animate ? DesktopMotion.hover : nil, value: highlighted)
+            .buttonPointer()
             .onHover { hovering.wrappedValue = active && $0 }
             .onDisappear { hovering.wrappedValue = false }
     }
@@ -175,16 +221,18 @@ struct DesktopButtonStyle: ButtonStyle {
     let motion: Bool
     let kind: Kind
     let fullWidth: Bool
+    let height: CGFloat?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.controlActiveState) private var window
     private var hover = State(initialValue: false)
 
-    init(palette: Palette, motion: Bool, kind: Kind, fullWidth: Bool = false) {
+    init(palette: Palette, motion: Bool, kind: Kind, fullWidth: Bool = false, height: CGFloat? = nil) {
         self.palette = palette
         self.motion = motion
         self.kind = kind
         self.fullWidth = fullWidth
+        self.height = height
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -197,8 +245,9 @@ struct DesktopButtonStyle: ButtonStyle {
         let fill = strongDisabled ? palette.control :
             palette.buttonFill(kind, hover: over ? 1 : 0, down: down, surface: wide ? palette.dialog : nil)
         let ink = kind == .primary && !strongDisabled ? palette.primaryForeground : palette.ink
-        let size: CGFloat = close ? 28 : wide ? DesktopMetrics.infoActionHeight : 32
-        let shape = RoundedRectangle(cornerRadius: wide ? 16 : size / 2, style: wide ? .continuous : .circular)
+        let size: CGFloat = close ? 28 : height ?? (wide ? DesktopMetrics.infoActionHeight : 32)
+        let rounded = wide && height == nil
+        let shape = RoundedRectangle(cornerRadius: rounded ? 16 : size / 2, style: rounded ? .continuous : .circular)
         configuration.label
             .font(.desktop(.bodyStrong))
             .foregroundStyle(Color(nsColor: ink))
@@ -217,6 +266,7 @@ struct DesktopButtonStyle: ButtonStyle {
             .contentShape(shape)
             .opacity(enabled || palette.highContrast ? 1 : 0.5)
             .animation(active && motion && !reduced ? DesktopMotion.hover : nil, value: over)
+            .buttonPointer()
             .onHover { hover.wrappedValue = $0 }
             .onDisappear { hover.wrappedValue = false }
     }

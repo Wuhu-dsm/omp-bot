@@ -40,9 +40,19 @@ extension ModelWorkspace {
         if event.isARepeat && ([36, 76, 53].contains(code) ||
             field == nil && (["p", "c", "x", "s", "n", "f"].contains(letter) || [51, 117].contains(code))) { return true }
         if strip != nil { return routeStrip(event, letter: letter) }
+        if assignment != nil {
+            switch code {
+            case 53: cancelAssignment()
+            case 36, 76: confirmAssignment()
+            case 125, 126: assignment?.move(code == 125 ? 1 : -1)
+            case 123, 124: assignment?.adjust(code == 124 ? 1 : -1)
+            default: return false
+            }
+            return true
+        }
         if code == 53 {
             if info { info = false }
-            else if target == nil, !query.isEmpty, presetMode != .save { search("") }
+            else if !query.isEmpty, presetMode != .save { search("") }
             else if presetMode == .save || presetMode == .delete { returnToPresets() }
             else { leave() }
             return true
@@ -77,7 +87,7 @@ extension ModelWorkspace {
         if code == 123 || code == 124 {
             let delta = code == 123 ? -1 : 1
             if flags.contains(.option) { switchTab(delta) }
-            else if flags.contains(.control) && scope == .roles { stepPreset(delta) }
+            else if flags.contains(.control) && scope == .roles && managesRoles { stepPreset(delta) }
             else if field == .search && !query.isEmpty { return false }
             else { rail = delta < 0; field = nil; info = false }
             return true
@@ -85,7 +95,7 @@ extension ModelWorkspace {
         if flags.contains(.control) || flags.contains(.option) { return false }
         if code == 125 || code == 126 {
             let delta = code == 125 ? 1 : -1
-            if flags.contains(.shift) && scope == .roles { move(row, delta) }
+            if flags.contains(.shift) && scope == .roles && managesRoles && query.isEmpty { move(row, delta) }
             else { moveCursor(delta) }
             return true
         }
@@ -93,11 +103,15 @@ extension ModelWorkspace {
             if rail { rail = false } else { enter() }
             return true
         }
-        if field != nil { return false }
         if code == 115 || code == 119 { moveCursor(code == 115 ? -1 : 1, edge: true); return true }
+        if code == 116 || code == 121 {
+            moveCursor(code == 116 ? -pageStep : pageStep, paging: true)
+            return true
+        }
+        if field != nil { return false }
         if letter == "?" { present(.help); return true }
         if letter == "/" { focusSearch(); return true }
-        if scope != .roles || rail {
+        if scope != .roles || rail || !managesRoles {
             if let text = event.characters, text.count == 1, !text.trimmingCharacters(in: .whitespaces).isEmpty,
                text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
                 focusSearch()
@@ -106,6 +120,7 @@ extension ModelWorkspace {
             }
             return false
         }
+        if rows.isEmpty { return false }
         if code == 51 || code == 117 { if canClear { clear(row) }; return true }
         switch letter {
         case "x": if canClear { clear(row) }

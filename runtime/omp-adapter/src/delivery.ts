@@ -1,4 +1,4 @@
-import { PreflightRefusal, submitProject, type Scope, type InputSession } from "./submission.ts";
+import { PreflightRefusal, submitInput, type Scope, type InputSession } from "./submission.ts";
 import type { Binding } from "./journal.ts";
 import type { PromptImage } from "./model.ts";
 import type { PromptChip } from "./prompt-chips.ts";
@@ -12,19 +12,9 @@ export type QueueAgent = {
 };
 export type Mode = "steer" | "followUp";
 
-// A follow-up remains editable on the server until it holds the conversation lease.
-// queuedOnly prevents an empty queue from starting an unrelated continuation.
-export async function prompt(agent: QueueAgent, steering: Steering, text: string, images?: PromptImage[], mode?: Mode, chips?: PromptChip[]) {
-  if (!mode) return agent.prompt(steering.user(text, images, chips));
-  agent[mode](steering.user(text, images, chips));
-  await agent.continue(undefined, { queuedOnly: true });
-}
-
 export type DeliveryTask = {
   account?: string;
   edit?: { model: string; effort?: string; account?: string; session?: import("./configuration.ts").Preset | null; role?: string };
-  grants?: import("./protected-input.ts").Grants;
-  secrets?: Map<string, import("./protected-input.ts").Secret>;
   model?: string;
   effort?: string;
   conversation: string;
@@ -64,25 +54,13 @@ export type DeliverySession = InputSession & {
   agent: QueueAgent;
   isRunActive: boolean;
   isStreaming: boolean;
-  steer(text: string, images: PromptImage[] | undefined, options: QueuedOptions): Promise<void>;
   dropQueuedMessages(group: readonly Queued[]): void;
   getQueuedMessages(): { steering: string[]; followUp: string[]; liveSteered: number };
   prompt(text: string, options: PromptOptions): Promise<boolean>;
+  steer(text: string, images: PromptImage[] | undefined, options: QueuedOptions): Promise<void>;
 };
-export type Chat = (text: string, cancelled: () => boolean, steering: Steering, images?: PromptImage[],
-  mode?: Mode, chips?: PromptChip[]) => Promise<"cancelled" | undefined>;
-
-export async function dispatch(task: DeliveryTask, session: DeliverySession, chat: Chat | undefined,
-  steering: Steering, cancelled: () => boolean) {
-  if (chat) return chat(task.input, cancelled, steering, task.images, task.mode, task.chips);
-  if (cancelled()) return "cancelled" as const;
-  if (steering.scope && !task.aside) {
-    if (!await steering.start(task, cancelled)) return "cancelled" as const;
-    return;
-  }
-  if (task.images || task.mode || task.chips || task.aside) await prompt(session.agent, steering, task.input, task.images, task.mode, task.chips);
-  else if (!await session.prompt(task.input, { throwOnDrop: true, runCommands: false, expandPromptTemplates: false }))
-    throw Error("unexpected_local_command");
+export async function dispatch(task: DeliveryTask, steering: Steering, cancelled: () => boolean) {
+  if (cancelled() || !await steering.start(task, cancelled)) return "cancelled" as const;
 }
 
 export class Steering {
@@ -96,7 +74,7 @@ export class Steering {
   private detach: () => void;
   private primary?: PromptChip[];
   constructor(private session: DeliverySession, readonly user: ReturnType<typeof composeTurn>,
-    private sdk: RichSDK, readonly scope?: Scope) {
+    private sdk: RichSDK, readonly scope: Scope) {
     // The agent invokes this before provider conversion, which clones messages
     // and applies the upstream steering envelope. Never derive authorization
     // from a timestamp or from a trailing string on the provider request.
@@ -112,8 +90,8 @@ export class Steering {
   }
 
   async start(task: DeliveryTask, cancelled: () => boolean) {
-    const value = this.user.rebind(draft(this.sdk, task.input, task.images, task.chips, false, task.secrets), task.replaced);
-    return submitProject(this.session, this.sdk, this.scope!, {
+    const value = this.user.rebind(draft(this.sdk, task.input, task.images, task.chips), task.replaced);
+    return submitInput(this.session, this.sdk, this.scope, {
       cancelled, onUser: chips => { this.primary = chips; },
     }, task.input, value, task.chips);
   }
@@ -160,23 +138,16 @@ export class Steering {
       if (value.chips) user.ompBotPromptChips = value.chips;
       this.pending.set(id, { user, group, reached: false, persisted: false });
     };
-    const options = { onPromptQueued, richText: value.richText };
-    if (this.scope) {
-      if (!session.isStreaming) return false;
-      const admitted = await submitProject(session, this.sdk, this.scope, {
-        cancelled: () => this.closed || !session.isStreaming, onPromptQueued,
-      }, text, value, chips);
-      // The input hook has already handled this submission. It must never
-      // become a new prompt if the extension is disabled before we finish.
-      if (!admitted) this.consumed.add(id);
-      // Streaming can end during SDK preflight. A prompt that started its
-      // own turn has no queued object and must never be dispatched again.
-      else if (!queued) throw Error("unconfirmed_steer");
-    } else {
-      // A paused run may resume through the SDK's own idle drain. In the
-      // private domain no project file commands or templates are registered.
-      await session.steer(text, value.images, options);
-    }
+    if (!session.isStreaming) return false;
+    const admitted = await submitInput(session, this.sdk, this.scope, {
+      cancelled: () => this.closed || !session.isStreaming, onPromptQueued,
+    }, text, value, chips);
+    // The input hook has already handled this submission. It must never
+    // become a new prompt if the extension is disabled before we finish.
+    if (!admitted) this.consumed.add(id);
+    // Streaming can end during SDK preflight. A prompt that started its
+    // own turn has no queued object and must never be dispatched again.
+    else if (!queued) throw Error("unconfirmed_steer");
     return this.pending.has(id);
   }
 

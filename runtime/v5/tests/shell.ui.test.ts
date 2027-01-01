@@ -255,7 +255,7 @@ test("preview explicitly selected sibling documents through the composer", async
 });
 
 test("cycle reference scopes and insert only at the original selection", async () => {
-  expect(await windowCase("references")).toEqual(["file", "m", "chat", "git", "int", "ssh", "s", "前文 @\"子目录/中文 1.md\" 后文"]);
+  expect(await windowCase("references")).toEqual(["file", "m", "chat", "git", "int", "ssh", "前文 @\"子目录/中文 1.md\" 后文"]);
 });
 
 test("fit semantic commands and distinguish completion from execution", async () => {
@@ -300,17 +300,14 @@ test("paste inline collapse and expand selected long text", async () => {
   expect(await windowCase("paste")).toEqual(["inline","capsule","capsule","local","inline","capsule"]);
 });
 
-test("cancel or reference protected paste without revealing values", async () => {
-  const { detectPastedSecrets, isUnsafeSecretName } = await import(
+test("cancel sensitive paste or explicitly insert at the same selection", async () => {
+  const { detectPastedSecrets } = await import(
     process.env.V5_SDK_ROOT + "/packages/coding-agent/src/secrets/detect.ts");
   const url = "postgres://demo:DummyExample123@localhost/test";
   const probes = [url, "含 " + url, "npm_abcdef0123456789ABCDEF0123456789", "@s:sample",
     "https://localhost/test", "普通文本"].map(text => detectPastedSecrets(text).length > 0);
-  const blocked = ["synthetic_private_value", "SYNTHETIC-privateValUE", "sample"]
-    .map(name => isUnsafeSecretName(name, "sk-syntheticPrivateValue0123456789"));
   expect(probes).toEqual([true, true, true, false, false, false]);
-  expect(blocked).toEqual([true, true, false]);
-  expect(await windowCase("protect")).toEqual(["前后", "前@s:sample后", "sample", probes, blocked]);
+  expect(await windowCase("protect")).toEqual(["前后", true, probes]);
 });
 
 test("retain valid uploads around rejected media and preview at scale", async () => {

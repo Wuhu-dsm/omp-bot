@@ -2,7 +2,7 @@ import { chosen, targets, admission, payload, pendingEdit, finishDelivery, publi
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding } from "@omp-bot/omp-adapter/history";
-import { active, blocker, openStore, reserved, retainedInputs, retentionMs } from "./migration.ts";
+import { active, blocker, openStore, retainedInputs, retentionMs } from "./migration.ts";
 
 import type { Submit, Decision, Resolution, PromptChip } from "../protocol.ts";
 import type { Key, Result, Prepare } from "../execution.ts";
@@ -16,8 +16,7 @@ export class Ledger {
 
   private readonly retained: ReturnType<typeof retainedInputs>;
 
-  constructor(file: string, private reference?: (binding: Binding) => string | undefined,
-      private allowance?: (model: string) => number | undefined) {
+  constructor(file: string, private reference?: (binding: Binding) => string | undefined) {
     const { db, epoch } = openStore(file);
     this.db = db;
     this.epoch = epoch;
@@ -33,21 +32,6 @@ export class Ledger {
     return task && publicTask(task);
   }
 
-  // The synthetic operator quota counts main turns, not copies of the same
-  // receipt from steering. This check and the reservation must not straddle
-  // an await. Recheck in sequence order if a queued steer becomes a main turn.
-  allowed(model?: string, id?: string) {
-    if (!model || !this.allowance) return true;
-    const task = id ? this.get(id) : undefined;
-    return task?.kind === "local" || this.remaining(model, task?.seq) !== 0;
-  }
-
-  remaining(model: string, earlier = Number.MAX_SAFE_INTEGER) {
-    const limit = this.allowance?.(model);
-    if (limit === undefined) return;
-    return Math.max(0, limit - reserved(this.db, model, earlier));
-  }
-
   submit(intent: Submit, validate?: (version: string) => void, images?: Prepare["images"], choice: Choice = intent) {
     const { conversation, request, version } = intent;
     const { exclusive, kind, mode, pending, digest } = admission(intent, images);
@@ -60,9 +44,6 @@ export class Ledger {
           if (existing.digest !== digest) throw Error("request_conflict");
           return { ...publicTask(existing), duplicate: true };
         }
-        const joins = mode === "steer" && this.db.query("SELECT 1 FROM runs " + targets +
-          " WHERE conversation=? AND model=? AND state IN " + active).get(conversation, choice.model ?? null);
-        if (kind !== "local" && !joins && !this.allowed(choice.model)) throw Error("quota_exceeded");
         if ("text" in intent) this.checkReferences(intent.text, intent.chips);
         // Both directions are fenced. A move cannot overtake admitted work and a stale window
         // cannot submit to the wrong branch, even after a restart or a lost acknowledgement.

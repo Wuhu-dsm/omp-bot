@@ -9,7 +9,11 @@ export const filter = {
   role: name.optional(), kind: name.optional(), preset: name.or(z.literal("")).optional(),
 };
 
-const owner = z.strictObject({ type: z.enum(["model", "provider", "role"]), id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/) });
+const owner = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("model"), id: model }),
+  z.strictObject({ type: z.literal("provider"), id: providerHandle }),
+  z.strictObject({ type: z.literal("role"), id: name }),
+]);
 const target = z.strictObject({ model, effort: effort.optional() });
 const chain = z.strictObject({ owner, targets: z.array(target).max(32) });
 export const modelChange = z.discriminatedUnion("action", [
@@ -60,7 +64,7 @@ export const center = z.strictObject({
     cost: z.strictObject({
       input: z.number(), output: z.number(), cacheRead: z.number().optional(), cacheWrite: z.number().optional(),
     }).optional(),
-    fallbacks: z.array(target).max(32).optional(), allowedFallbacks: z.array(model).max(16).optional(),
+    fallbacks: z.array(target).max(32).optional(),
   }).refine(({ levels, clamped }) => !clamped || (Object.keys(clamped).length <= 32 &&
     Object.entries(clamped).every(([from, to]) => !levels.includes(from) && levels.includes(to))))),
 });

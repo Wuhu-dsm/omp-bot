@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light" data-accent="rose" class="solid">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file:; script-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>回复与输入 · 年糕</title>
+<link rel="stylesheet" href="shell/layout.css">
+<link rel="stylesheet" href="shell/appearance.css">
+<link rel="stylesheet" href="shell/chat.css">
+<link rel="stylesheet" href="shell/components.css">
+<link rel="stylesheet" href="shell/composer.css">
+<link rel="stylesheet" href="catalog/tags.css">
+<link rel="stylesheet" href="catalog/activity.css">
+<script defer src="catalog/items.js"></script>
+<script defer src="catalog/activity.js"></script>
+<script defer src="catalog/tags.js"></script>
+</head>
+<body>
+<main id="workspace">
+ <section id="conversation" aria-label="对话示例">
+  <div id="broadcast" hidden>
+   <img id="character" alt="" src="portraits/blue-think.webp">
+   <button id="current" aria-label="定位当前进度">
+    <strong>年糕</strong>
+    <span class="now"><i class="wave" aria-hidden="true"><i></i><i></i><i></i></i><span id="stage" role="status"></span></span>
+   </button>
+  </div>
+  <div id="thread" role="log" aria-label="已发消息"></div>
+  <section id="pending" hidden>
+   <button id="disclose" aria-controls="queued" aria-expanded="true">待发送 · 1<img class="glyph" src="../../../assets/desktop/niangao/i-down.svg" alt=""></button>
+   <div id="queued"></div>
+  </section>
+  <div id="tray" class="expanded">
+   <div id="traySkin" aria-hidden="true"></div>
+   <div id="problem" hidden>
+    <span role="alert">失败项不会发送</span>
+    <button id="clearFailed">移除失败项</button>
+   </div>
+   <div id="shelf" role="group" aria-label="草稿附件" hidden></div>
+   <div id="entry" data-empty contenteditable="plaintext-only" spellcheck="false" autocorrect="off" role="textbox" aria-label="消息草稿" aria-multiline="true" aria-placeholder="消息"></div>
+   <div id="entryActions">
+    <button id="plus" class="circle" aria-label="添加附件示例" title="添加附件示例" aria-expanded="false" aria-controls="samples" popovertarget="samples">
+     <img class="glyph" src="../../../assets/desktop/niangao/composer-plus.svg" alt="">
+    </button>
+    <span class="toolExample" aria-label="示例模型"><img class="glyph" src="../../../assets/desktop/niangao/i-model.svg" alt="">清风</span>
+    <span class="gap"></span>
+    <span class="toolExample" aria-label="权限示例"><img class="glyph" src="../../../assets/desktop/niangao/i-shield.svg" alt="">需确认</span>
+    <span class="toolExample" aria-label="上下文示例"><i class="context-ring"></i>20%</span>
+    <span class="toolExample" aria-label="听写图标"><img class="glyph" src="../../../assets/desktop/niangao/i-mic.svg" alt=""></span>
+    <button id="stop" aria-label="停止生成" title="停止生成" hidden>
+     <img class="glyph" src="../../../assets/desktop/niangao/composer-stop.svg" alt="">
+    </button>
+    <button id="send" aria-label="发送到预览" title="发送到预览" hidden>
+     <img class="glyph" src="../../../assets/desktop/niangao/composer-arrow.svg" alt="">
+    </button>
+   </div>
+  </div>
+ </section>
+ <div id="announcement" role="status"></div>
+ <section id="samples" popover aria-label="添加示例">
+  <h2>添加示例</h2>
+  <div id="choices"></div>
+ </section>
+ <dialog id="inspect" aria-labelledby="summary">
+  <header>
+   <h2 id="summary"></h2>
+   <button id="dismiss" class="circle" aria-label="关闭预览" title="关闭预览（Esc）">
+    <img class="glyph" src="../../../assets/desktop/niangao/i-close.svg" alt="">
+   </button>
+  </header>
+  <div id="detail"></div>
+ </dialog>
+</main>
+<template id="reply">
+ <div class="exchange">
+  <div class="ask">给一张雨天的街巷照片取名</div>
+ </div>
+ <article class="bubble prose">
+  <p><code>檐下人间</code></p>
+  <p>雨天的街巷，所有故事都发生在屋檐的边界上。伞下赶路的人、檐下躲雨的人、滴水的灯牌。屋檐之上是天气，屋檐之下是生活，这四个字把两种状态都收住了。</p>
+  <p>备选</p>
+  <ul>
+   <li><code>雨洗旧巷</code> 雨把巷子洗回旧时光，画面感偏怀旧</li>
+   <li><code>湿漉漉的清晨</code> 轻松口语，适合日常随拍</li>
+   <li><code>檐雨声慢</code> 偏古雅，若有灯笼或木楼更贴切</li>
+  </ul>
+ </article>
+ <div class="exchange">
+  <div class="ask">画一个鹈鹕骑自行车的网页</div>
+ </div>
+ <div class="answer">
+  <div class="bubble">收到，做一页「鹈鹕骑车」的动态插画海报。先加载设计规范。</div>
+  <div id="live">
+   <button id="statusLine" aria-controls="steps" aria-expanded="false">
+    <i class="spinner" aria-hidden="true"></i>
+    <span id="headline"></span>
+    <span id="count"></span>
+    <time id="elapsed" aria-live="off"></time>
+    <img class="glyph" src="../../../assets/desktop/niangao/i-right.svg" alt="">
+   </button>
+   <div id="steps" hidden>
+    <section id="thought" hidden></section>
+    <div id="calls"></div>
+   </div>
+  </div>
+  <div class="bubble" id="result" hidden>网页做好了。打开 <code>index.html</code> 就能看到鹈鹕蹬着自行车前进。</div>
+ </div>
+</template>
+</body>
+</html>

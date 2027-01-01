@@ -10,7 +10,7 @@ test("restart the approval guard for each visible call", async () => {
 });
 
 test("show session scope only on an eligible guarded card", async () => {
-  expect(await windowCase("tool-scope")).toEqual(["收起范围", "本会话允许受限命令"]);
+  expect(await windowCase("tool-scope")).toEqual(["收起范围", "本会话允许同类调用"]);
 });
 
 test("render distinct live tool rows and reconcile reconnects", async () => {

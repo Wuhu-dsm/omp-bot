@@ -34,4 +34,4 @@ macOS 原生桌面客户端。[新界面优先使用 SwiftUI](docs/architecture.
 
 里程碑结论以[验收总表](docs/acceptance.md)为准。性能工作延期到 T30。
 
-`dev5.0` 只保留新架构。历史程序、打包脚本及旧版测试结果留在 `dev4.0`。产品资源只从 `assets/desktop/` 取用。[年糕 B 交互稿](docs/ui-signed/niangao/index.html?scene=send&accent=rose)和[组件库](docs/ui-signed/niangao/library.html)可在本地浏览器打开。后续 UI 需求先制交互稿，用户确认后再改原生界面。旧稿[只读封存](docs/ui-spec.md#历史存档)。
+`dev5.0` 只保留新架构。历史程序、打包脚本及旧版测试结果留在 `dev4.0`。产品资源只从 `assets/desktop/` 取用。[年糕 B 交互稿](docs/ui-signed/niangao/index.html)和[组件库](docs/ui-signed/niangao/library.html)可在本地浏览器打开。后续 UI 需求先制交互稿，用户确认后再改原生界面。旧稿仅留在 [Git 历史](docs/ui-spec.md#历史存档)。

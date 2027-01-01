@@ -35,35 +35,51 @@ extension SettingsRoute {
         switch self {
         case .setup, .login, .accounts: return link.supportsProviders
         case .settings, .access: return link.supportsPreferences
-        case .models, .roles, .presets: return link.supportsModelCenter && session.service?.canConfigureModels == true
+        case .models, .roles, .presets: return link.supportsModelCenter && session.service?.workspace != nil
         case .usage: return link.supportsUsageDetails
         }
     }
 
+    var commandSurface: Bool { self == .login || self == .models || self == .roles }
+
     var size: NSSize {
         switch self {
         case .setup: NSSize(width: 680, height: 638)
-        case .login: NSSize(width: 682, height: 546)
+        case .login: NSSize(width: 790, height: 534)
         case .presets: NSSize(width: 810, height: 380)
         case .settings, .access, .accounts: NSSize(width: 800, height: 600)
         case .usage: NSSize(width: 910, height: 648)
-        case .models, .roles: NSSize(width: 1120, height: 700)
+        case .models, .roles: NSSize(width: 1110, height: 704)
         }
     }
 }
 
 extension Plane {
-    /// Both quick choices are anchored to the composer. Keep the whole pair
-    /// inside the workspace even with the sidebar and inspector open.
-    func anchored(_ size: NSSize, minimum: CGFloat, in workspace: Workspace) -> NSRect {
+    enum DockPanel {
+        case picker, context, presets
+
+        var minimum: CGFloat { self == .picker ? 410 : 300 }
+        var usable: CGFloat { self == .picker ? 235 : 165 }
+    }
+
+    /// Model controls sit on the left and context on the right of the same tray.
+    func anchored(_ size: NSSize, for kind: DockPanel, in workspace: Workspace) -> NSRect {
         let box = workspace.editor.convert(workspace.editor.bounds, to: self)
-        let above = box.minY - workspace.titleHeight - 10
-        let below = bounds.height - box.maxY - DesktopMetrics.footer - 18
-        let down = workspace.state.welcome ? below >= minimum || below >= above : above < minimum && below > above
-        let width = min(size.width, bounds.width - 24)
-        let height = min(size.height, max(minimum - 16, down ? below : above), bounds.height - 24)
-        let x = max(12, min(box.minX, bounds.width - 12 - width))
-        let y = max(10, min(bounds.height - height - 8, down ? box.maxY + 8 : box.minY - height - 8))
+        let edge: CGFloat = bounds.width < 510 ? 10 : 16
+        let gap: CGFloat = 8
+        let above = box.minY - gap - edge
+        let below = bounds.height - box.maxY - edge - 8
+        let down = below > above && above < kind.minimum
+        let room = down ? below : above
+        let width = min(size.width, bounds.width - 2 * edge)
+        if room < kind.usable {
+            let height = min(size.height, bounds.height - 2 * edge)
+            return NSRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2, width: width, height: height)
+        }
+        let height = min(size.height, room)
+        let leading = kind == .context ? box.maxX - width : box.minX
+        let x = max(edge, min(leading, bounds.width - edge - width))
+        let y = down ? box.maxY + 8 : box.minY - height - gap
         return NSRect(x: x, y: y, width: width, height: height)
     }
 }
@@ -103,6 +119,7 @@ final class SettingsPanel: DesktopOverlay {
         selection = body.editor.input.selectedRange()
         let kind: Panel.Kind = switch route {
         case .settings, .access: .settings
+        case .login, .models, .roles: .command
         case .presets: .menu
         default: .dialog
         }
@@ -133,9 +150,6 @@ final class SettingsPanel: DesktopOverlay {
         context.welcomeModel = body.completions.modelsMenu.initial?.model
         context.peek = { [weak self] active in self?.peek(active) }
         context.settingsKeys = { [weak self] in self?.keys = $0 }
-        if window.session.connection?.supportsNamedSecrets == true {
-            context.insertSecret = { [weak window] in window?.insertGrantedReference($0, owner: $1) }
-        }
         page = NSHostingView(rootView: content(context))
         page.matchContainer()
         page.wantsLayer = true
@@ -150,9 +164,10 @@ final class SettingsPanel: DesktopOverlay {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = DesktopMotion.enterDuration
+            fade.duration = kind == .command ? 0.18 : DesktopMotion.enterDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(fade, forKey: "settings.open")
+            if kind == .command { card.reveal(fromBelow: true) }
         }
     }
 
@@ -181,8 +196,15 @@ final class SettingsPanel: DesktopOverlay {
     func apply() {
         card.apply()
         guard let look = client?.body.look else { return }
-        layer?.backgroundColor = (route == .presets ? NSColor.clear : look.palette.scrim).cgColor
-        if !look.animatesControls { layer?.removeAnimation(forKey: "settings.open") }
+        let palette = look.palette
+        let scrim = route.commandSurface && !palette.highContrast
+            ? (palette.dark ? palette.scrim : palette.ink).withAlphaComponent(palette.dark ? 0.43 : 0.24)
+            : palette.scrim
+        layer?.backgroundColor = (route == .presets ? NSColor.clear : scrim).cgColor
+        if !look.animatesControls {
+            layer?.removeAnimation(forKey: "settings.open")
+            card.layer?.removeAnimation(forKey: "popover")
+        }
         page.appearance = NSAppearance(named: look.isDark ? .darkAqua : .aqua)
         needsLayout = true
     }
@@ -197,12 +219,12 @@ final class SettingsPanel: DesktopOverlay {
         guard let body = client?.body, let page else { return }
         let size = route.size
         if route == .presets {
-            let rect = anchored(size, minimum: 300, in: body)
+            let rect = anchored(size, for: .presets, in: body)
             card.place(rect.minX, rect.minY, rect.width, rect.height)
         } else {
-            let inset: CGFloat = bounds.width < 760 ? 16 : 32
+            let inset: CGFloat = route.commandSurface ? 20 : bounds.width < 760 ? 16 : 32
             let w = min(bounds.width - inset * 2, size.width)
-            let h = min(bounds.height - 64, size.height)
+            let h = min(bounds.height - (route.commandSurface ? 40 : 64), size.height)
             card.place((bounds.width - w) / 2, (bounds.height - h) / 2, w, h)
         }
         page.frame = card.bounds.insetBy(dx: 1, dy: 1)

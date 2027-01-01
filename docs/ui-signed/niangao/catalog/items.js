@@ -8,11 +8,34 @@ const collections = [
         "id": "overview",
         "approvedFor": "00 Brand Shell",
         "name": "年糕工作区",
-        "states": {"待发送": "scene=send", "欢迎": "scene=home", "审批": "scene=approval", "生成中": "play"},
-        "hint": "点输入框，按回车发送「整理成备忘录」，再点方块停止。拖动会话栏右边缘，观察气泡和输入框如何一起居中。",
+        "states": {"回复进度": "scene=activity", "输入标签": "scene=tags", "待发送": "scene=send", "欢迎": "scene=home", "审批": "scene=approval", "生成中": "play"},
+        "hint": "在左栏切换雨巷和贴纸会话。点回放查看工具步骤，或在贴纸会话中预览附件。切到待发送，按回车发送，再点方块停止。",
         "parts": "图标轨道 · 会话列表 · 消息流 · 编辑器 · 角色圆框",
         "source": "index.html",
         "swift": "shell/Workspace.swift"
+      },
+      {
+        "id": "activity",
+        "name": "回复排版与进度",
+        "kind": "年糕 B · 会话示例",
+        "sample": true,
+        "workspaceTitle": "给一张雨天的街巷照片取名",
+        "states": {"工具": "tool", "摘要": "summary", "思考全文": "full", "等待": "waiting", "完成": "done", "失败": "error"},
+        "hint": "点击每个动作查看详情。独立打开后点回放，体验五个步骤。思考只在当下出现，文案和文件均为示例。",
+        "parts": "角色胶囊 · 回复正文与列表 · 公开摘要 · 工具进度与折展",
+        "source": "conversation.html"
+      },
+      {
+        "id": "tags",
+        "name": "输入与气泡标签",
+        "kind": "年糕 B · 会话示例",
+        "sample": true,
+        "workspaceTitle": "给年糕做一套贴纸",
+        "states": {"图文": "mixed", "引用": "references", "侧问": "aside", "待发": "queued", "失败": "failed", "空白": "empty"},
+        "hint": "在句中点加号插入示例，点标签预览，点缩略图右上角移除附件，按 Esc 返回。发送只更新本页气泡。密钥仅展示示例别名。",
+        "parts": "行内标签 · 附件摘要 · 图片预览 · 待发与侧问 · 失败提示",
+        "source": "conversation.html",
+        "swift": "composer/AttachmentShelf.swift"
       },
       {
         "id": "launch",
@@ -132,14 +155,14 @@ const collections = [
         "name": "输入与发送",
         "states": {"聚焦": "scene=send&focus", "失焦": "scene=send&compact", "空草稿": "scene=chat", "停止": "play", "欢迎": "scene=home&focus"},
         "hint": "点输入框展开工具，选中文本，打开模型菜单，再按 Esc 返回。点空白处收起，草稿仍在。用 Shift + 回车换行，发送后可点方块停止。",
-        "parts": "58 ↔ 112 pt 输入托盘 · 工作区胶囊 · 工具权限 · 上下文 · 模型 · 听写 · 发送与停止",
+        "parts": "58 ↔ 112 pt 输入托盘 · 工作区胶囊 · 上下文 · 模型 · 听写 · 发送与停止",
         "source": "shell/composer.js",
         "swift": "composer/ComposerBar.swift"
       },
       {
         "id": "composer-tools",
         "name": "输入工具与说明卡",
-        "states": {"权限": "scene=send&tool=privacy", "上下文": "scene=send&tool=usageButton", "模型": "scene=send&tool=modelButton", "听写": "scene=chat&tool=mic", "示例": "scene=chat&tool=plus"},
+        "states": {"上下文": "scene=send&tool=usageButton", "模型": "scene=send&tool=modelButton", "听写": "scene=chat&tool=mic", "示例": "scene=chat&tool=plus"},
         "hint": "点图标切换浮层。按 Esc 或关闭按钮回到原来的选区。示例模型与用量都在本地，听写说明不会启动麦克风。",
         "parts": "菜单 · 392 pt 说明卡 · 圆形关闭键 · 通栏次级按钮",
         "source": "shell/composer.css",
@@ -219,14 +242,6 @@ const collections = [
         "hint": "输入「整理」过滤本地短语，按上下键选择，回车回填。按 Esc 收起，输入框继续接收文本。",
         "parts": "输入框 · 16 pt 圆角候选层 · 56 pt 选中行 · 参数与说明",
         "swift": "completion/CommandMenu.swift"
-      },
-      {
-        "id": "attachment",
-        "name": "附件与移除",
-        "states": {"有附件": "list", "空态": "empty"},
-        "hint": "点缩略图查看大图，移除最后一项再恢复。检查长文件名能否保留扩展名。",
-        "parts": "117 × 88 pt 缩略图 · 20 pt 移除键 · 文件名 · 空态",
-        "swift": "composer/AttachmentShelf.swift"
       },
       {
         "id": "preview",
